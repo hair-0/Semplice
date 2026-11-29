@@ -1,0 +1,94 @@
+package app.semplice.player.downloads
+
+import androidx.room.Dao
+import androidx.room.Entity
+import androidx.room.Query
+import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
+
+enum class DownloadStage { QUEUED, DOWNLOADING, FINISHING, COMPLETE, FAILED, CANCELLED }
+enum class DownloadError { SERVER, RATE_LIMITED, TRANSFER, INVALID_AUDIO, FILE_LIMIT, STORAGE }
+
+@Entity(tableName = "downloads", primaryKeys = ["sourceId", "trackId"])
+data class DownloadTask(
+    val sourceId: String,
+    val trackId: String,
+    val title: String,
+    val artist: String,
+    val url: String,
+    val mimeType: String,
+    val token: String,
+    val stage: String = DownloadStage.QUEUED.name,
+    val pendingUri: String? = null,
+    val trackKey: String? = null,
+    val received: Long = 0,
+    val total: Long = -1,
+    val error: String? = null,
+    val updatedAt: Long,
+) {
+    val state: DownloadStage get() = DownloadStage.valueOf(stage)
+}
+
+@Dao
+interface DownloadDao {
+    @Query("SELECT * FROM downloads ORDER BY updatedAt DESC, sourceId, trackId")
+    fun observe(): Flow<List<DownloadTask>>
+
+    @Query("SELECT * FROM downloads WHERE sourceId = :source AND trackId = :id")
+    suspend fun get(source: String, id: String): DownloadTask?
+
+    @Query("SELECT * FROM downloads WHERE stage IN ('QUEUED', 'DOWNLOADING', 'FINISHING')")
+    suspend fun unfinished(): List<DownloadTask>
+
+    @Upsert
+    suspend fun save(task: DownloadTask)
+
+    @Query("""
+        UPDATE downloads SET stage = 'DOWNLOADING', received = 0, total = -1, error = NULL
+        WHERE token = :token AND stage IN ('QUEUED', 'DOWNLOADING', 'FINISHING')
+    """)
+    suspend fun start(token: String): Int
+
+    @Query("UPDATE downloads SET pendingUri = :uri WHERE token = :token AND stage = 'DOWNLOADING'")
+    suspend fun reserve(token: String, uri: String): Int
+
+    @Query("UPDATE downloads SET received = :bytes, total = :total WHERE token = :token AND stage = 'DOWNLOADING'")
+    suspend fun progress(token: String, bytes: Long, total: Long)
+
+    @Query("UPDATE downloads SET stage = 'FINISHING' WHERE token = :token AND stage = 'DOWNLOADING'")
+    suspend fun finish(token: String): Int
+
+    @Query("""
+        UPDATE downloads SET stage = 'COMPLETE', trackKey = :trackKey, received = :size, total = :size, error = NULL
+        WHERE token = :token AND stage = 'FINISHING'
+    """)
+    suspend fun complete(token: String, trackKey: String, size: Long)
+
+    @Query("""
+        UPDATE downloads SET stage = 'FAILED', error = :error
+        WHERE token = :token AND stage IN ('QUEUED', 'DOWNLOADING', 'FINISHING')
+    """)
+    suspend fun fail(token: String, error: String)
+
+    @Query("""
+        UPDATE downloads SET stage = 'CANCELLED', error = NULL
+        WHERE token = :token AND stage IN ('QUEUED', 'DOWNLOADING')
+    """)
+    suspend fun cancel(token: String): Int
+
+    @Query("""
+        UPDATE downloads SET stage = 'QUEUED', received = 0, total = -1
+        WHERE token = :token AND stage IN ('DOWNLOADING', 'FINISHING')
+    """)
+    suspend fun requeue(token: String)
+}
+
+internal fun downloadWorkName(source: String, id: String) = "audio-download:$source:$id"
+internal const val MAX_AUDIO_BYTES = 256L * 1024L * 1024L
+
+internal fun audioFilename(title: String, extension: String): String {
+    val sanitized = title.map { if (it.isISOControl() || it in "\\/:*?\"<>|") '_' else it }
+        .joinToString("").trim(' ', '.').take(72).trimEnd('.', ' ')
+    // Avoid producing half a surrogate pair if the name is trimmed in the middle of an emoji.
+    return sanitized.dropLastWhile(Char::isHighSurrogate).ifBlank { "Audio" } + "." + extension
+}

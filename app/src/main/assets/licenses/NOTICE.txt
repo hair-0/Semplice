@@ -1,0 +1,24 @@
+Semplice third-party notices
+
+Miuix — Copyright 2025, compose-miuix-ui contributors
+https://github.com/compose-miuix-ui/miuix
+
+Backdrop — Copyright 2025, Kyant
+https://github.com/Kyant0/AndroidLiquidGlass
+
+AndroidX — Android Open Source Project and contributors
+https://developer.android.com/jetpack/androidx
+
+Kotlin and Kotlinx Serialization — JetBrains and contributors
+https://github.com/Kotlin/kotlinx.serialization
+
+OkHttp — Square and contributors
+https://github.com/square/okhttp
+
+The projects above distribute these components under the Apache License 2.0.
+The full Apache license is included next to this notice. Additional dependency
+notices are included by those dependencies in the APK's META-INF directory.
+
+The optional example catalog links to Emotional Piano by triangelx (CC0).
+https://commons.wikimedia.org/wiki/File:Emotional_piano.wav
+The example audio is not bundled in this APK.

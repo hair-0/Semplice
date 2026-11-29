@@ -1,0 +1,11 @@
+/.gradle/
+/.kotlin/
+/.idea/
+/**/build/
+/local.properties
+/Melox-main/
+/MusicFree-master/
+/PixelPlayer-master/
+/Semplice-Aria-Five-Line-Complete-Icon-Pack/
+*.iml
+*:Zone.Identifier

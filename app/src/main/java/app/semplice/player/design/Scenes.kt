@@ -1,0 +1,161 @@
+package app.semplice.player.design
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.AlertDialog
+import androidx.compose.material.MaterialTheme
+import androidx.compose.material.OutlinedTextField
+import androidx.compose.material.Text
+import androidx.compose.material.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import app.semplice.player.R
+import app.semplice.player.library.CoverCache
+import app.semplice.player.library.Track
+
+@Composable
+internal fun TopLine(
+    title: String,
+    onBack: (() -> Unit)? = null,
+    branded: Boolean = false,
+    actions: @Composable RowScope.() -> Unit = {},
+) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        when {
+            onBack != null -> GlyphButton(Glyph.Back, stringResource(R.string.back), onBack)
+            branded -> Image(
+                painterResource(R.drawable.aria_mark), null, Modifier.padding(start = 12.dp, end = 8.dp).size(28.dp),
+                colorFilter = ColorFilter.tint(MaterialTheme.colors.primary),
+            )
+        }
+        Text(
+            title, Modifier.weight(1f).padding(start = if (onBack != null) 2.dp else 8.dp, end = 4.dp),
+            style = MaterialTheme.typography.h6, color = MaterialTheme.colors.onBackground,
+            maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
+        actions()
+    }
+}
+
+@Composable
+internal fun SectionTitle(eyebrow: String, main: String, detail: String? = null) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
+        Text(eyebrow, style = MaterialTheme.typography.overline, color = MaterialTheme.colors.primary)
+        Spacer(Modifier.height(4.dp))
+        Text(main, style = MaterialTheme.typography.h4, color = MaterialTheme.colors.onBackground)
+        if (detail != null) {
+            Spacer(Modifier.height(6.dp))
+            Text(detail, style = MaterialTheme.typography.body2, color = supportingColor())
+        }
+    }
+}
+
+@Composable
+internal fun supportingColor() = MaterialTheme.colors.onSurface.copy(alpha = .72f)
+
+@Composable
+internal fun EmptyScene(glyph: Glyph, title: String, detail: String? = null) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 34.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            Modifier.size(56.dp).clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colors.primary.copy(alpha = .1f)),
+            contentAlignment = Alignment.Center,
+        ) { GlyphIcon(glyph, tint = MaterialTheme.colors.primary, size = 26.dp) }
+        Text(title, style = MaterialTheme.typography.subtitle1, textAlign = TextAlign.Center)
+        if (detail != null) Text(detail, style = MaterialTheme.typography.body2, color = supportingColor(), textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+internal fun Artwork(track: Track?, cache: CoverCache, size: Dp, modifier: Modifier = Modifier, large: Boolean = false) {
+    val pixels = with(LocalDensity.current) { size.roundToPx() }.let { if (large) it.coerceAtMost(640) else 128 }
+    val corner = if (large) 18.dp else 6.dp
+    val primary = MaterialTheme.colors.primary
+    Box(
+        modifier.size(size).clip(RoundedCornerShape(corner)).background(primary.copy(alpha = if (large) .10f else .12f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        key(track?.id, track?.uri, track?.dateModified, track?.size, pixels) {
+            val image by produceState<Bitmap?>(null) {
+                value = track?.let { cache.load(it, pixels) }
+            }
+            val actual = image
+            if (actual != null) Image(actual.asImageBitmap(), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+            else if (large) Image(
+                painterResource(R.drawable.aria_mark), null, Modifier.size(size * .58f),
+                colorFilter = ColorFilter.tint(primary.copy(alpha = .55f)),
+            )
+            else GlyphIcon(Glyph.Music, tint = primary.copy(alpha = .72f), size = 20.dp)
+        }
+    }
+}
+
+@Composable
+internal fun InputDialog(
+    title: String,
+    label: String,
+    submitLabel: String,
+    initial: String = "",
+    maxLength: Int = 80,
+    onClose: () -> Unit,
+    onSubmit: (String) -> Unit,
+) {
+    var input by rememberSaveable { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(title) },
+        text = { OutlinedTextField(
+            value = input, onValueChange = { input = it.take(maxLength) }, label = { Text(label) },
+            modifier = Modifier.fillMaxWidth(), singleLine = true,
+        ) },
+        confirmButton = { TextButton(enabled = input.isNotBlank(), onClick = { onSubmit(input.trim()) }) { Text(submitLabel) } },
+        dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+@Composable
+internal fun ConfirmDialog(title: String, body: String, onClose: () -> Unit, confirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(title) },
+        text = { Text(body) },
+        confirmButton = { TextButton(onClick = confirm) { Text(stringResource(R.string.remove)) } },
+        dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.cancel)) } },
+    )
+}

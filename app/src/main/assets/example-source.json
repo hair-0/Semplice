@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "semplice.cc0-example",
+  "name": "Semplice CC0 Demo",
+  "tracks": [
+    {
+      "id": "emotional-piano",
+      "title": "Emotional Piano",
+      "artist": "triangelx",
+      "downloadUrl": "https://upload.wikimedia.org/wikipedia/commons/7/70/Emotional_piano.wav",
+      "mimeType": "audio/wav"
+    }
+  ]
+}

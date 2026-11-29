@@ -1,0 +1,62 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.plugin.compose")
+    id("org.jetbrains.kotlin.plugin.serialization")
+    id("com.google.devtools.ksp")
+    id("androidx.room")
+}
+
+android {
+    namespace = "app.semplice.player"
+    compileSdk = 37
+
+    defaultConfig {
+        applicationId = "app.semplice.player"
+        minSdk = 29
+        targetSdk = 36
+        versionCode = 1
+        versionName = "0.1.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+}
+
+room { schemaDirectory("$projectDir/schemas") }
+
+dependencies {
+    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.compose.foundation:foundation:1.12.0")
+    implementation("androidx.compose.material:material:1.12.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0")
+    implementation("androidx.datastore:datastore-preferences:1.2.1")
+    implementation("androidx.paging:paging-compose:3.5.3")
+    implementation("androidx.room:room-runtime:2.8.5")
+    implementation("androidx.room:room-paging:2.8.5")
+    ksp("androidx.room:room-compiler:2.8.5")
+    implementation("androidx.media3:media3-exoplayer:1.11.1")
+    implementation("androidx.media3:media3-session:1.11.1")
+    implementation("androidx.work:work-runtime-ktx:2.12.0")
+    implementation("top.yukonga.miuix.kmp:miuix-ui:0.9.4")
+    implementation("io.github.kyant0:backdrop:2.0.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
+    implementation("com.squareup.okhttp3:okhttp:5.3.0")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.12.0")
+    androidTestImplementation("androidx.work:work-testing:2.12.0")
+    androidTestImplementation("com.squareup.okhttp3:mockwebserver3:5.3.0")
+    androidTestImplementation("com.squareup.okhttp3:okhttp-tls:5.3.0")
+    debugImplementation("androidx.compose.ui:ui-test-manifest:1.12.0")
+}

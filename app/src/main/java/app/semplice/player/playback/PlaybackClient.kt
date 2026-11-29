@@ -1,0 +1,150 @@
+package app.semplice.player.playback
+
+import android.content.ComponentName
+import android.content.Context
+import androidx.annotation.OptIn
+import androidx.core.content.ContextCompat
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+data class QueueSong(val id: String, val title: String, val artist: String, val album: String)
+
+data class NowPlaying(
+    val connected: Boolean = false,
+    val song: QueueSong? = null,
+    val index: Int = 0,
+    val showPause: Boolean = false,
+    val buffering: Boolean = false,
+    val durationMs: Long = 0,
+    val hasPrevious: Boolean = false,
+    val hasNext: Boolean = false,
+    val shuffle: Boolean = false,
+    val repeat: Int = Player.REPEAT_MODE_OFF,
+    val error: Boolean = false,
+)
+
+@OptIn(UnstableApi::class)
+class PlaybackClient(private val app: Context) {
+    private val mutableNow = MutableStateFlow(NowPlaying())
+    val now = mutableNow.asStateFlow()
+    private val mutableQueue = MutableStateFlow<List<QueueSong>>(emptyList())
+    val queue = mutableQueue.asStateFlow()
+    private var future: ListenableFuture<MediaController>? = null
+    private var controller: MediaController? = null
+
+    private val events = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) {
+            if (events.contains(Player.EVENT_TIMELINE_CHANGED)) readQueue(player)
+            readNow(player)
+        }
+    }
+
+    fun connect() {
+        if (future != null) return
+        val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
+        val pending = MediaController.Builder(app, token).setListener(object : MediaController.Listener {
+            override fun onDisconnected(controller: MediaController) {
+                if (this@PlaybackClient.controller == controller) {
+                    close()
+                    mutableNow.value = mutableNow.value.copy(connected = false)
+                }
+            }
+        }).buildAsync()
+        future = pending
+        pending.addListener({
+            if (future !== pending) return@addListener
+            val active = runCatching { pending.get() }.getOrNull()
+            if (active == null) {
+                close()
+                mutableNow.value = NowPlaying(error = true)
+            } else {
+                controller = active
+                active.addListener(events)
+                readQueue(active)
+                readNow(active)
+            }
+        }, ContextCompat.getMainExecutor(app))
+    }
+
+    fun close() {
+        controller?.removeListener(events)
+        controller = null
+        val pending = future
+        future = null
+        if (pending != null) MediaController.releaseFuture(pending)
+    }
+
+    private fun readNow(player: Player) {
+        val item = player.currentMediaItem?.asQueueSong()
+        mutableNow.value = NowPlaying(
+            connected = true, song = item, index = player.currentMediaItemIndex.coerceAtLeast(0),
+            showPause = player.playWhenReady && player.playbackState != Player.STATE_ENDED,
+            buffering = player.playbackState == Player.STATE_BUFFERING,
+            durationMs = player.duration.coerceAtLeast(0), hasPrevious = player.hasPreviousMediaItem(),
+            hasNext = player.hasNextMediaItem(), shuffle = player.shuffleModeEnabled, repeat = player.repeatMode,
+            error = player.playerError != null,
+        )
+    }
+
+    private fun readQueue(player: Player) {
+        mutableQueue.value = List(player.mediaItemCount) { player.getMediaItemAt(it).asQueueSong() }
+    }
+
+    fun play(items: List<MediaItem>, start: Int): Boolean {
+        val player = controller ?: return false
+        player.setMediaItems(items, start, C.TIME_UNSET)
+        player.prepare()
+        player.play()
+        return true
+    }
+
+    fun toggle() {
+        val player = controller ?: return
+        if (player.mediaItemCount == 0) return
+        if (player.playWhenReady && player.playbackState != Player.STATE_ENDED) player.pause()
+        else {
+            if (player.playbackState == Player.STATE_ENDED) player.seekToDefaultPosition()
+            if (player.playbackState == Player.STATE_IDLE) player.prepare()
+            player.play()
+        }
+    }
+
+    fun add(item: MediaItem, next: Boolean): Boolean {
+        val player = controller ?: return false
+        if (next && player.mediaItemCount > 0) player.addMediaItem(player.currentMediaItemIndex + 1, item)
+        else player.addMediaItem(item)
+        return true
+    }
+
+    fun playQueued(index: Int) {
+        val player = controller ?: return
+        if (index !in 0 until player.mediaItemCount) return
+        player.seekToDefaultPosition(index)
+        if (player.playbackState == Player.STATE_IDLE) player.prepare()
+        player.play()
+    }
+
+    fun seekTo(positionMs: Long) { controller?.seekTo(positionMs) }
+    fun positionMs(): Long = controller?.currentPosition?.coerceAtLeast(0) ?: 0L
+    fun previous() { controller?.seekToPrevious() }
+    fun next() { controller?.seekToNextMediaItem() }
+    fun shuffle() { controller?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled } }
+    fun repeat() { controller?.let { it.repeatMode = (it.repeatMode + 1) % 3 } }
+    fun move(from: Int, to: Int) {
+        controller?.let { if (from in 0 until it.mediaItemCount && to in 0 until it.mediaItemCount) it.moveMediaItem(from, to) }
+    }
+    fun remove(index: Int) {
+        controller?.let { if (index in 0 until it.mediaItemCount) it.removeMediaItem(index) }
+    }
+}
+
+private fun MediaItem.asQueueSong() = QueueSong(mediaId,
+    mediaMetadata.title?.toString().orEmpty(), mediaMetadata.artist?.toString().orEmpty(),
+    mediaMetadata.albumTitle?.toString().orEmpty())
