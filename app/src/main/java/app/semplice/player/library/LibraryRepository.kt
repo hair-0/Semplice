@@ -46,6 +46,7 @@ class LibraryRepository(
     val count = dao.count()
     val favorites = dao.favoriteIds().map(List<String>::toSet)
     val playlists = dao.playlists()
+    fun playlistMembers(playlist: Long) = dao.playlistMemberIds(playlist).map(List<String>::toSet)
 
     private val observer = object : ContentObserver(null) {
         override fun onChange(selfChange: Boolean, uri: Uri?) { requestScan() }

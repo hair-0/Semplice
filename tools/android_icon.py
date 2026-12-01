@@ -10,7 +10,11 @@ paths = svg.findall(".//{http://www.w3.org/2000/svg}path")
 size = 1254
 out = root / "app/src/main/res/drawable"
 out.mkdir(parents=True, exist_ok=True)
-for name, dp, scale in (("aria_foreground", 108, 0.57), ("aria_mark", 108, 1)):
+for name, dp, scale, ink in (
+    ("aria_foreground", 108, 0.57, "#131416"),
+    ("aria_foreground_dark", 108, 0.57, "#FAF6EC"),
+    ("aria_mark", 108, 1, "#131416"),
+):
     vector = ET.Element("vector", {
         "xmlns:android": "http://schemas.android.com/apk/res/android",
         "android:width": f"{dp}dp", "android:height": f"{dp}dp",
@@ -22,7 +26,7 @@ for name, dp, scale in (("aria_foreground", 108, 0.57), ("aria_mark", 108, 1)):
     })
     for p in paths:
         ET.SubElement(group, "path", {
-            "android:fillColor": "#131416",
+            "android:fillColor": ink,
             "android:pathData": p.attrib["d"],
         })
     ET.indent(vector, space="    ")

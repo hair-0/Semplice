@@ -38,6 +38,9 @@ interface LibraryDao {
     @Query(PLAYLIST_SQL)
     fun playlistTracks(playlistId: Long): PagingSource<Int, Track>
 
+    @Query("SELECT trackId FROM playlist_entries WHERE playlistId = :playlistId")
+    fun playlistMemberIds(playlistId: Long): Flow<List<String>>
+
     @Query(PLAYLIST_SQL)
     suspend fun playlistTracksForQueue(playlistId: Long): List<Track>
 

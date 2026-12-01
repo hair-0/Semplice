@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.Semplice" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:windowActionBar">false</item>
+    <style name="Theme.Semplice" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="android:colorAccent">#BDC8F3</item>
         <item name="android:windowBackground">#191B20</item>
+        <item name="android:forceDarkAllowed">false</item>
     </style>
 </resources>

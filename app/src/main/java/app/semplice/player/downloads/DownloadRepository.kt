@@ -2,6 +2,7 @@ package app.semplice.player.downloads
 
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
@@ -9,24 +10,24 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import app.semplice.player.data.SempliceDatabase
+import app.semplice.player.library.LibraryRepository
 import app.semplice.player.sources.CatalogItem
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-class DownloadRepository(context: Context, db: SempliceDatabase) {
+class DownloadRepository(private val context: Context, db: SempliceDatabase, private val library: LibraryRepository) {
     private val dao = db.downloads()
-    private val work by lazy { WorkManager.getInstance(context) }
+    private val work get() = WorkManager.getInstance(context)
     private val audio = SharedAudio(context)
     private val gate = Mutex()
-    private val reconciled = AtomicBoolean(false)
+    private var orphanedWorkCancelled = false
     val tasks = dao.observe()
 
-    suspend fun enqueue(item: CatalogItem) = withContext(Dispatchers.IO) {
+    internal suspend fun enqueue(item: CatalogItem) = withContext(Dispatchers.IO) {
         gate.withLock {
             val previous = dao.get(item.sourceId, item.id)
             if (previous != null && previous.state in active) return@withLock
@@ -43,7 +44,7 @@ class DownloadRepository(context: Context, db: SempliceDatabase) {
         }
     }
 
-    suspend fun retry(task: DownloadTask) = withContext(Dispatchers.IO) {
+    internal suspend fun retry(task: DownloadTask) = withContext(Dispatchers.IO) {
         gate.withLock {
             val current = dao.get(task.sourceId, task.trackId) ?: return@withLock
             if (current.token != task.token || current.state !in setOf(DownloadStage.FAILED, DownloadStage.CANCELLED)) {
@@ -56,20 +57,38 @@ class DownloadRepository(context: Context, db: SempliceDatabase) {
         }
     }
 
-    // Room and WorkManager cannot share a transaction. Recreate a job if the app exited
-    // after saving its task but before WorkManager committed the request.
-    suspend fun reconcile() = withContext(Dispatchers.IO) {
-        if (!reconciled.compareAndSet(false, true)) return@withContext
-        try {
-            gate.withLock {
+    // Called on upgrade and on subsequent launches. Never restart a v1 transfer.
+    internal suspend fun retireLegacyDownloads() = withContext(Dispatchers.IO) {
+        gate.withLock {
+            attemptRetirement {
+                if (!orphanedWorkCancelled) {
+                    work.cancelAllWorkByTag(AudioDownloadWorker::class.java.name).result.get()
+                    orphanedWorkCancelled = true
+                }
                 for (task in dao.unfinished()) {
-                    val scheduled = work.getWorkInfosByTag(task.token).get().any { !it.state.isFinished }
-                    if (!scheduled) schedule(task)
+                    attemptRetirement {
+                        work.cancelUniqueWork(downloadWorkName(task.sourceId, task.trackId)).result.get()
+                        val uri = task.pendingUri?.let(Uri::parse)
+                        if (uri != null && audio.ownedDownloadState(uri) == SharedAudioState.PUBLISHED) {
+                            val track = library.indexPublished(uri)
+                            dao.completeRetired(task.token, track.id, track.size)
+                        } else {
+                            uri?.let(audio::deleteOwnedPendingDownload)
+                            dao.cancelRetired(task.token)
+                        }
+                    }
                 }
             }
-        } catch (e: Exception) {
-            reconciled.set(false)
+        }
+    }
+
+    private inline fun attemptRetirement(action: () -> Unit) {
+        try {
+            action()
+        } catch (e: CancellationException) {
             throw e
+        } catch (e: Exception) {
+            Log.w("SempliceDownloads", "Legacy download cleanup will retry on the next foreground entry", e)
         }
     }
 
@@ -91,7 +110,7 @@ class DownloadRepository(context: Context, db: SempliceDatabase) {
         }
     }
 
-    suspend fun cancel(task: DownloadTask) = withContext(Dispatchers.IO) {
+    internal suspend fun cancel(task: DownloadTask) = withContext(Dispatchers.IO) {
         gate.withLock {
             if (dao.cancel(task.token) == 0) return@withLock
             val current = dao.get(task.sourceId, task.trackId)

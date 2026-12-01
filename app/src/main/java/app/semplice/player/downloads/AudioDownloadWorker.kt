@@ -26,6 +26,9 @@ class AudioDownloadWorker internal constructor(
     private val graph get() = applicationContext.sempliceGraph
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        // WorkManager calls the two-argument constructor for persisted v1 jobs, even
+        // before any activity opens. Only a test factory injects a legacy transport.
+        val transport = client ?: return@withContext Result.success()
         val source = inputData.getString("source") ?: return@withContext Result.failure()
         val trackId = inputData.getString("track") ?: return@withContext Result.failure()
         val token = inputData.getString("token") ?: return@withContext Result.failure()
@@ -51,7 +54,7 @@ class AudioDownloadWorker internal constructor(
                 .url(requireHttps(task.url))
                 .header("Accept", type.mime + ", application/octet-stream;q=0.5")
                 .build()
-            (client ?: graph.http).newCall(request).execute().use { response ->
+            transport.newCall(request).execute().use { response ->
                 if (response.code == 429) throw DownloadFailure(DownloadError.RATE_LIMITED)
                 if (response.code != 200 || !response.request.url.isHttps) throw DownloadFailure(DownloadError.SERVER)
                 val body = response.body

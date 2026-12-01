@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.Semplice" parent="android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:windowActionBar">false</item>
+    <style name="Theme.Semplice" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="android:colorAccent">#354A82</item>
         <item name="android:windowBackground">#FCFCFB</item>
+        <item name="android:forceDarkAllowed">false</item>
     </style>
     <color name="aria_icon_background">#FCFCFB</color>
+    <color name="aria_icon_background_dark">#191B20</color>
 </resources>

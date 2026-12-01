@@ -53,7 +53,7 @@ data class LibraryGroup(val id: String, val name: String, val count: Int)
 data class PlaylistSummary(val id: Long, val name: String, val count: Int)
 
 enum class TrackOrder { TITLE, ARTIST, RECENT }
-enum class LibraryCategory { SONGS, ALBUMS, ARTISTS, FOLDERS, FAVORITES, PLAYLISTS }
+enum class LibraryCategory { ALBUMS, ARTISTS, FOLDERS, FAVORITES, PLAYLISTS }
 enum class TrackFilter { ALL, ALBUM, ARTIST, FOLDER, FAVORITES, PLAYLIST }
 
 data class TrackSelection(

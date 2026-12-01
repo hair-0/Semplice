@@ -1,6 +1,6 @@
 # 第三方来源与图标
 
-Semplice 独立实现。工作区中的 Melox、MusicFree 与 PixelPlayer 分别用于观察界面布局、音源工作流及本地播放行为。未复制三者的应用源码、资源、构建补丁或私有依赖。 [Melox](https://github.com/Inefy-03/Melox)、[MusicFree](https://github.com/maotoumao/MusicFree)、[PixelPlayer](https://github.com/PixelPlayerHQ/PixelPlayer)
+Semplice 主体独立实现。0.2.0 的 `design/BottomChrome.kt` 和 `design/LiquidPill.kt` 改编自 Melox 中单独标注 Apache-2.0 的 `LiquidGlassNavigationBar.kt`、`InteractiveHighlight.kt` 和 `DampedDragAnimation.kt`。保留了 compose-miuix-ui 贡献者的版权声明及 Kyant0/AndroidLiquidGlass 的来源说明。改编更换为公开 Backdrop API，调整了手势仲裁、四栏导航、文字对比度和实体回退。未引入 Melox 的 GPL 文件、私有依赖或构建补丁。MusicFree 和 PixelPlayer 只作为设置分组与本地播放行为的参考。 [Melox](https://github.com/Inefy-03/Melox)、[MusicFree](https://github.com/maotoumao/MusicFree)、[PixelPlayer](https://github.com/PixelPlayerHQ/PixelPlayer)
 
 - 启动器和界面标识来自用户提供的 Semplice Aria 五线谱图标包。使用 SVG 的原有路径生成 Android 资源。 [生成工具](tools/android_icon.py)
 - 底部组件使用 Miuix，折射用 Kyant 的 Backdrop，均使用公开的 Apache-2.0 发行版。 [Miuix](https://github.com/compose-miuix-ui/miuix)、[Backdrop](https://github.com/Kyant0/AndroidLiquidGlass)

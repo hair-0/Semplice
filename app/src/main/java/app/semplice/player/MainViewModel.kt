@@ -4,23 +4,21 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.paging.cachedIn
 import app.semplice.player.data.AppSettings
-import app.semplice.player.downloads.DownloadTask
+import app.semplice.player.data.LauncherIconMode
+import app.semplice.player.data.ThemeMode
 import app.semplice.player.library.Track
+import app.semplice.player.library.TrackFilter
+import app.semplice.player.library.TrackOrder
 import app.semplice.player.library.TrackSelection
 import app.semplice.player.playback.PlaybackClient
 import app.semplice.player.playback.asMediaItem
-import app.semplice.player.sources.CatalogItem
-import app.semplice.player.sources.ManifestError
-import app.semplice.player.sources.SourceFormatException
-import app.semplice.player.sources.SourceManifest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -30,16 +28,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val graph = app.sempliceGraph
     val library = graph.library
     val covers = graph.covers
-    val catalog = graph.catalog
     val playback = PlaybackClient(app)
+    internal val updates = graph.updates
     val settings = graph.settings.settings.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
     val favorites = library.favorites.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
     val playlists = library.playlists.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-    val downloads = graph.downloads.tasks.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    // Keep a paging snapshot for each tab's root lists so restoring scroll doesn't
+    // briefly present an empty/header-only list or load again from the first track.
+    private val rootTrackLists = listOf(TrackFilter.ALL, TrackFilter.FAVORITES).flatMap { filter ->
+        TrackOrder.entries.map { order -> TrackSelection(filter = filter, order = order) }
+    }.associateWith { library.tracks(it).cachedIn(viewModelScope) }
+    private val rootGroups = listOf(TrackFilter.ALBUM, TrackFilter.ARTIST, TrackFilter.FOLDER)
+        .associateWith { library.groups(it).cachedIn(viewModelScope) }
     private val messageBus = Channel<Int>(Channel.BUFFERED)
     val messages = messageBus.receiveAsFlow()
-    private val mutableImporting = MutableStateFlow(false)
-    val importing = mutableImporting.asStateFlow()
     private var startPlayback: Job? = null
 
     init { library.startObserving() }
@@ -47,8 +49,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun onVisible() {
         library.requestScan()
         playback.connect()
-        runAction { graph.downloads.reconcile() }
+        viewModelScope.launch { graph.downloads.retireLegacyDownloads() }
+        runAction(R.string.launcher_icon_failed) { graph.launcherIcons.reconcile() }
     }
+
+    internal fun tracks(selection: TrackSelection) = rootTrackLists[selection] ?: library.tracks(selection)
+    internal fun groups(filter: TrackFilter) = rootGroups.getValue(filter)
 
     fun play(track: Track, selection: TrackSelection? = null) {
         startPlayback?.cancel()
@@ -88,49 +94,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setGlass(value: Boolean) = runAction { graph.settings.setGlass(value) }
     fun setDynamicColor(value: Boolean) = runAction { graph.settings.setDynamicColor(value) }
-
-    fun importSource(uri: Uri) = importSource { catalog.fromFile(uri) }
-    fun importSource(url: String) = importSource { catalog.fromUrl(url) }
-    fun importDemo() = importSource { catalog.demo() }
-    fun removeSource(id: String) = runAction { catalog.remove(id) }
-
-    private fun importSource(load: suspend () -> SourceManifest) {
-        if (!mutableImporting.compareAndSet(expect = false, update = true)) return
-        viewModelScope.launch {
-            try {
-                catalog.install(load())
-                messageBus.trySend(R.string.source_installed)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: SourceFormatException) {
-                messageBus.trySend(when (e.error) {
-                    ManifestError.VERSION -> R.string.source_invalid_version
-                    ManifestError.URL -> R.string.source_invalid_url
-                    ManifestError.TOO_LARGE -> R.string.source_too_large
-                    ManifestError.AUDIO_TYPE -> R.string.source_invalid_type
-                    ManifestError.DUPLICATE -> R.string.source_duplicate
-                    else -> R.string.source_invalid_manifest
-                })
-            } catch (_: Exception) {
-                messageBus.trySend(R.string.source_unreadable)
-            } finally {
-                mutableImporting.value = false
-            }
-        }
-    }
-
-    fun download(item: CatalogItem, current: DownloadTask?) = runAction(R.string.download_transfer_error) {
-        val key = current?.trackKey
-        val track = key?.let { library.availableByIds(listOf(it))[it] }
-        if (track != null) play(track) else graph.downloads.enqueue(item)
-    }
-    fun retry(task: DownloadTask) = runAction(R.string.download_transfer_error) { graph.downloads.retry(task) }
-    fun cancel(task: DownloadTask) = runAction { graph.downloads.cancel(task) }
-    fun playDownload(task: DownloadTask) = runAction(R.string.download_file_missing) {
-        val key = task.trackKey
-        val track = key?.let { library.availableByIds(listOf(it))[it] }
-        if (track == null) messageBus.trySend(R.string.download_file_missing)
-        else play(track)
+    fun setTheme(value: ThemeMode) = runAction { graph.settings.setTheme(value) }
+    fun setLauncherIcon(value: LauncherIconMode) = runAction(R.string.launcher_icon_failed) { graph.launcherIcons.choose(value) }
+    fun showMessage(message: Int) { messageBus.trySend(message) }
+    fun onAudioPermissionResult(granted: Boolean) {
+        library.requestScan()
+        runAction { graph.settings.recordAudioPermission(granted) }
     }
 
     private fun runAction(error: Int = R.string.action_failed, block: suspend () -> Unit): Job =

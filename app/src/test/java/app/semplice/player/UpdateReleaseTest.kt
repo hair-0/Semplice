@@ -1,0 +1,82 @@
+package app.semplice.player
+
+import app.semplice.player.updates.ApkIdentity
+import app.semplice.player.updates.ReleaseCheck
+import app.semplice.player.updates.StableVersion
+import app.semplice.player.updates.UpdateFailure
+import app.semplice.player.updates.UpdateIssue
+import app.semplice.player.updates.canUpdate
+import app.semplice.player.updates.officialReleaseCdn
+import app.semplice.player.updates.readRelease
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class UpdateReleaseTest {
+    private val digest = "ab".repeat(32)
+    private val installed = StableVersion(0, 9, 1)
+
+    private fun asset(name: String = "Semplice-0.10.0.apk", host: String = "github.com", hash: String = digest) =
+        """{"name":"$name","state":"uploaded","size":35795041,"digest":"sha256:$hash",
+          "browser_download_url":"https://$host/hair-0/Semplice/releases/download/apk/$name"}"""
+
+    private fun release(vararg assets: String, draft: Boolean = false, preview: Boolean = false) =
+        """{"tag_name":"apk","draft":$draft,"prerelease":$preview,"body":"Release notes",
+          "assets":[${assets.joinToString(",")}]}"""
+
+    @Test fun selectsByNumericAssetVersionNotTheLegacyTag() {
+        val result = readRelease(release(asset(), asset("Semplice-0.10.0.apk.sha256")), installed)
+            as ReleaseCheck.Available
+        assertEquals(StableVersion(0, 10, 0), result.offer.version)
+        assertEquals("Release notes", result.offer.notes)
+        assertEquals(digest, result.offer.sha256)
+        assertEquals(35_795_041L, result.offer.size)
+        assertNull(StableVersion.fromAsset("Semplice-0.10.0-beta.apk"))
+    }
+
+    @Test fun stableOlderAndEqualVersionsAreAlreadyCurrent() {
+        assertEquals(ReleaseCheck.Current, readRelease(release(asset("Semplice-0.1.0.apk")), installed))
+        assertEquals(ReleaseCheck.Current, readRelease(release(asset("Semplice-0.9.1.apk")), installed))
+    }
+
+    @Test fun ignoresDraftsPreviewsAndNonApkAssets() {
+        assertEquals(ReleaseCheck.NoRelease, readRelease(release(asset(), draft = true), installed))
+        assertEquals(ReleaseCheck.NoRelease, readRelease(release(asset(), preview = true), installed))
+        assertEquals(ReleaseCheck.NoRelease, readRelease(release(asset("Semplice-0.10.0.apk.sha256")), installed))
+    }
+
+    @Test fun rejectsAmbiguousReleasesInvalidDigestsAndOffRepositoryDownloads() {
+        listOf(
+            release(asset(), asset("Semplice-0.11.0.apk")),
+            release(asset(hash = "not-a-hash")),
+            release(asset(host = "not-github.example")),
+            release(asset().replace("/hair-0/Semplice/", "/other/Semplice/")),
+            release(asset().replace("https:", "http:")),
+        ).forEach { document ->
+            val failure = assertThrows(UpdateFailure::class.java) { readRelease(document, installed) }
+            assertEquals(UpdateIssue.BAD_RELEASE, failure.issue)
+        }
+        assertTrue(officialReleaseCdn("https://release-assets.githubusercontent.com/github-production-release-asset/1".toHttpUrl()))
+        assertFalse(officialReleaseCdn("https://release-assets.githubusercontent.com.example/1".toHttpUrl()))
+        assertFalse(officialReleaseCdn("http://release-assets.githubusercontent.com/1".toHttpUrl()))
+    }
+
+    @Test fun packageNameSignerAndActualVersionCodeAllHaveToMatchTheUpdatePolicy() {
+        val before = ApkIdentity("app.semplice.player", "0.3.0", 3, 29, setOf("existing"))
+        val after = before.copy(versionName = "0.3.1", versionCode = 4)
+        fun accepted(candidate: ApkIdentity) = candidate.canUpdate(before, "0.3.1", 31)
+        assertTrue(accepted(after))
+        assertFalse(accepted(after.copy(packageName = "other.app")))
+        assertFalse(accepted(after.copy(signers = setOf("different"))))
+        assertFalse(accepted(after.copy(signers = emptySet())))
+        assertFalse(accepted(after.copy(signers = setOf("existing", "different"))))
+        assertFalse(accepted(after.copy(versionName = "0.5.0")))
+        assertFalse(accepted(after.copy(versionCode = 3)))
+        assertFalse(accepted(after.copy(versionCode = 2)))
+        assertFalse(accepted(after.copy(minimumSdk = 36)))
+    }
+}

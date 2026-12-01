@@ -77,6 +77,18 @@ interface DownloadDao {
     suspend fun cancel(token: String): Int
 
     @Query("""
+        UPDATE downloads SET stage = 'CANCELLED', pendingUri = NULL, error = NULL
+        WHERE token = :token AND stage IN ('QUEUED', 'DOWNLOADING', 'FINISHING')
+    """)
+    suspend fun cancelRetired(token: String)
+
+    @Query("""
+        UPDATE downloads SET stage = 'COMPLETE', trackKey = :trackKey, received = :size, total = :size, error = NULL
+        WHERE token = :token AND stage IN ('QUEUED', 'DOWNLOADING', 'FINISHING')
+    """)
+    suspend fun completeRetired(token: String, trackKey: String, size: Long)
+
+    @Query("""
         UPDATE downloads SET stage = 'QUEUED', received = 0, total = -1
         WHERE token = :token AND stage IN ('DOWNLOADING', 'FINISHING')
     """)

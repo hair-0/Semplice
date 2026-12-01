@@ -14,8 +14,8 @@ android {
         applicationId = "app.semplice.player"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 3
+        versionName = "0.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -33,6 +33,7 @@ room { schemaDirectory("$projectDir/schemas") }
 
 dependencies {
     implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.compose.foundation:foundation:1.12.0")
     implementation("androidx.compose.material:material:1.12.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")

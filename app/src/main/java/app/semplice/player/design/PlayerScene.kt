@@ -37,6 +37,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -173,11 +174,14 @@ private fun Transport(playback: PlaybackClient, now: NowPlaying) {
         Button(
             onClick = playback::toggle, modifier = Modifier.size(64.dp).testTag("play-toggle"),
             shape = CircleShape, contentPadding = PaddingValues(0.dp),
-            colors = ButtonDefaults.buttonColors(backgroundColor = colors.primary, contentColor = colors.onPrimary),
+            colors = ButtonDefaults.buttonColors(
+                backgroundColor = LocalDecorativeAccent.current.copy(alpha = .22f).compositeOver(colors.surface),
+                contentColor = colors.onSurface,
+            ),
             elevation = ButtonDefaults.elevation(defaultElevation = 3.dp),
         ) {
             GlyphIcon(if (now.showPause) Glyph.Pause else Glyph.Play,
-                stringResource(if (now.showPause) R.string.pause else R.string.play), tint = colors.onPrimary, size = 30.dp)
+                stringResource(if (now.showPause) R.string.pause else R.string.play), tint = colors.onSurface, size = 30.dp)
         }
         GlyphButton(Glyph.Next, stringResource(R.string.next), playback::next, enabled = now.hasNext)
         GlyphButton(if (now.repeat == Player.REPEAT_MODE_ONE) Glyph.RepeatOne else Glyph.Repeat,
@@ -214,7 +218,7 @@ private fun QueueRow(song: QueueSong, selected: Boolean, onPlay: () -> Unit,
     val colors = MaterialTheme.colors
     Row(
         Modifier.fillMaxWidth().heightIn(min = 60.dp)
-            .background(if (selected) colors.primary.copy(alpha = .10f) else colors.background)
+            .background(if (selected) LocalDecorativeAccent.current.copy(alpha = .14f) else colors.background)
             .clickable(onClickLabel = stringResource(R.string.play), onClick = onPlay)
             .padding(start = 20.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically,

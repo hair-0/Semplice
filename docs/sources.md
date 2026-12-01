@@ -1,5 +1,7 @@
 # Semplice 静态音源格式 v1
 
+这是 0.1.0 的历史格式。0.2.0 保留旧目录数据，但不会导入、搜索或下载这些清单。搜索只预留新的插件接口。
+
 音源是 UTF-8 JSON 文档。可以保存到本机，也可以放在能直接返回 JSON 的 HTTPS 静态托管站，无需运行搜索 API。搜索在设备上按标题、艺人匹配，只有用户导入 HTTPS 清单或点击下载时才发出网络请求。
 
 可直接导入的示例在 [example-source.json](../app/src/main/assets/example-source.json)。音频由 triangelx 创作，在 Wikimedia Commons 以 CC0 发布。 [文件和许可](https://commons.wikimedia.org/wiki/File:Emotional_piano.wav)

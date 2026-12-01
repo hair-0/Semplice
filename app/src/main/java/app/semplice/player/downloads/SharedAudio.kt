@@ -38,6 +38,37 @@ internal class SharedAudio(private val context: Context) {
             else SharedAudioState.PENDING
         } ?: SharedAudioState.MISSING
 
+    /** Only act on MediaStore audio rows owned by Semplice in its legacy download folder. */
+    fun ownedDownloadState(uri: Uri): SharedAudioState {
+        val path = uri.pathSegments
+        if (uri.scheme != "content" || uri.authority != MediaStore.AUTHORITY ||
+            path.size != 4 || path[1] != "audio" || path[2] != "media" || path[3].toLongOrNull() == null
+        ) return SharedAudioState.MISSING
+        val projection = arrayOf(Audio.IS_PENDING, Audio.OWNER_PACKAGE_NAME, Audio.RELATIVE_PATH)
+        return try {
+            resolver.query(uri, projection, null, null, null)?.use {
+                if (!it.moveToFirst() || it.getString(1) != context.packageName ||
+                    it.getString(2).orEmpty().trimEnd('/') != Environment.DIRECTORY_MUSIC + "/Semplice"
+                ) SharedAudioState.MISSING
+                else if (it.getInt(0) == 0) SharedAudioState.PUBLISHED
+                else SharedAudioState.PENDING
+            } ?: SharedAudioState.MISSING
+        } catch (_: SecurityException) {
+            // Some MediaStore providers return a permission error for an already deleted URI.
+            SharedAudioState.MISSING
+        }
+    }
+
+    fun deleteOwnedPendingDownload(uri: Uri) {
+        if (ownedDownloadState(uri) == SharedAudioState.PENDING) {
+            try {
+                resolver.delete(uri, "${Audio.IS_PENDING} = 1", null)
+            } catch (error: SecurityException) {
+                if (ownedDownloadState(uri) == SharedAudioState.PENDING) throw error
+            }
+        }
+    }
+
     fun validate(uri: Uri) {
         val extractor = MediaExtractor()
         try {

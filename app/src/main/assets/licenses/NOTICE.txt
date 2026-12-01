@@ -6,6 +6,13 @@ https://github.com/compose-miuix-ui/miuix
 Backdrop — Copyright 2025, Kyant
 https://github.com/Kyant0/AndroidLiquidGlass
 
+Liquid glass navigation and its drag animation
+Copyright 2026, compose-miuix-ui contributors
+Adapted from the Apache-2.0 files LiquidGlassNavigationBar.kt, DampedDragAnimation.kt,
+and InteractiveHighlight.kt in Melox, which credit Kyant0/AndroidLiquidGlass.
+https://github.com/Inefy-03/Melox
+Semplice uses public Backdrop APIs and modifies the gesture, labels, and solid fallback.
+
 AndroidX — Android Open Source Project and contributors
 https://developer.android.com/jetpack/androidx
 

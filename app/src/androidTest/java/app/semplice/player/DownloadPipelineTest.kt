@@ -15,14 +15,19 @@ import androidx.work.ListenableWorker
 import androidx.work.WorkManager
 import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
+import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
+import androidx.work.workDataOf
 import app.semplice.player.downloads.AudioDownloadWorker
 import app.semplice.player.downloads.DownloadError
 import app.semplice.player.downloads.DownloadStage
 import app.semplice.player.downloads.DownloadTask
+import app.semplice.player.downloads.SharedAudio
+import app.semplice.player.downloads.SharedAudioState
 import app.semplice.player.library.Track
 import app.semplice.player.playback.asMediaItem
 import app.semplice.player.sources.CatalogItem
+import app.semplice.player.sources.AudioType
 import app.semplice.player.sources.SourceManifestParser
 import java.net.InetAddress
 import java.util.UUID
@@ -37,8 +42,10 @@ import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
 import okio.Buffer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNotNull
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -48,6 +55,50 @@ class DownloadPipelineTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val context get() = instrumentation.targetContext
     private val graph get() = context.sempliceGraph
+
+    @Test fun productionWorkerDoesNotRunAndUpgradePreservesPublishedMedia(): Unit = runBlocking {
+        val dao = graph.db.downloads()
+        val audio = SharedAudio(context)
+        val source = "qa-upgrade-" + UUID.randomUUID().toString()
+        val task = DownloadTask(
+            source, "qa-queued", "Semplice QA upgrade", "", "https://example.invalid/unused.wav", "audio/wav",
+            UUID.randomUUID().toString(), updatedAt = System.currentTimeMillis(),
+        )
+        val pending = audio.reserve(task.copy(title = "Semplice QA pending ${task.token}"), AudioType.WAV)
+        val published = audio.reserve(task.copy(title = "Semplice QA published ${task.token}"), AudioType.WAV)
+        try {
+            assertNotEquals(pending, published)
+            audio.open(published).use { sink ->
+                instrumentation.context.assets.open("audio/qa.wav").use { it.copyTo(sink) }
+            }
+            audio.publish(published)
+            dao.save(task)
+            dao.save(task.copy(trackId = "qa-pending", token = UUID.randomUUID().toString(),
+                stage = DownloadStage.DOWNLOADING.name, pendingUri = pending.toString()))
+            dao.save(task.copy(trackId = "qa-published", token = UUID.randomUUID().toString(),
+                stage = DownloadStage.FINISHING.name, pendingUri = published.toString()))
+            val worker = TestListenableWorkerBuilder<AudioDownloadWorker>(context)
+                .setInputData(workDataOf("source" to source, "track" to task.trackId, "token" to task.token))
+                .build()
+            worker.doWork()
+            assertEquals(DownloadStage.QUEUED, dao.get(source, task.trackId)?.state)
+
+            repeat(2) { graph.downloads.retireLegacyDownloads() }
+            assertEquals(DownloadStage.CANCELLED, dao.get(source, task.trackId)?.state)
+            assertEquals(DownloadStage.CANCELLED, dao.get(source, "qa-pending")?.state)
+            assertEquals(SharedAudioState.MISSING, audio.ownedDownloadState(pending))
+            assertEquals(SharedAudioState.PUBLISHED, audio.state(published))
+            val recovered = checkNotNull(dao.get(source, "qa-published"))
+            assertEquals(DownloadStage.COMPLETE, recovered.state)
+            assertNotNull(graph.library.availableByIds(listOf(checkNotNull(recovered.trackKey)))[recovered.trackKey])
+        } finally {
+            audio.deleteOwnedPendingDownload(pending)
+            if (audio.ownedDownloadState(published) != SharedAudioState.MISSING) {
+                context.contentResolver.delete(published, null, null)
+            }
+            graph.library.refreshNow()
+        }
+    }
 
     @Test fun queuesCancelsRetriesPublishesAndPlaysOffline(): Unit = runBlocking {
         val cert = HeldCertificate.Builder()

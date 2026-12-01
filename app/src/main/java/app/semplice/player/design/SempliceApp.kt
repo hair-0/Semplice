@@ -41,6 +41,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.semplice.player.MainViewModel
 import app.semplice.player.R
@@ -52,7 +53,7 @@ import kotlinx.coroutines.flow.StateFlow
 @Composable
 fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
     val preferences by model.settings.collectAsStateWithLifecycle()
-    SempliceTheme(preferences.dynamicColor) {
+    SempliceTheme(preferences.theme, preferences.dynamicColor) {
         val context = LocalContext.current
         val resources = LocalResources.current
         val configuration = LocalConfiguration.current
@@ -60,16 +61,16 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
         val now by model.playback.now.collectAsStateWithLifecycle()
         val states = rememberSaveableStateHolder()
         val snackbar = remember { SnackbarHostState() }
-        var tab by rememberSaveable { mutableStateOf(Tab.Library) }
-        var page by rememberSaveable { mutableStateOf("") }
+        var tab by rememberSaveable { mutableStateOf(Tab.Songs) }
+        var libraryPage by rememberSaveable { mutableStateOf<LibraryPage?>(null) }
+        var settingsPage by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
+        var pluginsOpenedFromSearch by rememberSaveable { mutableStateOf(false) }
         var detailKey by rememberSaveable { mutableStateOf("") }
         var detailTitle by rememberSaveable { mutableStateOf("") }
         var group by rememberSaveable { mutableStateOf(TrackFilter.ALL) }
-        var sourceMode by rememberSaveable { mutableStateOf(false) }
-        var sourceFilter by rememberSaveable { mutableStateOf("") }
         var expandedPlayer by rememberSaveable { mutableStateOf(false) }
         var expandedQueue by rememberSaveable { mutableStateOf(false) }
-        var requestedAudio by rememberSaveable { mutableStateOf(false) }
+        val hasAudioPermission by model.library.hasPermission.collectAsStateWithLifecycle()
         val playerRequest by playerRequests.collectAsStateWithLifecycle()
         val keyboard = WindowInsets.ime.getBottom(density) > 0
         var chromePx by remember { mutableIntStateOf(0) }
@@ -80,29 +81,33 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
         val chooseAudio = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             uri?.let { model.importAudio(it) }
         }
-        val grant = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-            model.library.requestScan()
-        }
-        val openSettings: () -> Unit = {
-            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + context.packageName)))
+        val grant = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission(), model::onAudioPermissionResult)
+        val openSystemAppSettings: () -> Unit = {
+            runCatching {
+                context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + context.packageName)))
+            }.onFailure { model.showMessage(R.string.action_failed) }
         }
         val askPermission: () -> Unit = {
             val permission = model.library.audioPermission
-            if (requestedAudio && context.activity()?.shouldShowRequestPermissionRationale(permission) == false) openSettings()
-            else {
-                requestedAudio = true
-                grant.launch(permission)
-            }
+            val rationale = context.activity()?.let { ActivityCompat.shouldShowRequestPermissionRationale(it, permission) } == true
+            if (hasAudioPermission || (preferences.audioPermissionDeniedBefore && !rationale)) openSystemAppSettings()
+            else grant.launch(permission)
         }
         val onBack: () -> Unit = {
             when {
                 expandedQueue -> expandedQueue = false
                 expandedPlayer -> expandedPlayer = false
-                page.isNotEmpty() -> page = ""
-                else -> tab = Tab.Library
+                tab == Tab.Settings && settingsPage == SettingsPage.UPDATE -> settingsPage = SettingsPage.ABOUT
+                tab == Tab.Settings && settingsPage != null -> {
+                    if (pluginsOpenedFromSearch) tab = Tab.Search
+                    settingsPage = null
+                    pluginsOpenedFromSearch = false
+                }
+                tab == Tab.Library && libraryPage != null -> libraryPage = null
+                else -> tab = Tab.Songs
             }
         }
-        BackHandler(expandedPlayer || page.isNotEmpty() || tab != Tab.Library, onBack)
+        BackHandler(expandedPlayer || tab != Tab.Songs, onBack)
 
         LaunchedEffect(playerRequest) {
             if (playerRequest > 0) { expandedQueue = false; expandedPlayer = true }
@@ -115,39 +120,36 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                 if (expandedPlayer) {
                     FullPlayer(model, now, expandedQueue, { expandedQueue = it }, onBack)
                 } else {
-                    val screenKey = tab.name + ":" + page + ":" + if (page.isNotEmpty()) detailKey else ""
+                    val screenKey = when (tab) {
+                        Tab.Library -> if (libraryPage == null) "Library" else "Library:$libraryPage:$group:$detailKey"
+                        Tab.Settings -> "Settings:$settingsPage"
+                        else -> tab.name
+                    }
                     states.SaveableStateProvider(screenKey) {
-                        when (page) {
-                            "settings" -> SettingsScene(
-                                model, preferences, bottomSpace, onBack, openSettings,
+                        when (tab) {
+                            Tab.Songs -> SongsScene(model, now.song?.id, bottomSpace)
+                            Tab.Settings -> SettingsScene(
+                                settingsPage, model, preferences, bottomSpace,
+                                onOpen = { settingsPage = it }, onBack = onBack, onPermissions = askPermission,
                                 onImport = { chooseAudio.launch(arrayOf("audio/*", "application/ogg", "application/x-flac")) },
                             )
-                            "downloads" -> DownloadsScene(model, bottomSpace, onBack)
-                            "group" -> GroupDetailScene(model, group, detailKey, detailTitle, now.song?.id, bottomSpace, onBack)
-                            "playlist" -> PlaylistDetailScene(model, detailKey.toLong(), detailTitle, now.song?.id, bottomSpace, onBack)
-                            else -> when (tab) {
-                                Tab.Library -> LibraryScene(
+                            Tab.Library -> when (libraryPage) {
+                                LibraryPage.GROUP -> GroupDetailScene(model, group, detailKey, detailTitle, now.song?.id, bottomSpace, onBack)
+                                LibraryPage.PLAYLIST -> PlaylistDetailScene(model, detailKey.toLong(), detailTitle, now.song?.id, bottomSpace, onBack)
+                                null -> LibraryScene(
                                     model, now.song?.id, bottomSpace,
-                                    onPermission = askPermission,
-                                    onImport = { chooseAudio.launch(arrayOf("audio/*", "application/ogg", "application/x-flac")) },
-                                    onSettings = { detailKey = ""; page = "settings" },
                                     onGroup = { filter, key, title ->
-                                        group = filter; detailKey = key; detailTitle = title; page = "group"
+                                        group = filter; detailKey = key; detailTitle = title; libraryPage = LibraryPage.GROUP
                                     },
                                     onPlaylist = { id, name ->
-                                        detailKey = id.toString(); detailTitle = name; page = "playlist"
+                                        detailKey = id.toString(); detailTitle = name; libraryPage = LibraryPage.PLAYLIST
                                     },
                                 )
-                                Tab.Search -> SearchScene(
-                                    model, now.song?.id, sourceMode, sourceFilter, bottomSpace,
-                                    onMode = { sourceMode = it }, onSource = { sourceFilter = it },
-                                )
-                                Tab.Sources -> SourcesScene(
-                                    model, bottomSpace, onDownloads = { detailKey = ""; page = "downloads" },
-                                    onBrowse = { id ->
-                                        sourceMode = true; sourceFilter = id; page = ""; tab = Tab.Search
-                                    },
-                                )
+                            }
+                            Tab.Search -> SearchScene(bottomSpace) {
+                                pluginsOpenedFromSearch = true
+                                settingsPage = SettingsPage.PLUGINS
+                                tab = Tab.Settings
                             }
                         }
                     }
@@ -156,7 +158,14 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
             if (showChrome) {
                 BottomChrome(
                     tab, now, backdrop, model,
-                    onTab = { next -> page = ""; tab = next },
+                    onTab = { next ->
+                        if (next == Tab.Library) libraryPage = null
+                        if (next == Tab.Settings || tab == Tab.Settings) {
+                            settingsPage = null
+                            pluginsOpenedFromSearch = false
+                        }
+                        tab = next
+                    },
                     onOpenPlayer = { expandedQueue = false; expandedPlayer = true },
                     modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { chromePx = it.height },
                 )
@@ -168,3 +177,5 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
         }
     }
 }
+
+private enum class LibraryPage { GROUP, PLAYLIST }

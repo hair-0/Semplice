@@ -1,0 +1,85 @@
+package app.semplice.player.updates
+
+import java.io.File
+import java.io.IOException
+import kotlinx.serialization.Serializable
+import okhttp3.HttpUrl
+
+internal data class StableVersion(val major: Int, val minor: Int, val patch: Int) : Comparable<StableVersion> {
+    override fun compareTo(other: StableVersion) = compareValuesBy(this, other, { it.major }, { it.minor }, { it.patch })
+    override fun toString() = "$major.$minor.$patch"
+
+    companion object {
+        private val pattern = Regex("""(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)""")
+
+        fun parse(value: String): StableVersion? {
+            val (_, major, minor, patch) = pattern.matchEntire(value)?.groupValues ?: return null
+            return StableVersion(major.toIntOrNull() ?: return null, minor.toIntOrNull() ?: return null, patch.toIntOrNull() ?: return null)
+        }
+
+        fun fromAsset(name: String): StableVersion? =
+            if (name.startsWith("Semplice-") && name.endsWith(".apk")) parse(name.removePrefix("Semplice-").removeSuffix(".apk"))
+            else null
+    }
+}
+
+internal data class UpdateOffer(
+    val version: StableVersion,
+    val download: HttpUrl,
+    val size: Long,
+    val sha256: String,
+    val notes: String,
+)
+
+internal sealed interface ReleaseCheck {
+    data object Current : ReleaseCheck
+    data object NoRelease : ReleaseCheck
+    data class Available(val offer: UpdateOffer) : ReleaseCheck
+}
+
+internal interface UpdateSource {
+    suspend fun check(installed: StableVersion): ReleaseCheck
+    suspend fun download(offer: UpdateOffer, destination: File, progress: (Long) -> Unit)
+}
+
+@Serializable
+internal data class StagedUpdate(
+    val versionName: String,
+    val versionCode: Long,
+    val size: Long,
+    val sha256: String,
+    val sessionId: Int? = null,
+)
+
+internal data class ApkIdentity(
+    val packageName: String,
+    val versionName: String?,
+    val versionCode: Long,
+    val minimumSdk: Int,
+    val signers: Set<String>,
+)
+
+internal fun ApkIdentity.canUpdate(installed: ApkIdentity, expectedVersion: String, deviceSdk: Int): Boolean =
+    packageName == installed.packageName && versionName == expectedVersion &&
+        versionCode > installed.versionCode && minimumSdk <= deviceSdk &&
+        signers.isNotEmpty() && signers == installed.signers
+
+internal enum class UpdateIssue {
+    NETWORK, RATE_LIMITED, BAD_RELEASE, STORAGE, BAD_APK, DOWNLOAD_CANCELED, INSTALL_PERMISSION,
+    INSTALL_BLOCKED, INSTALL_FAILED, INSTALL_CANCELED,
+}
+
+internal class UpdateFailure(val issue: UpdateIssue, cause: Exception? = null) : IOException(issue.name, cause)
+
+internal sealed interface UpdateState {
+    data object Loading : UpdateState
+    data object Idle : UpdateState
+    data object Checking : UpdateState
+    data object Current : UpdateState
+    data object NoRelease : UpdateState
+    data class Available(val offer: UpdateOffer, val issue: UpdateIssue? = null) : UpdateState
+    data class Downloading(val offer: UpdateOffer, val received: Long) : UpdateState
+    data class Ready(val update: StagedUpdate, val issue: UpdateIssue? = null) : UpdateState
+    data class Installing(val update: StagedUpdate) : UpdateState
+    data class Failed(val issue: UpdateIssue) : UpdateState
+}

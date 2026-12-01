@@ -88,17 +88,18 @@ internal fun SectionTitle(eyebrow: String, main: String, detail: String? = null)
 internal fun supportingColor() = MaterialTheme.colors.onSurface.copy(alpha = .72f)
 
 @Composable
-internal fun EmptyScene(glyph: Glyph, title: String, detail: String? = null) {
+internal fun EmptyScene(glyph: Glyph, title: String, detail: String? = null, action: @Composable () -> Unit = {}) {
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 34.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Box(
-            Modifier.size(56.dp).clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colors.primary.copy(alpha = .1f)),
+            Modifier.size(56.dp).clip(RoundedCornerShape(20.dp)).background(LocalDecorativeAccent.current.copy(alpha = .1f)),
             contentAlignment = Alignment.Center,
         ) { GlyphIcon(glyph, tint = MaterialTheme.colors.primary, size = 26.dp) }
         Text(title, style = MaterialTheme.typography.subtitle1, textAlign = TextAlign.Center)
         if (detail != null) Text(detail, style = MaterialTheme.typography.body2, color = supportingColor(), textAlign = TextAlign.Center)
+        action()
     }
 }
 
@@ -106,9 +107,10 @@ internal fun EmptyScene(glyph: Glyph, title: String, detail: String? = null) {
 internal fun Artwork(track: Track?, cache: CoverCache, size: Dp, modifier: Modifier = Modifier, large: Boolean = false) {
     val pixels = with(LocalDensity.current) { size.roundToPx() }.let { if (large) it.coerceAtMost(640) else 128 }
     val corner = if (large) 18.dp else 6.dp
-    val primary = MaterialTheme.colors.primary
+    val ink = MaterialTheme.colors.onSurface
     Box(
-        modifier.size(size).clip(RoundedCornerShape(corner)).background(primary.copy(alpha = if (large) .10f else .12f)),
+        modifier.size(size).clip(RoundedCornerShape(corner))
+            .background(LocalDecorativeAccent.current.copy(alpha = if (large) .10f else .12f)),
         contentAlignment = Alignment.Center,
     ) {
         key(track?.id, track?.uri, track?.dateModified, track?.size, pixels) {
@@ -119,9 +121,9 @@ internal fun Artwork(track: Track?, cache: CoverCache, size: Dp, modifier: Modif
             if (actual != null) Image(actual.asImageBitmap(), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
             else if (large) Image(
                 painterResource(R.drawable.aria_mark), null, Modifier.size(size * .58f),
-                colorFilter = ColorFilter.tint(primary.copy(alpha = .55f)),
+                colorFilter = ColorFilter.tint(ink),
             )
-            else GlyphIcon(Glyph.Music, tint = primary.copy(alpha = .72f), size = 20.dp)
+            else GlyphIcon(Glyph.Music, tint = ink, size = 20.dp)
         }
     }
 }

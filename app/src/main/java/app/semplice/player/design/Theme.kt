@@ -7,12 +7,16 @@ import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.MaterialTheme
+import androidx.compose.material.LocalContentAlpha
+import androidx.compose.material.LocalContentColor
 import androidx.compose.material.Shapes
 import androidx.compose.material.Typography
 import androidx.compose.material.darkColors
 import androidx.compose.material.lightColors
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
@@ -21,19 +25,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import app.semplice.player.data.ThemeMode
 
 private val ariaLight = lightColors(
-    primary = Color(0xFF354A82), secondary = Color(0xFF354A82),
+    primary = Color.Black, secondary = Color.Black,
     background = Color(0xFFFAFAF8), surface = Color(0xFFFFFFFF),
     onPrimary = Color.White, onSecondary = Color.White,
-    onBackground = Color(0xFF17191F), onSurface = Color(0xFF17191F),
+    onBackground = Color.Black, onSurface = Color.Black,
     error = Color(0xFFAE271F), onError = Color.White,
 )
 private val ariaDark = darkColors(
-    primary = Color(0xFFBDC8F3), secondary = Color(0xFFBDC8F3),
+    primary = Color.White, secondary = Color.White,
     background = Color(0xFF191B20), surface = Color(0xFF24272F),
-    onPrimary = Color(0xFF182C5C), onSecondary = Color(0xFF182C5C),
-    onBackground = Color(0xFFF5F1E9), onSurface = Color(0xFFF5F1E9),
+    onPrimary = Color.Black, onSecondary = Color.Black,
+    onBackground = Color.White, onSurface = Color.White,
 )
 private val ariaTypography = Typography(
     h4 = TextStyle(fontSize = 34.sp, fontWeight = FontWeight.Light, lineHeight = 40.sp),
@@ -48,39 +53,37 @@ private val ariaTypography = Typography(
 )
 
 @Composable
-internal fun SempliceTheme(dynamicColor: Boolean, content: @Composable () -> Unit) {
+internal fun SempliceTheme(mode: ThemeMode, dynamicColor: Boolean, content: @Composable () -> Unit) {
     val context = LocalContext.current
     val resources = LocalResources.current
-    val dark = isSystemInDarkTheme()
+    val dark = mode.isDark(isSystemInDarkTheme())
     val base = if (dark) ariaDark else ariaLight
-    val colors = if (dynamicColor && Build.VERSION.SDK_INT >= 31) {
-        // Android exposes the wallpaper-derived Material You tonal palettes directly.
-        fun tone(id: Int) = Color(resources.getColor(id, context.theme))
-        val primary = tone(if (dark) android.R.color.system_accent1_200 else android.R.color.system_accent1_600)
-        val onPrimary = if (dark) tone(android.R.color.system_accent1_800) else Color.White
-        val onSurface = tone(if (dark) android.R.color.system_neutral1_50 else android.R.color.system_neutral1_900)
-        base.copy(
-            primary = primary, onPrimary = onPrimary, secondary = primary, onSecondary = onPrimary,
-            background = tone(if (dark) android.R.color.system_neutral1_900 else android.R.color.system_neutral1_10),
-            surface = tone(if (dark) android.R.color.system_neutral1_800 else android.R.color.system_neutral1_0),
-            onBackground = onSurface, onSurface = onSurface,
-        )
-    } else base
+    // Wallpaper color is used for fills only. Text and icons always use the theme's ink.
+    val accent = if (dynamicColor && Build.VERSION.SDK_INT >= 31) {
+        val id = if (dark) android.R.color.system_accent1_200 else android.R.color.system_accent1_600
+        Color(resources.getColor(id, context.theme))
+    } else if (dark) Color(0xFFBDC8F3) else Color(0xFF354A82)
     SideEffect {
         context.activity()?.window?.let { window ->
             WindowCompat.getInsetsController(window, window.decorView).apply {
                 isAppearanceLightStatusBars = !dark
                 isAppearanceLightNavigationBars = !dark
             }
+            window.isNavigationBarContrastEnforced = false
         }
     }
-    MaterialTheme(
-        colors = colors,
-        shapes = Shapes(RoundedCornerShape(4.dp), RoundedCornerShape(8.dp), RoundedCornerShape(12.dp)),
-        typography = ariaTypography,
-        content = content,
-    )
+    CompositionLocalProvider(LocalDecorativeAccent provides accent) {
+        MaterialTheme(
+            colors = base,
+            shapes = Shapes(RoundedCornerShape(4.dp), RoundedCornerShape(8.dp), RoundedCornerShape(12.dp)),
+            typography = ariaTypography,
+        ) {
+            CompositionLocalProvider(LocalContentColor provides base.onSurface, LocalContentAlpha provides 1f, content = content)
+        }
+    }
 }
+
+internal val LocalDecorativeAccent = staticCompositionLocalOf { Color(0xFF354A82) }
 
 internal tailrec fun Context.activity(): Activity? = when (this) {
     is Activity -> this

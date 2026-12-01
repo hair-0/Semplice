@@ -15,7 +15,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
-import app.semplice.player.MainActivity
+import app.semplice.player.PlayerActivity
 import app.semplice.player.library.Track
 import app.semplice.player.sempliceGraph
 import com.google.common.util.concurrent.Futures
@@ -59,8 +59,10 @@ class PlaybackService : MediaSessionService() {
                 ) storePosition()
             }
         })
+        val openPlayer = Intent(this, PlayerActivity::class.java).setAction(OPEN_PLAYER)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val launch = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java).setAction(OPEN_PLAYER),
+            this, 0, openPlayer,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         session = MediaSession.Builder(this, player)
