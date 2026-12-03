@@ -65,6 +65,7 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
         val states = rememberSaveableStateHolder()
         val snackbar = remember { SnackbarHostState() }
         var tab by rememberSaveable { mutableStateOf(Tab.Songs) }
+        var searchDownloads by rememberSaveable { mutableStateOf(false) }
         var songsPage by rememberSaveable { mutableStateOf<SongsPage?>(null) }
         var libraryPage by rememberSaveable { mutableStateOf<LibraryPage?>(null) }
         var settingsPage by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
@@ -81,8 +82,8 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
         val bottomSpace = if (showChrome) with(density) { chromePx.toDp() }.coerceAtLeast(82.dp) else 0.dp
         val backdrop = if (showChrome && preferences.glass && Build.VERSION.SDK_INT >= 33) rememberLayerBackdrop() else null
 
-        val chooseAudio = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            uri?.let { model.importAudio(it) }
+        val chooseAudio = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            if (uris.isNotEmpty()) model.importAudio(uris)
         }
         val grant = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission(), model::onAudioPermissionResult)
         val openSystemAppSettings: () -> Unit = {
@@ -103,6 +104,7 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                 expandedPlayer -> expandedPlayer = false
                 tab == Tab.Songs && songsPage != null -> songsPage = null
                 tab == Tab.Settings && settingsPage in setOf(SettingsPage.UPDATE, SettingsPage.LICENSES) -> settingsPage = SettingsPage.ABOUT
+                tab == Tab.Settings && settingsPage == SettingsPage.AI -> settingsPage = SettingsPage.PLUGINS
                 tab == Tab.Settings && settingsPage == SettingsPage.FOLDERS -> settingsPage = SettingsPage.BASIC
                 tab == Tab.Settings && settingsPage == SettingsPage.BACKGROUND -> settingsPage = SettingsPage.THEME
                 tab == Tab.Settings && settingsPage != null -> {
@@ -111,16 +113,19 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                     pluginsOpenedFromSearch = false
                 }
                 tab == Tab.Library && libraryPage != null -> libraryPage = null
+                tab == Tab.Search && searchDownloads -> searchDownloads = false
                 tab == Tab.Search && model.biliBrowser.back() -> Unit
                 else -> tab = Tab.Songs
             }
         }
-        BackHandler(expandedPlayer || tab != Tab.Songs || songsPage != null, onBack)
+        BackHandler(expandedQueue || expandedPlayer || tab != Tab.Songs || songsPage != null, onBack)
 
         LaunchedEffect(playerRequest) {
             if (playerRequest > 0) { expandedQueue = false; metadataId = null; expandedPlayer = true }
         }
         LaunchedEffect(model, resources, configuration) { model.messages.collect { snackbar.showSnackbar(resources.getString(it)) } }
+
+        LaunchedEffect(model) { model.textMessages.collect { snackbar.showSnackbar(it) } }
 
         val capturedLayer = if (backdrop == null) Modifier else Modifier.layerBackdrop(backdrop)
         Box(Modifier.fillMaxSize().imePadding().windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))) {
@@ -131,14 +136,14 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                 Column(Modifier.fillMaxSize().then(if (immersivePlayer) Modifier else Modifier.statusBarsPadding())) {
                     if (expandedPlayer) {
                         val focused = metadataId
-                        if (focused == null) FullPlayer(model, now, expandedQueue, { expandedQueue = it }, onBack) { metadataId = it.id }
+                        if (focused == null) FullPlayer(model, now, { expandedQueue = true }, onBack) { metadataId = it.id }
                         else TrackMetadataScene(model, focused, now.song?.takeIf { it.id == focused }, onBack)
                     } else {
                         val screenKey = when (tab) {
                             Tab.Library -> if (libraryPage == null) "Library" else "Library:$libraryPage:$group:$detailKey"
                             Tab.Settings -> "Settings:$settingsPage"
                             Tab.Songs -> "Songs:$songsPage"
-                            else -> tab.name
+                            Tab.Search -> if (searchDownloads) "Search:Downloads" else "Search"
                         }
                         states.SaveableStateProvider(screenKey) {
                             when (tab) {
@@ -170,7 +175,10 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                                         },
                                     )
                                 }
-                                Tab.Search -> SearchScene(model, bottomSpace) {
+                                Tab.Search -> if (searchDownloads) {
+                                    TopLine(stringResource(R.string.download_manager), onBack)
+                                    DownloadsScene(model, bottomSpace)
+                                } else SearchScene(model, bottomSpace, onDownloads = { searchDownloads = true }) {
                                     pluginsOpenedFromSearch = true
                                     settingsPage = SettingsPage.PLUGINS
                                     tab = Tab.Settings
@@ -193,9 +201,11 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                         tab = next
                     },
                     onOpenPlayer = { expandedQueue = false; metadataId = null; expandedPlayer = true },
+                    onOpenQueue = { expandedQueue = true },
                     modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { chromePx = it.height },
                 )
             }
+            if (expandedQueue) QueueSheet(model, now) { expandedQueue = false }
             SnackbarHost(
                 snackbar, Modifier.align(Alignment.BottomCenter)
                     .padding(bottom = bottomSpace + if (showChrome) 4.dp else 32.dp),

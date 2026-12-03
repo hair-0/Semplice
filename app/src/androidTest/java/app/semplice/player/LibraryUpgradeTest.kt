@@ -8,6 +8,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semplice.player.data.LibraryMigration
 import app.semplice.player.data.HistoryAndFavoritesMigration
+import app.semplice.player.data.ManualLibraryMigration
 import app.semplice.player.data.SempliceDatabase
 import app.semplice.player.downloads.DownloadTask
 import app.semplice.player.downloads.SharedAudio
@@ -43,6 +44,8 @@ class LibraryUpgradeTest {
 
     @Test fun migratesRealVersionTwoSchemaWithoutDroppingData() = checkUpgrade(2)
 
+    @Test fun migratesVersionThreeAndHidesOnlyAutomaticallyDiscoveredTracks() = checkUpgrade(3)
+
     private fun checkUpgrade(version: Int) = runBlocking(Dispatchers.IO) {
         val name = "semplice-qa-${UUID.randomUUID()}.db"
         val path = context.getDatabasePath(name)
@@ -64,7 +67,11 @@ class LibraryUpgradeTest {
                 (id,uri,ownedByApp,title,artist,album,albumKey,folderKey,folder,durationMs,dateAdded,dateModified,size,available)
                 VALUES ('media:external_primary:9','content://media/external_primary/audio/media/9',1,'晴天','周杰伦',
                     'Legacy','6:Legacy周杰伦','','',10000,5,6,90,1)""")
-            legacy.execSQL("INSERT INTO favorites (trackId) VALUES ('media:external_primary:9')")
+            legacy.execSQL("""INSERT INTO tracks
+                (id,uri,ownedByApp,title,artist,album,albumKey,folderKey,folder,durationMs,dateAdded,dateModified,size,available)
+                VALUES ('legacy-auto','content://media/external_primary/audio/media/123',0,'Notification tone','','',
+                    '','','Notifications',1000,5,6,90,1)""")
+            legacy.execSQL("INSERT INTO favorites (trackId) VALUES ('media:external_primary:9'), ('legacy-auto')")
             legacy.execSQL("INSERT INTO playlists (id,name) VALUES (3,'Old mix')")
             legacy.execSQL("INSERT INTO playlist_entries (playlistId,trackId,position) VALUES (3,'media:external_primary:9',0)")
             legacy.execSQL("""INSERT INTO playback_resume (id,queueJson,`index`,positionMs,shuffle,repeatMode)
@@ -73,7 +80,8 @@ class LibraryUpgradeTest {
                 (sourceId,trackId,title,artist,url,mimeType,token,stage,trackKey,received,total,updatedAt)
                 VALUES ('legacy','file','Download','','https://example.invalid/x','audio/mp4','qa','COMPLETE',
                     'media:external_primary:9',90,90,7)""")
-            if (version == 2) {
+            legacy.execSQL("INSERT INTO playlist_entries (playlistId,trackId,position) VALUES (3,'legacy-auto',1)")
+            if (version >= 2) {
                 legacy.execSQL("UPDATE tracks SET titleSort='QING TIAN',artistSort='ZHOU JIE LUN'")
                 legacy.execSQL("""INSERT INTO music_folders(uri,name,lastScan,hasAccess)
                     VALUES ('content://test/tree/p','QA folder',123,1)""")
@@ -85,17 +93,21 @@ class LibraryUpgradeTest {
             legacy.version = version
         }
         val upgraded = Room.databaseBuilder(context, SempliceDatabase::class.java, name)
-            .addMigrations(LibraryMigration, HistoryAndFavoritesMigration).build()
+            .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration).build()
         try {
             val key = "media:external_primary:9"
             val track = requireNotNull(upgraded.library().track(key))
             assertEquals('Q', track.titleSort.first())
             assertEquals('Z', track.artistSort.first())
             assertTrue(upgraded.library().isFavorite(key))
+            assertFalse(requireNotNull(upgraded.library().track("legacy-auto")).available)
+            assertTrue(upgraded.library().isFavorite("legacy-auto"))
+            assertTrue("legacy-auto" in upgraded.library().playlistMemberIds(3).first())
+            assertEquals(key, upgraded.organizing().publishedTrack("legacy", "file"))
             assertEquals(key, upgraded.library().playlistTracksForQueue(3).single().id)
             assertEquals(3456L, upgraded.resume().load()?.positionMs)
             assertEquals(key, upgraded.downloads().get("legacy", "file")?.trackKey)
-            if (version == 2) {
+            if (version >= 2) {
                 assertEquals("QA folder", upgraded.library().folderRows().single().name)
                 assertEquals(key, upgraded.library().folderAudio().single().trackId)
                 assertEquals("Edited", upgraded.library().overrideFor(key)?.title)

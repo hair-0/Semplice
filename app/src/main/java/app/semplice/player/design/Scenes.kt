@@ -25,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,6 +44,8 @@ import androidx.compose.ui.unit.dp
 import app.semplice.player.R
 import app.semplice.player.library.CoverCache
 import app.semplice.player.library.Track
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.flowOf
 
 @Composable
 internal fun TopLine(
@@ -104,7 +107,8 @@ internal fun EmptyScene(glyph: Glyph, title: String, detail: String? = null, act
 }
 
 @Composable
-internal fun Artwork(track: Track?, cache: CoverCache, size: Dp, modifier: Modifier = Modifier, large: Boolean = false) {
+internal fun Artwork(track: Track?, cache: CoverCache, size: Dp, modifier: Modifier = Modifier, large: Boolean = false,
+    coverId: String? = track?.id) {
     val pixels = with(LocalDensity.current) { size.roundToPx() }.let { if (large) it.coerceAtMost(640) else 128 }
     val corner = if (large) 18.dp else 6.dp
     val ink = MaterialTheme.colors.onSurface
@@ -113,10 +117,15 @@ internal fun Artwork(track: Track?, cache: CoverCache, size: Dp, modifier: Modif
             .background(LocalDecorativeAccent.current.copy(alpha = if (large) .10f else .12f)),
         contentAlignment = Alignment.Center,
     ) {
-        key(track?.id, track?.uri, track?.dateModified, track?.size, pixels) {
-            val image by produceState<Bitmap?>(null) {
-                value = track?.let { cache.load(it, pixels) }
-            }
+        val revision by remember(cache, coverId) { coverId?.let(cache::revision) ?: flowOf(0L) }
+            .collectAsStateWithLifecycle(0L)
+        val trackRevision by remember(cache, track?.id) { track?.id?.let(cache::revision) ?: flowOf(0L) }
+            .collectAsStateWithLifecycle(0L)
+        val image by produceState<Bitmap?>(null, coverId, revision, Triple(track, trackRevision, pixels)) {
+            value = coverId?.takeIf { it != track?.id }?.let { cache.loadOverride(it, pixels) }
+                ?: track?.let { cache.load(it, pixels) }
+        }
+        run {
             val actual = image
             if (actual != null) Image(actual.asImageBitmap(), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
             else if (large) Image(

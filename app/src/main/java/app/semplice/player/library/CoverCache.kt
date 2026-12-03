@@ -3,6 +3,18 @@ package app.semplice.player.library
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.util.AtomicFile
+import java.io.File
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.security.MessageDigest
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.util.LruCache
@@ -17,7 +29,67 @@ class CoverCache(private val context: Context) {
     }
     private val misses = LruCache<String, Boolean>(512)
 
+    private val edits = Mutex()
+    private val revisions = MutableStateFlow<Map<String, Long>>(emptyMap())
+    private fun file(id: String) = File(File(context.filesDir, "custom-covers"), MessageDigest.getInstance("SHA-256")
+        .digest(id.toByteArray()).joinToString("") { "%02x".format(it) } + ".png")
+    internal fun revision(id: String) = revisions.map { it[id] ?: 0L }.distinctUntilChanged()
+    private fun changed(id: String) = revisions.update { it + (id to ((it[id] ?: 0L) + 1)) }
+
+    internal suspend fun hasOverride(id: String) = withContext(io) { file(id).isFile }
+
+    internal suspend fun setOverride(id: String, uri: Uri) =
+        replace(id) { ImageDecoder.createSource(context.contentResolver, uri) }
+
+    internal suspend fun setOverride(id: String, bytes: ByteArray) =
+        replace(id) { ImageDecoder.createSource(ByteBuffer.wrap(bytes)) }
+
+    private suspend fun replace(id: String, source: () -> ImageDecoder.Source) = withContext(io) {
+        val bitmap = ImageDecoder.decodeBitmap(source()) { decoder, info, _ ->
+            val longest = maxOf(info.size.width, info.size.height)
+            require(longest in 1..32_768)
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            if (longest > 1024) decoder.setTargetSize((info.size.width * 1024L / longest).toInt().coerceAtLeast(1),
+                (info.size.height * 1024L / longest).toInt().coerceAtLeast(1))
+        }
+        edits.withLock {
+            val target = file(id)
+            check(target.parentFile?.let { it.isDirectory || it.mkdirs() } == true)
+            val atomic = AtomicFile(target)
+            val stream = atomic.startWrite()
+            try {
+                if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)) throw IOException("Cover encoding failed")
+                atomic.finishWrite(stream)
+                changed(id)
+            } catch (e: Exception) {
+                atomic.failWrite(stream)
+                throw e
+            }
+        }
+    }
+
+    internal suspend fun clearOverride(id: String) = withContext(io) {
+        edits.withLock { AtomicFile(file(id)).delete(); changed(id) }
+    }
+
+    internal suspend fun loadOverride(id: String, sizePx: Int): Bitmap? = withContext(io) {
+        val size = sizePx.coerceIn(64, 1024)
+        val key = "override:$id:${revisions.value[id] ?: 0L}:$size"
+        images.get(key)?.let { return@withContext it }
+        val path = file(id).path
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, options)
+        val longest = maxOf(options.outWidth, options.outHeight)
+        if (longest < 1) return@withContext null
+        var sample = 1
+        while (longest / sample > size * 2) sample *= 2
+        options.inJustDecodeBounds = false
+        options.inSampleSize = sample
+        BitmapFactory.decodeFile(path, options)?.also { images.put(key, it) }
+    }
+
     suspend fun load(track: Track, sizePx: Int): Bitmap? {
+        loadOverride(track.id, sizePx)?.let { return it }
         val size = sizePx.coerceIn(64, 640)
         val key = track.id + ":" + track.uri + ":" + track.dateModified + ":" + track.size + ":" + size
         images.get(key)?.let { return it }

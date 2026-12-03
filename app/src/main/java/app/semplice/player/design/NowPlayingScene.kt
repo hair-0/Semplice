@@ -117,7 +117,7 @@ import kotlinx.coroutines.withContext
 private data class PlayerPalette(val ink: Color, val secondary: Color, val accent: Color, val playFill: Color)
 
 @Composable
-internal fun FullPlayer(model: MainViewModel, now: NowPlaying, queueOpen: Boolean, onQueue: (Boolean) -> Unit,
+internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Unit,
     onClose: () -> Unit, onMetadata: (QueueSong) -> Unit) {
     val context = LocalContext.current
     val light = MaterialTheme.colors.isLight
@@ -143,6 +143,17 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, queueOpen: Boolea
         if (cover != null) Color(0xFFED560D) else LocalDecorativeAccent.current)
     val online = song.id.startsWith("plugin:bilibili:")
     val source = stringResource(if (online) R.string.bili_name else R.string.player_local_source)
+    var showEffects by rememberSaveable { mutableStateOf(false) }
+    var fallback by rememberSaveable { mutableStateOf<String?>(null) }
+    val comments: () -> Unit = {
+        parseBiliTrackKey(song.id.removePrefix("plugin:bilibili:"))?.let { id ->
+            val page = android.net.Uri.parse(bilibiliPage(id.sourceId).toString()).buildUpon().apply {
+                song.sourcePart?.let { appendQueryParameter("p", it.toString()) }
+            }.build()
+            if (!openOfficialBilibili(context, page)) fallback = page.toString()
+        }
+    }
+    val chooseCover = coverPicker(model, song.id)
     val shareLabel = stringResource(R.string.player_share)
     val share: () -> Unit = {
         val video = if (online) parseBiliTrackKey(song.id.removePrefix("plugin:bilibili:")) else null
@@ -167,12 +178,14 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, queueOpen: Boolea
     val position = playerClock(model.playback, now)
     val duration = now.durationMs.takeIf { it > 0 } ?: track?.durationMs ?: 0L
     val installControls: @Composable (Dp, Boolean) -> Unit = { size, hideMode ->
-        PlayerTransport(model.playback, now, palette, size, hideMode) { onQueue(true) }
+        PlayerTransport(model.playback, now, palette, size, hideMode) { onQueue() }
     }
     val tools: @Composable (Boolean, Boolean) -> Unit = { compact, lyricPage ->
         PlayerTools(palette, compact, lyricPage, track != null, online, song.id in favoriteIds, lyrics.imported,
             favorite = { model.toggleFavorite(song.id) }, download = { model.downloadPlaying(song) },
-            showInfo = { onMetadata(song) }, share = share, pick = chooseLyrics, reset = { model.clearLyrics(song.id) })
+            showInfo = { onMetadata(song) }, share = share, pick = chooseLyrics, reset = { model.clearLyrics(song.id) },
+            effects = { showEffects = true }, comments = comments, changeCover = chooseCover,
+            resetCover = { model.changeCover(song.id, null) })
     }
     BoxWithConstraints(Modifier.fillMaxSize().testTag("full-player")) {
         if (cover != null) CoverBackdrop(cover, Modifier.matchParentSize())
@@ -190,7 +203,7 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, queueOpen: Boolea
                 Row(Modifier.weight(1f).widthIn(max = 1100.dp).fillMaxWidth().padding(horizontal = gutter),
                     horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     Column(Modifier.weight(1f).fillMaxHeight()) {
-                        CoverSquare(cover, palette, Modifier.fillMaxWidth().weight(1f), topAligned = false)
+                        CoverSquare(cover, palette, Modifier.fillMaxWidth().weight(1f), wide = true)
                         PlayerSeek(model.playback, song.id, duration, position, palette)
                     }
                     Column(Modifier.weight(1.15f).fillMaxHeight().testTag("player-controls")) {
@@ -226,26 +239,20 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, queueOpen: Boolea
             }
         }
     }
-    if (queueOpen) Dialog(onDismissRequest = { onQueue(false) },
-        properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxSize()) {
-            Box(Modifier.matchParentSize().clickable { onQueue(false) })
-            Surface(Modifier.align(Alignment.BottomCenter).widthIn(max = 640.dp).fillMaxWidth().fillMaxHeight(.72f),
-                shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp), color = MaterialTheme.colors.surface) {
-                Column { QueueScene(model.playback, now) { onQueue(false) } }
-            }
-        }
-    }
+    if (showEffects) AudioEffectsDialog(model.effects) { showEffects = false }
+    fallback?.let { BilibiliFallback(model, it) { fallback = null } }
 }
 
 @Composable
-private fun playerArtwork(model: MainViewModel, song: QueueSong, track: Track?): Bitmap? =
-    key(song.id, song.artwork, track?.uri, track?.dateModified, track?.size) {
+internal fun playerArtwork(model: MainViewModel, song: QueueSong, track: Track?): Bitmap? {
+    val revision by remember(song.id) { model.covers.revision(song.id) }.collectAsStateWithLifecycle(0L)
+    return key(song.id, song.artwork, track?.uri, track?.dateModified, track?.size, revision) {
         val cover by produceState<Bitmap?>(null) {
             value = if (track != null) model.covers.load(track, 640) else song.artwork?.let { model.biliArtwork.load(it) }
         }
         cover
     }
+}
 
 @Composable
 private fun CoverBackdrop(cover: Bitmap, modifier: Modifier) {
@@ -269,10 +276,9 @@ private fun CoverBackdrop(cover: Bitmap, modifier: Modifier) {
 }
 
 @Composable
-private fun CoverSquare(art: Bitmap?, colors: PlayerPalette, modifier: Modifier, topAligned: Boolean = true) {
-    BoxWithConstraints(modifier.padding(bottom = 6.dp),
-        contentAlignment = if (topAligned) Alignment.TopCenter else Alignment.Center) {
-        val size = minOf(if (topAligned) maxWidth * .875f else maxWidth, maxHeight, 560.dp)
+private fun CoverSquare(art: Bitmap?, colors: PlayerPalette, modifier: Modifier, wide: Boolean = false) {
+    BoxWithConstraints(modifier.padding(vertical = 3.dp), contentAlignment = Alignment.Center) {
+        val size = minOf(if (wide) maxWidth else maxWidth * .9f, maxHeight, 560.dp)
         Box(Modifier.size(size).clip(RoundedCornerShape(20.dp)).background(colors.ink.copy(alpha = .09f))
             .testTag("player-cover"), contentAlignment = Alignment.Center) {
             if (art != null) Image(art.asImageBitmap(), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
@@ -339,7 +345,8 @@ private fun PlayerNav(colors: PlayerPalette, pager: PagerState?, compact: Boolea
 @Composable
 private fun PlayerTools(colors: PlayerPalette, compact: Boolean, lyric: Boolean, local: Boolean, online: Boolean,
     starred: Boolean, imported: Boolean, favorite: () -> Unit, download: () -> Unit, showInfo: () -> Unit, share: () -> Unit,
-    pick: () -> Unit, reset: () -> Unit) {
+    pick: () -> Unit, reset: () -> Unit, effects: () -> Unit, comments: () -> Unit, changeCover: () -> Unit,
+    resetCover: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.then(if (compact) Modifier else Modifier.fillMaxWidth().heightIn(min = 62.dp)),
         verticalAlignment = Alignment.CenterVertically,
@@ -352,6 +359,10 @@ private fun PlayerTools(colors: PlayerPalette, compact: Boolean, lyric: Boolean,
                 if (starred) colors.accent else colors.ink, colors.secondary, favorite)
             if (!lyric && online) PlayerToolButton(Glyph.Download, stringResource(R.string.category_downloads),
                 stringResource(R.string.bili_track_download), colors.ink, colors.secondary, download)
+            if (!lyric) PlayerToolButton(Glyph.Equalizer, stringResource(R.string.player_audio_effects_short),
+                stringResource(R.string.player_audio_effects), colors.ink, colors.secondary, effects, Modifier.testTag("player-audio-effects"))
+            if (!lyric && online) PlayerToolButton(Glyph.Comment, stringResource(R.string.player_comments_short),
+                stringResource(R.string.player_comments), colors.ink, colors.secondary, comments, Modifier.testTag("player-comments"))
             Spacer(Modifier.weight(1f))
         }
         Box {
@@ -365,6 +376,18 @@ private fun PlayerTools(colors: PlayerPalette, compact: Boolean, lyric: Boolean,
                     Text(stringResource(if (starred) R.string.favorite_remove else R.string.favorite_add))
                 }
                 if (compact && online) DropdownMenuItem({ menu = false; download() }) { Text(stringResource(R.string.bili_track_download)) }
+                if (compact || lyric) {
+                    DropdownMenuItem({ menu = false; effects() }, modifier = Modifier.testTag("player-audio-effects")) {
+                        Text(stringResource(R.string.player_audio_effects))
+                    }
+                    if (online) DropdownMenuItem({ menu = false; comments() }, modifier = Modifier.testTag("player-comments")) {
+                        Text(stringResource(R.string.player_comments))
+                    }
+                }
+                if (local) {
+                    DropdownMenuItem({ menu = false; changeCover() }) { Text(stringResource(R.string.cover_change)) }
+                    DropdownMenuItem({ menu = false; resetCover() }) { Text(stringResource(R.string.cover_reset)) }
+                }
                 DropdownMenuItem({ menu = false; showInfo() }, modifier = Modifier.testTag("show-metadata")) {
                     Text(stringResource(R.string.metadata_title))
                 }

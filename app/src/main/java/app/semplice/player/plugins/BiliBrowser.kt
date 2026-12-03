@@ -3,6 +3,8 @@ package app.semplice.player.plugins
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -24,10 +26,15 @@ internal data class BiliSearchView(
 internal class BiliBrowser(
     private val source: PluginSearchProvider,
     private val scope: CoroutineScope,
+    private val pacer: BiliSearchPacer = BiliSearchPacer(),
     private val onAction: (PluginTrack, BiliAction) -> Unit,
 ) {
     private val mutableView = MutableStateFlow(BiliSearchView())
     val view = mutableView.asStateFlow()
+    val cooldown = pacer.cooldown
+    fun cooldownRemaining() = ((cooldown.value?.untilMs ?: pacer.now()) - pacer.now()).coerceAtLeast(0L)
+    private var generation = 0L
+    private var activeKeyword: Pair<String, Int>? = null
     private var job: Job? = null
     private var cachedResults: BiliSearchView? = null
     private var retry: (() -> Unit)? = null
@@ -36,7 +43,7 @@ internal class BiliBrowser(
         if (input.isBlank()) { clear(); return }
         cachedResults = null
         val query = try { parseBiliQuery(input) } catch (failure: PluginFailure) {
-            job?.cancel()
+            stopPending()
             retry = null
             mutableView.value = BiliSearchView(submitted = true, issue = failure.issue)
             return
@@ -59,7 +66,7 @@ internal class BiliBrowser(
 
     fun back(): Boolean {
         if (view.value.videoId == null) return false
-        job?.cancel()
+        stopPending()
         retry = null
         mutableView.value = cachedResults ?: BiliSearchView()
         cachedResults = null
@@ -67,17 +74,19 @@ internal class BiliBrowser(
     }
 
     fun clear() {
-        job?.cancel()
+        stopPending()
         retry = null
         cachedResults = null
         mutableView.value = BiliSearchView()
     }
 
     private fun searchPage(keyword: String, page: Int) {
+        val key = historyKeyword(keyword) to page
+        if (activeKeyword == key && job?.isActive == true) return
         retry = { searchPage(keyword, page) }
         val previous = if (page == 1) BiliSearchView(keyword = keyword, submitted = true) else view.value
-        launch(previous) {
-            val found = source.search(keyword, page)
+        launch(previous, key) {
+            val found = pacer.search(keyword, page) { source.search(keyword, page) }
             previous.copy(results = (previous.results + found.results).distinctBy { it.sourceId },
                 nextPage = found.nextPage, loading = false, issue = null)
         }
@@ -90,21 +99,35 @@ internal class BiliBrowser(
         launch(target) {
             val parts = source.tracks(id)
             if (part != null && parts.none { it.part == part }) throw PluginFailure(PluginIssue.INVALID)
+            currentCoroutineContext().ensureActive()
             if (action != null && parts.size == 1) onAction(parts.single(), action)
             target.copy(parts = parts, loading = false)
         }
     }
 
-    private fun launch(before: BiliSearchView, load: suspend () -> BiliSearchView) {
+    private fun stopPending() {
+        generation++
         job?.cancel()
+        job = null
+        activeKeyword = null
+    }
+
+    private fun launch(before: BiliSearchView, keyword: Pair<String, Int>? = null, load: suspend () -> BiliSearchView) {
+        stopPending()
+        val request = generation
+        activeKeyword = keyword
         mutableView.value = before.copy(loading = true, issue = null)
         job = scope.launch {
-            mutableView.value = try {
+            val result = try {
                 load()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 before.copy(loading = false, issue = (e as? PluginFailure)?.issue ?: PluginIssue.NETWORK)
+            }
+            if (generation == request) {
+                mutableView.value = result
+                activeKeyword = null
             }
         }
     }

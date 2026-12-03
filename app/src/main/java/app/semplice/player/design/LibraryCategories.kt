@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.AlertDialog
 import androidx.compose.material.Text
+import androidx.compose.material.Switch
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -53,8 +54,10 @@ internal fun moveCategory(order: List<LibraryCategory>, item: LibraryCategory, d
 }
 
 @Composable
-internal fun EditLibraryCategories(initial: List<LibraryCategory>, onClose: () -> Unit, onSave: (List<LibraryCategory>) -> Unit) {
+internal fun EditLibraryCategories(initial: List<LibraryCategory>, initialHidden: Set<LibraryCategory>,
+    onClose: () -> Unit, onSave: (List<LibraryCategory>, Set<LibraryCategory>) -> Unit) {
     var draft by remember(initial) { mutableStateOf(initial) }
+    var hidden by remember(initialHidden) { mutableStateOf(initialHidden) }
     fun move(item: LibraryCategory, by: Int) { draft = moveCategory(draft, item, by) }
     AlertDialog(
         onDismissRequest = onClose,
@@ -81,6 +84,10 @@ internal fun EditLibraryCategories(initial: List<LibraryCategory>, onClose: () -
                             }, contentAlignment = Alignment.Center,
                         ) { GlyphIcon(Glyph.Reorder) }
                         Text(stringResource(item.label), Modifier.weight(1f).padding(end = 2.dp))
+                        val showing = item !in hidden
+                        Switch(showing, { show -> hidden = if (show) hidden - item else hidden + item },
+                            enabled = !showing || draft.count { it !in hidden } > 1,
+                            modifier = Modifier.testTag("category-show-" + item.name))
                         GlyphButton(Glyph.Up, stringResource(R.string.move_earlier), { move(item, -1) },
                             Modifier.testTag("category-up-" + item.name), enabled = index > 0)
                         GlyphButton(Glyph.ArrowDown, stringResource(R.string.move_later), { move(item, 1) },
@@ -89,7 +96,7 @@ internal fun EditLibraryCategories(initial: List<LibraryCategory>, onClose: () -
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(draft) }, modifier = Modifier.testTag("save-library-order")) {
+        confirmButton = { TextButton(onClick = { onSave(draft, hidden) }, modifier = Modifier.testTag("save-library-order")) {
             Text(stringResource(R.string.save))
         } },
         dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.cancel)) } },

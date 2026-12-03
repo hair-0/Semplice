@@ -4,10 +4,13 @@ import android.app.Application
 import android.content.Context
 import androidx.room.Room
 import app.semplice.player.ai.AiPlaylistAdvisor
+import app.semplice.player.ai.AiProfiles
+import app.semplice.player.ai.AiLibraryTools
 import app.semplice.player.ai.UnavailableAiPlaylistAdvisor
 import app.semplice.player.data.SempliceDatabase
 import app.semplice.player.data.LibraryMigration
 import app.semplice.player.data.HistoryAndFavoritesMigration
+import app.semplice.player.data.ManualLibraryMigration
 import app.semplice.player.data.SettingsRepository
 import app.semplice.player.data.ThemeImages
 import app.semplice.player.downloads.DownloadRepository
@@ -16,11 +19,13 @@ import app.semplice.player.library.CoverCache
 import app.semplice.player.library.FileTags
 import app.semplice.player.library.LibraryRepository
 import app.semplice.player.playback.ResumeStore
+import app.semplice.player.playback.SessionAudioEffects
 import app.semplice.player.playback.PlaybackHistory
 import app.semplice.player.playback.LyricsStore
 import app.semplice.player.plugins.PluginSearchRegistry
 import app.semplice.player.plugins.BilibiliProvider
 import app.semplice.player.plugins.BiliArtwork
+import app.semplice.player.plugins.BiliSearchPacer
 import app.semplice.player.plugins.biliMediaClient
 import app.semplice.player.sources.CatalogRepository
 import app.semplice.player.updates.AppUpdateCoordinator
@@ -42,16 +47,17 @@ val Context.sempliceGraph: AppGraph get() = (applicationContext as SempliceAppli
 class AppGraph(app: Application) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val db = Room.databaseBuilder(app, SempliceDatabase::class.java, "semplice.db")
-        .addMigrations(LibraryMigration, HistoryAndFavoritesMigration).build()
+        .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration).build()
     val settings = SettingsRepository(app)
     internal val themeImages = ThemeImages(app, settings)
     internal val launcherIcons = LauncherIcons(app, settings)
     internal val updates by lazy {
         AppUpdateCoordinator(app, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), GitHubReleases())
     }
-    val library = LibraryRepository(app, db, scope)
+    val library = LibraryRepository(app, db)
     internal val fileTags = FileTags(app)
     val covers = CoverCache(app)
+    internal val effects by lazy { SessionAudioEffects(app) }
     val resume = ResumeStore(db.resume(), scope)
     internal val history by lazy { PlaybackHistory(db.history(), scope) }
     internal val lyrics = LyricsStore(app)
@@ -74,9 +80,11 @@ class AppGraph(app: Application) {
     }
     val catalog by lazy { CatalogRepository(app, db, http) }
     val downloads by lazy { DownloadRepository(app, db, library) }
+    internal val biliPacer = BiliSearchPacer()
     internal val bilibili = BilibiliProvider(isEnabled = { settings.settings.first().bilibiliEnabled })
     internal val biliArtwork by lazy { BiliArtwork() }
     internal val pluginHttp by lazy { biliMediaClient() }
     val pluginSearch = PluginSearchRegistry(listOf(bilibili))
+    internal val aiTools by lazy { AiLibraryTools(AiProfiles(app)) }
     val ai: AiPlaylistAdvisor = UnavailableAiPlaylistAdvisor
 }

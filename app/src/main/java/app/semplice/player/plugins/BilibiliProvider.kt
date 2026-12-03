@@ -27,7 +27,8 @@ private val apiBase = "https://api.bilibili.com/".toHttpUrl()
 private const val userAgent = "Mozilla/5.0"
 
 internal enum class PluginIssue { INVALID, RESTRICTED, VERIFY, LIMIT, UNAVAILABLE, NETWORK, PROTOCOL, DISABLED }
-internal class PluginFailure(val issue: PluginIssue, cause: Throwable? = null) : IOException(issue.name, cause)
+internal class PluginFailure(val issue: PluginIssue, cause: Throwable? = null, val retryAfterMs: Long? = null) :
+    IOException(issue.name, cause)
 
 internal sealed interface BiliQuery {
     data class Keyword(val text: String) : BiliQuery
@@ -150,15 +151,19 @@ internal class BilibiliProvider(
             .header("Referer", "https://www.bilibili.com/").header("Accept", "application/json").build()
         return http.consume(request) { response ->
             when (response.code) {
-                429 -> throw PluginFailure(PluginIssue.LIMIT)
-                412 -> throw PluginFailure(PluginIssue.VERIFY)
+                429 -> throw PluginFailure(PluginIssue.LIMIT, retryAfterMs = retryAfterMillis(response.header("Retry-After")))
+                412 -> throw PluginFailure(PluginIssue.VERIFY, retryAfterMs = retryAfterMillis(response.header("Retry-After")))
                 401, 403, 404, 451 -> throw PluginFailure(PluginIssue.RESTRICTED)
                 200 -> Unit
                 else -> throw PluginFailure(PluginIssue.NETWORK)
             }
             val bytes = response.body.source()
             if (bytes.request(2_097_153L)) throw PluginFailure(PluginIssue.PROTOCOL)
-            readBiliEnvelope(bytes.readUtf8())
+            try {
+                readBiliEnvelope(bytes.readUtf8())
+            } catch (e: PluginFailure) {
+                throw PluginFailure(e.issue, e, retryAfterMillis(response.header("Retry-After")))
+            }
         }
     }
 }

@@ -67,7 +67,8 @@ data class MusicFolder(@PrimaryKey val uri: String, val name: String, val lastSc
         childColumns = ["folderUri"], onDelete = ForeignKey.CASCADE)],
     indices = [Index("trackId"), Index("documentKey")],
 )
-data class FolderAudio(val folderUri: String, val documentKey: String, val documentUri: String, val trackId: String)
+data class FolderAudio(val folderUri: String, val documentKey: String, val documentUri: String, val trackId: String,
+    @ColumnInfo(defaultValue = "''") val ancestorIds: String = "")
 
 @Entity(tableName = "favorites")
 data class Favorite(@PrimaryKey val trackId: String)
@@ -100,7 +101,7 @@ data class PlaylistEntry(val playlistId: Long, val trackId: String, val position
 data class LibraryGroup(val id: String, val name: String, val count: Int)
 data class PlaylistSummary(val id: Long, val name: String, val count: Int, val starred: Boolean, val coverTrackId: String?)
 
-enum class TrackOrder { TITLE, ARTIST, RECENT }
+enum class TrackOrder { TITLE, ARTIST, RECENT, CUSTOM }
 enum class LibraryCategory { ALBUMS, ARTISTS, FOLDERS, FAVORITES, PLAYLISTS, DOWNLOADS }
 enum class TrackFilter { ALL, ALBUM, ARTIST, FOLDER, FAVORITES, PLAYLIST }
 
@@ -108,8 +109,10 @@ data class TrackSelection(
     val filter: TrackFilter = TrackFilter.ALL,
     val key: String = "",
     val query: String = "",
-    val order: TrackOrder = TrackOrder.TITLE,
-)
+    val order: TrackOrder = if (filter == TrackFilter.PLAYLIST) TrackOrder.CUSTOM else TrackOrder.TITLE,
+) {
+    internal val scope get() = if (filter == TrackFilter.ALL) "" else "track:${filter.name}:$key"
+}
 
 internal fun searchPattern(query: String): String {
     val input = query.trim()

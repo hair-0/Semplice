@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
 internal enum class Glyph {
     Library, Search, Source, Settings, Back, Down, Forward, Import, Reload, Play, Pause, Previous, Next,
     Shuffle, Repeat, RepeatOne, Queue, Music, Heart, HeartOn, More, Sort, Close, Plus, Download, Check,
-    Up, Trash, ArrowDown, Brightness, Moon, Language, Info, Clock, Edit, Reorder, Share, Star, StarOn,
+    Up, Trash, ArrowDown, Brightness, Moon, Language, Info, Clock, Edit, Reorder, Share, Star, StarOn, Comment, Equalizer, MultiSelect,
 }
 
 @Composable
@@ -89,6 +89,19 @@ private fun DrawScope.paintGlyph(glyph: Glyph, tint: Color) {
                 moveTo(12f, 3f); cubicTo(6f, 7.5f, 6f, 16.5f, 12f, 21f)
                 cubicTo(18f, 16.5f, 18f, 7.5f, 12f, 3f)
             }
+        }
+        Glyph.Comment -> {
+            path { moveTo(4f, 4f); lineTo(20f, 4f); lineTo(20f, 16f); lineTo(10f, 16f);
+                lineTo(5f, 20f); lineTo(5f, 16f); lineTo(4f, 16f); close() }
+            line(8, 9, 16, 9); line(8, 12, 13, 12)
+        }
+        Glyph.Equalizer -> {
+            line(5, 4, 5, 20); line(12, 4, 12, 20); line(19, 4, 19, 20)
+            line(2, 10, 8, 10); line(9, 15, 15, 15); line(16, 7, 22, 7)
+        }
+        Glyph.MultiSelect -> {
+            path { moveTo(4f, 4f); lineTo(20f, 4f); lineTo(20f, 20f); lineTo(4f, 20f); close() }
+            line(8, 12, 11, 15); line(11, 15, 16, 9)
         }
         Glyph.Info -> {
             drawCircle(tint, 9f, Offset(12f, 12f), style = outline)

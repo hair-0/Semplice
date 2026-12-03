@@ -184,18 +184,17 @@ class PlayerSmokeTest {
         val player = connect()
         val uri = fixture("qa.wav", "audio/wav")
         runBlocking(Dispatchers.IO) {
-            delay(850) // Let the provider's debounced rescan finish before adding synthetic rows.
             graph.library.refreshNow()
             synthetic = true
             (0 until 10_000).chunked(256).forEach { group ->
                 graph.db.library().upsertTracks(group.map { n ->
                     Track(id = "qa-synthetic-$n", uri = uri.toString(), title = benchmarkName(n),
-                        artist = "Semplice QA", album = "Benchmark", albumKey = "qa",
+                        artist = "Semplice QA", album = "Benchmark", albumKey = "qa", ownedByApp = true,
                         folderKey = "qa", folder = "QA", durationMs = 24_000)
                 })
             }
             graph.db.library().upsertTracks(listOf(Track(id = "qa-synthetic-z", uri = uri.toString(),
-                title = "Zzz QA index endpoint", artist = "Test")))
+                title = "Zzz QA index endpoint", artist = "Test", ownedByApp = true)))
         }
         waitForTag("track:qa-synthetic-0")
         val index = runBlocking {
@@ -260,6 +259,11 @@ class PlayerSmokeTest {
             compose.onNodeWithTag("save-library-order").performClick()
             compose.waitUntil(10_000) { runBlocking { graph.settings.settings.first().libraryOrder.first() } == LibraryCategory.ARTISTS }
             compose.onNodeWithTag("library-ALBUMS").assertIsSelected()
+            compose.onNodeWithTag("library-edit-tabs").performClick()
+            compose.onNodeWithTag("category-show-ALBUMS").performClick()
+            compose.onNodeWithTag("save-library-order").performClick()
+            compose.waitUntil(10_000) { LibraryCategory.ALBUMS in runBlocking { graph.settings.settings.first().hiddenLibraryCategories } }
+            compose.onNodeWithTag("library-ALBUMS").assertDoesNotExist()
         } finally {
             runBlocking { graph.settings.setLibraryOrder(LibraryCategory.entries) }
         }
@@ -296,6 +300,46 @@ class PlayerSmokeTest {
                 prefs.bindTheme(SystemThemeSlot.DAY, ThemePack.LIGHT)
                 prefs.bindTheme(SystemThemeSlot.NIGHT, ThemePack.DARK)
                 prefs.setTheme(ThemeMode.SYSTEM)
+            }
+        }
+    }
+
+    @Test fun miniQueueBatchMoveKeepsThePlayingDuplicateAndSavesFavorites() {
+        val player = connect()
+        val first = trackId(fixture("qa.wav", "audio/wav"))
+        val second = trackId(fixture("qa.mp3", "audio/mpeg"))
+        val rows = runBlocking { graph.library.availableByIds(listOf(first, second)) }
+        try {
+            compose.runOnIdle {
+                val a = rows.getValue(first).asMediaItem()
+                player.setMediaItems(listOf(a, a, rows.getValue(second).asMediaItem()), 1, 0)
+                player.repeatMode = Player.REPEAT_MODE_ONE
+                player.prepare()
+                player.play()
+            }
+            waitPlaying(player, first)
+            val keys = compose.runOnIdle { List(3) { player.getMediaItemAt(it).mediaMetadata.extras!!.getString("semplice.queueEntry")!! } }
+            assertEquals(3, keys.toSet().size)
+            compose.onNodeWithTag("mini-queue").performClick()
+            compose.onNodeWithTag("queue-edit").performClick()
+            for (id in listOf(keys.first(), keys.last())) compose.onNodeWithTag("queue-select:$id").performClick()
+            compose.onNodeWithTag("drag-order:${keys.first()}", useUnmergedTree = true).performTouchInput {
+                down(center)
+                moveTo(Offset(center.x, center.y + height * 1.65f))
+                up()
+            }
+            compose.waitUntil(10_000) { compose.runOnIdle {
+                player.getMediaItemAt(0).mediaMetadata.extras?.getString("semplice.queueEntry") == keys[1]
+            } }
+            assertTrue(compose.runOnIdle { player.isPlaying && player.currentMediaItemIndex == 0 })
+            compose.onNodeWithTag("queue-favorite-batch").performClick()
+            compose.waitUntil(10_000) { runBlocking { graph.library.favorites.first().containsAll(listOf(first, second)) } }
+            compose.onNodeWithTag("queue-remove-batch").performClick()
+            compose.waitUntil(10_000) { compose.runOnIdle { player.mediaItemCount == 1 && player.isPlaying } }
+            assertEquals(keys[1], compose.runOnIdle { player.currentMediaItem!!.mediaMetadata.extras!!.getString("semplice.queueEntry") })
+        } finally {
+            runBlocking {
+                for (id in listOf(first, second)) if (graph.db.library().isFavorite(id)) graph.library.toggleFavorite(id)
             }
         }
     }
@@ -368,6 +412,41 @@ class PlayerSmokeTest {
         assertTrue(!runBlocking { graph.settings.settings.first().bilibiliEnabled })
     }
 
+    @Test fun searchCanClearTheInputWithoutClearingSavedHistoryAndDeleteSelectedRows() {
+        val oldEnabled = runBlocking { graph.settings.settings.first().bilibiliEnabled }
+        val dao = graph.db.organizing()
+        val first = "qa-search-first"
+        val other = "qa-search-other"
+        try {
+            runBlocking {
+                graph.settings.setBilibiliEnabled(true)
+                dao.saveSearch(app.semplice.player.data.SearchRecord("bilibili", first, "QA search one", 100L))
+                dao.saveSearch(app.semplice.player.data.SearchRecord("bilibili", other, "QA search two", 200L))
+            }
+            compose.onNodeWithTag("tab-Search").performClick()
+            waitForTag("bili-search-input")
+            compose.onNodeWithTag("bili-search-input").performTextReplacement("A draft")
+            compose.onNodeWithTag("bili-search-clear").performClick()
+            assertTrue(runBlocking { dao.searchHistory("bilibili").first().any { it.key == first } })
+            compose.onNodeWithTag("search-history").performClick()
+            compose.onNodeWithTag("search-history-edit").performClick()
+            compose.onNodeWithTag("search-history-select:$first").performClick()
+            compose.onNodeWithTag("search-history-delete").performClick()
+            compose.waitUntil(10_000) { runBlocking { dao.searchHistory("bilibili").first().none { it.key == first } } }
+            assertTrue(runBlocking { dao.searchHistory("bilibili").first().any { it.key == other } })
+            compose.onNodeWithText(context.getString(R.string.done)).performClick()
+            compose.onNodeWithTag("search-source-netease").performClick()
+            compose.onNodeWithTag("bili-search-submit").assertDoesNotExist()
+            compose.onNodeWithTag("search-downloads").performClick()
+            compose.onNodeWithTag("plugin-downloads").assertIsDisplayed()
+        } finally {
+            runBlocking {
+                dao.deleteSearches("bilibili", listOf(first, other))
+                graph.settings.setBilibiliEnabled(oldEnabled)
+            }
+        }
+    }
+
     @Test fun settingsOwnAudioPermissionAndLanguageAndThemeSurviveRecreation() {
         try {
             compose.onNodeWithTag("setting-audio-permission").assertDoesNotExist()
@@ -402,7 +481,7 @@ class PlayerSmokeTest {
         }
     }
 
-    @Test fun playlistCanPickSongsFromLibraryButNotFromTheSongsTab() {
+    @Test fun playlistSupportsPickingSongsFromLibraryAndBatchAddingFromSongsTab() {
         val uri = fixture("qa.wav", "audio/wav")
         val track = trackId(uri)
         val name = "QA playlist"
@@ -431,6 +510,14 @@ class PlayerSmokeTest {
         compose.onNodeWithTag("playlist-pick:$track").performClick()
         compose.onNodeWithTag("playlist-picker-done").performClick()
         waitForTag("track:$track")
+        assertEquals(listOf(track), runBlocking { graph.db.library().playlistTracksForQueue(playlist).map { it.id } })
+        compose.onNodeWithTag("tab-Songs").performClick()
+        compose.onNodeWithTag("songs-multiselect").performClick()
+        waitForTag("select-track:$track")
+        compose.onNodeWithTag("select-track:$track").performClick()
+        compose.onNodeWithTag("batch-add-to-playlist").performClick()
+        compose.onNodeWithText(name).performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("batch-add-to-playlist").fetchSemanticsNodes().isEmpty() }
         assertEquals(listOf(track), runBlocking { graph.db.library().playlistTracksForQueue(playlist).map { it.id } })
     }
 
@@ -595,6 +682,7 @@ class PlayerSmokeTest {
                 instrumentation.context.assets.open("audio/" + asset).use { it.copyTo(sink) }
             }
             resolver.update(uri, ContentValues().apply { put(Audio.IS_PENDING, 0) }, null, null)
+            graph.library.indexPublished(uri)
             uri
         }
     }

@@ -89,6 +89,7 @@ internal fun BottomChrome(
     model: MainViewModel,
     onTab: (Tab) -> Unit,
     onOpenPlayer: () -> Unit,
+    onOpenQueue: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -111,7 +112,7 @@ internal fun BottomChrome(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Artwork(track, model.covers, 40.dp)
-                        Column(Modifier.padding(horizontal = 11.dp, vertical = 3.dp)) {
+                        Column(Modifier.weight(1f).padding(start = 6.dp, end = 2.dp, top = 3.dp, bottom = 3.dp)) {
                             Text(song.title.ifBlank { stringResource(R.string.unknown_title) },
                                 style = MaterialTheme.typography.subtitle1, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(song.artist.ifBlank { stringResource(R.string.unknown_artist) },
@@ -119,9 +120,12 @@ internal fun BottomChrome(
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
+                    GlyphButton(Glyph.Previous, stringResource(R.string.previous), model.playback::previous,
+                        Modifier.testTag("mini-previous"))
                     GlyphButton(if (now.showPause) Glyph.Pause else Glyph.Play,
                         stringResource(if (now.showPause) R.string.pause else R.string.play), model.playback::toggle)
                     GlyphButton(Glyph.Next, stringResource(R.string.next), model.playback::next, enabled = now.hasNext)
+                    GlyphButton(Glyph.Queue, stringResource(R.string.queue), onOpenQueue, Modifier.testTag("mini-queue"))
                 }
             }
         }

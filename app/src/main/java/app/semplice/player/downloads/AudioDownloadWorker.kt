@@ -1,6 +1,8 @@
 package app.semplice.player.downloads
 
 import android.content.Context
+import androidx.room.withTransaction
+import app.semplice.player.data.PublishedDownload
 import android.net.Uri
 import android.os.SystemClock
 import androidx.work.CoroutineWorker
@@ -116,10 +118,15 @@ private suspend fun transferAudio(
     suspend fun commit(uri: Uri, bytes: Long, alreadyPublished: Boolean = false) {
         currentCoroutineContext().ensureActive()
         withContext(NonCancellable) {
-            if (dao.finish(token) == 0) throw DownloadSuperseded()
-            if (!alreadyPublished) audio.publish(uri)
-            val track = graph.library.indexPublished(uri)
-            dao.complete(token, track.id, bytes.takeIf { it > 0 } ?: track.size)
+            graph.downloads.serializePublication {
+                if (dao.finish(token) == 0) throw DownloadSuperseded()
+                if (!alreadyPublished) audio.publish(uri)
+                val track = graph.library.indexPublished(uri)
+                graph.db.withTransaction {
+                    dao.complete(token, track.id, bytes.takeIf { it > 0 } ?: track.size)
+                    graph.db.organizing().savePublished(PublishedDownload(source, trackId, track.id))
+                }
+            }
         }
     }
 
@@ -144,9 +151,13 @@ private suspend fun transferAudio(
             val dashMp4 = plugin && mime?.substringBefore(';')?.trim().equals("video/mp4", ignoreCase = true)
             if (!type.matchesResponse(mime) && !dashMp4) throw DownloadFailure(DownloadError.INVALID_AUDIO)
             currentCoroutineContext().ensureActive()
-            val uri = audio.reserve(task, type)
-            destination = uri
-            if (dao.reserve(token, uri.toString()) == 0) throw DownloadSuperseded()
+            val uri = graph.downloads.serializePublication {
+                if (!dao.isTransferring(token)) throw DownloadSuperseded()
+                audio.reserve(task, type).also { reserved ->
+                    destination = reserved
+                    if (dao.reserve(token, reserved.toString()) == 0) throw DownloadSuperseded()
+                }
+            }
             var received = 0L
             var lastProgress = 0L
             dao.progress(token, received, expected)

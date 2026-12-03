@@ -2,6 +2,8 @@ package app.semplice.player.playback
 
 import android.content.ComponentName
 import android.content.Context
+import android.os.Bundle
+import java.util.UUID
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.C
@@ -14,7 +16,8 @@ import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-data class QueueSong(val id: String, val title: String, val artist: String, val album: String, val artwork: String? = null)
+data class QueueSong(val id: String, val title: String, val artist: String, val album: String, val artwork: String? = null,
+    val entryId: String = id, val sourcePart: Int? = null)
 
 data class NowPlaying(
     val connected: Boolean = false,
@@ -99,7 +102,7 @@ class PlaybackClient(private val app: Context) {
 
     fun play(items: List<MediaItem>, start: Int): Boolean {
         val player = controller ?: return false
-        player.setMediaItems(items, start, C.TIME_UNSET)
+        player.setMediaItems(items.map { it.withQueueIdentity() }, start, C.TIME_UNSET)
         player.prepare()
         player.play()
         return true
@@ -118,8 +121,8 @@ class PlaybackClient(private val app: Context) {
 
     fun add(item: MediaItem, next: Boolean): Boolean {
         val player = controller ?: return false
-        if (next && player.mediaItemCount > 0) player.addMediaItem(player.currentMediaItemIndex + 1, item)
-        else player.addMediaItem(item)
+        if (next && player.mediaItemCount > 0) player.addMediaItem(player.currentMediaItemIndex + 1, item.withQueueIdentity())
+        else player.addMediaItem(item.withQueueIdentity())
         return true
     }
 
@@ -137,6 +140,41 @@ class PlaybackClient(private val app: Context) {
                 if (resume) player.play()
             }
         }
+    }
+
+    internal fun playQueued(entry: String) {
+        val player = controller ?: return
+        playQueued(queueKeys(player).indexOf(entry))
+    }
+
+    private fun queueKeys(player: Player) = List(player.mediaItemCount) { player.getMediaItemAt(it).queueIdentity() }
+
+    internal fun moveEntries(expected: List<String>, selected: Set<String>, grabbed: String, delta: Int): Boolean {
+        val player = controller ?: return false
+        val current = queueKeys(player)
+        if (current != expected) return false
+        val target = moveQueueGroup(current, selected, grabbed, delta)
+        val working = current.toMutableList()
+        target.forEachIndexed { index, key ->
+            if (working[index] != key) {
+                val from = working.indexOf(key)
+                if (from < 0) return false
+                player.moveMediaItem(from, index)
+                working.removeAt(from)
+                working.add(index, key)
+            }
+        }
+        return true
+    }
+
+    internal fun removeEntries(entries: Set<String>, allowCurrent: Boolean = false): Boolean {
+        val player = controller ?: return true
+        val current = player.currentMediaItem?.queueIdentity()
+        if (!allowCurrent && current in entries) return false
+        for (index in player.mediaItemCount - 1 downTo 0) {
+            if (player.getMediaItemAt(index).queueIdentity() in entries) player.removeMediaItem(index)
+        }
+        return true
     }
 
     fun playQueued(index: Int) {
@@ -177,4 +215,13 @@ class PlaybackClient(private val app: Context) {
 
 private fun MediaItem.asQueueSong() = QueueSong(mediaId,
     mediaMetadata.title?.toString().orEmpty(), mediaMetadata.artist?.toString().orEmpty(),
-    mediaMetadata.albumTitle?.toString().orEmpty(), mediaMetadata.artworkUri?.toString())
+    mediaMetadata.albumTitle?.toString().orEmpty(), mediaMetadata.artworkUri?.toString(), queueIdentity(),
+    mediaMetadata.extras?.getInt("semplice.sourcePart")?.takeIf { it > 0 })
+
+private const val ENTRY_KEY = "semplice.queueEntry"
+internal fun MediaItem.queueIdentity(): String = mediaMetadata.extras?.getString(ENTRY_KEY) ?: mediaId
+
+internal fun MediaItem.withQueueIdentity(): MediaItem =
+    buildUpon().setMediaMetadata(mediaMetadata.buildUpon().setExtras(Bundle(mediaMetadata.extras ?: Bundle.EMPTY).apply {
+        putString(ENTRY_KEY, UUID.randomUUID().toString())
+    }).build()).build()

@@ -30,7 +30,6 @@ import androidx.compose.material.SwitchDefaults
 import androidx.compose.material.RadioButtonDefaults
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
-import androidx.compose.material.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,6 +70,7 @@ internal enum class SettingsPage(
     BASIC(R.string.settings_basic, R.string.settings_basic_summary, Glyph.Settings),
     THEME(R.string.appearance, R.string.settings_theme_summary, Glyph.Brightness),
     PLUGINS(R.string.plugin_management, R.string.settings_plugins_summary, Glyph.Source),
+    AI(R.string.ai_tools, R.string.ai_settings_hint, Glyph.Source),
     ABOUT(R.string.about, R.string.version_name, Glyph.Info),
     UPDATE(R.string.update_title, R.string.update_entry_detail, Glyph.Download),
     LICENSES(R.string.settings_licenses, R.string.settings_licenses_summary, Glyph.Library),
@@ -93,15 +93,11 @@ internal fun SettingsScene(
     val uriHandler = LocalUriHandler.current
     val colors = MaterialTheme.colors
 
-    TopAppBar(
-        title = { Text(stringResource(page?.title ?: R.string.settings)) },
-        navigationIcon = if (page == null) null else {
-            { GlyphButton(Glyph.Back, stringResource(R.string.back), onBack) }
-        },
-        backgroundColor = themeCardColor(),
-        contentColor = colors.onSurface,
-        elevation = 4.dp,
-    )
+    TopLine(stringResource(page?.title ?: R.string.settings), if (page == null) null else onBack)
+    if (page == SettingsPage.AI) {
+        AiSettingsScene(model, bottom)
+        return
+    }
     if (page == SettingsPage.UPDATE) {
         UpdateScene(model.updates, bottom)
         return
@@ -133,7 +129,6 @@ internal fun SettingsScene(
             }
             SettingsPage.BASIC -> item {
                 val hasPermission by model.library.hasPermission.collectAsStateWithLifecycle()
-                val scan by model.library.scanState.collectAsStateWithLifecycle()
                 SettingRow(stringResource(R.string.settings_language), stringResource(language.title),
                     Glyph.Language, "setting-language") { choosingLanguage = true }
                 SettingRow(
@@ -145,13 +140,6 @@ internal fun SettingsScene(
                     Glyph.Import, "setting-import", onClick = onImport)
                 SettingRow(stringResource(R.string.folder_settings), stringResource(R.string.folder_settings_hint),
                     Glyph.Import, "settings-open-FOLDERS") { onOpen(SettingsPage.FOLDERS) }
-                SettingRow(stringResource(R.string.refresh),
-                    stringResource(when {
-                        scan.running -> R.string.library_scanning
-                        scan.failed -> R.string.library_scan_incomplete
-                        else -> R.string.settings_scan_summary
-                    }),
-                    Glyph.Reload, "setting-scan", enabled = !scan.running, onClick = model.library::requestScan)
                 SwitchRow(stringResource(R.string.write_file_tags), stringResource(R.string.write_file_tags_hint),
                     settings.writeFileTags, true, "setting-write-file-tags", model::setWriteFileTags)
             }
@@ -196,6 +184,8 @@ internal fun SettingsScene(
             SettingsPage.PLUGINS -> item {
                 SwitchRow(stringResource(R.string.bili_name), stringResource(R.string.bili_description),
                     settings.bilibiliEnabled, true, "setting-bilibili", model::setBilibiliEnabled)
+                SettingRow(stringResource(R.string.ai_tools), stringResource(R.string.ai_entry_hint),
+                    Glyph.Source, "settings-open-AI") { onOpen(SettingsPage.AI) }
             }
             SettingsPage.ABOUT -> item {
                 SettingRow(stringResource(R.string.version_name, BuildConfig.VERSION_NAME),
@@ -209,7 +199,7 @@ internal fun SettingsScene(
                         .onFailure { model.showMessage(R.string.action_failed) }
                 }
             }
-            SettingsPage.UPDATE, SettingsPage.LICENSES, SettingsPage.FOLDERS, SettingsPage.BACKGROUND -> Unit
+            SettingsPage.UPDATE, SettingsPage.LICENSES, SettingsPage.FOLDERS, SettingsPage.BACKGROUND, SettingsPage.AI -> Unit
         }
     }
 

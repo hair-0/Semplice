@@ -8,6 +8,8 @@ import app.semplice.player.playback.LyricLine
 import app.semplice.player.playback.LyricSheet
 import app.semplice.player.playback.parseLyrics
 import app.semplice.player.plugins.BiliBrowser
+import app.semplice.player.plugins.BiliSearchPacer
+import kotlinx.coroutines.test.advanceTimeBy
 import app.semplice.player.plugins.PluginAudio
 import app.semplice.player.plugins.PluginFailure
 import app.semplice.player.plugins.PluginIssue
@@ -63,15 +65,21 @@ class NextPlayerTest {
             override suspend fun tracks(sourceId: String): List<PluginTrack> = error("not called")
             override suspend fun resolveAudio(id: PluginTrackId): PluginAudio = error("not called")
         }
-        val browser = BiliBrowser(source, backgroundScope) { _, _ -> }
+        val browser = BiliBrowser(source, backgroundScope, BiliSearchPacer({ testScheduler.currentTime })) { _, _ -> }
         browser.search("钢琴")
         runCurrent()
         browser.more()
+        runCurrent()
+        advanceTimeBy(1000)
         runCurrent()
         assertEquals(PluginIssue.VERIFY, browser.view.value.issue)
         assertEquals("钢琴", browser.view.value.keyword)
         assertEquals(listOf(first), browser.view.value.results)
         assertFalse(browser.view.value.loading)
+        browser.retry()
+        runCurrent()
+        assertEquals(1, calls)
+        advanceTimeBy(60_000)
         browser.retry()
         runCurrent()
         assertEquals(listOf(first, next), browser.view.value.results)

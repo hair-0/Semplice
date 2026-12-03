@@ -9,7 +9,9 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
+import androidx.room.withTransaction
 import app.semplice.player.data.SempliceDatabase
+import app.semplice.player.data.PublishedDownload
 import app.semplice.player.library.LibraryRepository
 import app.semplice.player.plugins.BILI_DOWNLOAD_SOURCE
 import app.semplice.player.plugins.PluginTrack
@@ -18,11 +20,12 @@ import app.semplice.player.sources.CatalogItem
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-class DownloadRepository(private val context: Context, db: SempliceDatabase, private val library: LibraryRepository) {
+class DownloadRepository(private val context: Context, private val db: SempliceDatabase, private val library: LibraryRepository) {
     private val dao = db.downloads()
     private val work get() = WorkManager.getInstance(context)
     private val audio = SharedAudio(context)
@@ -33,6 +36,7 @@ class DownloadRepository(private val context: Context, db: SempliceDatabase, pri
 
     internal suspend fun enqueue(item: CatalogItem) = withContext(Dispatchers.IO) {
         gate.withLock {
+            if (published(item.sourceId, item.id) != null) return@withLock
             val previous = dao.get(item.sourceId, item.id)
             if (previous != null && previous.state in active) return@withLock
             if (previous?.state == DownloadStage.COMPLETE && previous.pendingUri != null &&
@@ -51,6 +55,7 @@ class DownloadRepository(private val context: Context, db: SempliceDatabase, pri
     internal suspend fun enqueue(track: PluginTrack) = withContext(Dispatchers.IO) {
         gate.withLock {
             val key = track.id.downloadKey()
+            if (published(BILI_DOWNLOAD_SOURCE, key) != null) return@withLock
             val previous = dao.get(BILI_DOWNLOAD_SOURCE, key)
             if (previous != null && previous.state in active) return@withLock
             if (previous?.state == DownloadStage.COMPLETE && previous.pendingUri != null &&
@@ -98,7 +103,10 @@ class DownloadRepository(private val context: Context, db: SempliceDatabase, pri
                         val uri = task.pendingUri?.let(Uri::parse)
                         if (uri != null && audio.ownedDownloadState(uri) == SharedAudioState.PUBLISHED) {
                             val track = library.indexPublished(uri)
-                            dao.completeRetired(task.token, track.id, track.size)
+                            db.withTransaction {
+                                dao.completeRetired(task.token, track.id, track.size)
+                                db.organizing().savePublished(PublishedDownload(task.sourceId, task.trackId, track.id))
+                            }
                         } else {
                             uri?.let(audio::deleteOwnedPendingDownload)
                             dao.cancelRetired(task.token)
@@ -146,6 +154,38 @@ class DownloadRepository(private val context: Context, db: SempliceDatabase, pri
             work.cancelUniqueWork(downloadWorkName(task.sourceId, task.trackId)).result.get()
             current?.pendingUri?.let { runCatching { audio.deletePending(Uri.parse(it)) } }
             Unit
+        }
+    }
+
+    internal suspend fun <T> serializePublication(block: suspend () -> T): T = gate.withLock { block() }
+
+    internal suspend fun published(source: String, id: String): String? {
+        val key = db.organizing().publishedTrack(source, id) ?: return null
+        val track = db.library().track(key) ?: return null
+        return key.takeIf { runCatching { audio.ownedDownloadState(Uri.parse(track.uri)) }.getOrNull() == SharedAudioState.PUBLISHED }
+    }
+
+    internal suspend fun deleteRecords(tasks: List<DownloadTask>) = withContext(Dispatchers.IO + NonCancellable) {
+        gate.withLock {
+            for (entry in tasks.distinctBy { it.token }) {
+                val current = dao.get(entry.sourceId, entry.trackId)?.takeIf { it.token == entry.token } ?: continue
+                if (current.state in active) {
+                    dao.interruptForRemoval(current.token)
+                    work.cancelUniqueWork(downloadWorkName(current.sourceId, current.trackId)).result.get()
+                }
+                if (current.state != DownloadStage.COMPLETE) current.pendingUri?.let { value ->
+                    val uri = Uri.parse(value)
+                    when (audio.ownedDownloadState(uri)) {
+                        SharedAudioState.PUBLISHED -> {
+                            val indexed = library.indexPublished(uri)
+                            db.organizing().savePublished(PublishedDownload(current.sourceId, current.trackId, indexed.id))
+                        }
+                        SharedAudioState.PENDING -> audio.deleteOwnedPendingDownload(uri)
+                        else -> Unit
+                    }
+                }
+                dao.deleteRecord(current.token)
+            }
         }
     }
 

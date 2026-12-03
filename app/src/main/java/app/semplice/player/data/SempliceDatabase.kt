@@ -29,8 +29,10 @@ import app.semplice.player.sources.MusicSource
         Track::class, Favorite::class, Playlist::class, PlaylistEntry::class, ResumeRow::class,
         MusicSource::class, CatalogTrack::class, DownloadTask::class, MusicFolder::class, FolderAudio::class,
         MetadataOverride::class, StarredPlaylist::class, HistoryEntry::class,
+        ScanExclusion::class, ListRank::class, ListMode::class, OnlineFavorite::class, SearchRecord::class,
+        PublishedDownload::class,
     ],
-    version = 3,
+    version = 4,
 )
 abstract class SempliceDatabase : RoomDatabase() {
     abstract fun library(): LibraryDao
@@ -38,6 +40,7 @@ abstract class SempliceDatabase : RoomDatabase() {
     abstract fun catalog(): CatalogDao
     abstract fun downloads(): DownloadDao
     abstract fun history(): HistoryDao
+    abstract fun organizing(): OrganizingDao
 }
 
 internal val HistoryAndFavoritesMigration = object : Migration(2, 3) {
@@ -81,5 +84,29 @@ internal val LibraryMigration = object : Migration(1, 2) {
         db.execSQL("CREATE INDEX IF NOT EXISTS index_tracks_available_titleSort_id ON tracks (available, titleSort, id)")
         db.execSQL("""CREATE INDEX IF NOT EXISTS index_tracks_available_artistSort_titleSort_id
             ON tracks (available, artistSort, titleSort, id)""")
+    }
+}
+
+internal val ManualLibraryMigration = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE folder_audio ADD COLUMN ancestorIds TEXT NOT NULL DEFAULT ''")
+        db.execSQL("""CREATE TABLE scan_exclusions (`key` TEXT NOT NULL PRIMARY KEY,
+            label TEXT NOT NULL, enabled INTEGER NOT NULL)""")
+        db.execSQL("""CREATE TABLE list_ranks (scope TEXT NOT NULL, itemId TEXT NOT NULL,
+            pinned INTEGER NOT NULL, position INTEGER, PRIMARY KEY(scope, itemId))""")
+        db.execSQL("CREATE TABLE list_modes (scope TEXT NOT NULL PRIMARY KEY, `order` TEXT NOT NULL)")
+        db.execSQL("""CREATE TABLE online_favorites (provider TEXT NOT NULL, video TEXT NOT NULL,
+            part TEXT NOT NULL, title TEXT NOT NULL, artist TEXT NOT NULL, album TEXT NOT NULL, artwork TEXT,
+            PRIMARY KEY(provider, video, part))""")
+        db.execSQL("""CREATE TABLE search_history (provider TEXT NOT NULL, `key` TEXT NOT NULL,
+            text TEXT NOT NULL, searchedAt INTEGER NOT NULL, PRIMARY KEY(provider, `key`))""")
+        db.execSQL("""CREATE TABLE published_downloads (sourceId TEXT NOT NULL, trackId TEXT NOT NULL,
+            trackKey TEXT NOT NULL, PRIMARY KEY(sourceId, trackId))""")
+        db.execSQL("""INSERT INTO published_downloads (sourceId, trackId, trackKey)
+            SELECT sourceId, trackId, trackKey FROM downloads WHERE stage = 'COMPLETE' AND trackKey IS NOT NULL""")
+        // Auto-discovered tracks can reappear under the same ID on explicit import.
+        db.execSQL("""UPDATE tracks SET available = 0 WHERE ownedByApp = 0 AND documentUri IS NULL
+            AND NOT EXISTS (SELECT 1 FROM folder_audio WHERE folder_audio.trackId = tracks.id)
+            AND id NOT IN (SELECT trackKey FROM published_downloads)""")
     }
 }

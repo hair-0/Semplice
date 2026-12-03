@@ -8,6 +8,17 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.Surface
+import androidx.compose.material.Checkbox
+import androidx.compose.material.TextButton
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -30,54 +41,106 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.semplice.player.R
+import app.semplice.player.MainViewModel
 import app.semplice.player.playback.NowPlaying
 import app.semplice.player.playback.PlaybackClient
 import app.semplice.player.playback.QueueSong
 import java.util.Locale
 
 @Composable
-internal fun QueueScene(playback: PlaybackClient, now: NowPlaying, onBack: () -> Unit) {
-    val queue by playback.queue.collectAsStateWithLifecycle()
-    TopLine(stringResource(R.string.queue), onBack) {
-        if (queue.isNotEmpty()) Text(stringResource(R.string.queue_position, now.index + 1, queue.size),
-            Modifier.padding(end = 12.dp), style = MaterialTheme.typography.caption, color = supportingColor())
-        ModeButton(playback, now, supportingColor(), LocalDecorativeAccent.current, "queue-mode")
-    }
-    LazyColumn(
-        Modifier.fillMaxWidth().navigationBarsPadding().testTag("queue-list"),
-        contentPadding = PaddingValues(bottom = 12.dp),
-    ) {
-        if (queue.isEmpty()) item { EmptyScene(Glyph.Queue, stringResource(R.string.empty_queue)) }
-        itemsIndexed(queue) { index, song ->
-            QueueRow(song, index == now.index, { playback.playQueued(index) },
-                moveUp = if (index > 0) ({ playback.move(index, index - 1) }) else null,
-                moveDown = if (index < queue.lastIndex) ({ playback.move(index, index + 1) }) else null,
-                remove = { playback.remove(index) },
-            )
+internal fun QueueSheet(model: MainViewModel, now: NowPlaying, close: () -> Unit) {
+    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize()) {
+            Box(Modifier.matchParentSize().clickable(onClick = close))
+            Surface(Modifier.align(Alignment.BottomCenter).widthIn(max = 640.dp).fillMaxWidth().fillMaxHeight(.76f),
+                shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp), color = MaterialTheme.colors.surface) {
+                Column { QueueScene(model, now, close) }
+            }
         }
     }
 }
 
 @Composable
-private fun QueueRow(song: QueueSong, selected: Boolean, onPlay: () -> Unit,
-                     moveUp: (() -> Unit)?, moveDown: (() -> Unit)?, remove: () -> Unit) {
+private fun QueueScene(model: MainViewModel, now: NowPlaying, onBack: () -> Unit) {
+    val playback = model.playback
+    val queue by playback.queue.collectAsStateWithLifecycle()
+    val keys = remember(queue) { queue.map { it.entryId } }
+    var editing by rememberSaveable { mutableStateOf(false) }
+    var selected by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var confirm by remember { mutableStateOf(emptySet<String>()) }
+    val chosen = remember(selected) { selected.toSet() }
+    LaunchedEffect(keys) { selected = selected.filter { it in keys } }
+    fun remove(entries: Set<String>) {
+        if (!playback.removeEntries(entries)) confirm = entries
+    }
+    fun move(song: QueueSong, by: Int, select: Set<String>) {
+        if (!playback.moveEntries(keys, select, song.entryId, by)) model.showMessage(R.string.queue_changed)
+    }
+    TopLine(stringResource(if (editing) R.string.queue_edit else R.string.queue), onBack) {
+        if (editing) TextButton(onClick = { editing = false; selected = emptyList() }, modifier = Modifier.testTag("queue-edit-done")) {
+            Text(stringResource(R.string.done))
+        }
+        else {
+            if (queue.isNotEmpty()) Text(stringResource(R.string.queue_position, now.index + 1, queue.size),
+                style = MaterialTheme.typography.caption, color = supportingColor())
+            ModeButton(playback, now, supportingColor(), LocalDecorativeAccent.current, "queue-mode")
+            GlyphButton(Glyph.Edit, stringResource(R.string.queue_edit), { editing = true },
+                Modifier.testTag("queue-edit"), enabled = queue.isNotEmpty())
+        }
+    }
+    if (editing) Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.selected_count, selected.size), Modifier.weight(1f))
+        GlyphButton(Glyph.Heart, stringResource(R.string.favorite_add), {
+            model.favoriteQueue(queue.filter { it.entryId in chosen })
+        }, Modifier.testTag("queue-favorite-batch"), enabled = chosen.isNotEmpty())
+        GlyphButton(Glyph.Trash, stringResource(R.string.remove_from_queue), { remove(chosen) },
+            Modifier.testTag("queue-remove-batch"), enabled = chosen.isNotEmpty())
+    }
+    LazyColumn(Modifier.fillMaxWidth().navigationBarsPadding().testTag("queue-list"),
+        contentPadding = PaddingValues(bottom = 12.dp)) {
+        if (queue.isEmpty()) item { EmptyScene(Glyph.Queue, stringResource(R.string.empty_queue)) }
+        itemsIndexed(queue, key = { _, song -> song.entryId }) { index, song ->
+            val id = song.entryId
+            val check = { selected = if (id in chosen) selected - id else selected + id }
+            QueueRow(model, song, id == now.song?.entryId, editing, id in chosen,
+                onPlay = { if (editing) check() else playback.playQueued(id) },
+                drag = { move(song, it, chosen) },
+                moveUp = if (index > 0) ({ move(song, -1, emptySet()) }) else null,
+                moveDown = if (index < queue.lastIndex) ({ move(song, 1, emptySet()) }) else null,
+                remove = { remove(setOf(id)) })
+        }
+    }
+    if (confirm.isNotEmpty()) ConfirmDialog(stringResource(R.string.remove_from_queue), stringResource(R.string.queue_remove_current),
+        onClose = { confirm = emptySet() }, confirm = { playback.removeEntries(confirm, true); confirm = emptySet() })
+}
+
+@Composable
+private fun QueueRow(model: MainViewModel, song: QueueSong, playing: Boolean, editing: Boolean, selected: Boolean,
+    onPlay: () -> Unit, drag: (Int) -> Unit, moveUp: (() -> Unit)?, moveDown: (() -> Unit)?, remove: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colors
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 60.dp)
-            .background(if (selected) LocalDecorativeAccent.current.copy(alpha = .14f) else colors.background)
-            .clickable(onClickLabel = stringResource(R.string.play), onClick = onPlay)
-            .padding(start = 20.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        GlyphIcon(if (selected) Glyph.Play else Glyph.Music, tint = colors.primary, size = 21.dp)
+    val track by remember(song.id) { model.library.observeTrack(song.id) }.collectAsStateWithLifecycle(null)
+    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp)
+        .background(if (selected || playing) LocalDecorativeAccent.current.copy(alpha = .14f) else androidx.compose.ui.graphics.Color.Transparent)
+        .clickable(onClickLabel = stringResource(if (editing) R.string.select_songs else R.string.play), onClick = onPlay)
+        .padding(start = if (editing) 8.dp else 20.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (editing) Checkbox(selected, { onPlay() }, Modifier.testTag("queue-select:" + song.entryId))
+        else Box(contentAlignment = Alignment.Center) {
+            Artwork(track, model.covers, 34.dp)
+            if (playing) Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .50f),
+                RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
+                GlyphIcon(Glyph.Play, tint = androidx.compose.ui.graphics.Color.White, size = 17.dp)
+            }
+        }
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Text(song.title.ifBlank { stringResource(R.string.unknown_title) },
                 style = MaterialTheme.typography.subtitle1, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(song.artist.ifBlank { stringResource(R.string.unknown_artist) },
                 style = MaterialTheme.typography.caption, color = supportingColor(), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Box {
+        if (editing) DragOrderHandle(song.entryId, 61.dp, drag)
+        else Box {
             GlyphButton(Glyph.More, stringResource(R.string.more), { menu = true })
             DropdownMenu(menu, { menu = false }) {
                 if (moveUp != null) DropdownMenuItem({ menu = false; moveUp() }) { Text(stringResource(R.string.move_up)) }

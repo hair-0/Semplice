@@ -15,6 +15,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -62,6 +63,12 @@ class PlaybackService : MediaSessionService() {
             setHandleAudioBecomingNoisy(true)
             setWakeMode(C.WAKE_MODE_LOCAL)
         }
+        player.addAnalyticsListener(object : AnalyticsListener {
+            override fun onAudioSessionIdChanged(eventTime: AnalyticsListener.EventTime, audioSessionId: Int) {
+                graph.effects.attach(audioSessionId)
+            }
+        })
+        graph.effects.attach(player.audioSessionId)
         player.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 if (player.isPlaying && events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
@@ -151,7 +158,7 @@ class PlaybackService : MediaSessionService() {
         graph.library.refreshNow()
         val tracks = graph.library.availableByIds(snapshot.ids)
         val plan = restoreQueue(snapshot, tracks.keys) ?: return
-        val sequence = withContext(Dispatchers.Default) { plan.ids.map { tracks.getValue(it).asMediaItem() } }
+        val sequence = withContext(Dispatchers.Default) { plan.ids.map { tracks.getValue(it).asMediaItem().withQueueIdentity() } }
         if (player.mediaItemCount != 0) return // A tap during restore is newer than the saved session.
         val duration = tracks.getValue(plan.ids[plan.index]).durationMs
         val position = plan.positionMs.let { if (duration > 0) it.coerceAtMost(duration) else it }
@@ -181,6 +188,7 @@ class PlaybackService : MediaSessionService() {
         storePosition()
         scope.cancel()
         session.release()
+        sempliceGraph.effects.attach(0)
         player.release()
         super.onDestroy()
     }
@@ -201,12 +209,17 @@ class PlaybackService : MediaSessionService() {
             mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: List<MediaItem>,
         ): ListenableFuture<List<MediaItem>> {
             if (controller.uid != Process.myUid()) return Futures.immediateFuture(emptyList())
+            val entries = hashSetOf<String>()
             val items = mediaItems.mapNotNull { item ->
                 val uri = item.localConfiguration?.uri ?: item.requestMetadata.mediaUri
                 val online = uri?.scheme == PLUGIN_SCHEME && pluginsEnabled && pluginId(uri) != null
                 if (uri == null || (uri.scheme != ContentResolver.SCHEME_CONTENT && !online)) null
-                else if (item.localConfiguration != null) item
-                else item.buildUpon().setUri(uri).apply { if (online) setMimeType("audio/mp4") }.build()
+                else {
+                    val resolved = if (item.localConfiguration != null) item else
+                        item.buildUpon().setUri(uri).apply { if (online) setMimeType("audio/mp4") }.build()
+                    if (resolved.queueIdentity() != resolved.mediaId && entries.add(resolved.queueIdentity())) resolved
+                    else resolved.withQueueIdentity().also { entries.add(it.queueIdentity()) }
+                }
             }
             if (items.any { it.mediaId.startsWith("plugin:") }) storePosition()
             return Futures.immediateFuture(items)

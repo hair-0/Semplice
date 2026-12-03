@@ -10,6 +10,8 @@ import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.semplice.player.library.FolderIndex
+import app.semplice.player.library.ScanRules
+import app.semplice.player.data.ScanExclusion
 import app.semplice.player.library.treeKey
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +37,18 @@ class FolderTraversalTest {
         assertEquals(treeKey(root), treeKey(Uri.parse("content://semplice.fixture/tree/%72oot")))
     }
 
+    @Test fun excludedSubtreesAreNeverQueriedAndAllowedChildrenKeepTheirLineage() = runBlocking(Dispatchers.IO) {
+        val provider = FakeFolders()
+        val resolver = ContentResolver.wrap(provider)
+        val rules = ScanRules(listOf(ScanExclusion("content://semplice.fixture/tree/bad", "Locked")), resolver)
+        val seen = mutableListOf<List<String>>()
+        FolderIndex(resolver).scanTree(root, "Music", onIssue = {}, skip = { path, lineage ->
+            rules.blocks(path, root.authority, lineage)
+        }) { _, _, ancestors -> seen.add(ancestors) }
+        assertEquals(listOf(listOf("root"), listOf("root", "nested")), seen)
+        assertTrue("bad" !in provider.queried)
+    }
+
     @Test fun lostRootGrantAndCancellationAreNotReportedAsSkippedChildren() = runBlocking(Dispatchers.IO) {
         val failed = FolderIndex(ContentResolver.wrap(FakeFolders(inaccessibleRoot = true)))
         val unavailable = runCatching { failed.scan(root, "Music", { error("Root is not a child") }) { _, _ -> } }
@@ -50,6 +64,7 @@ class FolderTraversalTest {
 }
 
 private class FakeFolders(private val inaccessibleRoot: Boolean = false) : ContentProvider() {
+    val queried = mutableListOf<String>()
     override fun onCreate() = true
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0
     override fun insert(uri: Uri, values: ContentValues?): Uri? = null
@@ -58,6 +73,7 @@ private class FakeFolders(private val inaccessibleRoot: Boolean = false) : Conte
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?,
         sortOrder: String?): Cursor {
         val id = DocumentsContract.getDocumentId(uri)
+        queried.add(id)
         if (id == "bad" || (id == "root" && inaccessibleRoot)) throw SecurityException("Temporary provider failure")
         return MatrixCursor(arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE)).apply {
             when (id) {

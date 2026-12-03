@@ -52,6 +52,15 @@ interface DownloadDao {
     @Upsert
     suspend fun save(task: DownloadTask)
 
+    @Query("DELETE FROM downloads WHERE token = :token")
+    suspend fun deleteRecord(token: String)
+
+    @Query("UPDATE downloads SET stage = 'CANCELLED' WHERE token = :token AND stage IN ('QUEUED', 'DOWNLOADING', 'FINISHING')")
+    suspend fun interruptForRemoval(token: String)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM downloads WHERE token = :token AND stage = 'DOWNLOADING')")
+    suspend fun isTransferring(token: String): Boolean
+
     @Query("""
         UPDATE downloads SET stage = 'DOWNLOADING', received = 0, total = -1, error = NULL
         WHERE token = :token AND stage IN ('QUEUED', 'DOWNLOADING', 'FINISHING')

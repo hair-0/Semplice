@@ -27,15 +27,21 @@ internal class FolderIndex(private val resolver: ContentResolver) {
     }
 
     suspend fun scan(root: Uri, name: String, onIssue: () -> Unit, emit: suspend (Uri, String) -> Unit) {
+        scanTree(root, name, onIssue, { _, _ -> false }) { doc, parent, _ -> emit(doc, parent) }
+    }
+
+    suspend fun scanTree(root: Uri, name: String, onIssue: () -> Unit,
+        skip: (String, List<String>) -> Boolean, emit: suspend (Uri, String, List<String>) -> Unit) {
         val job = currentCoroutineContext()
         val rootId = DocumentsContract.getTreeDocumentId(root)
-        val pending = ArrayDeque<Pair<String, String>>()
-        pending.add(rootId to name)
+        val pending = ArrayDeque<Pair<List<String>, String>>()
+        pending.add(listOf(rootId) to name)
         val visited = hashSetOf<String>()
         while (pending.isNotEmpty()) {
             job.ensureActive()
-            val (id, path) = pending.removeLast()
-            if (!visited.add(id)) continue
+            val (ancestors, path) = pending.removeLast()
+            val id = ancestors.last()
+            if (!visited.add(id) || skip(path, ancestors)) continue
             val files: List<Entry> = try {
                 val directory = DocumentsContract.buildChildDocumentsUriUsingTree(root, id)
                 query(directory, columns) { rows ->
@@ -74,9 +80,9 @@ internal class FolderIndex(private val resolver: ContentResolver) {
                     }.also { if (it.isBlank()) onIssue() }
                 }
                 if (mime == Document.MIME_TYPE_DIR) {
-                    pending.add(childId to "$path/${file.name.ifBlank { childId.substringAfterLast('/') }}")
+                    pending.add((ancestors + childId) to "$path/${file.name.ifBlank { childId.substringAfterLast('/') }}")
                 } else if (mime.startsWith("audio/") || extension in audioExtensions) {
-                    emit(doc, path)
+                    emit(doc, path, ancestors)
                 }
             }
         }

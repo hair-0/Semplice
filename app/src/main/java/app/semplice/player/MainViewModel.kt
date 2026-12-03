@@ -1,6 +1,10 @@
 package app.semplice.player
 
 import android.app.Application
+import app.semplice.player.ai.AiChange
+import app.semplice.player.ai.AiFailure
+import app.semplice.player.ai.AiIssue
+import app.semplice.player.ai.MusicCandidate
 import android.app.RecoverableSecurityException
 import android.content.IntentSender
 import android.net.Uri
@@ -10,6 +14,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.cachedIn
 import app.semplice.player.data.AppSettings
+import app.semplice.player.data.OnlineFavorite
+import app.semplice.player.data.SearchRecord
+import androidx.room.withTransaction
 import app.semplice.player.data.AccentMode
 import app.semplice.player.data.LauncherIconMode
 import app.semplice.player.data.SystemThemeSlot
@@ -31,6 +38,10 @@ import app.semplice.player.playback.QueueSong
 import app.semplice.player.playback.asMediaItem
 import app.semplice.player.plugins.BiliAction
 import app.semplice.player.plugins.BiliBrowser
+import app.semplice.player.plugins.BiliQuery
+import app.semplice.player.plugins.bilibiliPage
+import app.semplice.player.plugins.historyKeyword
+import app.semplice.player.plugins.parseBiliQuery
 import app.semplice.player.plugins.BILI_DOWNLOAD_SOURCE
 import app.semplice.player.plugins.PluginTrack
 import app.semplice.player.plugins.biliTrackId
@@ -62,29 +73,62 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     internal val lyricRevision = lyricChanges.asStateFlow()
     val playback = PlaybackClient(app)
     internal val updates = graph.updates
+    internal val effects = graph.effects
+    internal val aiTools = graph.aiTools
+    internal suspend fun applyAiChange(original: Track, candidate: MusicCandidate) {
+        val current = library.availableByIds(listOf(original.id))[original.id] ?: throw AiFailure(AiIssue.CHANGED)
+        if (original.title != current.title || original.artist != current.artist ||
+            original.album != current.album || original.durationMs != current.durationMs) throw AiFailure(AiIssue.CHANGED)
+        when (val change = candidate.change) {
+            is AiChange.Lyrics -> { lyrics.saveText(current.id, change.text); lyricChanges.value++ }
+            is AiChange.Cover -> covers.setOverride(current.id, aiTools.cover(change.release))
+            is AiChange.Metadata -> library.saveMetadata(current.id, change.tags)
+        }
+    }
     internal val fileTags = graph.fileTags
     val settings = graph.settings.settings.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
     val favorites = library.favorites.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
     val playlists = library.playlists.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val history = graph.history.recent.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val pluginDownloads = graph.downloads.pluginTasks.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-    internal val biliBrowser = BiliBrowser(graph.bilibili, viewModelScope, ::biliAction)
+    internal val biliBrowser = BiliBrowser(graph.bilibili, viewModelScope, graph.biliPacer, ::biliAction)
+    internal val searchHistory = graph.db.organizing().searchHistory(graph.bilibili.providerId)
+    internal fun searchBilibili(input: String) {
+        biliBrowser.search(input)
+        val parsed = runCatching { parseBiliQuery(input) }.getOrNull() ?: return
+        val (key, label) = when (parsed) {
+            is BiliQuery.Keyword -> "query:" + historyKeyword(parsed.text) to parsed.text
+            is BiliQuery.Video -> "video:${parsed.id}:${parsed.part}" to bilibiliPage(parsed.id, parsed.part).toString()
+        }
+        runAction {
+            val dao = graph.db.organizing()
+            graph.db.withTransaction {
+                dao.saveSearch(SearchRecord(graph.bilibili.providerId, key, label, System.currentTimeMillis()))
+                dao.pruneSearches(graph.bilibili.providerId)
+            }
+        }
+    }
+    internal fun deleteSearchHistory(keys: Set<String>) = runAction {
+        graph.db.organizing().deleteSearches(graph.bilibili.providerId, keys.toList())
+    }
+    internal fun deleteDownloadRecords(tasks: List<DownloadTask>) = runAction { graph.downloads.deleteRecords(tasks) }
     // Keep a paging snapshot for each tab's root lists so restoring scroll doesn't
     // briefly present an empty/header-only list or load again from the first track.
     private val rootTrackLists = listOf(TrackFilter.ALL, TrackFilter.FAVORITES).flatMap { filter ->
         TrackOrder.entries.map { order -> TrackSelection(filter = filter, order = order) }
     }.associateWith { library.tracks(it).cachedIn(viewModelScope) }
     private val rootGroups = listOf(TrackFilter.ALBUM, TrackFilter.ARTIST, TrackFilter.FOLDER)
-        .associateWith { library.groups(it).cachedIn(viewModelScope) }
+        .associateWith { library.groups(it).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()) }
     private val messageBus = Channel<Int>(Channel.BUFFERED)
     val messages = messageBus.receiveAsFlow()
+    private val textBus = Channel<String>(Channel.BUFFERED)
+    internal val textMessages = textBus.receiveAsFlow()
+    internal fun showText(text: String) { textBus.trySend(text) }
     private var startPlayback: Job? = null
     private val folderScans = mutableMapOf<String, Job>()
 
-    init { library.startObserving() }
-
     fun onVisible() {
-        library.requestScan()
+        runAction { library.refreshNow() }
         playback.connect()
         viewModelScope.launch { graph.downloads.retireLegacyDownloads() }
         runAction(R.string.launcher_icon_failed) { graph.launcherIcons.reconcile() }
@@ -151,8 +195,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         startPlayback = runAction(R.string.failed_playback) {
             val online = entry.videoId?.let { video -> entry.cid?.let { biliTrackId(video, it) } }
             val localId = if (online == null) entry.mediaId else
-                graph.db.downloads().get(BILI_DOWNLOAD_SOURCE, online.downloadKey())
-                    ?.takeIf { it.state == DownloadStage.COMPLETE }?.trackKey
+                withContext(Dispatchers.IO) { graph.downloads.published(BILI_DOWNLOAD_SOURCE, online.downloadKey()) }
             val localItem = localId?.let { library.availableByIds(listOf(it))[it] }
             val item = when {
                 localItem != null -> localItem.asMediaItem()
@@ -175,10 +218,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         lyricChanges.value++
     }
 
-    fun importAudio(uri: Uri) = runAction(R.string.failed_audio_import) {
-        library.importDocument(uri)
-        messageBus.trySend(R.string.audio_added)
+    fun importAudio(uri: Uri) = importAudio(listOf(uri))
+    fun importAudio(uris: List<Uri>) = runAction(R.string.failed_audio_import) {
+        var added = 0
+        var skipped = 0
+        for (uri in uris.distinct()) {
+            try { library.importDocument(uri); added++ }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { skipped++ }
+        }
+        val resources = getApplication<Application>().resources
+        showText(resources.getString(R.string.manual_import_report, added, skipped))
     }
+    internal fun addScanExclusion(uri: Uri) = runAction(R.string.folder_import_failed) { library.addExclusion(uri) }
+    internal fun setScanExclusion(rule: app.semplice.player.data.ScanExclusion, enabled: Boolean) =
+        runAction { library.setExclusion(rule, enabled) }
+    internal fun removeScanExclusion(rule: app.semplice.player.data.ScanExclusion) =
+        runAction { library.removeExclusion(rule) }
 
     fun addMusicFolder(uri: Uri, expected: String?) = runAction(R.string.folder_import_failed) {
         try {
@@ -272,6 +328,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    internal fun favoriteQueue(items: List<QueueSong>) = runAction {
+        val online = items.mapNotNull { song ->
+            if (!song.id.startsWith("plugin:bilibili:")) return@mapNotNull null
+            val id = parseBiliTrackKey(song.id.removePrefix("plugin:bilibili:")) ?: return@mapNotNull null
+            OnlineFavorite(id.providerId, id.sourceId, id.trackId, song.title, song.artist, song.album, song.artwork)
+        }
+        library.favoriteBatch(items.map { it.id }.filterNot { it.startsWith("plugin:") }, online)
+        showMessage(R.string.queue_favorited)
+    }
+    internal fun removeOnlineFavorite(item: OnlineFavorite) = runAction { library.removeOnlineFavorite(item) }
+    internal fun playOnlineFavorite(favorite: OnlineFavorite) {
+        startPlayback?.cancel()
+        startPlayback = runAction(R.string.failed_playback) {
+            if (!graph.settings.settings.first().bilibiliEnabled) {
+                showMessage(R.string.bili_disabled)
+                return@runAction
+            }
+            val item = graph.bilibili.tracks(favorite.video).firstOrNull { it.id.trackId == favorite.part } ?: error("No audio")
+            if (!playback.play(listOf(item.asMediaItem()), 0)) showMessage(R.string.player_connecting)
+        }
+    }
+
     fun toggleFavorite(id: String) = runAction { library.toggleFavorite(id) }
     fun createPlaylist(name: String, addId: String? = null, onCreated: ((Long) -> Unit)? = null) = runAction {
         val created = library.createPlaylist(name)
@@ -309,11 +387,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             graph.downloads.stopPluginTasks()
         }
     }
-    fun setLibraryOrder(value: List<LibraryCategory>) = runAction { graph.settings.setLibraryOrder(value) }
+    fun setLibraryOrder(value: List<LibraryCategory>, hidden: Set<LibraryCategory> = emptySet()) =
+        runAction { graph.settings.setLibraryOrder(value, hidden) }
+    internal fun setListOrder(scope: String, order: TrackOrder) = runAction { library.setOrder(scope, order) }
+    internal fun togglePin(scope: String, item: String) = runAction { library.togglePin(scope, item) }
+    internal fun reorderList(scope: String, ids: List<String>) = runAction { library.reorder(scope, ids) }
+    internal fun addBatchToPlaylist(id: Long?, name: String?, selection: TrackSelection, ids: Set<String>,
+        done: () -> Unit) = runAction {
+        val (added, duplicates) = library.addBatchToPlaylist(id, name, selection, ids)
+        showText(getApplication<Application>().resources.getString(R.string.batch_playlist_result, added, duplicates))
+        done()
+    }
+    internal fun changeCover(id: String, uri: Uri?) = runAction(R.string.cover_failed) {
+        if (uri == null) covers.clearOverride(id) else covers.setOverride(id, uri)
+    }
     fun setLauncherIcon(value: LauncherIconMode) = runAction(R.string.launcher_icon_failed) { graph.launcherIcons.choose(value) }
     fun showMessage(message: Int) { messageBus.trySend(message) }
     fun onAudioPermissionResult(granted: Boolean) {
-        library.requestScan()
+        runAction { library.refreshNow() }
         runAction { graph.settings.recordAudioPermission(granted) }
     }
 

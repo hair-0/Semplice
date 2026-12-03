@@ -20,6 +20,8 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.AlertDialog
 import androidx.compose.material.Divider
+import androidx.compose.material.Checkbox
+import androidx.activity.compose.BackHandler
 import androidx.compose.material.DropdownMenu
 import androidx.compose.material.DropdownMenuItem
 import androidx.compose.material.LinearProgressIndicator
@@ -58,39 +60,63 @@ import app.semplice.player.library.Track
 import app.semplice.player.library.TrackFilter
 import app.semplice.player.library.TrackOrder
 import app.semplice.player.library.TrackSelection
+import app.semplice.player.library.orderItems
+import app.semplice.player.data.OnlineFavorite
+import app.semplice.player.data.ListRank
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.filterNotNull
 
 @Composable
 internal fun SongsScene(model: MainViewModel, playingId: String?, bottom: Dp, onHistory: () -> Unit, onDownloads: () -> Unit) {
     val count by model.library.count.collectAsStateWithLifecycle(0)
-    val scanning by model.library.scanState.collectAsStateWithLifecycle()
     val preferences by model.settings.collectAsStateWithLifecycle()
     var order by rememberSaveable { mutableStateOf(TrackOrder.TITLE) }
-    TopLine(stringResource(R.string.local_library)) {
-        Text(pluralStringResource(R.plurals.library_count, count, count),
-            style = MaterialTheme.typography.caption, color = supportingColor())
-        SortMenu(order, { order = it })
-    }
-    if (scanning.running || scanning.failed) {
-            if (scanning.running) {
-                LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 20.dp))
-                Text(stringResource(R.string.library_scanning), Modifier.padding(horizontal = 20.dp, vertical = 5.dp),
-                    style = MaterialTheme.typography.caption, color = supportingColor())
-            }
-            if (scanning.failed) Text(stringResource(R.string.library_scan_incomplete),
-                Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.body2)
+    var selecting by rememberSaveable { mutableStateOf(false) }
+    var selected by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var batchPlaylist by rememberSaveable { mutableStateOf(false) }
+    var newPlaylist by rememberSaveable { mutableStateOf(false) }
+    var aiTools by rememberSaveable { mutableStateOf(false) }
+    val selection = TrackSelection(order = order)
+    val entryIds = remember(selected) { selected.toSet() }
+    val closeSelection = { selecting = false; selected = emptyList<String>() }
+    BackHandler(selecting, onBack = closeSelection)
+    TopLine(if (selecting) stringResource(R.string.selected_count, selected.size) else stringResource(R.string.local_library),
+        onBack = closeSelection.takeIf { selecting }) {
+        if (selecting) {
+            GlyphButton(Glyph.Plus, stringResource(R.string.add_to_playlist), { batchPlaylist = true },
+                Modifier.testTag("batch-add-to-playlist"), enabled = selected.isNotEmpty())
+            GlyphButton(Glyph.Source, stringResource(R.string.ai_tools), { aiTools = true },
+                Modifier.testTag("batch-ai-tools"), enabled = selected.isNotEmpty())
+        } else {
+            Text(pluralStringResource(R.plurals.library_count, count, count),
+                style = MaterialTheme.typography.caption, color = supportingColor())
+            SortMenu(order, { order = it })
+            GlyphButton(Glyph.MultiSelect, stringResource(R.string.select_songs), { selecting = true },
+                Modifier.testTag("songs-multiselect"), enabled = count > 0)
+        }
     }
     val alphabetFlow = remember(order) { model.library.alphabet(order) }
     val positions by alphabetFlow.collectAsStateWithLifecycle(emptyMap())
     val shortcuts = preferences.showHistoryShortcut || preferences.showDownloadsShortcut
-    SongList(model, TrackSelection(order = order), playingId, bottom, R.string.empty_library, R.string.empty_songs_detail,
-        alphabet = positions.takeIf { preferences.alphabet && order != TrackOrder.RECENT }.orEmpty(),
-        headerCount = if (shortcuts) 1 else 0) {
+    SongList(model, selection, playingId, bottom, R.string.empty_library, R.string.empty_songs_detail,
+        alphabet = positions.takeIf { preferences.alphabet && order != TrackOrder.RECENT && !selecting }.orEmpty(),
+        headerCount = if (shortcuts) 1 else 0, selected = entryIds,
+        selectTrack = if (selecting) ({ id -> selected = if (id in entryIds) selected - id else selected + id }) else null) {
         if (shortcuts) item(key = "songs-shortcuts") {
             HomeShortcuts(model, preferences.showHistoryShortcut, preferences.showDownloadsShortcut, onHistory, onDownloads)
         }
     }
+    val playlists by model.playlists.collectAsStateWithLifecycle()
+    if (batchPlaylist) PlaylistPicker(playlists, { batchPlaylist = false }, { batchPlaylist = false; newPlaylist = true }) { id ->
+        batchPlaylist = false
+        model.addBatchToPlaylist(id, null, selection, entryIds, closeSelection)
+    }
+    if (newPlaylist) InputDialog(stringResource(R.string.new_playlist), stringResource(R.string.playlist_name),
+        stringResource(R.string.save), onClose = { newPlaylist = false }, onSubmit = {
+            newPlaylist = false
+            model.addBatchToPlaylist(null, it, selection, entryIds, closeSelection)
+        })
+    if (aiTools) AiBatchDialog(model, entryIds) { aiTools = false }
 }
 
 @Composable
@@ -99,35 +125,51 @@ internal fun LibraryScene(
     onGroup: (TrackFilter, String, String) -> Unit, onPlaylist: (Long, String) -> Unit,
 ) {
     var category by rememberSaveable { mutableStateOf(LibraryCategory.ALBUMS) }
-    var order by rememberSaveable { mutableStateOf(TrackOrder.TITLE) }
     var editingCategories by rememberSaveable { mutableStateOf(false) }
     var starredPlaylists by rememberSaveable { mutableStateOf(false) }
+    var onlineFavorites by rememberSaveable { mutableStateOf(false) }
     val preferences by model.settings.collectAsStateWithLifecycle()
+    val visible = preferences.visibleLibraryCategories
+    val current = category.takeIf { it in visible } ?: visible.first()
+    LaunchedEffect(current) { if (category != current) category = current }
     TopLine(stringResource(R.string.nav_library)) {
         GlyphButton(Glyph.Edit, stringResource(R.string.edit_library_tabs), { editingCategories = true },
             Modifier.testTag("library-edit-tabs"))
     }
-    LibraryCategories(preferences.libraryOrder, category) { category = it }
-
-    val header: LazyListScope.() -> Unit = {
-        if (category == LibraryCategory.FAVORITES) item(key = "library-sort") {
-            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(category.label), Modifier.weight(1f), style = MaterialTheme.typography.subtitle1)
-                SortMenu(order, { order = it })
+    LibraryCategories(visible, current) { category = it }
+    when (current) {
+        LibraryCategory.FAVORITES -> {
+            val scope = if (onlineFavorites) "favorites:online" else TrackSelection(TrackFilter.FAVORITES).scope
+            val order = listOrder(model, scope)
+            val selection = TrackSelection(TrackFilter.FAVORITES, order = order)
+            val online by model.library.onlineFavorites.collectAsStateWithLifecycle(emptyList())
+            val ranks = listRanks(model, scope)
+            val ordered = remember(online, ranks, order) { orderItems(online, ranks, order, OnlineFavorite::key, OnlineFavorite::title) }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                ChoicePill(stringResource(R.string.local_favorites_tab), !onlineFavorites, { onlineFavorites = false })
+                ChoicePill(stringResource(R.string.online_favorites_tab), onlineFavorites, { onlineFavorites = true })
+                Box(Modifier.weight(1f))
+                ListOrderButton(model, scope, order) {
+                    if (onlineFavorites) ordered.map { OrderRow(it.key, it.title) }
+                    else model.library.queueTracks(selection).map { OrderRow(it.id, it.title) }
+                }
             }
+            if (onlineFavorites) OnlineFavoritesList(model, ordered, ranks, scope, bottom)
+            else SongList(model, selection, playingId, bottom, R.string.empty_favorites, R.string.empty_favorites_detail,
+                allowPlaylistActions = true)
         }
-    }
-
-    when (category) {
-        LibraryCategory.FAVORITES -> SongList(model, TrackSelection(TrackFilter.FAVORITES, order = order), playingId, bottom,
-            R.string.empty_favorites, R.string.empty_favorites_detail, allowPlaylistActions = true, header = header)
         LibraryCategory.PLAYLISTS -> PlaylistsSection(model, bottom, starredPlaylists, { starredPlaylists = it }, onPlaylist)
         LibraryCategory.DOWNLOADS -> DownloadsScene(model, bottom)
-        else -> GroupList(model, category.group, bottom, header, onGroup)
+        else -> GroupList(model, current.group, bottom, onGroup)
     }
 
-    if (editingCategories) EditLibraryCategories(preferences.libraryOrder, { editingCategories = false }) {
-        model.setLibraryOrder(it)
+    if (editingCategories) EditLibraryCategories(preferences.libraryOrder, preferences.hiddenLibraryCategories,
+        { editingCategories = false }) { order, hidden ->
+        if (category in hidden) {
+            val index = order.indexOf(category).coerceAtLeast(0)
+            category = (order.drop(index + 1) + order.take(index)).first { it !in hidden }
+        }
+        model.setLibraryOrder(order, hidden)
         editingCategories = false
     }
 }
@@ -150,7 +192,7 @@ private fun SortMenu(order: TrackOrder, onSort: (TrackOrder) -> Unit) {
     Box {
         GlyphButton(Glyph.Sort, stringResource(R.string.sort), { open = true })
         DropdownMenu(open, { open = false }) {
-            TrackOrder.entries.forEach { item ->
+            TrackOrder.entries.filterNot { it == TrackOrder.CUSTOM }.forEach { item ->
                 DropdownMenuItem(onClick = { onSort(item); open = false }) {
                     Text(stringResource(item.label), Modifier.weight(1f))
                     if (item == order) GlyphIcon(Glyph.Check, tint = MaterialTheme.colors.primary)
@@ -161,7 +203,7 @@ private fun SortMenu(order: TrackOrder, onSort: (TrackOrder) -> Unit) {
 }
 
 @Composable
-private fun CollectionRow(glyph: Glyph, name: String, count: Int, onClick: () -> Unit) {
+private fun CollectionRow(glyph: Glyph, name: String, count: Int, pinned: Boolean, pin: () -> Unit, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(onClick = onClick)
             .padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
@@ -175,30 +217,71 @@ private fun CollectionRow(glyph: Glyph, name: String, count: Int, onClick: () ->
             Text(pluralStringResource(R.plurals.track_count, count, count),
                 style = MaterialTheme.typography.caption, color = supportingColor())
         }
-        GlyphIcon(Glyph.Forward, tint = supportingColor(), size = 19.dp)
+        if (pinned) GlyphIcon(Glyph.StarOn, tint = LocalDecorativeAccent.current, size = 15.dp)
+        PinOnlyMenu(pinned, pin)
     }
     Divider(Modifier.padding(start = 72.dp), color = MaterialTheme.colors.onSurface.copy(alpha = .08f))
 }
 
 @Composable
 private fun GroupList(
-    model: MainViewModel, group: TrackFilter, bottom: Dp, header: LazyListScope.() -> Unit,
-    onGroup: (TrackFilter, String, String) -> Unit,
+    model: MainViewModel, group: TrackFilter, bottom: Dp, onGroup: (TrackFilter, String, String) -> Unit,
 ) {
-    val groups = remember(group) { model.groups(group) }.collectAsLazyPagingItems()
+    val scope = "groups:${group.name}"
+    val groups by model.groups(group).collectAsStateWithLifecycle()
+    val ranks = listRanks(model, scope)
+    val order = listOrder(model, scope)
+    val sorted = remember(groups, ranks, order) { orderItems(groups, ranks, order, { it.id }, { it.name }) }
+    val names = sorted.associate { it.id to groupTitle(group, it.id, it.name) }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.sort), Modifier.weight(1f), color = supportingColor())
+        ListOrderButton(model, scope, order) { sorted.map { OrderRow(it.id, names.getValue(it.id)) } }
+    }
     LazyColumn(contentPadding = PaddingValues(bottom = bottom + 8.dp)) {
-        header()
-        if (groups.itemCount == 0 && groups.loadState.refresh is LoadState.NotLoading) item {
-            EmptyScene(Glyph.Library, stringResource(R.string.empty_library))
-        }
-        items(groups.itemCount, key = groups.itemKey { "group:" + it.id }) { i ->
-            val item = groups[i] ?: return@items
-            val name = groupTitle(group, item.id, item.name)
-            CollectionRow(if (group == TrackFilter.FOLDER) Glyph.Import else Glyph.Music, name, item.count) {
+        if (sorted.isEmpty()) item { EmptyScene(Glyph.Library, stringResource(R.string.empty_library)) }
+        items(sorted, key = { it.id }) { item ->
+            CollectionRow(if (group == TrackFilter.FOLDER) Glyph.Import else Glyph.Music, names.getValue(item.id),
+                item.count, ranks[item.id]?.pinned == true, { model.togglePin(scope, item.id) }) {
                 onGroup(group, item.id, item.name)
             }
         }
-        pageLoadState(groups.loadState.refresh, groups::retry)
+    }
+}
+
+@Composable
+internal fun PinOnlyMenu(pinned: Boolean, onPin: () -> Unit) {
+    var show by remember { mutableStateOf(false) }
+    Box {
+        GlyphButton(Glyph.More, stringResource(R.string.more), { show = true })
+        DropdownMenu(show, { show = false }) { PinMenuItem(pinned) { show = false; onPin() } }
+    }
+}
+
+@Composable
+private fun OnlineFavoritesList(model: MainViewModel, entries: List<OnlineFavorite>, ranks: Map<String, ListRank>,
+    scope: String, bottom: Dp) {
+    LazyColumn(contentPadding = PaddingValues(bottom = bottom + 8.dp)) {
+        if (entries.isEmpty()) item { EmptyScene(Glyph.Heart, stringResource(R.string.empty_favorites)) }
+        items(entries, key = { it.key }) { row ->
+            var menu by remember { mutableStateOf(false) }
+            Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).clickable { model.playOnlineFavorite(row) }
+                .padding(start = 20.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(row.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(row.artist.ifBlank { "bilibili" }, color = supportingColor(), style = MaterialTheme.typography.caption)
+                }
+                if (ranks[row.key]?.pinned == true) GlyphIcon(Glyph.StarOn, size = 15.dp)
+                Box {
+                    GlyphButton(Glyph.More, stringResource(R.string.more), { menu = true })
+                    DropdownMenu(menu, { menu = false }) {
+                        PinMenuItem(ranks[row.key]?.pinned == true) { menu = false; model.togglePin(scope, row.key) }
+                        DropdownMenuItem({ menu = false; model.removeOnlineFavorite(row) }) {
+                            Text(stringResource(R.string.favorite_remove))
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -215,9 +298,13 @@ private fun groupTitle(group: TrackFilter, key: String, rawName: String): String
 internal fun GroupDetailScene(
     model: MainViewModel, group: TrackFilter, key: String, title: String, now: String?, bottom: Dp, onBack: () -> Unit,
 ) {
-    var order by rememberSaveable { mutableStateOf(TrackOrder.TITLE) }
-    TopLine(groupTitle(group, key, title), onBack) { SortMenu(order, { order = it }) }
-    SongList(model, TrackSelection(group, key, order = order), now, bottom, R.string.empty_library,
+    val scope = TrackSelection(group, key).scope
+    val order = listOrder(model, scope)
+    val selection = TrackSelection(group, key, order = order)
+    TopLine(groupTitle(group, key, title), onBack) {
+        ListOrderButton(model, scope, order) { model.library.queueTracks(selection).map { OrderRow(it.id, it.title) } }
+    }
+    SongList(model, selection, now, bottom, R.string.empty_library,
         allowPlaylistActions = true)
 }
 
@@ -232,7 +319,12 @@ internal fun PlaylistDetailScene(
     var showRename by rememberSaveable { mutableStateOf(false) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var pickingSongs by rememberSaveable { mutableStateOf(false) }
+    val scope = TrackSelection(TrackFilter.PLAYLIST, id.toString()).scope
+    val order = listOrder(model, scope, TrackOrder.CUSTOM)
+    val selection = TrackSelection(TrackFilter.PLAYLIST, id.toString(), order = order)
+    val chooseCover = coverPicker(model, playlistCoverId(id))
     TopLine(title, onBack) {
+        ListOrderButton(model, scope, order) { model.library.queueTracks(selection).map { OrderRow(it.id, it.title) } }
         GlyphButton(Glyph.Plus, stringResource(R.string.playlist_add_songs), { pickingSongs = true },
             modifier = Modifier.testTag("playlist-add-songs"))
         Box {
@@ -242,12 +334,16 @@ internal fun PlaylistDetailScene(
                     menu = false
                     model.setPlaylistStar(id, !playlist.starred)
                 }) { Text(stringResource(if (playlist.starred) R.string.unstar_playlist else R.string.star_playlist)) }
+                DropdownMenuItem({ menu = false; chooseCover() }) { Text(stringResource(R.string.cover_change)) }
+                DropdownMenuItem({ menu = false; model.changeCover(playlistCoverId(id), null) }) {
+                    Text(stringResource(R.string.cover_reset))
+                }
                 DropdownMenuItem({ menu = false; showRename = true }) { Text(stringResource(R.string.rename_playlist)) }
                 DropdownMenuItem({ menu = false; confirmDelete = true }) { Text(stringResource(R.string.delete_playlist)) }
             }
         }
     }
-    SongList(model, TrackSelection(TrackFilter.PLAYLIST, id.toString()), now, bottom, R.string.empty_playlist,
+    SongList(model, selection, now, bottom, R.string.empty_playlist,
         playlistId = id)
     if (showRename) InputDialog(stringResource(R.string.rename_playlist), stringResource(R.string.playlist_name),
         stringResource(R.string.save), initial = title, onClose = { showRename = false },
@@ -308,6 +404,7 @@ internal fun SongList(
     model: MainViewModel, selection: TrackSelection, playingId: String?, bottom: Dp,
     empty: Int, detail: Int? = null, playlistId: Long? = null, allowPlaylistActions: Boolean = false,
     alphabet: Map<String, Int> = emptyMap(), headerCount: Int = 0,
+    selected: Set<String> = emptySet(), selectTrack: ((String) -> Unit)? = null,
     header: LazyListScope.() -> Unit = {},
 ) {
     var requestedRank by rememberSaveable(selection.order) { mutableIntStateOf(-1) }
@@ -335,6 +432,7 @@ internal fun SongList(
         }
     }
     val favorites by model.favorites.collectAsStateWithLifecycle()
+    val ranks = if (selection.scope.isNotBlank()) listRanks(model, selection.scope) else emptyMap()
     Box(Modifier.fillMaxSize()) {
         val awaitingJump = jumpPending && songs.itemCount == 0 && songs.loadState.refresh is LoadState.Loading
         if (awaitingJump) {
@@ -352,8 +450,9 @@ internal fun SongList(
                         Box(Modifier.fillMaxWidth().height(65.dp))
                         return@items
                     }
-                    TrackRow(model, track, track.id in favorites, track.id == playingId, playlistId, allowPlaylistActions) {
-                        model.play(track, selection)
+                    TrackRow(model, track, track.id in favorites, track.id == playingId, playlistId, allowPlaylistActions,
+                        selection.scope, ranks[track.id]?.pinned == true, track.id in selected, selectTrack != null) {
+                        if (selectTrack != null) selectTrack(track.id) else model.play(track, selection)
                     }
                 }
                 val load = if (songs.loadState.refresh is LoadState.NotLoading) songs.loadState.append else songs.loadState.refresh
@@ -375,17 +474,19 @@ internal fun SongList(
 @Composable
 private fun TrackRow(
     model: MainViewModel, track: Track, favored: Boolean, playing: Boolean, playlistId: Long?,
-    allowPlaylistActions: Boolean, onPlay: () -> Unit,
+    allowPlaylistActions: Boolean, scope: String, pinned: Boolean, checked: Boolean, selecting: Boolean,
+    onPlay: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     var playlistPicker by rememberSaveable { mutableStateOf(false) }
     var createPlaylist by rememberSaveable { mutableStateOf(false) }
     val color = MaterialTheme.colors
+    val chooseCover = coverPicker(model, track.id)
     Row(
         Modifier.fillMaxWidth().heightIn(min = 65.dp)
-            .background(if (playing) LocalDecorativeAccent.current.copy(alpha = .18f) else color.background.copy(alpha = 0f))
-            .clickable(onClickLabel = stringResource(R.string.play), onClick = onPlay)
-            .testTag("track:" + track.id).padding(start = 20.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
+            .background(if (playing || checked) LocalDecorativeAccent.current.copy(alpha = .18f) else color.background.copy(alpha = 0f))
+            .clickable(onClickLabel = stringResource(if (selecting) R.string.select_songs else R.string.play), onClick = onPlay)
+            .testTag("track:" + track.id).padding(start = 20.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Artwork(track, model.covers, 46.dp)
@@ -396,11 +497,16 @@ private fun TrackRow(
             Text(description.ifBlank { stringResource(R.string.unknown_artist) }, style = MaterialTheme.typography.caption,
                 color = supportingColor(), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        if (pinned) GlyphIcon(Glyph.StarOn, tint = LocalDecorativeAccent.current, size = 15.dp)
         if (favored) GlyphIcon(Glyph.HeartOn, tint = color.primary, size = 15.dp)
-        Box {
+        if (selecting) Checkbox(checked, { onPlay() }, Modifier.testTag("select-track:" + track.id))
+        else Box {
             GlyphButton(Glyph.More, stringResource(R.string.more), { menu = true },
                 modifier = Modifier.testTag("track-menu:" + track.id))
             DropdownMenu(menu, { menu = false }) {
+                if (scope.isNotBlank()) PinMenuItem(pinned) { menu = false; model.togglePin(scope, track.id) }
+                DropdownMenuItem({ menu = false; chooseCover() }) { Text(stringResource(R.string.cover_change)) }
+                DropdownMenuItem({ menu = false; model.changeCover(track.id, null) }) { Text(stringResource(R.string.cover_reset)) }
                 DropdownMenuItem({ menu = false; model.toggleFavorite(track.id) }) {
                     Text(stringResource(if (favored) R.string.favorite_remove else R.string.favorite_add))
                 }
@@ -471,8 +577,9 @@ private val LibraryCategory.group: TrackFilter get() = when (this) {
     LibraryCategory.ARTISTS -> TrackFilter.ARTIST
     else -> TrackFilter.FOLDER
 }
-private val TrackOrder.label: Int get() = when (this) {
+internal val TrackOrder.label: Int get() = when (this) {
     TrackOrder.TITLE -> R.string.sort_title
     TrackOrder.ARTIST -> R.string.sort_artist
     TrackOrder.RECENT -> R.string.sort_recent
+    TrackOrder.CUSTOM -> R.string.sort_custom
 }

@@ -10,21 +10,29 @@ import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 private const val TRACKS_SQL = """
-    SELECT * FROM tracks WHERE available = 1
+    SELECT tracks.* FROM tracks LEFT JOIN list_ranks r ON r.scope = :scope AND r.itemId = tracks.id
+    WHERE available = 1
     AND (:kind != 'ALBUM' OR albumKey = :key)
     AND (:kind != 'ARTIST' OR artist = :key)
     AND (:kind != 'FOLDER' OR folderKey = :key)
     AND (:kind != 'FAVORITES' OR id IN (SELECT trackId FROM favorites))
     AND (:pattern = '' OR title LIKE :pattern ESCAPE '\' OR artist LIKE :pattern ESCAPE '\'
         OR album LIKE :pattern ESCAPE '\')
-    ORDER BY CASE WHEN :sort = 'RECENT' THEN dateAdded END DESC,
+    ORDER BY COALESCE(r.pinned, 0) DESC,
+        CASE WHEN :sort = 'CUSTOM' AND r.position IS NULL THEN 1 ELSE 0 END,
+        CASE WHEN :sort = 'CUSTOM' THEN r.position END,
+        CASE WHEN :sort = 'RECENT' THEN dateAdded END DESC,
         CASE WHEN :sort = 'ARTIST' THEN artistSort END,
         titleSort, id
 """
 private const val PLAYLIST_SQL = """
     SELECT t.* FROM playlist_entries AS e
     INNER JOIN tracks AS t ON t.id = e.trackId
-    WHERE e.playlistId = :playlistId AND t.available = 1 ORDER BY e.position
+    LEFT JOIN list_ranks r ON r.scope = :scope AND r.itemId = t.id
+    WHERE e.playlistId = :playlistId AND t.available = 1 ORDER BY COALESCE(r.pinned, 0) DESC,
+        CASE WHEN :sort = 'CUSTOM' AND r.position IS NULL THEN 1 ELSE 0 END,
+        CASE WHEN :sort = 'CUSTOM' THEN COALESCE(r.position, e.position) END,
+        t.titleSort, t.id
 """
 
 @Dao
@@ -44,19 +52,19 @@ interface LibraryDao {
     fun artistBuckets(): Flow<List<AlphabetBucket>>
 
     @Query(TRACKS_SQL)
-    fun tracks(kind: String, key: String, pattern: String, sort: String): PagingSource<Int, Track>
+    fun tracks(kind: String, key: String, pattern: String, sort: String, scope: String): PagingSource<Int, Track>
 
     @Query(TRACKS_SQL)
-    suspend fun tracksForQueue(kind: String, key: String, pattern: String, sort: String): List<Track>
+    suspend fun tracksForQueue(kind: String, key: String, pattern: String, sort: String, scope: String): List<Track>
 
     @Query(PLAYLIST_SQL)
-    fun playlistTracks(playlistId: Long): PagingSource<Int, Track>
+    fun playlistTracks(playlistId: Long, sort: String, scope: String): PagingSource<Int, Track>
 
     @Query("SELECT trackId FROM playlist_entries WHERE playlistId = :playlistId")
     fun playlistMemberIds(playlistId: Long): Flow<List<String>>
 
     @Query(PLAYLIST_SQL)
-    suspend fun playlistTracksForQueue(playlistId: Long): List<Track>
+    suspend fun playlistTracksForQueue(playlistId: Long, sort: String = "CUSTOM", scope: String = "track:PLAYLIST:$playlistId"): List<Track>
 
     @Query("""
         SELECT
@@ -67,7 +75,7 @@ interface LibraryDao {
         GROUP BY CASE :kind WHEN 'ALBUM' THEN albumKey WHEN 'ARTIST' THEN artist ELSE folderKey END
         ORDER BY name COLLATE NOCASE, id
     """)
-    fun groups(kind: String): PagingSource<Int, LibraryGroup>
+    fun groups(kind: String): Flow<List<LibraryGroup>>
 
     @Query("SELECT COUNT(*) FROM tracks WHERE available = 1")
     fun count(): Flow<Int>
@@ -80,6 +88,9 @@ interface LibraryDao {
 
     @Query("SELECT * FROM tracks WHERE available = 1 AND id IN (:ids)")
     suspend fun availableTracks(ids: List<String>): List<Track>
+
+    @Query("SELECT trackKey FROM published_downloads")
+    suspend fun publishedIds(): List<String>
 
     @Query("SELECT * FROM tracks")
     suspend fun indexRows(): List<Track>
@@ -139,6 +150,9 @@ interface LibraryDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun addFavorite(favorite: Favorite)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun addFavorites(favorites: List<Favorite>)
+
     @Delete
     suspend fun deleteFavorite(favorite: Favorite)
 
@@ -181,6 +195,9 @@ interface LibraryDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun addToPlaylist(entry: PlaylistEntry)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun addPlaylistEntries(entries: List<PlaylistEntry>): List<Long>
 
     @Query("DELETE FROM playlist_entries WHERE playlistId = :playlistId AND trackId = :trackId")
     suspend fun removeFromPlaylist(playlistId: Long, trackId: String)

@@ -2,6 +2,15 @@ package app.semplice.player.design
 
 import android.text.format.Formatter
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.clickable
+import androidx.compose.material.Checkbox
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import app.semplice.player.downloads.DownloadTask
+import app.semplice.player.library.orderItems
+import app.semplice.player.library.TrackOrder
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,13 +42,53 @@ internal fun DownloadsScene(model: MainViewModel, bottom: Dp) {
     val tasks by model.pluginDownloads.collectAsStateWithLifecycle()
     val config by model.settings.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val scope = "downloads:history"
+    val order = listOrder(model, scope, TrackOrder.RECENT)
+    val ranks = listRanks(model, scope)
+    var editing by rememberSaveable { mutableStateOf(false) }
+    var selected by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var confirm by rememberSaveable { mutableStateOf(false) }
+    val (active, finished) = remember(tasks) { tasks.partition { it.state in activeStages } }
+    val history = remember(finished, ranks, order) {
+        if (order == TrackOrder.RECENT) finished.sortedByDescending { ranks[it.trackId]?.pinned == true }
+        else orderItems(finished, ranks, order, DownloadTask::trackId, DownloadTask::title)
+    }
+    val forDelete = tasks.filter { it.token in selected }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(if (editing) R.string.download_select_records else R.string.download_records), Modifier.weight(1f),
+            color = supportingColor())
+        if (editing) {
+            GlyphButton(Glyph.Trash, stringResource(R.string.delete_records), { confirm = true }, enabled = forDelete.isNotEmpty(),
+                modifier = Modifier.testTag("download-delete-selected"))
+            TextButton({ editing = false; selected = emptyList() }) { Text(stringResource(R.string.done)) }
+        } else {
+            ListOrderButton(model, scope, order, recentOption = true) { history.map { OrderRow(it.trackId, it.title) } }
+            GlyphButton(Glyph.Edit, stringResource(R.string.download_select_records), { editing = true },
+                Modifier.testTag("download-edit-records"), enabled = tasks.isNotEmpty())
+        }
+    }
     LazyColumn(contentPadding = PaddingValues(top = 6.dp, bottom = bottom + 8.dp),
         modifier = Modifier.fillMaxWidth().testTag("plugin-downloads")) {
         if (tasks.isEmpty()) item { EmptyScene(Glyph.Download, stringResource(R.string.download_empty)) }
-        items(tasks, key = { it.trackId }) { task ->
+        if (active.isNotEmpty()) item {
+            Text(stringResource(R.string.download_in_progress), Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.caption, color = supportingColor())
+        }
+        items(active + history, key = { it.trackId }) { task ->
             val state = task.state
-            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 9.dp)) {
-                Text(task.title, style = MaterialTheme.typography.subtitle1)
+            val checked = task.token in selected
+            val toggle = { selected = if (checked) selected - task.token else selected + task.token }
+            Column(Modifier.fillMaxWidth().then(if (editing) Modifier.clickable(onClick = toggle) else Modifier)
+                .padding(start = 20.dp, end = 8.dp, top = 9.dp, bottom = 9.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (editing) Checkbox(checked, { toggle() }, Modifier.testTag("download-select:" + task.trackId))
+                    Text(task.title, Modifier.weight(1f), style = MaterialTheme.typography.subtitle1)
+                    if (!editing && state !in activeStages) {
+                        val pinned = ranks[task.trackId]?.pinned == true
+                        if (pinned) GlyphIcon(Glyph.StarOn, size = 15.dp)
+                        PinOnlyMenu(pinned) { model.togglePin(scope, task.trackId) }
+                    }
+                }
                 if (task.artist.isNotEmpty()) Text(task.artist, color = supportingColor(), style = MaterialTheme.typography.caption)
                 val status = when (state) {
                     DownloadStage.QUEUED -> R.string.download_queued
@@ -58,7 +107,7 @@ internal fun DownloadsScene(model: MainViewModel, bottom: Dp) {
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(status), Modifier.weight(1f), style = MaterialTheme.typography.body2, color = supportingColor())
-                    when (state) {
+                    if (!editing) when (state) {
                         DownloadStage.QUEUED, DownloadStage.DOWNLOADING ->
                             TextButton(onClick = { model.cancelDownload(task) }) { Text(stringResource(R.string.cancel)) }
                         DownloadStage.FAILED, DownloadStage.CANCELLED ->
@@ -81,4 +130,12 @@ internal fun DownloadsScene(model: MainViewModel, bottom: Dp) {
             Divider()
         }
     }
+    if (confirm) ConfirmDialog(stringResource(R.string.delete_records),
+        stringResource(if (forDelete.any { it.state in activeStages }) R.string.download_delete_active
+            else R.string.download_delete_hint),
+        onClose = { confirm = false }, confirm = {
+            model.deleteDownloadRecords(forDelete)
+            confirm = false; selected = emptyList(); editing = false
+        })
 }
+private val activeStages = setOf(DownloadStage.QUEUED, DownloadStage.DOWNLOADING, DownloadStage.FINISHING)

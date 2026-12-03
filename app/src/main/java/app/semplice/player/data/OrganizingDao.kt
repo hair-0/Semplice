@@ -1,0 +1,62 @@
+package app.semplice.player.data
+
+import androidx.room.Dao
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
+
+@Entity(tableName = "scan_exclusions")
+data class ScanExclusion(@PrimaryKey val key: String, val label: String, val enabled: Boolean = true)
+
+@Entity(tableName = "list_ranks", primaryKeys = ["scope", "itemId"])
+data class ListRank(val scope: String, val itemId: String, val pinned: Boolean = false, val position: Int? = null)
+
+@Entity(tableName = "list_modes")
+data class ListMode(@PrimaryKey val scope: String, val order: String)
+
+@Entity(tableName = "online_favorites", primaryKeys = ["provider", "video", "part"])
+data class OnlineFavorite(val provider: String, val video: String, val part: String, val title: String,
+    val artist: String, val album: String, val artwork: String?) {
+    val key: String get() = "$provider:$video:$part"
+}
+
+@Entity(tableName = "search_history", primaryKeys = ["provider", "key"])
+data class SearchRecord(val provider: String, val key: String, val text: String, val searchedAt: Long)
+
+@Entity(tableName = "published_downloads", primaryKeys = ["sourceId", "trackId"])
+data class PublishedDownload(val sourceId: String, val trackId: String, val trackKey: String)
+
+@Dao
+interface OrganizingDao {
+    @Query("SELECT * FROM scan_exclusions") fun exclusions(): Flow<List<ScanExclusion>>
+    @Query("SELECT * FROM scan_exclusions") suspend fun exclusionRows(): List<ScanExclusion>
+    @Upsert suspend fun saveExclusion(item: ScanExclusion)
+    @Query("DELETE FROM scan_exclusions WHERE `key` = :key") suspend fun deleteExclusion(key: String)
+
+    @Query("SELECT * FROM list_ranks WHERE scope = :scope") fun ranks(scope: String): Flow<List<ListRank>>
+    @Query("SELECT * FROM list_ranks WHERE scope = :scope") suspend fun rankRows(scope: String): List<ListRank>
+    @Query("SELECT * FROM list_modes WHERE scope = :scope") fun mode(scope: String): Flow<ListMode?>
+    @Upsert suspend fun saveMode(mode: ListMode)
+    @Upsert suspend fun saveRanks(ranks: List<ListRank>)
+
+    @Query("SELECT * FROM online_favorites")
+    fun onlineFavorites(): Flow<List<OnlineFavorite>>
+    @Upsert suspend fun saveOnlineFavorites(rows: List<OnlineFavorite>)
+    @Query("DELETE FROM online_favorites WHERE provider = :provider AND video = :video AND part = :part")
+    suspend fun deleteOnlineFavorite(provider: String, video: String, part: String)
+
+    @Query("SELECT * FROM search_history WHERE provider = :provider ORDER BY searchedAt DESC, `key` LIMIT 200")
+    fun searchHistory(provider: String): Flow<List<SearchRecord>>
+    @Upsert suspend fun saveSearch(record: SearchRecord)
+    @Query("DELETE FROM search_history WHERE provider = :provider AND `key` IN (:keys)")
+    suspend fun deleteSearches(provider: String, keys: List<String>)
+    @Query("""DELETE FROM search_history WHERE provider = :provider AND `key` NOT IN
+        (SELECT `key` FROM search_history WHERE provider = :provider ORDER BY searchedAt DESC, `key` LIMIT 200)""")
+    suspend fun pruneSearches(provider: String)
+
+    @Query("SELECT trackKey FROM published_downloads WHERE sourceId = :source AND trackId = :id")
+    suspend fun publishedTrack(source: String, id: String): String?
+    @Upsert suspend fun savePublished(item: PublishedDownload)
+}

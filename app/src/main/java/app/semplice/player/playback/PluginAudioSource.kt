@@ -1,6 +1,7 @@
 package app.semplice.player.playback
 
 import android.net.Uri
+import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -34,7 +35,8 @@ internal fun PluginTrack.asMediaItem(): MediaItem {
         .setUri(location).setMimeType("audio/mp4")
         .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(location).build())
         .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist).setAlbumTitle(album)
-            .setArtworkUri(artwork?.let { Uri.parse(it.toString()) }).setIsPlayable(true).build())
+            .setArtworkUri(artwork?.let { Uri.parse(it.toString()) }).setIsPlayable(true)
+            .setExtras(Bundle().apply { putInt("semplice.sourcePart", part) }).build())
         .build()
 }
 

@@ -1,6 +1,13 @@
 package app.semplice.player.design
 
 import android.graphics.Bitmap
+import android.net.Uri
+import androidx.compose.material.AlertDialog
+import androidx.compose.material.Checkbox
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -37,7 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -50,19 +57,68 @@ import app.semplice.player.R
 import app.semplice.player.downloads.DownloadStage
 import app.semplice.player.plugins.BiliAction
 import app.semplice.player.plugins.PluginIssue
+import app.semplice.player.plugins.BiliQuery
+import app.semplice.player.plugins.parseBiliQuery
+import kotlinx.coroutines.delay
 import app.semplice.player.plugins.bilibiliPage
 import app.semplice.player.plugins.bilibiliSearchPage
 import app.semplice.player.plugins.downloadKey
 
 @Composable
-internal fun SearchScene(model: MainViewModel, bottom: Dp, onManagePlugins: () -> Unit) {
+internal fun SearchScene(model: MainViewModel, bottom: Dp, onDownloads: () -> Unit, onManagePlugins: () -> Unit) {
     val preferences by model.settings.collectAsStateWithLifecycle()
-    if (!preferences.bilibiliEnabled) {
-        TopLine(stringResource(R.string.nav_search))
+    val browser = model.biliBrowser
+    val view by browser.view.collectAsStateWithLifecycle()
+    val cooldown by browser.cooldown.collectAsStateWithLifecycle()
+    var remaining by rememberSaveable { mutableLongStateOf(0L) }
+    LaunchedEffect(cooldown) {
+        do {
+            remaining = browser.cooldownRemaining()
+            if (remaining <= 0) break
+            delay(minOf(remaining, 250L))
+        } while (true)
+    }
+    val downloads by model.pluginDownloads.collectAsStateWithLifecycle()
+    val completed = downloads.filter { it.state == DownloadStage.COMPLETE }.mapTo(hashSetOf()) { it.trackId }
+    val focus = LocalFocusManager.current
+    val context = LocalContext.current
+    var netease by rememberSaveable { mutableStateOf(false) }
+    var history by rememberSaveable { mutableStateOf(false) }
+    var fallback by rememberSaveable { mutableStateOf<String?>(null) }
+    var input by rememberSaveable { mutableStateOf(view.keyword) }
+    val cooldownBlocksInput = remaining > 0 && runCatching { parseBiliQuery(input) is BiliQuery.Keyword }.getOrDefault(false)
+    val search = {
+        focus.clearFocus()
+        if (!cooldownBlocksInput) model.searchBilibili(input)
+    }
+    fun openOfficial(url: String) {
+        if (!openOfficialBilibili(context, Uri.parse(url))) fallback = url
+    }
+    TopLine(stringResource(R.string.nav_search)) {
+        if (!netease) GlyphButton(Glyph.Clock, stringResource(R.string.search_history), { history = true },
+            Modifier.testTag("search-history"))
+        GlyphButton(Glyph.Settings, stringResource(R.string.plugin_management), onManagePlugins)
+        GlyphButton(Glyph.Download, stringResource(R.string.download_manager), onDownloads, Modifier.testTag("search-downloads"))
+    }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        ChoicePill(stringResource(R.string.bili_name), !netease, { netease = false }, Modifier.testTag("search-source-bili"))
+        ChoicePill(stringResource(R.string.netease_search), netease, {
+            netease = true
+            focus.clearFocus()
+            browser.clear()
+        }, Modifier.testTag("search-source-netease"))
+    }
+    if (history) SearchHistoryDialog(model, { history = false }, preferences.bilibiliEnabled) {
+        input = it; model.searchBilibili(it); history = false
+    }
+    fallback?.let { BilibiliFallback(model, it) { fallback = null } }
+    if (netease || !preferences.bilibiliEnabled) {
         LazyColumn(contentPadding = PaddingValues(top = 16.dp, bottom = bottom + 8.dp),
             modifier = Modifier.fillMaxWidth().testTag("search-placeholder")) {
             item {
-                EmptyScene(Glyph.Search, stringResource(R.string.bili_name), stringResource(R.string.bili_disabled)) {
+                if (netease) EmptyScene(Glyph.Search, stringResource(R.string.netease_search),
+                    stringResource(R.string.netease_pending))
+                else EmptyScene(Glyph.Search, stringResource(R.string.bili_name), stringResource(R.string.bili_disabled)) {
                     TextButton(onClick = onManagePlugins, modifier = Modifier.testTag("search-manage-plugins")) {
                         Text(stringResource(R.string.plugin_management))
                     }
@@ -71,28 +127,20 @@ internal fun SearchScene(model: MainViewModel, bottom: Dp, onManagePlugins: () -
         }
         return
     }
-    val browser = model.biliBrowser
-    val view by browser.view.collectAsStateWithLifecycle()
-    val downloads by model.pluginDownloads.collectAsStateWithLifecycle()
-    val completed = downloads.filter { it.state == DownloadStage.COMPLETE }.mapTo(hashSetOf()) { it.trackId }
-    val focus = LocalFocusManager.current
-    val uriHandler = LocalUriHandler.current
-    var input by rememberSaveable { mutableStateOf(view.keyword) }
-    val search = { focus.clearFocus(); browser.search(input) }
-    val openOfficial: () -> Unit = {
-        runCatching { uriHandler.openUri(bilibiliSearchPage(view.keyword).toString()) }
-            .onFailure { model.showMessage(R.string.action_failed) }
-    }
-    TopLine(stringResource(R.string.bili_name)) {
-        GlyphButton(Glyph.Settings, stringResource(R.string.plugin_management), onManagePlugins)
-    }
     OutlinedTextField(input, { input = it.take(2_048) },
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).testTag("bili-search-input"),
         label = { Text(stringResource(R.string.bili_search_hint)) }, singleLine = true,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { search() }),
-        trailingIcon = { GlyphButton(Glyph.Search, stringResource(R.string.nav_search), search,
-            modifier = Modifier.testTag("bili-search-submit"), enabled = input.isNotBlank()) },
+        trailingIcon = {
+            Row {
+                GlyphButton(Glyph.Close, stringResource(R.string.clear_search), {
+                    input = ""; browser.clear(); focus.clearFocus()
+                }, Modifier.testTag("bili-search-clear"), enabled = input.isNotEmpty() || view.submitted)
+                GlyphButton(Glyph.Search, stringResource(R.string.nav_search), search,
+                    modifier = Modifier.testTag("bili-search-submit"), enabled = input.isNotBlank() && !cooldownBlocksInput)
+            }
+        },
     )
     LazyColumn(contentPadding = PaddingValues(top = 5.dp, bottom = bottom + 12.dp),
         modifier = Modifier.fillMaxWidth().testTag("bili-search-results")) {
@@ -102,21 +150,27 @@ internal fun SearchScene(model: MainViewModel, bottom: Dp, onManagePlugins: () -
                     horizontalArrangement = Arrangement.SpaceBetween) {
                     TextButton(onClick = { browser.back() }) { Text(stringResource(R.string.bili_new_search)) }
                     TextButton(onClick = {
-                        runCatching { uriHandler.openUri(bilibiliPage(id, view.focusedPart).toString()) }
-                            .onFailure { model.showMessage(R.string.action_failed) }
+                        openOfficial(bilibiliPage(id, view.focusedPart).toString())
                     }) { Text(stringResource(R.string.bili_open_original)) }
                 }
             }
+        }
+        if (remaining > 0 && view.videoId == null && (view.submitted || input.isNotBlank())) item {
+            Text(stringResource(R.string.bili_cooldown, (remaining + 999L) / 1000L),
+                Modifier.padding(horizontal = 20.dp, vertical = 8.dp).testTag("bili-search-cooldown"), color = supportingColor())
         }
         view.issue?.let { issue ->
             item {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
                     Text(stringResource(issue.label), color = MaterialTheme.colors.error)
                     if (issue in setOf(PluginIssue.NETWORK, PluginIssue.LIMIT, PluginIssue.VERIFY, PluginIssue.PROTOCOL)) {
-                        TextButton(onClick = browser::retry) { Text(stringResource(R.string.retry)) }
+                        TextButton(onClick = browser::retry, enabled = remaining == 0L || view.videoId != null) {
+                            Text(stringResource(R.string.retry))
+                        }
                     }
                     if (view.keyword.isNotBlank() && issue != PluginIssue.DISABLED) {
-                        TextButton(onClick = openOfficial, modifier = Modifier.testTag("bili-official-search")) {
+                        TextButton(onClick = { openOfficial(bilibiliSearchPage(view.keyword).toString()) },
+                            modifier = Modifier.testTag("bili-official-search")) {
                             Text(stringResource(R.string.bili_open_search))
                         }
                     }
@@ -141,7 +195,7 @@ internal fun SearchScene(model: MainViewModel, bottom: Dp, onManagePlugins: () -
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 64.dp)
                         .background(if (track.part == view.focusedPart) LocalDecorativeAccent.current.copy(alpha = .12f)
-                            else MaterialTheme.colors.background)
+                            else Color.Transparent)
                         .padding(start = 20.dp, end = 8.dp, top = 5.dp, bottom = 5.dp)
                         .testTag("bili-part-${track.part}"),
                     verticalAlignment = Alignment.CenterVertically,
@@ -162,7 +216,7 @@ internal fun SearchScene(model: MainViewModel, bottom: Dp, onManagePlugins: () -
                 Text(stringResource(R.string.bili_loading), Modifier.padding(top = 8.dp), color = supportingColor())
             }
         }
-        if (view.nextPage != null && !view.loading && view.issue == null) item {
+        if (view.nextPage != null && !view.loading && view.issue == null && remaining == 0L) item {
             TextButton(onClick = browser::more, modifier = Modifier.padding(start = 12.dp)) {
                 Text(stringResource(R.string.bili_more))
             }
@@ -171,6 +225,40 @@ internal fun SearchScene(model: MainViewModel, bottom: Dp, onManagePlugins: () -
             EmptyScene(Glyph.Search, stringResource(if (view.submitted) R.string.bili_no_results else R.string.bili_search_prompt))
         }
     }
+}
+
+@Composable
+private fun SearchHistoryDialog(model: MainViewModel, close: () -> Unit, canSearch: Boolean, run: (String) -> Unit) {
+    val rows by model.searchHistory.collectAsStateWithLifecycle(emptyList())
+    var editing by rememberSaveable { mutableStateOf(false) }
+    var selected by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    AlertDialog(onDismissRequest = close, title = { Text(stringResource(R.string.search_history)) },
+        text = {
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp).testTag("search-history-list")) {
+                if (rows.isEmpty()) item { Text(stringResource(R.string.search_history_empty)) }
+                items(rows, key = { it.key }) { row ->
+                    val checked = row.key in selected
+                    val toggle = { selected = if (checked) selected - row.key else selected + row.key }
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .clickable(enabled = editing || canSearch) { if (editing) toggle() else run(row.text) },
+                        verticalAlignment = Alignment.CenterVertically) {
+                        if (editing) Checkbox(checked, { toggle() }, Modifier.testTag("search-history-select:" + row.key))
+                        Text(row.text, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (editing) {
+                    model.deleteSearchHistory(selected.toSet()); selected = emptyList(); editing = false
+                } else editing = true
+            }, enabled = if (editing) selected.isNotEmpty() else rows.isNotEmpty(),
+                modifier = Modifier.testTag(if (editing) "search-history-delete" else "search-history-edit")) {
+                Text(stringResource(if (editing) R.string.delete_records else R.string.select_records))
+            }
+        },
+        dismissButton = { TextButton(close) { Text(stringResource(R.string.done)) } })
 }
 
 @Composable

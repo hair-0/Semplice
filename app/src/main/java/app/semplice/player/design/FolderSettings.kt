@@ -17,6 +17,7 @@ import androidx.compose.material.LinearProgressIndicator
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
+import androidx.compose.material.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,6 +36,13 @@ import app.semplice.player.library.FolderScanPhase
 @Composable
 internal fun FolderSettings(model: MainViewModel, bottom: Dp) {
     val folders by model.library.folders.collectAsStateWithLifecycle(emptyList())
+    val exclusions by model.library.exclusions.collectAsStateWithLifecycle(emptyList())
+    val audio = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
+        if (it.isNotEmpty()) model.importAudio(it)
+    }
+    val exclude = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) {
+        if (it != null) model.addScanExclusion(it)
+    }
     val reports by model.library.folderReports.collectAsStateWithLifecycle()
     var expected by rememberSaveable { mutableStateOf<String?>(null) }
     var removing by rememberSaveable { mutableStateOf<String?>(null) }
@@ -46,6 +54,8 @@ internal fun FolderSettings(model: MainViewModel, bottom: Dp) {
     LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottom + 12.dp),
         modifier = Modifier.fillMaxWidth().testTag("folder-management")) {
         item {
+            TextButton(onClick = { audio.launch(arrayOf("audio/*", "application/ogg")) },
+                modifier = Modifier.testTag("manual-add-files")) { Text(stringResource(R.string.manual_add_files)) }
             TextButton(onClick = {
                 expected = null
                 runCatching { picker.launch(null) }.onFailure { model.showMessage(R.string.folder_import_failed) }
@@ -90,6 +100,20 @@ internal fun FolderSettings(model: MainViewModel, bottom: Dp) {
                     }) { Text(stringResource(if (busy) R.string.cancel else R.string.remove)) }
                 }
                 Divider()
+            }
+        }
+        item {
+            Text(stringResource(R.string.scan_exclusions), style = MaterialTheme.typography.h6, modifier = Modifier.padding(top = 18.dp))
+            Text(stringResource(R.string.scan_exclusions_hint), style = MaterialTheme.typography.body2, color = supportingColor())
+            TextButton(onClick = { exclude.launch(null) }) { Text(stringResource(R.string.scan_exclusion_add)) }
+        }
+        items(exclusions, key = { it.key }) { rule ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text(rule.label, modifier = Modifier.weight(1f))
+                if (!rule.key.startsWith("preset:")) TextButton(onClick = { model.removeScanExclusion(rule) }) {
+                    Text(stringResource(R.string.remove))
+                }
+                Switch(rule.enabled, { model.setScanExclusion(rule, it) })
             }
         }
     }

@@ -25,18 +25,6 @@ internal class MediaIndex(private val context: Context) {
     fun hasAudioPermission(): Boolean =
         ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED
 
-    fun volumes(): Set<String> = MediaStore.getExternalVolumeNames(context)
-
-    fun readVolume(volume: String): List<Track>? =
-        resolver.query(
-            MediaStore.Audio.Media.getContentUri(volume), baseProjection,
-            MediaStore.MediaColumns.IS_PENDING + " = 0",
-            null, null,
-        )?.use { cursor ->
-            val reader = TrackReader(cursor, volume)
-            buildList { while (cursor.moveToNext()) add(reader.row()) }
-        }
-
     fun readMedia(uri: Uri): Track? {
         val volume = uri.pathSegments.firstOrNull() ?: return null
         return resolver.query(uri, baseProjection, null, null, null)?.use { cursor ->
@@ -68,7 +56,7 @@ internal class MediaIndex(private val context: Context) {
         }
     }
 
-    private fun isDocumentReadable(uri: Uri): Boolean = runCatching {
+    fun isDocumentReadable(uri: Uri): Boolean = runCatching {
         // Query existence without reading audio bytes or fetching embedded art during an index pass.
         resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
             ?.use { it.moveToFirst() } == true

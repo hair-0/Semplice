@@ -90,7 +90,15 @@ internal class LyricsStore(private val app: Context) {
 
     suspend fun import(id: String, source: Uri) = withContext(Dispatchers.IO) {
         val bytes = resolver.openInputStream(source)?.use(::readBounded) ?: throw IOException("Cannot open LRC")
-        if (parseBytes(bytes).isEmpty()) throw IOException("No lyrics")
+        save(id, bytes)
+    }
+
+    suspend fun saveText(id: String, text: String) = withContext(Dispatchers.IO) {
+        save(id, text.encodeToByteArray())
+    }
+
+    private fun save(id: String, bytes: ByteArray) {
+        if (bytes.size > MAX_LRC || parseBytes(bytes).isEmpty()) throw IOException("No lyrics")
         if (!directory.isDirectory && !directory.mkdirs()) throw IOException("Cannot store LRC")
         val file = file(id)
         val output = file.startWrite()

@@ -126,6 +126,15 @@ class BiliPipelineTest {
                 repeat(2) { graph.downloads.enqueue(track) }
                 assertEquals(task.token, dao.get(task.sourceId, task.trackId)?.token)
                 assertEquals(3, server.requestCount)
+                graph.downloads.deleteRecords(listOf(done))
+                assertEquals(null, dao.get(task.sourceId, task.trackId))
+                assertEquals(SharedAudioState.PUBLISHED, SharedAudio(context).ownedDownloadState(uri))
+                assertEquals(file.id, graph.downloads.published(task.sourceId, task.trackId))
+                graph.downloads.enqueue(track)
+                assertEquals(null, dao.get(task.sourceId, task.trackId))
+                assertEquals(3, server.requestCount)
+                // The cleanup helper reads the saved URI from the task.
+                dao.save(done)
             } finally {
                 cleanup(task)
             }
@@ -150,9 +159,9 @@ class BiliPipelineTest {
                     }
                     Uri.parse(uri)
                 }
-                dao.cancel(task.token)
+                graph.downloads.deleteRecords(listOf(requireNotNull(dao.get(task.sourceId, task.trackId))))
                 withTimeout(8_000) { transfer.cancelAndJoin() }
-                assertEquals(DownloadStage.CANCELLED, dao.get(task.sourceId, task.trackId)?.state)
+                assertEquals(null, dao.get(task.sourceId, task.trackId))
                 assertEquals(SharedAudioState.MISSING, SharedAudio(context).ownedDownloadState(pending))
                 assertFalse(transfer.isActive)
             } finally {

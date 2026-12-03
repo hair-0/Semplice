@@ -47,6 +47,7 @@ data class AppSettings(
     val audioPermissionDeniedBefore: Boolean = false,
     val launcherIcon: LauncherIconMode = LauncherIconMode.LIGHT,
     val libraryOrder: List<LibraryCategory> = LibraryCategory.entries,
+    val hiddenLibraryCategories: Set<LibraryCategory> = emptySet(),
     val alphabet: Boolean = true,
     val writeFileTags: Boolean = false,
     val bilibiliEnabled: Boolean = false,
@@ -55,6 +56,7 @@ data class AppSettings(
     val lightBackground: ThemeBackground? = null,
     val darkBackground: ThemeBackground? = null,
 ) {
+    val visibleLibraryCategories get() = libraryOrder.filterNot { it in hiddenLibraryCategories }.ifEmpty { libraryOrder.take(1) }
     fun background(pack: ThemePack) = if (pack == ThemePack.LIGHT) lightBackground else darkBackground
     fun effectiveTheme(systemDark: Boolean) = when (theme) {
         ThemeMode.LIGHT -> ThemePack.LIGHT
@@ -78,6 +80,7 @@ class SettingsRepository(context: Context) {
     private val audioDeniedKey = booleanPreferencesKey("audio_permission_denied_before")
     private val launcherIconKey = stringPreferencesKey("launcher_icon")
     private val orderKey = stringPreferencesKey("library_category_order")
+    private val hiddenLibraryKey = stringPreferencesKey("library_hidden_categories")
     private val alphabetKey = booleanPreferencesKey("song_alphabet")
     private val writeTagsKey = booleanPreferencesKey("write_file_tags")
     private val bilibiliKey = booleanPreferencesKey("bilibili_enabled")
@@ -99,6 +102,9 @@ class SettingsRepository(context: Context) {
         launcherIcon = LauncherIconMode.entries.firstOrNull { it.name == values[launcherIconKey] }
             ?: LauncherIconMode.LIGHT,
         libraryOrder = libraryOrder(values[orderKey]),
+        hiddenLibraryCategories = values[hiddenLibraryKey].orEmpty().split(',').mapNotNull { raw ->
+            LibraryCategory.entries.firstOrNull { it.name == raw }
+        }.toSet(),
         alphabet = values[alphabetKey] ?: true,
         writeFileTags = values[writeTagsKey] ?: false,
         bilibiliEnabled = values[bilibiliKey] ?: false,
@@ -153,8 +159,12 @@ class SettingsRepository(context: Context) {
                 surfaceOpacity?.coerceIn(0, 100) ?: old.surfaceOpacity).joinToString(",")
         }
     }
-    suspend fun setLibraryOrder(value: List<LibraryCategory>) {
-        store.edit { it[orderKey] = value.distinct().joinToString(",") { item -> item.name } }
+    suspend fun setLibraryOrder(value: List<LibraryCategory>, hidden: Set<LibraryCategory> = emptySet()) {
+        require(value.any { it !in hidden })
+        store.edit {
+            it[orderKey] = value.distinct().joinToString(",") { item -> item.name }
+            it[hiddenLibraryKey] = hidden.joinToString(",") { item -> item.name }
+        }
     }
     suspend fun recordAudioPermission(granted: Boolean) { store.edit { it[audioDeniedKey] = !granted } }
     internal suspend fun setLauncherIcon(mode: LauncherIconMode) { store.edit { it[launcherIconKey] = mode.name } }
