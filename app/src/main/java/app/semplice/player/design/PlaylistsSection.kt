@@ -1,0 +1,153 @@
+package app.semplice.player.design
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.AlertDialog
+import androidx.compose.material.Checkbox
+import androidx.compose.material.Divider
+import androidx.compose.material.DropdownMenu
+import androidx.compose.material.DropdownMenuItem
+import androidx.compose.material.MaterialTheme
+import androidx.compose.material.Text
+import androidx.compose.material.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.semplice.player.MainViewModel
+import app.semplice.player.R
+import app.semplice.player.library.PlaylistSummary
+import app.semplice.player.library.Track
+import kotlinx.coroutines.flow.flowOf
+
+@Composable
+internal fun PlaylistsSection(model: MainViewModel, bottom: Dp, starred: Boolean, selectStarred: (Boolean) -> Unit,
+    open: (Long, String) -> Unit) {
+    val playlists by model.playlists.collectAsStateWithLifecycle()
+    var create by rememberSaveable { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var manage by rememberSaveable { mutableStateOf(false) }
+    val entries = if (starred) playlists.filter { it.starred } else playlists
+    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp).selectableGroup(),
+        verticalAlignment = Alignment.CenterVertically) {
+        PlaylistTab(stringResource(R.string.local_playlists), !starred, Modifier.weight(1f).testTag("playlist-local-tab")) {
+            selectStarred(false)
+        }
+        PlaylistTab(stringResource(R.string.starred_playlists), starred, Modifier.weight(1.2f).testTag("playlist-starred-tab")) {
+            selectStarred(true)
+        }
+        GlyphButton(Glyph.Plus, stringResource(R.string.new_playlist), { create = true }, Modifier.testTag("new-playlist"))
+        Box {
+            GlyphButton(Glyph.More, stringResource(R.string.more), { menu = true }, Modifier.testTag("playlist-section-menu"))
+            DropdownMenu(menu, { menu = false }) {
+                DropdownMenuItem({ menu = false; manage = true }, enabled = entries.isNotEmpty()) {
+                    Text(stringResource(R.string.playlist_manage))
+                }
+            }
+        }
+    }
+    PlaylistList(starred, entries, model, bottom, open)
+    if (create) InputDialog(stringResource(R.string.new_playlist), stringResource(R.string.playlist_name), stringResource(R.string.save),
+        onClose = { create = false },
+        onSubmit = { name -> model.createPlaylist(name, onCreated = { selectStarred(false); create = false }) })
+    if (manage) ManagePlaylists(entries, starred, onClose = { manage = false }) { ids ->
+        model.managePlaylists(ids, starred)
+        manage = false
+    }
+}
+
+@Composable
+private fun PlaylistList(starred: Boolean, entries: List<PlaylistSummary>, model: MainViewModel, bottom: Dp,
+    open: (Long, String) -> Unit) {
+    val holder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    holder.SaveableStateProvider(if (starred) "starred" else "local") {
+        LazyColumn(contentPadding = PaddingValues(bottom = bottom + 8.dp), modifier = Modifier.testTag("playlist-overview")) {
+            if (entries.isEmpty()) item { EmptyScene(if (starred) Glyph.Star else Glyph.Queue,
+                stringResource(if (starred) R.string.empty_starred_playlists else R.string.empty_playlists),
+                stringResource(if (starred) R.string.empty_starred_playlists_hint else R.string.empty_playlists_detail)) }
+            items(entries, key = { it.id }) { value ->
+                val flow = remember(value.coverTrackId) { value.coverTrackId?.let(model.library::observeTrack) ?: flowOf<Track?>(null) }
+                val track by flow.collectAsStateWithLifecycle(initialValue = null)
+                Row(Modifier.fillMaxWidth().heightIn(min = 62.dp).clickable(role = Role.Button) { open(value.id, value.name) }
+                    .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Artwork(track, model.covers, 44.dp)
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text(value.name, style = MaterialTheme.typography.subtitle1, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(pluralStringResource(R.plurals.library_count, value.count, value.count),
+                            style = MaterialTheme.typography.caption, color = supportingColor())
+                    }
+                    GlyphButton(if (value.starred) Glyph.StarOn else Glyph.Star,
+                        stringResource(if (value.starred) R.string.unstar_playlist else R.string.star_playlist),
+                        { model.setPlaylistStar(value.id, !value.starred) }, Modifier.testTag("star-playlist-" + value.id),
+                        tint = if (value.starred) LocalDecorativeAccent.current else supportingColor())
+                }
+                Divider(Modifier.padding(start = 72.dp), color = MaterialTheme.colors.onSurface.copy(alpha = .08f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistTab(label: String, selected: Boolean, modifier: Modifier, click: () -> Unit) {
+    val accent = LocalDecorativeAccent.current
+    Box(modifier.heightIn(min = 48.dp).selectable(selected, onClick = click, role = Role.Tab),
+        contentAlignment = Alignment.CenterStart) {
+        Text(label, Modifier.padding(end = 2.dp, bottom = 3.dp), style = MaterialTheme.typography.button,
+            color = if (selected) accent else supportingColor(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Box(Modifier.align(Alignment.BottomStart).padding(bottom = 3.dp).width(22.dp).height(3.dp)
+            .clip(RoundedCornerShape(8.dp)).background(if (selected) accent else Color.Transparent))
+    }
+}
+
+@Composable
+private fun ManagePlaylists(entries: List<PlaylistSummary>, starred: Boolean, onClose: () -> Unit, apply: (Set<Long>) -> Unit) {
+    var ids by remember { mutableStateOf(emptySet<Long>()) }
+    var confirm by rememberSaveable { mutableStateOf(false) }
+    val verb = stringResource(if (starred) R.string.unstar_playlist else R.string.delete_playlist)
+    AlertDialog(onDismissRequest = onClose, title = { Text(stringResource(R.string.playlist_manage)) },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                items(entries, key = { it.id }) { item ->
+                    val checked = item.id in ids
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, role = Role.Checkbox) {
+                        ids = if (it) ids + item.id else ids - item.id
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked, onCheckedChange = null, modifier = Modifier.padding(end = 12.dp))
+                        Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(enabled = ids.isNotEmpty(), onClick = { if (starred) apply(ids) else confirm = true }) { Text(verb) } },
+        dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.cancel)) } })
+    if (confirm) ConfirmDialog(verb, stringResource(R.string.delete_playlist_body), onClose = { confirm = false }, confirm = { apply(ids) })
+}

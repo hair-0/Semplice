@@ -26,7 +26,7 @@ private val videoId = Regex("BV[0-9A-Za-z]{10}")
 private val apiBase = "https://api.bilibili.com/".toHttpUrl()
 private const val userAgent = "Mozilla/5.0"
 
-internal enum class PluginIssue { INVALID, RESTRICTED, LIMIT, UNAVAILABLE, NETWORK, DISABLED }
+internal enum class PluginIssue { INVALID, RESTRICTED, VERIFY, LIMIT, UNAVAILABLE, NETWORK, PROTOCOL, DISABLED }
 internal class PluginFailure(val issue: PluginIssue, cause: Throwable? = null) : IOException(issue.name, cause)
 
 internal sealed interface BiliQuery {
@@ -59,6 +59,16 @@ internal fun bilibiliPage(id: String, part: Int? = null): HttpUrl {
     return "https://www.bilibili.com/video/".toHttpUrl().newBuilder()
         .addPathSegment(id).apply { if (part != null) addQueryParameter("p", part.toString()) }.build()
 }
+
+internal fun bilibiliSearchPage(keyword: String): HttpUrl =
+    "https://search.bilibili.com/video".toHttpUrl().newBuilder()
+        .addQueryParameter("keyword", keyword).build()
+
+internal fun biliArtwork(raw: String): HttpUrl? =
+    (if (raw.startsWith("//")) "https:$raw" else raw).toHttpUrlOrNull()?.takeIf {
+        it.isHttps && it.port == 443 && it.username.isEmpty() && it.password.isEmpty() &&
+            (it.host == "hdslb.com" || it.host.endsWith(".hdslb.com"))
+    }
 
 internal fun biliTrackId(source: String, track: String): PluginTrackId? =
     if (videoId.matches(source) && track.toLongOrNull()?.let { it > 0 && it.toString() == track } == true) {
@@ -106,15 +116,7 @@ internal class BilibiliProvider(
         val data = get("x/web-interface/wbi/search/type", mapOf(
             "search_type" to "video", "keyword" to keyword, "page" to page.toString(),
         ))
-        val results = data.array("result").mapNotNull { row ->
-            val item = row as? JsonObject ?: return@mapNotNull null
-            val id = item.text("bvid").takeIf(videoId::matches) ?: return@mapNotNull null
-            val title = plainTitle(item.text("title"))
-            if (title.isBlank()) return@mapNotNull null
-            PluginSearchResult(id, title, plainTitle(item.text("author")), durationMs(item.text("duration")))
-        }.distinctBy { it.sourceId }
-        val next = data.text("numPages").toIntOrNull()?.takeIf { page < it }?.let { page + 1 }
-        return PluginSearchPage(results, next)
+        return readBiliSearch(data, page)
     }
 
     override suspend fun tracks(sourceId: String): List<PluginTrack> {
@@ -122,6 +124,7 @@ internal class BilibiliProvider(
         val data = get("x/web-interface/view", mapOf("bvid" to sourceId))
         val title = plainTitle(data.text("title")).ifBlank { sourceId }
         val artist = plainTitle(data.obj("owner").text("name"))
+        val artwork = biliArtwork(data.text("pic"))
         val pages = data.array("pages")
         return pages.mapNotNull { row ->
             val item = row as? JsonObject ?: return@mapNotNull null
@@ -129,7 +132,7 @@ internal class BilibiliProvider(
             val part = item.text("page").toIntOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
             PluginTrack(id, if (pages.size == 1) title else plainTitle(item.text("part")).ifBlank { title },
                 artist, if (pages.size == 1) "" else title, durationMs(item.text("duration")),
-                part, bilibiliPage(sourceId, part.takeIf { pages.size > 1 }))
+                part, bilibiliPage(sourceId, part.takeIf { pages.size > 1 }), artwork)
         }.distinctBy { it.id }.sortedBy { it.part }.ifEmpty { throw PluginFailure(PluginIssue.UNAVAILABLE) }
     }
 
@@ -147,23 +150,49 @@ internal class BilibiliProvider(
             .header("Referer", "https://www.bilibili.com/").header("Accept", "application/json").build()
         return http.consume(request) { response ->
             when (response.code) {
-                429, 412 -> throw PluginFailure(PluginIssue.LIMIT)
+                429 -> throw PluginFailure(PluginIssue.LIMIT)
+                412 -> throw PluginFailure(PluginIssue.VERIFY)
                 401, 403, 404, 451 -> throw PluginFailure(PluginIssue.RESTRICTED)
                 200 -> Unit
                 else -> throw PluginFailure(PluginIssue.NETWORK)
             }
             val bytes = response.body.source()
-            if (bytes.request(2_097_153L)) throw PluginFailure(PluginIssue.NETWORK)
-            val result = runCatching { Json.parseToJsonElement(bytes.readUtf8()) as JsonObject }
-                .getOrElse { throw PluginFailure(PluginIssue.NETWORK, it) }
-            when (result.text("code").toIntOrNull()) {
-                0 -> result["data"] as? JsonObject ?: throw PluginFailure(PluginIssue.UNAVAILABLE)
-                -412, -352, -509, 429 -> throw PluginFailure(PluginIssue.LIMIT)
-                -101, -403, -404, 62002, 62004, 62012 -> throw PluginFailure(PluginIssue.RESTRICTED)
-                else -> throw PluginFailure(PluginIssue.UNAVAILABLE)
-            }
+            if (bytes.request(2_097_153L)) throw PluginFailure(PluginIssue.PROTOCOL)
+            readBiliEnvelope(bytes.readUtf8())
         }
     }
+}
+
+internal fun readBiliEnvelope(body: String): JsonObject {
+    val result = runCatching { Json.parseToJsonElement(body) as JsonObject }
+        .getOrElse { throw PluginFailure(PluginIssue.PROTOCOL, it) }
+    val data = result["data"] as? JsonObject
+    if (result.text("v_voucher").isNotBlank() || data?.text("v_voucher").orEmpty().isNotBlank()) {
+        throw PluginFailure(PluginIssue.VERIFY)
+    }
+    return when (result.text("code").toIntOrNull()) {
+        0 -> data ?: throw PluginFailure(PluginIssue.PROTOCOL)
+        -412, -352 -> throw PluginFailure(PluginIssue.VERIFY)
+        -509, 429 -> throw PluginFailure(PluginIssue.LIMIT)
+        -101, -403, -404, 62002, 62004, 62012 -> throw PluginFailure(PluginIssue.RESTRICTED)
+        null -> throw PluginFailure(PluginIssue.PROTOCOL)
+        else -> throw PluginFailure(PluginIssue.UNAVAILABLE)
+    }
+}
+
+internal fun readBiliSearch(data: JsonObject, page: Int): PluginSearchPage {
+    val rows = data["result"] as? JsonArray ?: throw PluginFailure(PluginIssue.PROTOCOL)
+    val results = rows.mapNotNull { row ->
+        val item = row as? JsonObject ?: return@mapNotNull null
+        if (item.text("type").let { it.isNotEmpty() && it != "video" }) return@mapNotNull null
+        val id = item.text("bvid").takeIf(videoId::matches) ?: return@mapNotNull null
+        val title = plainTitle(item.text("title"))
+        if (title.isBlank()) return@mapNotNull null
+        PluginSearchResult(id, title, plainTitle(item.text("author")), durationMs(item.text("duration")), biliArtwork(item.text("pic")))
+    }.distinctBy { it.sourceId }
+    if (rows.isNotEmpty() && results.isEmpty()) throw PluginFailure(PluginIssue.PROTOCOL)
+    val next = data.text("numPages").toIntOrNull()?.takeIf { page < it && results.isNotEmpty() }?.let { page + 1 }
+    return PluginSearchPage(results, next)
 }
 
 internal fun readBiliAudio(data: JsonObject, bvid: String, allowed: (HttpUrl) -> Boolean = ::allowedBiliMedia): PluginAudio {

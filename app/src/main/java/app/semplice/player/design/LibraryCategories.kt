@@ -1,140 +1,97 @@
 package app.semplice.player.design
 
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material.AlertDialog
+import androidx.compose.material.Text
+import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.semplice.player.R
 import app.semplice.player.library.LibraryCategory
-import kotlinx.coroutines.isActive
 import kotlin.math.abs
 
 @Composable
-internal fun LibraryCategories(
-    savedOrder: List<LibraryCategory>, current: LibraryCategory, select: (LibraryCategory) -> Unit,
-    saveOrder: (List<LibraryCategory>) -> Unit,
-) {
-    val list = rememberLazyListState()
-    val persisted by rememberUpdatedState(savedOrder)
-    val commit by rememberUpdatedState(saveOrder)
-    var draft by remember { mutableStateOf<List<LibraryCategory>?>(null) }
-    var dragged by remember { mutableStateOf<LibraryCategory?>(null) }
-    var finger by remember { mutableFloatStateOf(0f) }
-    val edge = with(LocalDensity.current) { 42.dp.toPx() }
-    val order = draft ?: savedOrder
-
-    LaunchedEffect(savedOrder) { if (dragged == null) draft = null }
-
-    fun move(item: LibraryCategory, to: Int, from: List<LibraryCategory>): List<LibraryCategory> =
-        from.toMutableList().apply { remove(item); add(to, item) }
-
-    fun moveUnderFinger() {
-        val item = dragged ?: return
-        val now = draft ?: persisted
-        val layout = list.layoutInfo
-        val position = finger + layout.viewportStartOffset
-        val closest = layout.visibleItemsInfo.minByOrNull { abs(it.offset + it.size / 2f - position) } ?: return
-        val target = LibraryCategory.entries.firstOrNull { it.name == closest.key } ?: return
-        if (target != item) draft = move(item, now.indexOf(target), now)
-    }
-
-    LaunchedEffect(dragged, edge) {
-        if (dragged == null) return@LaunchedEffect
-        while (isActive) {
-            withFrameNanos { }
-            val width = list.layoutInfo.viewportSize.width
-            val amount = when {
-                finger < edge -> -((edge - finger) / edge).coerceIn(0f, 1f) * 15
-                finger > width - edge -> ((finger - width + edge) / edge).coerceIn(0f, 1f) * 15
-                else -> 0f
-            }
-            if (amount != 0f && list.scrollBy(amount) != 0f) moveUnderFinger()
-        }
-    }
-
+internal fun LibraryCategories(savedOrder: List<LibraryCategory>, current: LibraryCategory, select: (LibraryCategory) -> Unit) {
     LazyRow(
-        state = list,
-        modifier = Modifier.fillMaxWidth().selectableGroup().testTag("library-category-strip")
-            .pointerInput(list) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    val layout = list.layoutInfo
-                    val x = down.position.x + layout.viewportStartOffset
-                    val hit = layout.visibleItemsInfo.firstOrNull { x >= it.offset && x < it.offset + it.size }
-                    val candidate = LibraryCategory.entries.firstOrNull { it.name == hit?.key } ?: return@awaitEachGesture
-                    var result: List<LibraryCategory>? = null
-                    try {
-                        // Offer normal taps and horizontal swipes to the LazyRow. Claim an
-                        // intentional horizontal drag only after the long-press duration.
-                        awaitPointerEvent(PointerEventPass.Final)
-                        while (true) {
-                            val touch = awaitPointerEvent(PointerEventPass.Initial).changes
-                                .firstOrNull { it.id == down.id } ?: break
-                            if (touch.isConsumed) break
-                            if (!touch.pressed) {
-                                if (dragged != null) { touch.consume(); result = draft }
-                                break
-                            }
-                            val movement = touch.position - down.position
-                            if (dragged == null && movement.getDistance() > viewConfiguration.touchSlop) {
-                                if (touch.uptimeMillis - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis ||
-                                    abs(movement.x) <= abs(movement.y)
-                                ) break
-                                dragged = candidate
-                                draft = persisted
-                            }
-                            if (dragged != null) {
-                                touch.consume()
-                                finger = touch.position.x
-                                moveUnderFinger()
-                            }
-                        }
-                    } finally {
-                        dragged = null
-                        draft = null
-                    }
-                    result?.takeIf { it != persisted }?.let(commit)
-                }
-            },
+        modifier = Modifier.fillMaxWidth().selectableGroup().testTag("library-category-strip"),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        items(order, key = { it.name }) { category ->
-            val index = order.indexOf(category)
-            val earlier = stringResource(R.string.move_earlier)
-            val later = stringResource(R.string.move_later)
+        items(savedOrder, key = { it.name }) { category ->
             ChoicePill(stringResource(category.label), category == current, { select(category) },
-                Modifier.testTag("library-" + category.name).semantics {
-                    customActions = buildList {
-                        if (index > 0) add(CustomAccessibilityAction(earlier) { saveOrder(move(category, index - 1, order)); true })
-                        if (index < order.lastIndex) add(CustomAccessibilityAction(later) { saveOrder(move(category, index + 1, order)); true })
-                    }
-                })
+                Modifier.testTag("library-" + category.name))
         }
     }
+}
+
+internal fun moveCategory(order: List<LibraryCategory>, item: LibraryCategory, delta: Int): List<LibraryCategory> {
+    val from = order.indexOf(item)
+    val to = from + delta
+    if (from < 0 || to !in order.indices) return order
+    return order.toMutableList().apply { removeAt(from); add(to, item) }
+}
+
+@Composable
+internal fun EditLibraryCategories(initial: List<LibraryCategory>, onClose: () -> Unit, onSave: (List<LibraryCategory>) -> Unit) {
+    var draft by remember(initial) { mutableStateOf(initial) }
+    fun move(item: LibraryCategory, by: Int) { draft = moveCategory(draft, item, by) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(stringResource(R.string.edit_library_tabs)) },
+        text = {
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 354.dp).testTag("edit-library-order")) {
+                items(draft, key = { it.name }) { item ->
+                    val index = draft.indexOf(item)
+                    val moveRow by rememberUpdatedState<(Int) -> Unit>({ move(item, it) })
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.foundation.layout.Box(
+                            Modifier.size(40.dp, 48.dp).testTag("category-drag-" + item.name).pointerInput(item) {
+                                var distance = 0f
+                                detectDragGestures(onDragStart = { distance = 0f }) { change, drag ->
+                                    change.consume()
+                                    distance += drag.y
+                                    val step = 40.dp.toPx()
+                                    while (abs(distance) >= step) {
+                                        val direction = if (distance > 0) 1 else -1
+                                        moveRow(direction)
+                                        distance -= step * direction
+                                    }
+                                }
+                            }, contentAlignment = Alignment.Center,
+                        ) { GlyphIcon(Glyph.Reorder) }
+                        Text(stringResource(item.label), Modifier.weight(1f).padding(end = 2.dp))
+                        GlyphButton(Glyph.Up, stringResource(R.string.move_earlier), { move(item, -1) },
+                            Modifier.testTag("category-up-" + item.name), enabled = index > 0)
+                        GlyphButton(Glyph.ArrowDown, stringResource(R.string.move_later), { move(item, 1) },
+                            Modifier.testTag("category-down-" + item.name), enabled = index < draft.lastIndex)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(draft) }, modifier = Modifier.testTag("save-library-order")) {
+            Text(stringResource(R.string.save))
+        } },
+        dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.cancel)) } },
+    )
 }

@@ -14,7 +14,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-data class QueueSong(val id: String, val title: String, val artist: String, val album: String)
+data class QueueSong(val id: String, val title: String, val artist: String, val album: String, val artwork: String? = null)
 
 data class NowPlaying(
     val connected: Boolean = false,
@@ -153,6 +153,20 @@ class PlaybackClient(private val app: Context) {
     fun next() { controller?.seekToNextMediaItem() }
     fun shuffle() { controller?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled } }
     fun repeat() { controller?.let { it.repeatMode = (it.repeatMode + 1) % 3 } }
+    fun switchMode() {
+        val player = controller ?: return
+        when {
+            player.shuffleModeEnabled -> {
+                player.shuffleModeEnabled = false
+                player.repeatMode = Player.REPEAT_MODE_OFF
+            }
+            player.repeatMode == Player.REPEAT_MODE_ONE -> {
+                player.repeatMode = Player.REPEAT_MODE_OFF
+                player.shuffleModeEnabled = true
+            }
+            else -> player.repeatMode = Player.REPEAT_MODE_ONE
+        }
+    }
     fun move(from: Int, to: Int) {
         controller?.let { if (from in 0 until it.mediaItemCount && to in 0 until it.mediaItemCount) it.moveMediaItem(from, to) }
     }
@@ -163,4 +177,4 @@ class PlaybackClient(private val app: Context) {
 
 private fun MediaItem.asQueueSong() = QueueSong(mediaId,
     mediaMetadata.title?.toString().orEmpty(), mediaMetadata.artist?.toString().orEmpty(),
-    mediaMetadata.albumTitle?.toString().orEmpty())
+    mediaMetadata.albumTitle?.toString().orEmpty(), mediaMetadata.artworkUri?.toString())

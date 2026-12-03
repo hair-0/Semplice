@@ -5,19 +5,19 @@ import android.content.Context
 import android.content.Intent
 import android.database.ContentObserver
 import android.net.Uri
-import android.provider.DocumentsContract
 import android.provider.MediaStore
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.room.withTransaction
 import app.semplice.player.data.SempliceDatabase
-import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -33,6 +33,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 data class ScanState(val running: Boolean = false, val failed: Boolean = false)
+
+internal enum class FolderScanPhase { SCANNING, COMPLETE, EMPTY, PARTIAL, ACCESS_LOST, CANCELLED, FAILED }
+internal data class FolderScanReport(
+    val phase: FolderScanPhase, val added: Int = 0, val skipped: Int = 0, val failed: Int = 0,
+)
 
 class LibraryRepository(
     private val context: Context,
@@ -54,8 +59,8 @@ class LibraryRepository(
     val favorites = dao.favoriteIds().map(List<String>::toSet)
     val playlists = dao.playlists()
     val folders = dao.musicFolders()
-    private val mutableScanningFolders = MutableStateFlow(emptySet<String>())
-    val scanningFolders = mutableScanningFolders.asStateFlow()
+    private val mutableFolderReports = MutableStateFlow(emptyMap<String, FolderScanReport>())
+    internal val folderReports = mutableFolderReports.asStateFlow()
     private val mutableMetadataChanges = MutableSharedFlow<Track>(extraBufferCapacity = 8)
     internal val metadataChanges = mutableMetadataChanges.asSharedFlow()
     fun playlistMembers(playlist: Long) = dao.playlistMemberIds(playlist).map(List<String>::toSet)
@@ -90,10 +95,30 @@ class LibraryRepository(
                 val treeGrants = treeReadGrants()
                 val folderRows = dao.folderRows()
                 for (folder in folderRows) {
-                    if (folder.uri !in treeGrants && folder.hasAccess) dao.setFolderAccess(folder.uri, false)
+                    if (treeKey(Uri.parse(folder.uri)) !in treeGrants && folder.hasAccess) dao.setFolderAccess(folder.uri, false)
                 }
-                val activeFolders = folderRows.filter { it.hasAccess && it.uri in treeGrants }.mapTo(hashSetOf()) { it.uri }
+                val activeFolders = folderRows.filter { it.hasAccess && treeKey(Uri.parse(it.uri)) in treeGrants }
+                    .mapTo(hashSetOf()) { it.uri }
                 val folderRefs = dao.folderAudio().filter { it.folderUri in activeFolders }.groupBy { it.trackId }
+                val stableAliases = if (!hasPermission) emptyMap() else buildMap {
+                    // A SAF-only file can acquire a MediaStore row later. Keep its original
+                    // persistent ID, which playlists, metadata edits and the queue may reference.
+                    for (track in known) {
+                        if (!track.id.startsWith("doc:")) continue
+                        val document = track.documentUri?.takeIf { it in readableDocs }
+                            ?: folderRefs[track.id]?.firstOrNull()?.documentUri ?: continue
+                        val source = Uri.parse(document)
+                        if (source.authority !in MEDIA_DOCUMENT_AUTHORITIES) continue
+                        val direct = Uri.parse(track.uri)
+                        val identity = if (direct.authority == MediaStore.AUTHORITY) {
+                            val volume = direct.pathSegments.firstOrNull() ?: continue
+                            val row = direct.lastPathSegment?.toLongOrNull() ?: continue
+                            volume to row
+                        } else index.mediaIdentity(source) ?: continue
+                        val id = mediaId(identity.first, identity.second)
+                        if (id !in previous) putIfAbsent(id, track.id)
+                    }
+                }
                 val overrides = dao.overrides().associateBy { it.trackId }
                 val overrideUpdates = arrayListOf<MetadataOverride>()
                 val volumes = index.volumes()
@@ -103,8 +128,9 @@ class LibraryRepository(
                     val items = runCatching { index.readVolume(volume) }.getOrNull() ?: continue
                     scannedVolumes.add(volume)
                     for (item in items) {
-                        val raw = item.copy(documentUri = previous[item.id]?.documentUri)
-                        found[item.id] = applyEdit(raw, overrides[item.id], overrideUpdates)
+                        val id = stableAliases[item.id] ?: item.id
+                        val raw = item.copy(id = id, documentUri = previous[id]?.documentUri)
+                        found[id] = applyEdit(raw, overrides[id], overrideUpdates)
                     }
                 }
                 val changed = found.values.filter { it != previous[it.id] }.toMutableList()
@@ -126,7 +152,7 @@ class LibraryRepository(
                     changed.chunked(256).forEach { dao.upsertTracks(it) }
                     overrideUpdates.chunked(256).forEach { dao.saveOverrides(it) }
                 }
-                mutableScan.value = ScanState(failed = scannedVolumes.size < volumes.size)
+                mutableScan.value = ScanState(failed = hasPermission && scannedVolumes.size < volumes.size)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -164,6 +190,13 @@ class LibraryRepository(
         ids.distinct().chunked(500).flatMap { dao.availableTracks(it) }.associateBy { it.id }
 
     fun observeTrack(id: String) = dao.observeTrack(id)
+    internal suspend fun grantedTreeDocument(id: String): Uri? = withContext(Dispatchers.IO) {
+        val active = treeReadGrants()
+        dao.folderDocuments(id).firstNotNullOfOrNull { value ->
+            val doc = Uri.parse(value)
+            doc.takeIf { treeKey(it) in active }
+        }
+    }
     internal suspend fun track(id: String) = dao.track(id)
     internal suspend fun originalTags(id: String): TrackTags? =
         dao.overrideFor(id)?.originalTags() ?: dao.track(id)?.tags()
@@ -201,6 +234,7 @@ class LibraryRepository(
                 var track = index.readDocument(uri)
                 val knownDoc = documentKey(uri)?.let { key ->
                     dao.folderAudio().firstOrNull { it.documentKey == key }?.trackId
+                        ?: dao.indexRows().firstOrNull { item -> item.documentUri?.let { documentKey(Uri.parse(it)) } == key }?.id
                 }
                 if (knownDoc != null) track = track.copy(id = knownDoc)
                 val previous = dao.track(track.id)
@@ -218,22 +252,28 @@ class LibraryRepository(
         }
     }
 
-    internal suspend fun addFolder(uri: Uri, expected: String? = null) = withContext(Dispatchers.IO) {
-        require(uri.scheme == ContentResolver.SCHEME_CONTENT && DocumentsContract.isTreeUri(uri))
-        if (expected != null && uri.toString() != expected) throw WrongFolder()
-        context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    internal suspend fun authorizeFolder(uri: Uri, expected: String?): String = withContext(Dispatchers.IO) {
+        val key = requireNotNull(treeKey(uri))
+        if (expected != null && treeKey(Uri.parse(expected)) != key) throw WrongFolder()
+        val resolver = context.contentResolver
         scanLock.withLock {
-            val old = dao.folder(uri.toString())
-            val folder = (old ?: MusicFolder(uri.toString(), folderIndex.name(uri))).copy(hasAccess = true)
+            val oldGrant = treeReadGrants()[key]
+            resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            val old = dao.folderRows().firstOrNull { treeKey(Uri.parse(it.uri)) == key }
+            val folder = (old ?: MusicFolder(uri.toString(), folderIndex.name(oldGrant ?: uri))).copy(hasAccess = true)
             dao.saveFolder(folder)
+            folder.uri
         }
-        rescanFolder(uri.toString())
     }
 
     internal suspend fun removeFolder(uri: String) = withContext(Dispatchers.IO) {
         scanLock.withLock {
             dao.removeFolder(uri)
-            runCatching { context.contentResolver.releasePersistableUriPermission(Uri.parse(uri), Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            val grant = treeReadGrants()[treeKey(Uri.parse(uri))]
+            if (grant != null) runCatching {
+                context.contentResolver.releasePersistableUriPermission(grant, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            mutableFolderReports.update { it - uri }
         }
         refreshNow()
     }
@@ -241,15 +281,25 @@ class LibraryRepository(
     internal suspend fun rescanFolder(uri: String) = withContext(Dispatchers.IO) {
         scanLock.withLock {
             val folder = dao.folder(uri) ?: return@withLock
-            if (uri !in treeReadGrants()) {
-                dao.setFolderAccess(uri, false)
-                throw SecurityException("Folder grant missing")
+            val key = treeKey(Uri.parse(uri))
+            val grant = treeReadGrants()[key]
+            fun report(phase: FolderScanPhase, added: Int = 0, skipped: Int = 0, failed: Int = 0) {
+                mutableFolderReports.update { it + (uri to FolderScanReport(phase, added, skipped, failed)) }
             }
-            mutableScanningFolders.update { it + uri }
+            if (grant == null) {
+                dao.setFolderAccess(uri, false)
+                report(FolderScanPhase.ACCESS_LOST)
+                return@withLock
+            }
+            var skipped = 0
+            var failed = 0
+            report(FolderScanPhase.SCANNING)
             try {
                 val known = dao.indexRows().associateBy { it.id }
+                val previousEntries = dao.folderAudio()
+                val previousInFolder = previousEntries.filter { it.folderUri == uri }.associateBy { it.documentKey }
                 val idsByDocument = buildMap {
-                    dao.folderAudio().forEach { put(it.documentKey, it.trackId) }
+                    previousEntries.forEach { put(it.documentKey, it.trackId) }
                     known.values.forEach { track ->
                         track.documentUri?.let { documentKey(Uri.parse(it)) }?.let { put(it, track.id) }
                         documentKey(Uri.parse(track.uri))?.let { put(it, track.id) }
@@ -257,49 +307,71 @@ class LibraryRepository(
                 }
                 val tracks = LinkedHashMap<String, Track>()
                 val entries = LinkedHashMap<String, FolderAudio>()
-                folderIndex.scan(Uri.parse(uri), folder.name) { doc, parent ->
-                    val key = documentKey(doc) ?: return@scan
-                    if (key in entries) return@scan
+                val seen = HashSet<String>()
+                folderIndex.scan(grant, folder.name, onIssue = { failed++ }) { doc, parent ->
+                    val docKey = documentKey(doc) ?: run { failed++; return@scan }
+                    if (!seen.add(docKey)) return@scan
                     val audio = try {
                         index.readDocument(doc)
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (_: IllegalArgumentException) {
-                        return@scan // A file labeled audio need not actually be playable.
-                    } catch (_: IOException) {
+                    } catch (_: UnsupportedAudioDocument) {
+                        skipped++
+                        return@scan
+                    } catch (_: Exception) {
+                        currentCoroutineContext().ensureActive()
+                        failed++
                         return@scan
                     }
-                    val id = idsByDocument[key] ?: audio.id
+                    val id = idsByDocument[docKey] ?: audio.id
                     val old = known[id]
                     val source = audio.copy(id = id, documentUri = old?.documentUri,
                         dateAdded = old?.dateAdded ?: audio.dateAdded,
                         folder = audio.folder.ifBlank { parent },
                         folderKey = if (audio.folder.isNotBlank()) audio.folderKey else "tree:$uri:$parent")
                     tracks[id] = source
-                    entries[key] = FolderAudio(uri, key, doc.toString(), id)
+                    entries[docKey] = FolderAudio(uri, docKey, doc.toString(), id)
                 }
+                if (key !in treeReadGrants()) throw SecurityException("Folder grant was revoked")
+                val added = tracks.keys.count { known[it]?.available != true }
                 val overrides = dao.overrides().associateBy { it.trackId }
                 val updates = arrayListOf<MetadataOverride>()
                 val indexed = tracks.values.map { applyEdit(it, overrides[it.id], updates) }
+                currentCoroutineContext().ensureActive()
                 db.withTransaction {
                     indexed.chunked(256).forEach { dao.upsertTracks(it) }
                     updates.chunked(256).forEach { dao.saveOverrides(it) }
-                    dao.clearFolderAudio(uri)
+                    if (failed == 0) {
+                        // A reachable but unreadable audio file is not a deletion.
+                        for (old in previousInFolder.values) {
+                            if (old.documentKey in seen) entries.putIfAbsent(old.documentKey, old)
+                        }
+                        dao.clearFolderAudio(uri)
+                    }
                     entries.values.chunked(256).forEach { dao.saveFolderAudio(it) }
-                    dao.saveFolder(folder.copy(lastScan = System.currentTimeMillis(), hasAccess = true))
+                    dao.saveFolder(folder.copy(lastScan = if (failed == 0) System.currentTimeMillis() else folder.lastScan,
+                        hasAccess = true))
                 }
+                report(when {
+                    failed > 0 -> FolderScanPhase.PARTIAL
+                    seen.isEmpty() -> FolderScanPhase.EMPTY
+                    else -> FolderScanPhase.COMPLETE
+                }, added, skipped, failed)
+            } catch (e: CancellationException) {
+                report(FolderScanPhase.CANCELLED)
+                throw e
             } catch (e: SecurityException) {
                 dao.setFolderAccess(uri, false)
-                throw e
-            } finally {
-                mutableScanningFolders.update { it - uri }
+                report(FolderScanPhase.ACCESS_LOST)
+            } catch (_: Exception) {
+                report(FolderScanPhase.FAILED, skipped = skipped, failed = failed + 1)
             }
         }
         refreshNow()
     }
 
-    private fun treeReadGrants(): Set<String> = context.contentResolver.persistedUriPermissions
-        .filter { it.isReadPermission && DocumentsContract.isTreeUri(it.uri) }.mapTo(hashSetOf()) { it.uri.toString() }
+    private fun treeReadGrants(): Map<Pair<String, String>, Uri> = context.contentResolver.persistedUriPermissions
+        .mapNotNull { grant -> treeKey(grant.uri)?.takeIf { grant.isReadPermission }?.let { it to grant.uri } }.toMap()
 
     suspend fun indexPublished(uri: Uri): Track = withContext(Dispatchers.IO) {
         scanLock.withLock {
@@ -337,6 +409,15 @@ class LibraryRepository(
     }
 
     suspend fun createPlaylist(name: String) = dao.createPlaylist(Playlist(name = playlistName(name)))
+    internal suspend fun setPlaylistStar(id: Long, star: Boolean) {
+        if (star) db.withTransaction { if (dao.playlistExists(id)) dao.starPlaylist(StarredPlaylist(id)) }
+        else dao.unstarPlaylists(listOf(id))
+    }
+    internal suspend fun managePlaylists(ids: Set<Long>, removeStarsOnly: Boolean) = db.withTransaction {
+        ids.toList().chunked(300).forEach {
+            if (removeStarsOnly) dao.unstarPlaylists(it) else dao.deletePlaylists(it)
+        }
+    }
     suspend fun renamePlaylist(id: Long, name: String) = dao.renamePlaylist(id, playlistName(name))
     suspend fun deletePlaylist(id: Long) = dao.deletePlaylist(id)
     suspend fun removeFromPlaylist(id: Long, trackId: String) = dao.removeFromPlaylist(id, trackId)
@@ -356,3 +437,6 @@ class LibraryRepository(
 }
 
 internal class WrongFolder : IllegalArgumentException()
+
+private val MEDIA_DOCUMENT_AUTHORITIES = setOf("com.android.externalstorage.documents",
+    "com.android.providers.media.documents", "com.android.providers.downloads.documents")

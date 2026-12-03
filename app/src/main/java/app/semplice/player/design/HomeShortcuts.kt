@@ -1,0 +1,108 @@
+package app.semplice.player.design
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.AlertDialog
+import androidx.compose.material.Divider
+import androidx.compose.material.MaterialTheme
+import androidx.compose.material.Text
+import androidx.compose.material.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.semplice.player.MainViewModel
+import app.semplice.player.R
+
+@Composable
+internal fun HomeShortcuts(model: MainViewModel, showHistory: Boolean, showDownloads: Boolean,
+    onHistory: () -> Unit, onDownloads: () -> Unit) {
+    Column(Modifier.padding(start = 16.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (showHistory) {
+            val history by model.history.collectAsStateWithLifecycle()
+            val recent = history.firstOrNull()
+            Shortcut(Glyph.Clock, stringResource(R.string.history_title),
+                recent?.let { listOf(it.title, it.artist).filter(String::isNotBlank).joinToString(" · ").ifBlank { null } }
+                    ?: stringResource(R.string.history_empty), "songs-history", onHistory)
+        }
+        if (showDownloads) Shortcut(Glyph.Download, stringResource(R.string.download_manager),
+            null, "songs-downloads", onDownloads)
+    }
+}
+
+@Composable
+private fun Shortcut(icon: Glyph, title: String, subtitle: String?, tag: String, open: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    val accent = LocalDecorativeAccent.current
+    Row(Modifier.fillMaxWidth().heightIn(min = if (subtitle == null) 52.dp else 64.dp).clip(shape)
+        .background(themeCardColor()).clickable(role = Role.Button, onClick = open).testTag(tag)
+        .padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)).background(accent.copy(alpha = .14f)),
+            contentAlignment = Alignment.Center) { GlyphIcon(icon, tint = accent, size = 21.dp) }
+        Column(Modifier.weight(1f).padding(start = 12.dp, end = 4.dp)) {
+            Text(title, style = MaterialTheme.typography.subtitle1)
+            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.caption, color = supportingColor(),
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        GlyphIcon(Glyph.Forward, tint = supportingColor(), size = 19.dp)
+    }
+}
+
+@Composable
+internal fun HistoryScene(model: MainViewModel, bottom: Dp, onBack: () -> Unit) {
+    val history by model.history.collectAsStateWithLifecycle()
+    var removingAll by rememberSaveable { mutableStateOf(false) }
+    TopLine(stringResource(R.string.history_title), onBack) {
+        GlyphButton(Glyph.Trash, stringResource(R.string.history_clear), { removingAll = true },
+            enabled = history.isNotEmpty(), modifier = Modifier.testTag("clear-history"))
+    }
+    LazyColumn(contentPadding = PaddingValues(bottom = bottom + 8.dp), modifier = Modifier.testTag("playback-history")) {
+        if (history.isEmpty()) item { EmptyScene(Glyph.Clock, stringResource(R.string.history_empty)) }
+        items(history, key = { it.mediaId }) { entry ->
+            Row(Modifier.fillMaxWidth().heightIn(min = 62.dp).clickable { model.playHistory(entry) }
+                .padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                GlyphIcon(Glyph.Music, size = 20.dp)
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                    Text(entry.title.ifBlank { stringResource(R.string.unknown_title) },
+                        style = MaterialTheme.typography.subtitle1, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(entry.artist.ifBlank { stringResource(R.string.unknown_artist) },
+                        style = MaterialTheme.typography.caption, color = supportingColor(), maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                }
+                GlyphButton(Glyph.Close, stringResource(R.string.history_remove), { model.removeHistory(entry.mediaId) })
+            }
+            Divider(Modifier.padding(start = 52.dp), color = MaterialTheme.colors.onSurface.copy(alpha = .08f))
+        }
+    }
+    if (removingAll) AlertDialog(onDismissRequest = { removingAll = false },
+        title = { Text(stringResource(R.string.history_clear)) },
+        text = { Text(stringResource(R.string.history_clear_body)) },
+        confirmButton = { TextButton(onClick = { model.clearHistory(); removingAll = false }) {
+            Text(stringResource(R.string.history_clear))
+        } },
+        dismissButton = { TextButton(onClick = { removingAll = false }) { Text(stringResource(R.string.cancel)) } })
+}

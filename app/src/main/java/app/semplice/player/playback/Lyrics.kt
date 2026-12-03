@@ -1,0 +1,152 @@
+package app.semplice.player.playback
+
+import android.content.Context
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
+import android.util.AtomicFile
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.security.MessageDigest
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+internal data class LyricLine(val timeMs: Long?, val text: String)
+internal data class LyricSheet(val lines: List<LyricLine> = emptyList(), val imported: Boolean = false) {
+    fun activeAt(position: Long): Int {
+        if (lines.firstOrNull()?.timeMs == null) return -1
+        val match = lines.binarySearchBy(position) { it.timeMs }
+        return if (match >= 0) match else -match - 2
+    }
+}
+
+private val timeTag = Regex("""\[([0-9]{1,4}):([0-9]{2})(?:[.:]([0-9]{1,3}))?]""")
+private val offsetTag = Regex("""\[offset:([+-]?[0-9]+)]""", RegexOption.IGNORE_CASE)
+private val otherTag = Regex("""^\[[A-Za-z][A-Za-z0-9]*:.*]$""")
+private const val MAX_LRC = 512 * 1024
+
+internal fun parseLyrics(text: String): List<LyricLine> {
+    if ('\u0000' in text) return emptyList()
+    val clean = text.removePrefix("\uFEFF")
+    val offset = offsetTag.find(clean)?.groupValues?.get(1)?.toLongOrNull()?.coerceIn(-86_400_000, 86_400_000) ?: 0L
+    val timed = ArrayList<LyricLine>()
+    val plain = ArrayList<LyricLine>()
+    for (line in clean.lineSequence().take(5_000)) {
+        val matches = timeTag.findAll(line).take(32).toList()
+        if (matches.isEmpty()) {
+            val value = line.trim().take(2_000)
+            if (value.isNotEmpty() && !otherTag.matches(value)) plain.add(LyricLine(null, value))
+            continue
+        }
+        val lyric = line.substring(matches.last().range.last + 1).trim().take(2_000)
+        if (lyric.isBlank()) continue
+        for (match in matches) {
+            val seconds = match.groupValues[2].toInt()
+            if (seconds >= 60) continue
+            val ms = (match.groupValues[1].toLong() * 60L + seconds) * 1000L + match.groupValues[3].padEnd(3, '0').toLong()
+            timed.add(LyricLine((ms + offset).coerceAtLeast(0), lyric))
+            if (timed.size >= 5_000) break
+        }
+        if (timed.size >= 5_000) break
+    }
+    return if (timed.isEmpty()) plain else timed.groupBy { it.timeMs }.entries.sortedBy { it.key }.map { (time, lines) ->
+        LyricLine(time, lines.map { it.text }.distinct().joinToString("\n").take(4_000))
+    }
+}
+
+private fun parseBytes(bytes: ByteArray): List<LyricLine> {
+    val bom = bytes.take(2)
+    val text = if (bom == listOf(0xff.toByte(), 0xfe.toByte()) || bom == listOf(0xfe.toByte(), 0xff.toByte())) {
+        bytes.toString(Charsets.UTF_16)
+    } else try {
+        Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
+    } catch (_: CharacterCodingException) {
+        bytes.toString(charset("GB18030"))
+    }
+    return parseLyrics(text)
+}
+
+internal class LyricsStore(private val app: Context) {
+    private val resolver get() = app.contentResolver
+    private val directory get() = File(app.filesDir, "track-lyrics")
+
+    suspend fun load(id: String, treeDocument: Uri?): LyricSheet = withContext(Dispatchers.IO) {
+        val manual = file(id)
+        try {
+            if (manual.baseFile.isFile) return@withContext LyricSheet(manual.openRead().use(::readLyrics), imported = true)
+            val sideload = treeDocument?.let(::siblingLyrics) ?: return@withContext LyricSheet()
+            LyricSheet(resolver.openInputStream(sideload)?.use(::readLyrics).orEmpty())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            LyricSheet()
+        }
+    }
+
+    suspend fun import(id: String, source: Uri) = withContext(Dispatchers.IO) {
+        val bytes = resolver.openInputStream(source)?.use(::readBounded) ?: throw IOException("Cannot open LRC")
+        if (parseBytes(bytes).isEmpty()) throw IOException("No lyrics")
+        if (!directory.isDirectory && !directory.mkdirs()) throw IOException("Cannot store LRC")
+        val file = file(id)
+        val output = file.startWrite()
+        try {
+            output.write(bytes)
+            file.finishWrite(output)
+        } catch (e: Exception) {
+            file.failWrite(output)
+            throw e
+        }
+    }
+
+    suspend fun clear(id: String) = withContext(Dispatchers.IO) { file(id).delete() }
+
+    private fun file(id: String) = AtomicFile(File(directory, MessageDigest.getInstance("SHA-256")
+        .digest(id.toByteArray()).joinToString("") { "%02x".format(it) } + ".lrc"))
+
+    private fun siblingLyrics(doc: Uri): Uri? {
+        if (!DocumentsContract.isTreeUri(doc)) return null
+        val id = DocumentsContract.getDocumentId(doc)
+        val tree = DocumentsContract.getTreeDocumentId(doc)
+        val parent = runCatching { DocumentsContract.findDocumentPath(resolver, doc)?.path?.dropLast(1)?.lastOrNull() }
+            .getOrNull() ?: if (doc.authority == "com.android.externalstorage.documents") {
+            id.substringBeforeLast('/', id.substringBefore(':') + ":").takeIf { it == tree || it.startsWith("$tree/") ||
+                (tree.endsWith(':') && it.startsWith(tree)) }
+        } else null
+        parent ?: return null
+        val name = resolver.query(doc, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: return null
+        val target = name.substringBeforeLast('.') + ".lrc"
+        val siblings = DocumentsContract.buildChildDocumentsUriUsingTree(doc, parent)
+        return resolver.query(siblings, arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME),
+            null, null, null)?.use { cursor ->
+            val key = cursor.getColumnIndexOrThrow(Document.COLUMN_DOCUMENT_ID)
+            val label = cursor.getColumnIndexOrThrow(Document.COLUMN_DISPLAY_NAME)
+            var found: Uri? = null
+            while (cursor.moveToNext()) {
+                if (cursor.getString(label).equals(target, ignoreCase = true)) {
+                    found = cursor.getString(key)?.let { DocumentsContract.buildDocumentUriUsingTree(doc, it) }
+                    if (found != null) break
+                }
+            }
+            found
+        }
+    }
+
+    private fun readLyrics(input: InputStream) = parseBytes(readBounded(input))
+
+    private fun readBounded(input: InputStream): ByteArray {
+        val output = ByteArrayOutputStream()
+        val bytes = ByteArray(8192)
+        while (true) {
+            val count = input.read(bytes)
+            if (count < 0) return output.toByteArray()
+            if (output.size() + count > MAX_LRC) throw IOException("LRC is too large")
+            output.write(bytes, 0, count)
+        }
+    }
+}

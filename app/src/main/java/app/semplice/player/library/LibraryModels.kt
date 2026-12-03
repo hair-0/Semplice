@@ -76,6 +76,13 @@ data class Favorite(@PrimaryKey val trackId: String)
 data class Playlist(@PrimaryKey(autoGenerate = true) val id: Long = 0, val name: String)
 
 @Entity(
+    tableName = "starred_playlists",
+    foreignKeys = [ForeignKey(entity = Playlist::class, parentColumns = ["id"],
+        childColumns = ["playlistId"], onDelete = ForeignKey.CASCADE)],
+)
+data class StarredPlaylist(@PrimaryKey val playlistId: Long)
+
+@Entity(
     tableName = "playlist_entries",
     primaryKeys = ["playlistId", "trackId"],
     foreignKeys = [
@@ -91,7 +98,7 @@ data class Playlist(@PrimaryKey(autoGenerate = true) val id: Long = 0, val name:
 data class PlaylistEntry(val playlistId: Long, val trackId: String, val position: Int)
 
 data class LibraryGroup(val id: String, val name: String, val count: Int)
-data class PlaylistSummary(val id: Long, val name: String, val count: Int)
+data class PlaylistSummary(val id: Long, val name: String, val count: Int, val starred: Boolean, val coverTrackId: String?)
 
 enum class TrackOrder { TITLE, ARTIST, RECENT }
 enum class LibraryCategory { ALBUMS, ARTISTS, FOLDERS, FAVORITES, PLAYLISTS, DOWNLOADS }

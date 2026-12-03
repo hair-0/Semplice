@@ -64,6 +64,10 @@ class BiliPipelineTest {
             assertEquals("Music & dance", search.results.single().title)
             assertEquals(151_000L, search.results.single().durationMs)
             assertEquals("纯音乐", server.takeRequest(2, TimeUnit.SECONDS)?.url?.queryParameter("keyword"))
+            server.enqueue(json("""{"code":0,"data":{"v_voucher":"fixture"}}"""))
+            val verify = runCatching { provider.search("纯音乐", 2) }.exceptionOrNull() as PluginFailure
+            assertEquals(PluginIssue.VERIFY, verify.issue)
+            assertEquals("2", server.takeRequest(2, TimeUnit.SECONDS)?.url?.queryParameter("page"))
             server.enqueue(json(viewJson()))
             val parts = provider.tracks(video)
             assertEquals(listOf(1, 2), parts.map { it.part })

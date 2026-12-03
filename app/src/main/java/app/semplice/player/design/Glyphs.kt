@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
 internal enum class Glyph {
     Library, Search, Source, Settings, Back, Down, Forward, Import, Reload, Play, Pause, Previous, Next,
     Shuffle, Repeat, RepeatOne, Queue, Music, Heart, HeartOn, More, Sort, Close, Plus, Download, Check,
-    Up, Trash, ArrowDown, Brightness, Moon, Language, Info,
+    Up, Trash, ArrowDown, Brightness, Moon, Language, Info, Clock, Edit, Reorder, Share, Star, StarOn,
 }
 
 @Composable
@@ -94,6 +94,28 @@ private fun DrawScope.paintGlyph(glyph: Glyph, tint: Color) {
             drawCircle(tint, 9f, Offset(12f, 12f), style = outline)
             dot(12f, 8f)
             line(12, 11, 12, 16)
+        }
+        Glyph.Clock -> {
+            drawCircle(tint, 8.4f, Offset(12f, 12f), style = outline)
+            line(12, 7, 12, 12); line(12, 12, 16, 14)
+        }
+        Glyph.Edit -> {
+            path { moveTo(4f, 16f); lineTo(15.5f, 4.5f); lineTo(19.5f, 8.5f); lineTo(8f, 20f); lineTo(4f, 20f); close() }
+            line(13, 7, 17, 11)
+        }
+        Glyph.Reorder -> {
+            for (y in listOf(6f, 12f, 18f)) { dot(9f, y, 1.5f); dot(15f, y, 1.5f) }
+        }
+        Glyph.Share -> {
+            line(7, 11, 16, 6); line(7, 13, 16, 18)
+            drawCircle(tint, 2.6f, Offset(5f, 12f), style = outline)
+            drawCircle(tint, 2.6f, Offset(18f, 5f), style = outline)
+            drawCircle(tint, 2.6f, Offset(18f, 19f), style = outline)
+        }
+        Glyph.Star, Glyph.StarOn -> path(glyph == Glyph.StarOn) {
+            moveTo(12f, 3f); lineTo(14.8f, 8.7f); lineTo(21.2f, 9.6f); lineTo(16.6f, 14.1f)
+            lineTo(17.7f, 20.4f); lineTo(12f, 17.4f); lineTo(6.3f, 20.4f)
+            lineTo(7.4f, 14.1f); lineTo(2.8f, 9.6f); lineTo(9.2f, 8.7f); close()
         }
         Glyph.Settings -> {
             path {

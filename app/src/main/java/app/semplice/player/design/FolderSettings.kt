@@ -30,11 +30,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.semplice.player.MainViewModel
 import app.semplice.player.R
+import app.semplice.player.library.FolderScanPhase
 
 @Composable
 internal fun FolderSettings(model: MainViewModel, bottom: Dp) {
     val folders by model.library.folders.collectAsStateWithLifecycle(emptyList())
-    val scanning by model.library.scanningFolders.collectAsStateWithLifecycle()
+    val reports by model.library.folderReports.collectAsStateWithLifecycle()
     var expected by rememberSaveable { mutableStateOf<String?>(null) }
     var removing by rememberSaveable { mutableStateOf<String?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -56,12 +57,25 @@ internal fun FolderSettings(model: MainViewModel, bottom: Dp) {
             EmptyScene(Glyph.Import, stringResource(R.string.folder_empty), stringResource(R.string.folder_empty_hint))
         }
         items(folders, key = { it.uri }) { folder ->
-            val busy = folder.uri in scanning
+            val status = reports[folder.uri]
+            val busy = status?.phase == FolderScanPhase.SCANNING
             Column(Modifier.padding(vertical = 9.dp)) {
                 Text(folder.name, style = MaterialTheme.typography.subtitle1)
                 if (!folder.hasAccess) Text(stringResource(R.string.folder_reauthorization_needed),
                     style = MaterialTheme.typography.body2, color = supportingColor())
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp))
+                if (folder.hasAccess && status != null && !busy) {
+                    Text(when (status.phase) {
+                        FolderScanPhase.COMPLETE, FolderScanPhase.PARTIAL ->
+                            stringResource(R.string.folder_scan_summary, status.added, status.skipped, status.failed)
+                        FolderScanPhase.EMPTY -> stringResource(R.string.folder_scan_done)
+                        FolderScanPhase.CANCELLED -> stringResource(R.string.folder_scan_cancelled)
+                        FolderScanPhase.FAILED -> stringResource(R.string.folder_import_failed)
+                        FolderScanPhase.ACCESS_LOST -> stringResource(R.string.folder_reauthorization_needed)
+                        FolderScanPhase.SCANNING -> ""
+                    }, style = MaterialTheme.typography.body2, color = supportingColor(),
+                        modifier = Modifier.testTag("folder-scan-report"))
+                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     TextButton(enabled = !busy, onClick = {
                         if (folder.hasAccess) model.rescanFolder(folder.uri)
@@ -71,7 +85,9 @@ internal fun FolderSettings(model: MainViewModel, bottom: Dp) {
                                 .onFailure { model.showMessage(R.string.folder_import_failed) }
                         }
                     }) { Text(stringResource(if (folder.hasAccess) R.string.folder_rescan else R.string.folder_reauthorize)) }
-                    TextButton(enabled = !busy, onClick = { removing = folder.uri }) { Text(stringResource(R.string.remove)) }
+                    TextButton(onClick = {
+                        if (busy) model.cancelFolderScan(folder.uri) else removing = folder.uri
+                    }) { Text(stringResource(if (busy) R.string.cancel else R.string.remove)) }
                 }
                 Divider()
             }

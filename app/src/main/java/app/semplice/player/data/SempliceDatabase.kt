@@ -13,10 +13,13 @@ import app.semplice.player.library.MetadataOverride
 import app.semplice.player.library.MusicFolder
 import app.semplice.player.library.Playlist
 import app.semplice.player.library.PlaylistEntry
+import app.semplice.player.library.StarredPlaylist
 import app.semplice.player.library.Track
 import app.semplice.player.library.alphabetSortKey
 import app.semplice.player.playback.ResumeDao
 import app.semplice.player.playback.ResumeRow
+import app.semplice.player.playback.HistoryDao
+import app.semplice.player.playback.HistoryEntry
 import app.semplice.player.sources.CatalogDao
 import app.semplice.player.sources.CatalogTrack
 import app.semplice.player.sources.MusicSource
@@ -25,15 +28,27 @@ import app.semplice.player.sources.MusicSource
     entities = [
         Track::class, Favorite::class, Playlist::class, PlaylistEntry::class, ResumeRow::class,
         MusicSource::class, CatalogTrack::class, DownloadTask::class, MusicFolder::class, FolderAudio::class,
-        MetadataOverride::class,
+        MetadataOverride::class, StarredPlaylist::class, HistoryEntry::class,
     ],
-    version = 2,
+    version = 3,
 )
 abstract class SempliceDatabase : RoomDatabase() {
     abstract fun library(): LibraryDao
     abstract fun resume(): ResumeDao
     abstract fun catalog(): CatalogDao
     abstract fun downloads(): DownloadDao
+    abstract fun history(): HistoryDao
+}
+
+internal val HistoryAndFavoritesMigration = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS playback_history (
+            mediaId TEXT NOT NULL PRIMARY KEY, playedAt INTEGER NOT NULL, title TEXT NOT NULL,
+            artist TEXT NOT NULL, videoId TEXT, cid TEXT)""")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS starred_playlists (
+            playlistId INTEGER NOT NULL PRIMARY KEY,
+            FOREIGN KEY(playlistId) REFERENCES playlists(id) ON UPDATE NO ACTION ON DELETE CASCADE)""")
+    }
 }
 
 internal val LibraryMigration = object : Migration(1, 2) {

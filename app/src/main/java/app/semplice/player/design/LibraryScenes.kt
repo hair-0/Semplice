@@ -28,12 +28,14 @@ import androidx.compose.material.OutlinedTextField
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,9 +58,11 @@ import app.semplice.player.library.Track
 import app.semplice.player.library.TrackFilter
 import app.semplice.player.library.TrackOrder
 import app.semplice.player.library.TrackSelection
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.filterNotNull
 
 @Composable
-internal fun SongsScene(model: MainViewModel, playingId: String?, bottom: Dp) {
+internal fun SongsScene(model: MainViewModel, playingId: String?, bottom: Dp, onHistory: () -> Unit, onDownloads: () -> Unit) {
     val count by model.library.count.collectAsStateWithLifecycle(0)
     val scanning by model.library.scanState.collectAsStateWithLifecycle()
     val preferences by model.settings.collectAsStateWithLifecycle()
@@ -79,8 +83,14 @@ internal fun SongsScene(model: MainViewModel, playingId: String?, bottom: Dp) {
     }
     val alphabetFlow = remember(order) { model.library.alphabet(order) }
     val positions by alphabetFlow.collectAsStateWithLifecycle(emptyMap())
+    val shortcuts = preferences.showHistoryShortcut || preferences.showDownloadsShortcut
     SongList(model, TrackSelection(order = order), playingId, bottom, R.string.empty_library, R.string.empty_songs_detail,
-        alphabet = positions.takeIf { preferences.alphabet && order != TrackOrder.RECENT }.orEmpty())
+        alphabet = positions.takeIf { preferences.alphabet && order != TrackOrder.RECENT }.orEmpty(),
+        headerCount = if (shortcuts) 1 else 0) {
+        if (shortcuts) item(key = "songs-shortcuts") {
+            HomeShortcuts(model, preferences.showHistoryShortcut, preferences.showDownloadsShortcut, onHistory, onDownloads)
+        }
+    }
 }
 
 @Composable
@@ -90,10 +100,14 @@ internal fun LibraryScene(
 ) {
     var category by rememberSaveable { mutableStateOf(LibraryCategory.ALBUMS) }
     var order by rememberSaveable { mutableStateOf(TrackOrder.TITLE) }
-    var newPlaylist by rememberSaveable { mutableStateOf(false) }
+    var editingCategories by rememberSaveable { mutableStateOf(false) }
+    var starredPlaylists by rememberSaveable { mutableStateOf(false) }
     val preferences by model.settings.collectAsStateWithLifecycle()
-    TopLine(stringResource(R.string.nav_library))
-    LibraryCategories(preferences.libraryOrder, category, { category = it }) { model.setLibraryOrder(it) }
+    TopLine(stringResource(R.string.nav_library)) {
+        GlyphButton(Glyph.Edit, stringResource(R.string.edit_library_tabs), { editingCategories = true },
+            Modifier.testTag("library-edit-tabs"))
+    }
+    LibraryCategories(preferences.libraryOrder, category) { category = it }
 
     val header: LazyListScope.() -> Unit = {
         if (category == LibraryCategory.FAVORITES) item(key = "library-sort") {
@@ -102,37 +116,20 @@ internal fun LibraryScene(
                 SortMenu(order, { order = it })
             }
         }
-        if (category == LibraryCategory.PLAYLISTS) item(key = "library-playlist-new") {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = { newPlaylist = true }, modifier = Modifier.testTag("new-playlist")) {
-                    GlyphIcon(Glyph.Plus, size = 18.dp)
-                    Text(stringResource(R.string.new_playlist), Modifier.padding(start = 8.dp))
-                }
-            }
-        }
     }
 
     when (category) {
         LibraryCategory.FAVORITES -> SongList(model, TrackSelection(TrackFilter.FAVORITES, order = order), playingId, bottom,
             R.string.empty_favorites, R.string.empty_favorites_detail, allowPlaylistActions = true, header = header)
-        LibraryCategory.PLAYLISTS -> {
-            val playlists by model.playlists.collectAsStateWithLifecycle()
-            LazyColumn(contentPadding = PaddingValues(bottom = bottom + 8.dp)) {
-                header()
-                if (playlists.isEmpty()) item { EmptyScene(Glyph.Queue, stringResource(R.string.empty_playlists),
-                    stringResource(R.string.empty_playlists_detail)) }
-                items(playlists, key = { it.id }) { value ->
-                    CollectionRow(Glyph.Queue, value.name, value.count) { onPlaylist(value.id, value.name) }
-                }
-            }
-        }
+        LibraryCategory.PLAYLISTS -> PlaylistsSection(model, bottom, starredPlaylists, { starredPlaylists = it }, onPlaylist)
         LibraryCategory.DOWNLOADS -> DownloadsScene(model, bottom)
         else -> GroupList(model, category.group, bottom, header, onGroup)
     }
 
-    if (newPlaylist) InputDialog(stringResource(R.string.new_playlist), stringResource(R.string.playlist_name),
-        stringResource(R.string.save), onClose = { newPlaylist = false },
-        onSubmit = { model.createPlaylist(it); newPlaylist = false })
+    if (editingCategories) EditLibraryCategories(preferences.libraryOrder, { editingCategories = false }) {
+        model.setLibraryOrder(it)
+        editingCategories = false
+    }
 }
 
 @Composable
@@ -141,7 +138,7 @@ internal fun ChoicePill(label: String, selected: Boolean, onClick: () -> Unit, m
     val accent = LocalDecorativeAccent.current
     Box(
         modifier.heightIn(min = 48.dp).clip(shape)
-            .background(if (selected) accent.copy(alpha = .22f) else MaterialTheme.colors.surface)
+            .background(if (selected) accent.copy(alpha = .22f) else themeCardColor())
             .selectable(selected, role = Role.Tab, onClick = onClick).padding(horizontal = 14.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center,
     ) { Text(label, color = MaterialTheme.colors.onSurface, style = MaterialTheme.typography.button, maxLines = 1) }
@@ -229,7 +226,8 @@ internal fun PlaylistDetailScene(
     model: MainViewModel, id: Long, fallbackName: String, now: String?, bottom: Dp, onBack: () -> Unit,
 ) {
     val playlists by model.playlists.collectAsStateWithLifecycle()
-    val title = playlists.firstOrNull { it.id == id }?.name ?: fallbackName
+    val playlist = playlists.firstOrNull { it.id == id }
+    val title = playlist?.name ?: fallbackName
     var menu by remember { mutableStateOf(false) }
     var showRename by rememberSaveable { mutableStateOf(false) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
@@ -240,6 +238,10 @@ internal fun PlaylistDetailScene(
         Box {
             GlyphButton(Glyph.More, stringResource(R.string.more), { menu = true })
             DropdownMenu(menu, { menu = false }) {
+                if (playlist != null) DropdownMenuItem({
+                    menu = false
+                    model.setPlaylistStar(id, !playlist.starred)
+                }) { Text(stringResource(if (playlist.starred) R.string.unstar_playlist else R.string.star_playlist)) }
                 DropdownMenuItem({ menu = false; showRename = true }) { Text(stringResource(R.string.rename_playlist)) }
                 DropdownMenuItem({ menu = false; confirmDelete = true }) { Text(stringResource(R.string.delete_playlist)) }
             }
@@ -305,25 +307,36 @@ private fun PlaylistSongPicker(model: MainViewModel, playlistId: Long, onClose: 
 internal fun SongList(
     model: MainViewModel, selection: TrackSelection, playingId: String?, bottom: Dp,
     empty: Int, detail: Int? = null, playlistId: Long? = null, allowPlaylistActions: Boolean = false,
-    alphabet: Map<String, Int> = emptyMap(),
+    alphabet: Map<String, Int> = emptyMap(), headerCount: Int = 0,
     header: LazyListScope.() -> Unit = {},
 ) {
     var requestedRank by rememberSaveable(selection.order) { mutableIntStateOf(-1) }
     var jumpGeneration by rememberSaveable(selection.order) { mutableIntStateOf(0) }
+    var jumpPending by rememberSaveable(selection.order) { mutableStateOf(false) }
     val list = rememberSaveable(selection.order, jumpGeneration, saver = LazyListState.Saver) {
-        LazyListState(firstVisibleItemIndex = requestedRank.coerceAtLeast(0))
+        LazyListState(firstVisibleItemIndex = if (requestedRank < 0) 0 else requestedRank + headerCount)
     }
     // Starting a page at the exact target avoids briefly measuring placeholders
     // at the old viewport, which can send Paging's refresh anchor back there.
     val paged = remember(selection, jumpGeneration) {
-        if (requestedRank >= 0) model.library.tracks(selection, list.firstVisibleItemIndex)
+        if (requestedRank >= 0) model.library.tracks(selection, requestedRank)
         else model.tracks(selection)
     }
     val songs = paged.collectAsLazyPagingItems()
+    LaunchedEffect(jumpGeneration, list, songs, headerCount) {
+        if (jumpPending && requestedRank >= 0) {
+            val rank = requestedRank
+            val request = jumpGeneration
+            val count = snapshotFlow { songs.itemCount.takeIf { songs.loadState.refresh is LoadState.NotLoading } }
+                .filterNotNull().first()
+            // Paging positions exclude the header, and the library may shrink while loading.
+            if (count > 0) list.scrollToItem(rank.coerceAtMost(count - 1) + headerCount)
+            if (jumpGeneration == request) jumpPending = false
+        }
+    }
     val favorites by model.favorites.collectAsStateWithLifecycle()
     Box(Modifier.fillMaxSize()) {
-        val awaitingJump = requestedRank >= 0 && songs.itemCount == 0 && alphabet.isNotEmpty() &&
-            songs.loadState.refresh !is LoadState.Error
+        val awaitingJump = jumpPending && songs.itemCount == 0 && songs.loadState.refresh is LoadState.Loading
         if (awaitingJump) {
             LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 20.dp))
         } else {
@@ -349,10 +362,11 @@ internal fun SongList(
         }
         if (alphabet.isNotEmpty()) {
             AlphabetRail(alphabet, { target ->
-                if (songs.itemCount == 0 || target in 0 until songs.itemCount) {
-                    requestedRank = target
-                    jumpGeneration++
-                }
+                // The Room alphabet can reflect a new track before the currently
+                // displayed paging snapshot does. Let the new pager resolve its rank.
+                requestedRank = target
+                jumpPending = true
+                jumpGeneration++
             }, Modifier.align(Alignment.CenterEnd).padding(top = 4.dp, bottom = bottom + 8.dp))
         }
     }

@@ -1,14 +1,19 @@
 package app.semplice.player.design
 
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
@@ -21,11 +26,16 @@ import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
@@ -41,6 +51,7 @@ import app.semplice.player.downloads.DownloadStage
 import app.semplice.player.plugins.BiliAction
 import app.semplice.player.plugins.PluginIssue
 import app.semplice.player.plugins.bilibiliPage
+import app.semplice.player.plugins.bilibiliSearchPage
 import app.semplice.player.plugins.downloadKey
 
 @Composable
@@ -68,6 +79,10 @@ internal fun SearchScene(model: MainViewModel, bottom: Dp, onManagePlugins: () -
     val uriHandler = LocalUriHandler.current
     var input by rememberSaveable { mutableStateOf(view.keyword) }
     val search = { focus.clearFocus(); browser.search(input) }
+    val openOfficial: () -> Unit = {
+        runCatching { uriHandler.openUri(bilibiliSearchPage(view.keyword).toString()) }
+            .onFailure { model.showMessage(R.string.action_failed) }
+    }
     TopLine(stringResource(R.string.bili_name)) {
         GlyphButton(Glyph.Settings, stringResource(R.string.plugin_management), onManagePlugins)
     }
@@ -97,8 +112,13 @@ internal fun SearchScene(model: MainViewModel, bottom: Dp, onManagePlugins: () -
             item {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
                     Text(stringResource(issue.label), color = MaterialTheme.colors.error)
-                    if (issue == PluginIssue.NETWORK || issue == PluginIssue.LIMIT) {
+                    if (issue in setOf(PluginIssue.NETWORK, PluginIssue.LIMIT, PluginIssue.VERIFY, PluginIssue.PROTOCOL)) {
                         TextButton(onClick = browser::retry) { Text(stringResource(R.string.retry)) }
+                    }
+                    if (view.keyword.isNotBlank() && issue != PluginIssue.DISABLED) {
+                        TextButton(onClick = openOfficial, modifier = Modifier.testTag("bili-official-search")) {
+                            Text(stringResource(R.string.bili_open_search))
+                        }
                     }
                 }
             }
@@ -107,7 +127,8 @@ internal fun SearchScene(model: MainViewModel, bottom: Dp, onManagePlugins: () -
             items(view.results, key = { it.sourceId }) { hit ->
                 Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable { browser.open(hit.sourceId, BiliAction.PLAY) }
                     .padding(start = 20.dp, end = 8.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                    SearchTrackText(hit.title, hit.artist, hit.durationMs, Modifier.weight(1f))
+                    SearchArtwork(model, hit.artwork?.toString())
+                    SearchTrackText(hit.title, hit.artist, hit.durationMs, Modifier.weight(1f).padding(start = 12.dp))
                     GlyphButton(Glyph.Download, stringResource(R.string.bili_track_download),
                         { browser.open(hit.sourceId, BiliAction.DOWNLOAD) })
                 }
@@ -153,6 +174,19 @@ internal fun SearchScene(model: MainViewModel, bottom: Dp, onManagePlugins: () -
 }
 
 @Composable
+private fun SearchArtwork(model: MainViewModel, url: String?) {
+    key(url) {
+        val bitmap by produceState<Bitmap?>(null) { value = url?.let { model.biliArtwork.load(it) } }
+        Box(Modifier.size(width = 88.dp, height = 50.dp).clip(RoundedCornerShape(6.dp))
+            .background(MaterialTheme.colors.onSurface.copy(alpha = .08f)), contentAlignment = Alignment.Center) {
+            val artwork = bitmap
+            if (artwork == null) GlyphIcon(Glyph.Music, size = 20.dp)
+            else Image(artwork.asImageBitmap(), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+        }
+    }
+}
+
+@Composable
 private fun SearchTrackText(title: String, artist: String, time: Long, modifier: Modifier) {
     Column(modifier.padding(end = 8.dp)) {
         Text(title, style = MaterialTheme.typography.subtitle1, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -165,8 +199,10 @@ private fun SearchTrackText(title: String, artist: String, time: Long, modifier:
 private val PluginIssue.label get() = when (this) {
     PluginIssue.INVALID -> R.string.bili_invalid
     PluginIssue.RESTRICTED -> R.string.bili_restricted
+    PluginIssue.VERIFY -> R.string.bili_verification
     PluginIssue.LIMIT -> R.string.bili_limited
     PluginIssue.UNAVAILABLE -> R.string.bili_unavailable
     PluginIssue.NETWORK -> R.string.bili_network
+    PluginIssue.PROTOCOL -> R.string.bili_protocol
     PluginIssue.DISABLED -> R.string.bili_disabled
 }

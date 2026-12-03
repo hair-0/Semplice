@@ -22,6 +22,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -67,12 +68,12 @@ internal fun AlphabetRail(positions: Map<String, Int>, jump: (Int) -> Unit, modi
                     target?.let(onJump)
                 }
                 awaitEachGesture {
-                    val first = awaitFirstDown()
+                    val first = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     first.consume()
                     try {
                         locate(first.position.y)
                         while (true) {
-                            val point = awaitPointerEvent().changes.firstOrNull { it.id == first.id } ?: break
+                            val point = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == first.id } ?: break
                             if (!point.pressed) break
                             locate(point.position.y)
                             point.consume()
@@ -92,7 +93,7 @@ internal fun AlphabetRail(positions: Map<String, Int>, jump: (Int) -> Unit, modi
                         slots - 1 -> "#"
                         else -> alphabetLabels[section]
                     }
-                    Text(label, fontSize = 10.sp, lineHeight = 11.sp, maxLines = 1,
+                    Text(label, Modifier.testTag("alphabet-letter-$label"), fontSize = 10.sp, lineHeight = 11.sp, maxLines = 1,
                         color = when {
                             label == active -> accent
                             label in positions -> MaterialTheme.colors.onSurface

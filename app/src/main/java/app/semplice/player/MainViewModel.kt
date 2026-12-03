@@ -15,6 +15,7 @@ import app.semplice.player.data.LauncherIconMode
 import app.semplice.player.data.SystemThemeSlot
 import app.semplice.player.data.ThemePack
 import app.semplice.player.downloads.DownloadTask
+import app.semplice.player.downloads.DownloadStage
 import app.semplice.player.library.LibraryCategory
 import app.semplice.player.library.Track
 import app.semplice.player.library.TrackFilter
@@ -25,16 +26,25 @@ import app.semplice.player.library.TagWriteException
 import app.semplice.player.library.TagWriteFailure
 import app.semplice.player.library.WrongFolder
 import app.semplice.player.playback.PlaybackClient
+import app.semplice.player.playback.HistoryEntry
+import app.semplice.player.playback.QueueSong
 import app.semplice.player.playback.asMediaItem
 import app.semplice.player.plugins.BiliAction
 import app.semplice.player.plugins.BiliBrowser
+import app.semplice.player.plugins.BILI_DOWNLOAD_SOURCE
 import app.semplice.player.plugins.PluginTrack
+import app.semplice.player.plugins.biliTrackId
+import app.semplice.player.plugins.downloadKey
+import app.semplice.player.plugins.parseBiliTrackKey
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
@@ -45,12 +55,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val graph = app.sempliceGraph
     val library = graph.library
     val covers = graph.covers
+    internal val biliArtwork = graph.biliArtwork
+    internal val themeImages = graph.themeImages
+    internal val lyrics = graph.lyrics
+    private val lyricChanges = MutableStateFlow(0)
+    internal val lyricRevision = lyricChanges.asStateFlow()
     val playback = PlaybackClient(app)
     internal val updates = graph.updates
     internal val fileTags = graph.fileTags
     val settings = graph.settings.settings.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
     val favorites = library.favorites.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
     val playlists = library.playlists.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val history = graph.history.recent.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val pluginDownloads = graph.downloads.pluginTasks.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     internal val biliBrowser = BiliBrowser(graph.bilibili, viewModelScope, ::biliAction)
     // Keep a paging snapshot for each tab's root lists so restoring scroll doesn't
@@ -63,6 +79,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val messageBus = Channel<Int>(Channel.BUFFERED)
     val messages = messageBus.receiveAsFlow()
     private var startPlayback: Job? = null
+    private val folderScans = mutableMapOf<String, Job>()
 
     init { library.startObserving() }
 
@@ -119,6 +136,44 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val track = library.availableByIds(listOf(key))[key]
         if (track == null) showMessage(R.string.metadata_no_track) else play(track)
     }
+    internal fun downloadPlaying(song: QueueSong) = runAction(R.string.bili_download_failed) {
+        val id = parseBiliTrackKey(song.id.removePrefix("plugin:bilibili:")) ?: return@runAction
+        if (!graph.settings.settings.first().bilibiliEnabled) {
+            showMessage(R.string.bili_disabled)
+            return@runAction
+        }
+        val task = graph.bilibili.tracks(id.sourceId).firstOrNull { it.id == id } ?: error("Audio not found")
+        graph.downloads.enqueue(task)
+        showMessage(R.string.bili_download_queued)
+    }
+    fun playHistory(entry: HistoryEntry) {
+        startPlayback?.cancel()
+        startPlayback = runAction(R.string.failed_playback) {
+            val online = entry.videoId?.let { video -> entry.cid?.let { biliTrackId(video, it) } }
+            val localId = if (online == null) entry.mediaId else
+                graph.db.downloads().get(BILI_DOWNLOAD_SOURCE, online.downloadKey())
+                    ?.takeIf { it.state == DownloadStage.COMPLETE }?.trackKey
+            val localItem = localId?.let { library.availableByIds(listOf(it))[it] }
+            val item = when {
+                localItem != null -> localItem.asMediaItem()
+                online == null -> { showMessage(R.string.history_unavailable); return@runAction }
+                !graph.settings.settings.first().bilibiliEnabled -> { showMessage(R.string.bili_disabled); return@runAction }
+                else -> graph.bilibili.tracks(online.sourceId).firstOrNull { it.id == online }?.asMediaItem()
+                    ?: run { showMessage(R.string.history_unavailable); return@runAction }
+            }
+            if (!playback.play(listOf(item), 0)) showMessage(R.string.player_connecting)
+        }
+    }
+    fun removeHistory(id: String) = graph.history.remove(id)
+    fun clearHistory() = graph.history.clear()
+    internal fun importLyrics(id: String, uri: Uri) = runAction(R.string.player_lyrics_failed) {
+        lyrics.import(id, uri)
+        lyricChanges.value++
+    }
+    internal fun clearLyrics(id: String) = runAction(R.string.player_lyrics_failed) {
+        lyrics.clear(id)
+        lyricChanges.value++
+    }
 
     fun importAudio(uri: Uri) = runAction(R.string.failed_audio_import) {
         library.importDocument(uri)
@@ -127,13 +182,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun addMusicFolder(uri: Uri, expected: String?) = runAction(R.string.folder_import_failed) {
         try {
-            library.addFolder(uri, expected)
+            rescanFolder(library.authorizeFolder(uri, expected))
         } catch (_: WrongFolder) {
             showMessage(R.string.folder_wrong_selection)
+        } catch (_: SecurityException) {
+            showMessage(R.string.folder_reauthorization_needed)
         }
     }
 
-    fun rescanFolder(uri: String) = runAction(R.string.folder_import_failed) { library.rescanFolder(uri) }
+    fun rescanFolder(uri: String) {
+        if (folderScans[uri]?.isCompleted == false) return
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                library.rescanFolder(uri)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                showMessage(R.string.folder_import_failed)
+            } finally {
+                folderScans.remove(uri)
+            }
+        }
+        folderScans[uri] = job
+        job.start()
+    }
+    fun cancelFolderScan(uri: String) { folderScans[uri]?.cancel() }
     fun removeMusicFolder(uri: String) = runAction(R.string.folder_import_failed) { library.removeFolder(uri) }
 
     internal suspend fun editMetadata(id: String, tags: TrackTags?) {
@@ -200,13 +273,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleFavorite(id: String) = runAction { library.toggleFavorite(id) }
-    fun createPlaylist(name: String, addId: String? = null) = runAction {
+    fun createPlaylist(name: String, addId: String? = null, onCreated: ((Long) -> Unit)? = null) = runAction {
         val created = library.createPlaylist(name)
         if (addId != null) library.addToPlaylist(created, addId)
+        onCreated?.invoke(created)
         messageBus.trySend(if (addId == null) R.string.playlist_created else R.string.playlist_added)
     }
     fun renamePlaylist(id: Long, name: String) = runAction { library.renamePlaylist(id, name) }
     fun deletePlaylist(id: Long) = runAction { library.deletePlaylist(id) }
+    fun setPlaylistStar(id: Long, starred: Boolean) = runAction { library.setPlaylistStar(id, starred) }
+    fun managePlaylists(ids: Set<Long>, removeStarsOnly: Boolean) = runAction { library.managePlaylists(ids, removeStarsOnly) }
     fun addToPlaylist(id: Long, track: Track) = runAction {
         library.addToPlaylist(id, track.id)
         messageBus.trySend(R.string.playlist_added)
@@ -219,6 +295,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun bindTheme(slot: SystemThemeSlot, value: ThemePack) = runAction { graph.settings.bindTheme(slot, value) }
     fun setAccent(value: AccentMode) = runAction { graph.settings.setAccent(value) }
     fun setAlphabet(value: Boolean) = runAction { graph.settings.setAlphabet(value) }
+    fun setHistoryShortcut(value: Boolean) = runAction { graph.settings.setHistoryShortcut(value) }
+    fun setDownloadsShortcut(value: Boolean) = runAction { graph.settings.setDownloadsShortcut(value) }
+    fun replaceWallpaper(pack: ThemePack, uri: Uri) = runAction(R.string.wallpaper_failed) { themeImages.replace(pack, uri) }
+    fun removeWallpaper(pack: ThemePack) = runAction(R.string.wallpaper_failed) { themeImages.remove(pack) }
+    internal fun tuneWallpaper(pack: ThemePack, file: String, blur: Int? = null, visibility: Int? = null, opacity: Int? = null) =
+        runAction(R.string.wallpaper_failed) { graph.settings.tuneBackground(pack, file, blur, visibility, opacity) }
     fun setWriteFileTags(value: Boolean) = runAction { graph.settings.setWriteFileTags(value) }
     fun setBilibiliEnabled(value: Boolean) = runAction {
         graph.settings.setBilibiliEnabled(value)

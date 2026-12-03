@@ -55,26 +55,22 @@ private val ariaTypography = Typography(
 )
 
 @Composable
-internal fun SempliceTheme(settings: AppSettings, content: @Composable () -> Unit) {
+internal fun SempliceTheme(settings: AppSettings, normalSystemBars: Boolean, content: @Composable () -> Unit) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val dark = settings.effectiveTheme(isSystemInDarkTheme()) == ThemePack.DARK
-    val base = if (dark) ariaDark else ariaLight
+    val base = themePalette(dark)
     // Neutral ink remains independent of accent. Opt specific controls into the accent.
     val accent = if (settings.accent == AccentMode.WALLPAPER && Build.VERSION.SDK_INT >= 31) {
         val id = if (dark) android.R.color.system_accent1_200 else android.R.color.system_accent1_600
         Color(resources.getColor(id, context.theme))
     } else fixedAccent(settings.accent, dark)
     SideEffect {
-        context.activity()?.window?.let { window ->
-            WindowCompat.getInsetsController(window, window.decorView).apply {
-                isAppearanceLightStatusBars = !dark
-                isAppearanceLightNavigationBars = !dark
-            }
-            window.isNavigationBarContrastEnforced = false
-        }
+        if (normalSystemBars) updateSystemBars(context, !dark)
     }
-    CompositionLocalProvider(LocalDecorativeAccent provides accent) {
+    val wallpaper = settings.background(if (dark) ThemePack.DARK else ThemePack.LIGHT)
+    CompositionLocalProvider(LocalDecorativeAccent provides accent,
+        LocalCardOpacity provides (wallpaper?.surfaceOpacity?.div(100f) ?: 1f)) {
         MaterialTheme(
             colors = base,
             shapes = Shapes(RoundedCornerShape(4.dp), RoundedCornerShape(8.dp), RoundedCornerShape(12.dp)),
@@ -92,6 +88,21 @@ internal fun fixedAccent(mode: AccentMode, dark: Boolean): Color = when (mode) {
 }
 
 internal val LocalDecorativeAccent = staticCompositionLocalOf { fixedAccent(AccentMode.BLUE, false) }
+internal val LocalCardOpacity = staticCompositionLocalOf { 1f }
+internal fun themePalette(dark: Boolean) = if (dark) ariaDark else ariaLight
+
+internal fun updateSystemBars(context: Context, light: Boolean) {
+    context.activity()?.window?.let { window ->
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = light
+            isAppearanceLightNavigationBars = light
+        }
+        window.isNavigationBarContrastEnforced = false
+    }
+}
+
+@Composable
+internal fun themeCardColor() = MaterialTheme.colors.surface.copy(alpha = LocalCardOpacity.current)
 
 internal tailrec fun Context.activity(): Activity? = when (this) {
     is Activity -> this

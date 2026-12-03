@@ -17,6 +17,7 @@ data class PluginSearchResult(
     val title: String,
     val artist: String = "",
     val durationMs: Long = 0,
+    val artwork: HttpUrl? = null,
 )
 
 data class PluginSearchPage(val results: List<PluginSearchResult>, val nextPage: Int?)
@@ -29,6 +30,7 @@ data class PluginTrack(
     val durationMs: Long,
     val part: Int,
     val sourceUrl: HttpUrl,
+    val artwork: HttpUrl? = null,
 )
 
 data class PluginAudio(val urls: List<HttpUrl>, val referer: String)

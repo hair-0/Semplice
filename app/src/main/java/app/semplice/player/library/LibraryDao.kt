@@ -120,6 +120,10 @@ interface LibraryDao {
     @Query("SELECT * FROM folder_audio ORDER BY folderUri, documentKey")
     suspend fun folderAudio(): List<FolderAudio>
 
+    @Query("""SELECT a.documentUri FROM folder_audio a JOIN music_folders f ON a.folderUri = f.uri
+        WHERE a.trackId = :id AND f.hasAccess = 1 ORDER BY a.folderUri""")
+    suspend fun folderDocuments(id: String): List<String>
+
     @Query("DELETE FROM folder_audio WHERE folderUri = :uri")
     suspend fun clearFolderAudio(uri: String)
 
@@ -139,15 +143,29 @@ interface LibraryDao {
     suspend fun deleteFavorite(favorite: Favorite)
 
     @Query("""
-        SELECT p.id, p.name, COUNT(t.id) AS count FROM playlists p
+        SELECT p.id, p.name, COUNT(t.id) AS count, (s.playlistId IS NOT NULL) AS starred,
+            (SELECT song.id FROM playlist_entries cover
+                JOIN tracks song ON song.id = cover.trackId AND song.available = 1
+                WHERE cover.playlistId = p.id ORDER BY cover.position LIMIT 1) AS coverTrackId
+        FROM playlists p
         LEFT JOIN playlist_entries e ON p.id = e.playlistId
         LEFT JOIN tracks t ON e.trackId = t.id AND t.available = 1
+        LEFT JOIN starred_playlists s ON s.playlistId = p.id
         GROUP BY p.id ORDER BY p.name COLLATE NOCASE, p.id
     """)
     fun playlists(): Flow<List<PlaylistSummary>>
 
     @Insert
     suspend fun createPlaylist(playlist: Playlist): Long
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun starPlaylist(item: StarredPlaylist)
+
+    @Query("DELETE FROM starred_playlists WHERE playlistId IN (:ids)")
+    suspend fun unstarPlaylists(ids: List<Long>)
+
+    @Query("DELETE FROM playlists WHERE id IN (:ids)")
+    suspend fun deletePlaylists(ids: List<Long>)
 
     @Query("UPDATE playlists SET name = :name WHERE id = :id")
     suspend fun renamePlaylist(id: Long, name: String)

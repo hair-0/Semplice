@@ -202,7 +202,8 @@ class PlayerSmokeTest {
             graph.library.queueTracks(app.semplice.player.library.TrackSelection()).indexOfFirst { it.id == "qa-synthetic-99" }
         }
         check(index >= 0)
-        compose.onNodeWithTag("song-list").performScrollToIndex(index)
+        val home = runBlocking { graph.settings.settings.first() }
+        compose.onNodeWithTag("song-list").performScrollToIndex(index + if (home.showHistoryShortcut || home.showDownloadsShortcut) 1 else 0)
         waitForTag("track:qa-synthetic-99")
         val start = SystemClock.elapsedRealtime()
         compose.onNodeWithTag("track:qa-synthetic-99").performClick()
@@ -217,9 +218,9 @@ class PlayerSmokeTest {
         val z = "track:qa-synthetic-z"
         val position = runBlocking { graph.library.alphabet(TrackOrder.TITLE).first()["Z"] }
         check(position != null && position > 9_000)
-        compose.onNodeWithTag("alphabet-index").performTouchInput {
-            click(Offset(center.x, height * (26.5f / 28f)))
-        }
+        // Tap the rendered Z rather than guessing its touch coordinate from the
+        // outer rail, whose height changes when the mini-player appears.
+        compose.onNodeWithTag("alphabet-letter-Z").performTouchInput { click(center) }
         try {
             compose.waitUntil(12_000) { compose.onAllNodesWithTag(z).fetchSemanticsNodes().isNotEmpty() }
         } catch (error: Throwable) {
@@ -230,7 +231,7 @@ class PlayerSmokeTest {
         }
     }
 
-    @Test fun reordersLibraryChipsByLongPressAndDoesNotChangeCurrentCategory() {
+    @Test fun libraryChipsOnlyReorderInEditorAndPreserveCurrentCategory() {
         runBlocking { graph.settings.setLibraryOrder(LibraryCategory.entries) }
         try {
             compose.onNodeWithTag("tab-Library").performClick()
@@ -244,6 +245,19 @@ class PlayerSmokeTest {
                 moveTo(artist)
                 up()
             }
+            assertEquals(LibraryCategory.ALBUMS, runBlocking { graph.settings.settings.first().libraryOrder.first() })
+            compose.onNodeWithTag("library-edit-tabs").performClick()
+            compose.onNodeWithTag("category-up-ARTISTS").performClick()
+            assertEquals(LibraryCategory.ALBUMS, runBlocking { graph.settings.settings.first().libraryOrder.first() })
+            compose.onNodeWithText(context.getString(R.string.cancel)).performClick()
+            assertEquals(LibraryCategory.ALBUMS, runBlocking { graph.settings.settings.first().libraryOrder.first() })
+            compose.onNodeWithTag("library-edit-tabs").performClick()
+            compose.onNodeWithTag("category-drag-ARTISTS").performTouchInput {
+                down(center)
+                moveTo(Offset(center.x, -height.toFloat()))
+                up()
+            }
+            compose.onNodeWithTag("save-library-order").performClick()
             compose.waitUntil(10_000) { runBlocking { graph.settings.settings.first().libraryOrder.first() } == LibraryCategory.ARTISTS }
             compose.onNodeWithTag("library-ALBUMS").assertIsSelected()
         } finally {
@@ -297,6 +311,7 @@ class PlayerSmokeTest {
         waitPlaying(player, id)
         compose.onNodeWithTag("open-full-player").performClick()
         waitForTag("player-controls")
+        compose.onNodeWithTag("player-more").performClick()
         compose.onNodeWithTag("show-metadata").performClick()
         waitForTag("metadata-track-title")
         compose.onNodeWithTag("metadata-track-title").performTextReplacement("QA metadata new title")
@@ -404,6 +419,12 @@ class PlayerSmokeTest {
         compose.onNodeWithTag("tab-Library").performClick()
         compose.onNodeWithTag("library-category-strip").performScrollToNode(hasTestTag("library-PLAYLISTS"))
         compose.onNodeWithTag("library-PLAYLISTS").performClick()
+        compose.onNodeWithTag("star-playlist-$playlist").performClick()
+        compose.waitUntil(10_000) { runBlocking { graph.library.playlists.first().any { it.id == playlist && it.starred } } }
+        compose.onNodeWithTag("playlist-starred-tab").performClick()
+        compose.onNodeWithTag("playlist-starred-tab").assertIsSelected()
+        compose.onNodeWithText(name).assertIsDisplayed()
+        compose.onNodeWithTag("playlist-local-tab").performClick()
         compose.onNodeWithText(name).performClick()
         compose.onNodeWithTag("playlist-add-songs").performClick()
         waitForTag("playlist-pick:$track")
@@ -411,6 +432,49 @@ class PlayerSmokeTest {
         compose.onNodeWithTag("playlist-picker-done").performClick()
         waitForTag("track:$track")
         assertEquals(listOf(track), runBlocking { graph.db.library().playlistTracksForQueue(playlist).map { it.id } })
+    }
+
+    @Test fun historyAndDownloadShortcutsOpenAndCanBeHiddenIndependently() {
+        runBlocking {
+            graph.settings.setHistoryShortcut(true)
+            graph.settings.setDownloadsShortcut(true)
+        }
+        val player = connect()
+        val uri = fixture("qa.wav", "audio/wav")
+        val id = trackId(uri)
+        try {
+            runBlocking { graph.library.refreshNow() }
+            waitForTag("track:$id")
+            compose.onNodeWithTag("track:$id").performClick()
+            waitPlaying(player, id)
+            compose.waitUntil(10_000) { runBlocking { graph.history.recent.first().any { it.mediaId == id } } }
+
+            compose.onNodeWithTag("open-full-player").performClick()
+            compose.onNodeWithTag("player-tab-lyrics").performClick()
+            waitForTag("player-lyrics-empty")
+            compose.onNodeWithTag("player-tab-cover").performClick()
+            waitForTag("player-cover")
+            compose.onNodeWithTag("close-full-player").performClick()
+
+            compose.onNodeWithTag("song-list").performScrollToIndex(0)
+            compose.onNodeWithTag("songs-history").performClick()
+            waitForTag("playback-history")
+            compose.onNodeWithContentDescription(context.getString(R.string.back)).performClick()
+            compose.onNodeWithTag("songs-downloads").performClick()
+            waitForTag("plugin-downloads")
+            compose.onNodeWithContentDescription(context.getString(R.string.back)).performClick()
+            runBlocking { graph.settings.setHistoryShortcut(false) }
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("songs-history").fetchSemanticsNodes().isEmpty() }
+            compose.onNodeWithTag("songs-downloads").assertIsDisplayed()
+            runBlocking { graph.settings.setDownloadsShortcut(false) }
+            compose.waitUntil(5_000) { compose.onAllNodesWithTag("songs-downloads").fetchSemanticsNodes().isEmpty() }
+        } finally {
+            runBlocking {
+                graph.settings.setHistoryShortcut(true)
+                graph.settings.setDownloadsShortcut(true)
+                graph.db.history().remove(id)
+            }
+        }
     }
 
     @Test fun appUpdatesAreAnExplicitActionUnderAbout() {

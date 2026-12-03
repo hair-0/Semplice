@@ -75,6 +75,7 @@ internal enum class SettingsPage(
     UPDATE(R.string.update_title, R.string.update_entry_detail, Glyph.Download),
     LICENSES(R.string.settings_licenses, R.string.settings_licenses_summary, Glyph.Library),
     FOLDERS(R.string.folder_settings, R.string.folder_settings_hint, Glyph.Import),
+    BACKGROUND(R.string.wallpaper_title, R.string.wallpaper_hint, Glyph.Brightness),
 }
 
 private val rootSections = listOf(SettingsPage.BASIC, SettingsPage.THEME, SettingsPage.PLUGINS, SettingsPage.ABOUT)
@@ -97,7 +98,7 @@ internal fun SettingsScene(
         navigationIcon = if (page == null) null else {
             { GlyphButton(Glyph.Back, stringResource(R.string.back), onBack) }
         },
-        backgroundColor = colors.surface,
+        backgroundColor = themeCardColor(),
         contentColor = colors.onSurface,
         elevation = 4.dp,
     )
@@ -111,6 +112,10 @@ internal fun SettingsScene(
     }
     if (page == SettingsPage.FOLDERS) {
         FolderSettings(model, bottom)
+        return
+    }
+    if (page == SettingsPage.BACKGROUND) {
+        ThemeBackgroundScene(model, settings, bottom)
         return
     }
     LazyColumn(contentPadding = PaddingValues(top = 8.dp, bottom = bottom + 8.dp),
@@ -168,17 +173,24 @@ internal fun SettingsScene(
                     }
                 }
                 item {
-                val accent = settings.accent.takeUnless { it == AccentMode.WALLPAPER && Build.VERSION.SDK_INT < 31 } ?: AccentMode.BLUE
-                SettingRow(stringResource(R.string.theme_accent), stringResource(accent.label),
-                    Glyph.Brightness, "setting-accent") { choosingAccent = true }
-                SettingRow(stringResource(R.string.launcher_icon_title), stringResource(settings.launcherIcon.label),
-                    Glyph.Brightness, "setting-launcher-icon") { choosingIcon = true }
-                val supportsGlass = Build.VERSION.SDK_INT >= 33
-                SwitchRow(stringResource(R.string.glass),
-                    stringResource(if (supportsGlass) R.string.glass_description else R.string.glass_unsupported),
-                    supportsGlass && settings.glass, supportsGlass, "setting-glass", model::setGlass)
-                SwitchRow(stringResource(R.string.alphabet_title), stringResource(R.string.alphabet_hint),
-                    settings.alphabet, true, "setting-alphabet", model::setAlphabet)
+                    val accent = settings.accent.takeUnless { it == AccentMode.WALLPAPER && Build.VERSION.SDK_INT < 31 } ?: AccentMode.BLUE
+                    SettingRow(stringResource(R.string.theme_accent), stringResource(accent.label),
+                        Glyph.Brightness, "setting-accent") { choosingAccent = true }
+                    SettingRow(stringResource(R.string.wallpaper_title), stringResource(R.string.wallpaper_hint),
+                        Glyph.Brightness, "settings-open-BACKGROUND") { onOpen(SettingsPage.BACKGROUND) }
+                    SettingRow(stringResource(R.string.launcher_icon_title), stringResource(settings.launcherIcon.label),
+                        Glyph.Brightness, "setting-launcher-icon") { choosingIcon = true }
+                    val supportsGlass = Build.VERSION.SDK_INT >= 33
+                    SwitchRow(stringResource(R.string.glass),
+                        stringResource(if (supportsGlass) R.string.glass_description else R.string.glass_unsupported),
+                        supportsGlass && settings.glass, supportsGlass, "setting-glass", model::setGlass)
+                    SwitchRow(stringResource(R.string.alphabet_title), stringResource(R.string.alphabet_hint),
+                        settings.alphabet, true, "setting-alphabet", model::setAlphabet)
+                    AppearanceHeading(stringResource(R.string.songs_home_shortcuts))
+                    SwitchRow(stringResource(R.string.history_title), stringResource(R.string.history_shortcut_hint),
+                        settings.showHistoryShortcut, true, "setting-history-shortcut", model::setHistoryShortcut)
+                    SwitchRow(stringResource(R.string.download_manager), stringResource(R.string.download_shortcut_hint),
+                        settings.showDownloadsShortcut, true, "setting-download-shortcut", model::setDownloadsShortcut)
                 }
             }
             SettingsPage.PLUGINS -> item {
@@ -197,7 +209,7 @@ internal fun SettingsScene(
                         .onFailure { model.showMessage(R.string.action_failed) }
                 }
             }
-            SettingsPage.UPDATE, SettingsPage.LICENSES, SettingsPage.FOLDERS -> Unit
+            SettingsPage.UPDATE, SettingsPage.LICENSES, SettingsPage.FOLDERS, SettingsPage.BACKGROUND -> Unit
         }
     }
 

@@ -45,6 +45,8 @@ class PlaybackService : MediaSessionService() {
     private var queueIds: List<String> = emptyList()
     private var preserveLocalResume = false
     private var pluginsEnabled = false
+    private var lastAudibleItem: String? = null
+    private var lastHistoryTime = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -62,6 +64,18 @@ class PlaybackService : MediaSessionService() {
         }
         player.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
+                if (player.isPlaying && events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                    player.currentMediaItem?.let { item ->
+                        if (item.mediaId != lastAudibleItem && item.mediaId.isNotBlank()) {
+                            lastAudibleItem = item.mediaId
+                            lastHistoryTime = maxOf(System.currentTimeMillis(), lastHistoryTime + 1)
+                            val online = item.localConfiguration?.uri?.let(::pluginId)
+                            graph.history.record(HistoryEntry(item.mediaId, lastHistoryTime,
+                                item.mediaMetadata.title?.toString().orEmpty(), item.mediaMetadata.artist?.toString().orEmpty(),
+                                online?.sourceId, online?.trackId))
+                        }
+                    }
+                }
                 if (events.contains(Player.EVENT_TIMELINE_CHANGED)) {
                     queueIds = List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId }
                     if (queueIds.isNotEmpty()) preserveLocalResume = queueIds.any { it.startsWith("plugin:") }

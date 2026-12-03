@@ -6,6 +6,8 @@ import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
 import android.database.Cursor
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -14,6 +16,8 @@ import android.provider.MediaStore.Audio.Media as Audio
 import android.provider.OpenableColumns
 import androidx.core.content.ContextCompat
 import java.security.MessageDigest
+import java.io.FileNotFoundException
+import java.io.IOException
 
 internal class MediaIndex(private val context: Context) {
     private val resolver = context.contentResolver
@@ -72,29 +76,66 @@ internal class MediaIndex(private val context: Context) {
 
     fun readDocument(uri: Uri): Track {
         require(uri.scheme == ContentResolver.SCHEME_CONTENT)
-        val (displayName, size) = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
-            null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) cursor.getString(0) to cursor.getLong(1) else null
-        } ?: (null to 0L)
-        val retriever = MediaMetadataRetriever()
-        val tags: List<String?> = try {
-            retriever.setDataSource(context, uri)
-            if (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) != "yes" ||
-                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes") {
-                throw IllegalArgumentException("Not an audio file")
+        val (displayName, size) = try {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                val name = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                val length = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (cursor.moveToFirst()) {
+                    (if (name >= 0) cursor.getString(name) else null) to (if (length >= 0) cursor.getLong(length) else 0L)
+                } else null
             }
-            listOf(
-                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE),
-                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST),
-                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM),
-                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION),
-            )
-        } finally {
-            retriever.release()
+        } catch (e: SecurityException) {
+            throw e
+        } catch (_: IllegalArgumentException) {
+            null // The audio stream is still usable when a provider omits this projection.
+        } ?: (null to 0L)
+        val tags: List<String?> = (resolver.openAssetFileDescriptor(uri, "r") ?: throw FileNotFoundException()).use { asset ->
+            val retriever = MediaMetadataRetriever()
+            val info = try {
+                if (asset.declaredLength >= 0) retriever.setDataSource(asset.fileDescriptor, asset.startOffset, asset.declaredLength)
+                else retriever.setDataSource(asset.fileDescriptor)
+                if (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes" &&
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) != "yes"
+                ) {
+                    listOf(
+                        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE),
+                        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST),
+                        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM),
+                        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION),
+                    )
+                } else null
+            } catch (e: SecurityException) {
+                throw e
+            } catch (_: RuntimeException) {
+                null
+            } finally {
+                runCatching { retriever.release() }
+            }
+            info ?: run {
+                // Some providers omit tags or mislabel containers. Inspect tracks, not just the file extension.
+                val extractor = MediaExtractor()
+                try {
+                    if (asset.declaredLength >= 0) extractor.setDataSource(asset.fileDescriptor, asset.startOffset, asset.declaredLength)
+                    else extractor.setDataSource(asset.fileDescriptor)
+                    val formats = (0 until extractor.trackCount).map(extractor::getTrackFormat)
+                    val audio = formats.firstOrNull { it.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
+                    if (audio == null || formats.any { it.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true }) {
+                        throw UnsupportedAudioDocument()
+                    }
+                    val duration = if (audio.containsKey(MediaFormat.KEY_DURATION)) audio.getLong(MediaFormat.KEY_DURATION) / 1_000 else 0
+                    listOf(null, null, null, duration.toString())
+                } catch (e: IOException) {
+                    // An opened, seekable but undecodable file is a skipped candidate. Streaming I/O is inconclusive.
+                    if (e is UnsupportedAudioDocument || asset.parcelFileDescriptor.statSize < 0) throw e
+                    throw UnsupportedAudioDocument(e)
+                } finally {
+                    runCatching { extractor.release() }
+                }
+            }
         }
-        val canonical = runCatching { MediaStore.getMediaUri(context, uri) }.getOrNull()
-        val volume = canonical?.pathSegments?.firstOrNull()?.takeUnless { it == MediaStore.VOLUME_EXTERNAL }
-        val rowId = canonical?.lastPathSegment?.toLongOrNull()
+        val identity = mediaIdentity(uri)
+        val volume = identity?.first
+        val rowId = identity?.second
         val media = if (volume != null && rowId != null) {
             ContentUris.withAppendedId(MediaStore.Audio.Media.getContentUri(volume), rowId)
         } else null
@@ -106,7 +147,7 @@ internal class MediaIndex(private val context: Context) {
         val fallbackTitle = displayName?.substringBeforeLast('.')?.takeIf(String::isNotBlank) ?: "Audio"
         val key = if (volume != null && rowId != null) mediaId(volume, rowId)
             else "doc:" + MessageDigest.getInstance("SHA-256")
-                .digest(uri.toString().toByteArray()).joinToString("") { "%02x".format(it) }
+                .digest((documentKey(uri) ?: uri.toString()).toByteArray()).joinToString("") { "%02x".format(it) }
         val artist = clean(tags[1])
         val album = clean(tags[2])
         return Track(
@@ -117,6 +158,20 @@ internal class MediaIndex(private val context: Context) {
             dateAdded = System.currentTimeMillis() / 1000L,
             size = size,
         )
+    }
+
+    fun mediaIdentity(uri: Uri): Pair<String, Long>? {
+        val canonical = runCatching { MediaStore.getMediaUri(context, uri) }.getOrNull() ?: return null
+        if (canonical.authority != MediaStore.AUTHORITY) return null
+        val rowId = canonical.lastPathSegment?.toLongOrNull() ?: return null
+        val sourceVolume = canonical.pathSegments.firstOrNull() ?: return null
+        val volume = if (sourceVolume != MediaStore.VOLUME_EXTERNAL) sourceVolume
+        else runCatching {
+            val audio = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, rowId)
+            resolver.query(audio, arrayOf(MediaStore.MediaColumns.VOLUME_NAME), null, null, null)
+                ?.use { if (it.moveToFirst()) it.getString(0) else null }
+        }.getOrNull()
+        return volume?.takeIf(String::isNotBlank)?.let { it to rowId }
     }
 
     private inner class TrackReader(private val cursor: Cursor, private val volume: String) {
@@ -163,6 +218,8 @@ internal class MediaIndex(private val context: Context) {
         )
     }
 }
+
+internal class UnsupportedAudioDocument(cause: Throwable? = null) : IOException("Not a supported audio file", cause)
 
 internal fun mediaId(volume: String, id: Long) = "media:$volume:$id"
 private fun clean(text: String?) = text?.trim()?.takeUnless { it == MediaStore.UNKNOWN_STRING }.orEmpty()

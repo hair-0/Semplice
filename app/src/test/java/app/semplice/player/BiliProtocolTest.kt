@@ -7,9 +7,13 @@ import app.semplice.player.plugins.BiliQuery
 import app.semplice.player.plugins.PluginFailure
 import app.semplice.player.plugins.PluginIssue
 import app.semplice.player.plugins.allowedBiliMedia
+import app.semplice.player.plugins.bilibiliSearchPage
+import app.semplice.player.plugins.biliArtwork
 import app.semplice.player.plugins.parseBiliQuery
 import app.semplice.player.plugins.parseBiliTrackKey
 import app.semplice.player.plugins.readBiliAudio
+import app.semplice.player.plugins.readBiliEnvelope
+import app.semplice.player.plugins.readBiliSearch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -22,6 +26,43 @@ import org.junit.Test
 
 class BiliProtocolTest {
     private val id = "BV1r7411p7R4"
+
+    @Test fun verificationAndSchemaChangesAreNotEmptyVideoResults() {
+        val cases = listOf(
+            """{"code":0,"data":{"v_voucher":"fixture"}}""" to PluginIssue.VERIFY,
+            """{"code":-352}""" to PluginIssue.VERIFY,
+            """{"code":-509}""" to PluginIssue.LIMIT,
+            """{"code":0,"data":{}}""" to PluginIssue.PROTOCOL,
+            """{"code":0,"data":{"result":[{"type":"video","id":3}]}}""" to PluginIssue.PROTOCOL,
+            "<html>Unexpected page</html>" to PluginIssue.PROTOCOL,
+        )
+        for ((body, want) in cases) assertEquals(want, assertThrows(PluginFailure::class.java) {
+            readBiliSearch(readBiliEnvelope(body), 1)
+        }.issue)
+        val empty = readBiliSearch(readBiliEnvelope("""{"code":0,"data":{"numPages":0,"result":[]}}"""), 1)
+        assertTrue(empty.results.isEmpty())
+        assertNull(empty.nextPage)
+    }
+
+    @Test fun preservesPublicVideoOrderAndBoundsArtworkAndOfficialLinks() {
+        val data = readBiliEnvelope("""{"code":0,"data":{"numPages":8,"result":[
+            {"type":"video","bvid":"BV1xpQKBpEW7","title":"<em>钢琴</em> &amp; 合奏","author":"乐团","duration":"175:57","pic":"//i0.hdslb.com/bfs/c.png"},
+            {"type":"video","bvid":"$id","title":"News, not music","author":"QA","duration":"2:31","pic":"https://hdslb.com.evil.invalid/pic.png"},
+            {"type":"video","bvid":"$id","title":"Duplicate"}
+            ]}}""")
+        val first = readBiliSearch(data, 1)
+        assertEquals(listOf("BV1xpQKBpEW7", id), first.results.map { it.sourceId })
+        assertEquals("钢琴 & 合奏", first.results.first().title)
+        assertEquals(10_557_000, first.results.first().durationMs.toInt())
+        assertEquals("https://i0.hdslb.com/bfs/c.png", first.results.first().artwork.toString())
+        assertNull(first.results.last().artwork)
+        assertNull(biliArtwork("https://me@i0.hdslb.com/p"))
+        val page = bilibiliSearchPage("钢琴 & Bossa Nova")
+        assertEquals("search.bilibili.com", page.host)
+        assertEquals("/video", page.encodedPath)
+        assertEquals("钢琴 & Bossa Nova", page.queryParameter("keyword"))
+        assertEquals(2, first.nextPage)
+    }
 
     @Test fun canonicalLinksAreRecognizedWithoutFollowingUntrustedUrls() {
         assertEquals(BiliQuery.Keyword("钢琴"), parseBiliQuery("  钢琴 "))

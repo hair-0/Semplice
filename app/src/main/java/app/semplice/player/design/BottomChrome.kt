@@ -219,6 +219,7 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, onTab: (Tab) ->
             Row(Modifier.fillMaxWidth().selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
                 Tab.entries.forEach { tab ->
                     val isSelected = tab == selected
+                    val tabInk = if (isSelected) decorative else colors.onSurface
                     Column(
                         Modifier.weight(1f).heightIn(min = 56.dp).clip(shape)
                             .selectable(selected = isSelected, onClick = { onTab(tab) }, role = Role.Tab)
@@ -234,10 +235,10 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, onTab: (Tab) ->
                             scaleX = scale
                             scaleY = scale
                         }) {
-                            GlyphIcon(tab.glyph, tint = colors.onSurface, size = 21.dp)
+                            GlyphIcon(tab.glyph, tint = tabInk, size = 21.dp)
                         }
                         Text(stringResource(tab.title), style = MaterialTheme.typography.caption,
-                            color = if (isSelected) decorative else colors.onSurface,
+                            color = tabInk,
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                             textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }

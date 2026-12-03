@@ -7,6 +7,7 @@ import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semplice.player.data.LibraryMigration
+import app.semplice.player.data.HistoryAndFavoritesMigration
 import app.semplice.player.data.SempliceDatabase
 import app.semplice.player.downloads.DownloadTask
 import app.semplice.player.downloads.SharedAudio
@@ -14,11 +15,15 @@ import app.semplice.player.library.TrackTags
 import app.semplice.player.library.FileTags
 import app.semplice.player.library.TagWriteException
 import app.semplice.player.library.TagWriteFailure
+import app.semplice.player.library.StarredPlaylist
+import app.semplice.player.playback.HistoryEntry
+import app.semplice.player.playback.ResumeRow
 import app.semplice.player.sources.AudioType
 import java.security.MessageDigest
 import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -34,12 +39,16 @@ class LibraryUpgradeTest {
     private val context get() = instrumentation.targetContext
     private val graph get() = context.sempliceGraph
 
-    @Test fun migratesRealVersionOneSchemaWithoutDroppingData() = runBlocking(Dispatchers.IO) {
+    @Test fun migratesRealVersionOneSchemaWithoutDroppingData() = checkUpgrade(1)
+
+    @Test fun migratesRealVersionTwoSchemaWithoutDroppingData() = checkUpgrade(2)
+
+    private fun checkUpgrade(version: Int) = runBlocking(Dispatchers.IO) {
         val name = "semplice-qa-${UUID.randomUUID()}.db"
         val path = context.getDatabasePath(name)
         path.parentFile?.mkdirs()
         SQLiteDatabase.openOrCreateDatabase(path, null).use { legacy ->
-            val contents = instrumentation.context.assets.open("app.semplice.player.data.SempliceDatabase/1.json")
+            val contents = instrumentation.context.assets.open("app.semplice.player.data.SempliceDatabase/$version.json")
                 .bufferedReader().use { it.readText() }
             val tables = JSONObject(contents).getJSONObject("database").getJSONArray("entities")
             repeat(tables.length()) { index ->
@@ -64,10 +73,19 @@ class LibraryUpgradeTest {
                 (sourceId,trackId,title,artist,url,mimeType,token,stage,trackKey,received,total,updatedAt)
                 VALUES ('legacy','file','Download','','https://example.invalid/x','audio/mp4','qa','COMPLETE',
                     'media:external_primary:9',90,90,7)""")
-            legacy.version = 1
+            if (version == 2) {
+                legacy.execSQL("UPDATE tracks SET titleSort='QING TIAN',artistSort='ZHOU JIE LUN'")
+                legacy.execSQL("""INSERT INTO music_folders(uri,name,lastScan,hasAccess)
+                    VALUES ('content://test/tree/p','QA folder',123,1)""")
+                legacy.execSQL("""INSERT INTO folder_audio(folderUri,documentKey,documentUri,trackId)
+                    VALUES ('content://test/tree/p','test:p/a','content://test/tree/p/document/a','media:external_primary:9')""")
+                legacy.execSQL("""INSERT INTO metadata_overrides(trackId,title,originalTitle,originalArtist,originalAlbum,fileBacked)
+                    VALUES ('media:external_primary:9','Edited','晴天','周杰伦','Legacy',0)""")
+            }
+            legacy.version = version
         }
         val upgraded = Room.databaseBuilder(context, SempliceDatabase::class.java, name)
-            .addMigrations(LibraryMigration).build()
+            .addMigrations(LibraryMigration, HistoryAndFavoritesMigration).build()
         try {
             val key = "media:external_primary:9"
             val track = requireNotNull(upgraded.library().track(key))
@@ -77,9 +95,42 @@ class LibraryUpgradeTest {
             assertEquals(key, upgraded.library().playlistTracksForQueue(3).single().id)
             assertEquals(3456L, upgraded.resume().load()?.positionMs)
             assertEquals(key, upgraded.downloads().get("legacy", "file")?.trackKey)
+            if (version == 2) {
+                assertEquals("QA folder", upgraded.library().folderRows().single().name)
+                assertEquals(key, upgraded.library().folderAudio().single().trackId)
+                assertEquals("Edited", upgraded.library().overrideFor(key)?.title)
+            }
+            assertTrue(upgraded.history().recent().first().isEmpty())
+            upgraded.library().starPlaylist(StarredPlaylist(3))
+            assertTrue(upgraded.library().playlists().first().single().starred)
+            assertEquals(key, upgraded.library().playlists().first().single().coverTrackId)
+            upgraded.history().record(HistoryEntry(key, 8, "晴天", "周杰伦", null, null))
+            assertEquals(key, upgraded.history().recent().first().single().mediaId)
         } finally {
             upgraded.close()
             context.deleteDatabase(name)
+        }
+    }
+
+    @Test fun historyDeduplicatesTrimsAndDoesNotEraseTheResumeRecord() = runBlocking(Dispatchers.IO) {
+        val db = Room.inMemoryDatabaseBuilder(context, SempliceDatabase::class.java).build()
+        try {
+            val resume = ResumeRow(0, """["track-10"]""", 0, 1234, false, 0)
+            db.resume().save(resume)
+            val history = db.history()
+            repeat(53) { history.record(HistoryEntry("track-$it", it.toLong(), "Song $it", "QA", null, null)) }
+            assertEquals(50, history.recent().first().size)
+            assertEquals("track-52", history.recent().first().first().mediaId)
+            history.record(HistoryEntry("track-10", 100, "Replay", "QA", null, null))
+            assertEquals("Replay", history.recent().first().first().title)
+            assertEquals(1, history.recent().first().count { it.mediaId == "track-10" })
+            history.remove("track-10")
+            assertEquals(49, history.recent().first().size)
+            history.clear()
+            assertTrue(history.recent().first().isEmpty())
+            assertEquals(resume, db.resume().load())
+        } finally {
+            db.close()
         }
     }
 

@@ -34,7 +34,7 @@ internal fun PluginTrack.asMediaItem(): MediaItem {
         .setUri(location).setMimeType("audio/mp4")
         .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(location).build())
         .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist).setAlbumTitle(album)
-            .setIsPlayable(true).build())
+            .setArtworkUri(artwork?.let { Uri.parse(it.toString()) }).setIsPlayable(true).build())
         .build()
 }
 

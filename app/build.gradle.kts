@@ -16,9 +16,9 @@ android {
         applicationId = "app.semplice.player"
         minSdk = 29
         targetSdk = 36
-        // The public name is restarting at 0.1.0. Keep Android's install counter increasing.
-        versionCode = 4
-        versionName = "0.1.0"
+        // Keep Android's install counter increasing independently of the displayed version.
+        versionCode = 5
+        versionName = "0.1.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
