@@ -43,6 +43,15 @@ class UpdateReleaseTest {
         assertEquals(ReleaseCheck.Current, readRelease(release(asset("Semplice-0.9.1.apk")), installed))
     }
 
+    @Test fun onlyTheUniversalApkIsOfferedWhenAReleaseIncludesAbiBuilds() {
+        val universal = "Semplice-0.1.1.apk"
+        val variants = listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64").map { asset("Semplice-0.1.1-$it.apk") }
+        val restarted = StableVersion(0, 1, 0)
+        assertEquals(ReleaseCheck.NoRelease, readRelease(release(*variants.toTypedArray()), restarted))
+        val offer = readRelease(release(asset(universal), *variants.toTypedArray()), restarted) as ReleaseCheck.Available
+        assertEquals(universal, offer.offer.download.pathSegments.last())
+    }
+
     @Test fun ignoresDraftsPreviewsAndNonApkAssets() {
         assertEquals(ReleaseCheck.NoRelease, readRelease(release(asset(), draft = true), installed))
         assertEquals(ReleaseCheck.NoRelease, readRelease(release(asset(), preview = true), installed))
@@ -78,5 +87,6 @@ class UpdateReleaseTest {
         assertFalse(accepted(after.copy(versionCode = 3)))
         assertFalse(accepted(after.copy(versionCode = 2)))
         assertFalse(accepted(after.copy(minimumSdk = 36)))
+        assertTrue(after.copy(versionName = "0.1.0").canUpdate(before, "0.1.0", 31))
     }
 }

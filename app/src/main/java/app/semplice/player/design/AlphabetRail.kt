@@ -1,0 +1,105 @@
+package app.semplice.player.design
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.MaterialTheme
+import androidx.compose.material.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.semplice.player.R
+
+private val alphabetLabels = listOf("0") + ('A'..'Z').map(Char::toString) + "#"
+
+@Composable
+internal fun AlphabetRail(positions: Map<String, Int>, jump: (Int) -> Unit, modifier: Modifier = Modifier) {
+    var active by remember { mutableStateOf<String?>(null) }
+    val index by rememberUpdatedState(positions)
+    val onJump by rememberUpdatedState(jump)
+    val accent = LocalDecorativeAccent.current
+    val actions = positions.map { (label, position) ->
+        CustomAccessibilityAction(stringResource(R.string.alphabet_jump, label)) { jump(position); true }
+    }
+    val description = stringResource(R.string.alphabet_title)
+    Box(modifier, contentAlignment = Alignment.CenterEnd) {
+        active?.let {
+            Text(it, Modifier.align(Alignment.CenterEnd).padding(end = 40.dp)
+                .background(MaterialTheme.colors.surface, RoundedCornerShape(12.dp))
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+                style = MaterialTheme.typography.h5, color = accent)
+        }
+        BoxWithConstraints(Modifier.width(30.dp).fillMaxHeight().testTag("alphabet-index")
+            .semantics { contentDescription = description; customActions = actions }
+            .pointerInput(Unit) {
+                fun locate(y: Float) {
+                    if (size.height == 0) return
+                    val section = (y / size.height * alphabetLabels.size).toInt().coerceIn(alphabetLabels.indices)
+                    val label = alphabetLabels[section]
+                    if (label == active) return
+                    active = label
+                    val target = index[label]
+                        ?: alphabetLabels.drop(section + 1).firstNotNullOfOrNull { index[it] }
+                        ?: index.values.lastOrNull()
+                    target?.let(onJump)
+                }
+                awaitEachGesture {
+                    val first = awaitFirstDown()
+                    first.consume()
+                    try {
+                        locate(first.position.y)
+                        while (true) {
+                            val point = awaitPointerEvent().changes.firstOrNull { it.id == first.id } ?: break
+                            if (!point.pressed) break
+                            locate(point.position.y)
+                            point.consume()
+                        }
+                    } finally {
+                        active = null
+                    }
+                }
+            }) {
+            val slots = (maxHeight.value / 12f).toInt().coerceIn(2, alphabetLabels.size)
+            Column(Modifier.fillMaxHeight().fillMaxWidth(), verticalArrangement = Arrangement.SpaceAround,
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                repeat(slots) { slot ->
+                    val section = ((slot + .5f) / slots * alphabetLabels.size).toInt().coerceIn(alphabetLabels.indices)
+                    val label = when (slot) {
+                        0 -> "0"
+                        slots - 1 -> "#"
+                        else -> alphabetLabels[section]
+                    }
+                    Text(label, fontSize = 10.sp, lineHeight = 11.sp, maxLines = 1,
+                        color = when {
+                            label == active -> accent
+                            label in positions -> MaterialTheme.colors.onSurface
+                            else -> MaterialTheme.colors.onSurface.copy(alpha = .44f)
+                        })
+                }
+            }
+        }
+    }
+}

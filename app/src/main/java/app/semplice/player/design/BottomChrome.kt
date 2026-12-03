@@ -105,9 +105,9 @@ internal fun BottomChrome(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(
-                        Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(18.dp))
+                        Modifier.weight(1f).heightIn(min = 48.dp)
                             .clickable(onClickLabel = stringResource(R.string.open_player), onClick = onOpenPlayer)
-                            .testTag("open-full-player"),
+                            .testTag("open-full-player").padding(start = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Artwork(track, model.covers, 40.dp)
@@ -223,7 +223,7 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, onTab: (Tab) ->
                         Modifier.weight(1f).heightIn(min = 56.dp).clip(shape)
                             .selectable(selected = isSelected, onClick = { onTab(tab) }, role = Role.Tab)
                             .testTag("tab-" + tab.name)
-                            .then(if (glass) contrastVeil(colors.background, dark) else Modifier)
+                            .then(if (glass) contrastVeil(colors.background, dark, isSelected) else Modifier)
                             .padding(horizontal = 4.dp, vertical = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
@@ -236,7 +236,8 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, onTab: (Tab) ->
                         }) {
                             GlyphIcon(tab.glyph, tint = colors.onSurface, size = 21.dp)
                         }
-                        Text(stringResource(tab.title), style = MaterialTheme.typography.caption, color = colors.onSurface,
+                        Text(stringResource(tab.title), style = MaterialTheme.typography.caption,
+                            color = if (isSelected) decorative else colors.onSurface,
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                             textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
@@ -247,10 +248,10 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, onTab: (Tab) ->
 }
 
 // The local veil keeps black/white ink readable against cover art without opacifying the bar.
-private fun contrastVeil(neutral: Color, dark: Boolean): Modifier = Modifier.drawWithCache {
+private fun contrastVeil(neutral: Color, dark: Boolean, selected: Boolean): Modifier = Modifier.drawWithCache {
     val center = Offset(size.width / 2f, size.height * .52f)
     val radius = (size.width * .48f).coerceAtLeast(1f)
-    val veil = neutral.copy(alpha = if (dark) .46f else .23f)
+    val veil = neutral.copy(alpha = if (selected) .72f else if (dark) .46f else .23f)
     val brush = Brush.radialGradient(
         0f to veil, .62f to veil, 1f to neutral.copy(alpha = 0f),
         center = center, radius = radius,

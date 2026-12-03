@@ -4,115 +4,116 @@ import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
 import androidx.work.CoroutineWorker
+import androidx.work.Data
+import androidx.work.ListenableWorker.Result
 import androidx.work.WorkerParameters
+import app.semplice.player.plugins.BILI_DOWNLOAD_SOURCE
+import app.semplice.player.plugins.PluginFailure
+import app.semplice.player.plugins.PluginIssue
+import app.semplice.player.plugins.PluginSearchProvider
+import app.semplice.player.plugins.biliAudioHeaders
+import app.semplice.player.plugins.parseBiliTrackKey
 import app.semplice.player.sempliceGraph
 import app.semplice.player.sources.AudioType
 import app.semplice.player.sources.requireHttps
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 
 class AudioDownloadWorker internal constructor(
     context: Context, params: WorkerParameters, private val client: OkHttpClient?,
 ) : CoroutineWorker(context, params) {
     constructor(context: Context, params: WorkerParameters) : this(context, params, null)
 
-    private val graph get() = applicationContext.sempliceGraph
-
-    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
-        // WorkManager calls the two-argument constructor for persisted v1 jobs, even
-        // before any activity opens. Only a test factory injects a legacy transport.
-        val transport = client ?: return@withContext Result.success()
-        val source = inputData.getString("source") ?: return@withContext Result.failure()
-        val trackId = inputData.getString("track") ?: return@withContext Result.failure()
-        val token = inputData.getString("token") ?: return@withContext Result.failure()
-        val dao = graph.db.downloads()
-        val task = dao.get(source, trackId) ?: return@withContext Result.success()
-        if (task.token != token || dao.start(token) == 0) return@withContext Result.success()
-
-        val audio = SharedAudio(applicationContext)
-        var destination = task.pendingUri?.let(Uri::parse)
-        try {
-            destination?.let { previous ->
-                if (audio.state(previous) == SharedAudioState.PUBLISHED) {
-                    // A process can die between making the MediaStore row visible and committing Room state.
-                    commit(dao, audio, token, previous, 0, alreadyPublished = true)
-                    return@withContext Result.success()
-                }
-                audio.deletePending(previous)
-                destination = null
+    override suspend fun doWork(): Result {
+        // Old persisted work must not restart on app upgrade. Tests can still exercise it.
+        val transport = client ?: return Result.success()
+        return transferAudio(applicationContext, inputData, plugin = false) { task, type, consume ->
+            val request = Request.Builder().url(requireHttps(task.url))
+                .header("Accept", type.mime + ", application/octet-stream;q=0.5").build()
+            transport.newCall(request).withResponse { response ->
+                if (!response.request.url.isHttps) throw DownloadFailure(DownloadError.SERVER)
+                consume(response)
             }
-
-            val type = AudioType.resolve(task.mimeType) ?: throw DownloadFailure(DownloadError.INVALID_AUDIO)
-            val request = Request.Builder()
-                .url(requireHttps(task.url))
-                .header("Accept", type.mime + ", application/octet-stream;q=0.5")
-                .build()
-            transport.newCall(request).execute().use { response ->
-                if (response.code == 429) throw DownloadFailure(DownloadError.RATE_LIMITED)
-                if (response.code != 200 || !response.request.url.isHttps) throw DownloadFailure(DownloadError.SERVER)
-                val body = response.body
-                val expected = body.contentLength()
-                if (expected > MAX_AUDIO_BYTES) throw DownloadFailure(DownloadError.FILE_LIMIT)
-                if (!type.matchesResponse(response.header("Content-Type"))) throw DownloadFailure(DownloadError.INVALID_AUDIO)
-                currentCoroutineContext().ensureActive()
-                val uri = audio.reserve(task, type)
-                destination = uri
-                if (dao.reserve(token, uri.toString()) == 0) throw DownloadSuperseded()
-                var received = 0L
-                var lastProgress = 0L
-                dao.progress(token, received, expected)
-                body.byteStream().use { input ->
-                    audio.open(uri).buffered().use { output ->
-                        val buffer = ByteArray(64 * 1024)
-                        while (true) {
-                            currentCoroutineContext().ensureActive()
-                            val read = input.read(buffer)
-                            if (read == -1) break
-                            received += read
-                            if (received > MAX_AUDIO_BYTES) throw DownloadFailure(DownloadError.FILE_LIMIT)
-                            output.write(buffer, 0, read)
-                            val now = SystemClock.elapsedRealtime()
-                            if (now - lastProgress >= 250) {
-                                dao.progress(token, received, expected)
-                                lastProgress = now
-                            }
-                        }
-                    }
-                }
-                if (received == 0L || (expected >= 0 && received != expected)) throw DownloadFailure(DownloadError.TRANSFER)
-                audio.validate(uri)
-                commit(dao, audio, token, uri, received)
-            }
-            Result.success()
-        } catch (_: DownloadSuperseded) {
-            Result.success()
-        } catch (e: CancellationException) {
-            withContext(NonCancellable) { dao.requeue(token) }
-            throw e
-        } catch (e: Exception) {
-            val reason = when (e) {
-                is DownloadFailure -> e.kind
-                is SecurityException -> DownloadError.STORAGE
-                is IOException -> DownloadError.TRANSFER
-                else -> DownloadError.STORAGE
-            }
-            dao.fail(token, reason.name)
-            Result.failure()
-        } finally {
-            withContext(NonCancellable) { destination?.let { runCatching { audio.deletePending(it) } } }
         }
     }
+}
 
-    private suspend fun commit(
-        dao: DownloadDao, audio: SharedAudio, token: String, uri: Uri, bytes: Long, alreadyPublished: Boolean = false,
-    ) {
+class PluginAudioDownloadWorker internal constructor(
+    context: Context, params: WorkerParameters, private val testProvider: PluginSearchProvider?,
+    private val testClient: OkHttpClient?,
+) : CoroutineWorker(context, params) {
+    constructor(context: Context, params: WorkerParameters) : this(context, params, null, null)
+
+    override suspend fun doWork(): Result {
+        val graph = applicationContext.sempliceGraph
+        return transferAudio(applicationContext, inputData, plugin = true) { task, _, consume ->
+            val id = parseBiliTrackKey(task.trackId) ?: throw DownloadFailure(DownloadError.SOURCE_UNAVAILABLE)
+            val provider = testProvider ?: graph.bilibili
+            val client = testClient ?: graph.pluginHttp
+            for (refresh in 0..1) {
+                if (testProvider == null && !graph.settings.settings.first().bilibiliEnabled) {
+                    throw PluginFailure(PluginIssue.DISABLED)
+                }
+                val audio = provider.resolveAudio(id)
+                var expired = false
+                for (url in audio.urls.take(3)) {
+                    val request = Request.Builder().url(url).biliAudioHeaders(audio).build()
+                    val done = client.newCall(request).withResponse { response ->
+                        when (response.code) {
+                            401, 403, 410 -> { expired = true; false }
+                            404, 502, 503 -> false
+                            else -> { consume(response); true }
+                        }
+                    }
+                    if (done) return@transferAudio
+                }
+                if (!expired) throw DownloadFailure(DownloadError.SERVER)
+            }
+            throw DownloadFailure(DownloadError.SOURCE_UNAVAILABLE)
+        }
+    }
+}
+
+private suspend fun <T> Call.withResponse(consume: suspend (Response) -> T): T = coroutineScope {
+    val cancelCall = launch(start = CoroutineStart.UNDISPATCHED) {
+        try { awaitCancellation() } finally { this@withResponse.cancel() }
+    }
+    try { execute().use { consume(it) } }
+    finally { cancelCall.cancel() }
+}
+
+private suspend fun transferAudio(
+    context: Context,
+    input: Data,
+    plugin: Boolean,
+    send: suspend (DownloadTask, AudioType, consume: suspend (Response) -> Unit) -> Unit,
+): Result = withContext(Dispatchers.IO) {
+    val source = input.getString("source") ?: return@withContext Result.failure()
+    val trackId = input.getString("track") ?: return@withContext Result.failure()
+    val token = input.getString("token") ?: return@withContext Result.failure()
+    if (plugin != (source == BILI_DOWNLOAD_SOURCE)) return@withContext Result.failure()
+    val graph = context.sempliceGraph
+    val dao = graph.db.downloads()
+    val task = dao.get(source, trackId) ?: return@withContext Result.success()
+    if (task.token != token || dao.start(token) == 0) return@withContext Result.success()
+
+    val audio = SharedAudio(context)
+    var destination = task.pendingUri?.let(Uri::parse)
+    suspend fun commit(uri: Uri, bytes: Long, alreadyPublished: Boolean = false) {
         currentCoroutineContext().ensureActive()
         withContext(NonCancellable) {
             if (dao.finish(token) == 0) throw DownloadSuperseded()
@@ -120,6 +121,84 @@ class AudioDownloadWorker internal constructor(
             val track = graph.library.indexPublished(uri)
             dao.complete(token, track.id, bytes.takeIf { it > 0 } ?: track.size)
         }
+    }
+
+    try {
+        destination?.let { previous ->
+            if (audio.ownedDownloadState(previous) == SharedAudioState.PUBLISHED) {
+                // The process may have died after publishing but before updating the database.
+                commit(previous, 0, alreadyPublished = true)
+                return@withContext Result.success()
+            }
+            audio.deleteOwnedPendingDownload(previous)
+            destination = null
+        }
+        val type = AudioType.resolve(task.mimeType) ?: throw DownloadFailure(DownloadError.INVALID_AUDIO)
+        send(task, type) { response ->
+            if (response.code in setOf(412, 429)) throw DownloadFailure(DownloadError.RATE_LIMITED)
+            if (response.code != 200) throw DownloadFailure(DownloadError.SERVER)
+            val body = response.body
+            val expected = body.contentLength()
+            if (expected > MAX_AUDIO_BYTES) throw DownloadFailure(DownloadError.FILE_LIMIT)
+            val mime = response.header("Content-Type")
+            val dashMp4 = plugin && mime?.substringBefore(';')?.trim().equals("video/mp4", ignoreCase = true)
+            if (!type.matchesResponse(mime) && !dashMp4) throw DownloadFailure(DownloadError.INVALID_AUDIO)
+            currentCoroutineContext().ensureActive()
+            val uri = audio.reserve(task, type)
+            destination = uri
+            if (dao.reserve(token, uri.toString()) == 0) throw DownloadSuperseded()
+            var received = 0L
+            var lastProgress = 0L
+            dao.progress(token, received, expected)
+            body.byteStream().use { stream ->
+                audio.open(uri).buffered().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val read = stream.read(buffer)
+                        if (read == -1) break
+                        received += read
+                        if (received > MAX_AUDIO_BYTES) throw DownloadFailure(DownloadError.FILE_LIMIT)
+                        output.write(buffer, 0, read)
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastProgress >= 250) {
+                            dao.progress(token, received, expected)
+                            lastProgress = now
+                        }
+                    }
+                }
+            }
+            if (received == 0L || (expected >= 0 && received != expected)) throw DownloadFailure(DownloadError.TRANSFER)
+            audio.validate(uri)
+            commit(uri, received)
+        }
+        Result.success()
+    } catch (_: DownloadSuperseded) {
+        Result.success()
+    } catch (e: CancellationException) {
+        withContext(NonCancellable) { dao.requeue(token) }
+        throw e
+    } catch (e: Exception) {
+        currentCoroutineContext().ensureActive()
+        if (e is PluginFailure && e.issue == PluginIssue.DISABLED) {
+            dao.cancel(token)
+            return@withContext Result.success()
+        }
+        val reason = when (e) {
+            is DownloadFailure -> e.kind
+            is PluginFailure -> when (e.issue) {
+                PluginIssue.LIMIT -> DownloadError.RATE_LIMITED
+                PluginIssue.NETWORK -> DownloadError.TRANSFER
+                else -> DownloadError.SOURCE_UNAVAILABLE
+            }
+            is SecurityException -> DownloadError.STORAGE
+            is IOException -> DownloadError.TRANSFER
+            else -> DownloadError.STORAGE
+        }
+        dao.fail(token, reason.name)
+        Result.failure()
+    } finally {
+        withContext(NonCancellable) { destination?.let { runCatching { audio.deleteOwnedPendingDownload(it) } } }
     }
 }
 

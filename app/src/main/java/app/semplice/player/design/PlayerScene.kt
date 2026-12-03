@@ -23,7 +23,6 @@ import androidx.compose.material.ButtonDefaults
 import androidx.compose.material.Divider
 import androidx.compose.material.DropdownMenu
 import androidx.compose.material.DropdownMenuItem
-import androidx.compose.material.IconToggleButton
 import androidx.compose.material.LinearProgressIndicator
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Slider
@@ -62,6 +61,7 @@ import kotlinx.coroutines.isActive
 @Composable
 internal fun FullPlayer(
     model: MainViewModel, now: NowPlaying, queueOpen: Boolean, onQueue: (Boolean) -> Unit, onClose: () -> Unit,
+    onMetadata: (QueueSong) -> Unit,
 ) {
     if (queueOpen) {
         QueueScene(model.playback, now, onClose)
@@ -75,7 +75,10 @@ internal fun FullPlayer(
         GlyphButton(Glyph.Down, stringResource(R.string.close_player), onClose)
         Text(stringResource(R.string.now_playing), Modifier.weight(1f).padding(horizontal = 7.dp),
             style = MaterialTheme.typography.overline, color = color.primary)
-        GlyphButton(Glyph.Queue, stringResource(R.string.queue), { onQueue(true) }, modifier = Modifier.testTag("show-queue"))
+        now.song?.let { song ->
+            GlyphButton(Glyph.Info, stringResource(R.string.metadata_title), { onMetadata(song) },
+                modifier = Modifier.testTag("show-metadata"))
+        }
     }
     val song = now.song
     if (song == null) {
@@ -85,9 +88,10 @@ internal fun FullPlayer(
     val track by remember(song.id) { model.library.observeTrack(song.id) }.collectAsStateWithLifecycle(initialValue = null)
     val favorites by model.favorites.collectAsStateWithLifecycle()
     val favorite = song.id in favorites
-    Box(Modifier.fillMaxSize().navigationBarsPadding().testTag("full-player"), contentAlignment = Alignment.TopCenter) {
+    Column(Modifier.fillMaxSize().navigationBarsPadding().testTag("full-player"),
+        horizontalAlignment = Alignment.CenterHorizontally) {
         LazyColumn(
-            Modifier.widthIn(max = 480.dp).fillMaxWidth(),
+            Modifier.weight(1f).widthIn(max = 480.dp).fillMaxWidth(),
             contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 10.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -106,17 +110,20 @@ internal fun FullPlayer(
                             style = MaterialTheme.typography.body2, color = supportingColor(),
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
-                    GlyphButton(if (favorite) Glyph.HeartOn else Glyph.Heart,
+                    if (track != null) GlyphButton(if (favorite) Glyph.HeartOn else Glyph.Heart,
                         stringResource(if (favorite) R.string.favorite_remove else R.string.favorite_add),
                         { model.toggleFavorite(song.id) }, tint = color.primary)
                 }
             }
-            item { SeekBar(model.playback, now, track?.durationMs ?: 0L) }
-            item { Transport(model.playback, now) }
             if (now.error) item {
                 Text(stringResource(R.string.failed_playback), style = MaterialTheme.typography.body2, color = color.error)
             }
             if (now.buffering) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        }
+        Column(Modifier.widthIn(max = 480.dp).fillMaxWidth().background(color.background)
+            .testTag("player-controls").padding(start = 16.dp, end = 16.dp, bottom = 4.dp)) {
+            SeekBar(model.playback, now, track?.durationMs ?: 0L)
+            Transport(model.playback, now) { onQueue(true) }
         }
     }
 }
@@ -158,7 +165,7 @@ private fun SeekBar(playback: PlaybackClient, now: NowPlaying, hintedDuration: L
 }
 
 @Composable
-private fun Transport(playback: PlaybackClient, now: NowPlaying) {
+private fun Transport(playback: PlaybackClient, now: NowPlaying, onQueue: () -> Unit) {
     val colors = MaterialTheme.colors
     val repeatLabel = when (now.repeat) {
         Player.REPEAT_MODE_ONE -> R.string.repeat_one
@@ -166,10 +173,9 @@ private fun Transport(playback: PlaybackClient, now: NowPlaying) {
         else -> R.string.repeat_off
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        IconToggleButton(now.shuffle, { playback.shuffle() }) {
-            GlyphIcon(Glyph.Shuffle, stringResource(R.string.shuffle),
-                tint = if (now.shuffle) colors.primary else supportingColor(), size = 21.dp)
-        }
+        GlyphButton(if (now.repeat == Player.REPEAT_MODE_ONE) Glyph.RepeatOne else Glyph.Repeat,
+            stringResource(repeatLabel), playback::repeat, modifier = Modifier.testTag("player-repeat"),
+            tint = if (now.repeat == 0) supportingColor() else LocalDecorativeAccent.current)
         GlyphButton(Glyph.Previous, stringResource(R.string.previous), playback::previous)
         Button(
             onClick = playback::toggle, modifier = Modifier.size(64.dp).testTag("play-toggle"),
@@ -184,8 +190,7 @@ private fun Transport(playback: PlaybackClient, now: NowPlaying) {
                 stringResource(if (now.showPause) R.string.pause else R.string.play), tint = colors.onSurface, size = 30.dp)
         }
         GlyphButton(Glyph.Next, stringResource(R.string.next), playback::next, enabled = now.hasNext)
-        GlyphButton(if (now.repeat == Player.REPEAT_MODE_ONE) Glyph.RepeatOne else Glyph.Repeat,
-            stringResource(repeatLabel), playback::repeat, tint = if (now.repeat == 0) supportingColor() else colors.primary)
+        GlyphButton(Glyph.Queue, stringResource(R.string.queue), onQueue, modifier = Modifier.testTag("show-queue"))
     }
 }
 
@@ -242,7 +247,7 @@ private fun QueueRow(song: QueueSong, selected: Boolean, onPlay: () -> Unit,
     Divider(Modifier.padding(start = 53.dp), color = colors.onSurface.copy(alpha = .08f))
 }
 
-private fun formatTime(ms: Long): String {
+internal fun formatTime(ms: Long): String {
     val seconds = ms.coerceAtLeast(0) / 1000L
     return if (seconds >= 3600) String.format(Locale.ROOT, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
     else String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60)

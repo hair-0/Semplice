@@ -18,8 +18,8 @@ private const val TRACKS_SQL = """
     AND (:pattern = '' OR title LIKE :pattern ESCAPE '\' OR artist LIKE :pattern ESCAPE '\'
         OR album LIKE :pattern ESCAPE '\')
     ORDER BY CASE WHEN :sort = 'RECENT' THEN dateAdded END DESC,
-        CASE WHEN :sort = 'ARTIST' THEN artist END COLLATE NOCASE,
-        title COLLATE NOCASE, id
+        CASE WHEN :sort = 'ARTIST' THEN artistSort END,
+        titleSort, id
 """
 private const val PLAYLIST_SQL = """
     SELECT t.* FROM playlist_entries AS e
@@ -29,6 +29,20 @@ private const val PLAYLIST_SQL = """
 
 @Dao
 interface LibraryDao {
+    @Query("SELECT * FROM tracks WHERE available = 1 ORDER BY titleSort, id")
+    fun indexedTitle(): PagingSource<Int, Track>
+
+    @Query("SELECT * FROM tracks WHERE available = 1 ORDER BY artistSort, titleSort, id")
+    fun indexedArtist(): PagingSource<Int, Track>
+
+    @Query("""SELECT substr(titleSort, 1, 1) AS bucket, COUNT(*) AS count FROM tracks
+        WHERE available = 1 GROUP BY bucket ORDER BY bucket""")
+    fun titleBuckets(): Flow<List<AlphabetBucket>>
+
+    @Query("""SELECT substr(artistSort, 1, 1) AS bucket, COUNT(*) AS count FROM tracks
+        WHERE available = 1 GROUP BY bucket ORDER BY bucket""")
+    fun artistBuckets(): Flow<List<AlphabetBucket>>
+
     @Query(TRACKS_SQL)
     fun tracks(kind: String, key: String, pattern: String, sort: String): PagingSource<Int, Track>
 
@@ -72,6 +86,45 @@ interface LibraryDao {
 
     @Upsert
     suspend fun upsertTracks(tracks: List<Track>)
+
+    @Query("SELECT * FROM metadata_overrides")
+    suspend fun overrides(): List<MetadataOverride>
+
+    @Query("SELECT * FROM metadata_overrides WHERE trackId = :trackId")
+    suspend fun overrideFor(trackId: String): MetadataOverride?
+
+    @Upsert
+    suspend fun saveOverrides(values: List<MetadataOverride>)
+
+    @Query("DELETE FROM metadata_overrides WHERE trackId = :trackId")
+    suspend fun removeOverride(trackId: String)
+
+    @Query("SELECT * FROM music_folders ORDER BY name COLLATE NOCASE, uri")
+    fun musicFolders(): Flow<List<MusicFolder>>
+
+    @Query("SELECT * FROM music_folders")
+    suspend fun folderRows(): List<MusicFolder>
+
+    @Query("SELECT * FROM music_folders WHERE uri = :uri")
+    suspend fun folder(uri: String): MusicFolder?
+
+    @Upsert
+    suspend fun saveFolder(folder: MusicFolder)
+
+    @Query("UPDATE music_folders SET hasAccess = :granted WHERE uri = :uri AND hasAccess != :granted")
+    suspend fun setFolderAccess(uri: String, granted: Boolean)
+
+    @Query("DELETE FROM music_folders WHERE uri = :uri")
+    suspend fun removeFolder(uri: String)
+
+    @Query("SELECT * FROM folder_audio ORDER BY folderUri, documentKey")
+    suspend fun folderAudio(): List<FolderAudio>
+
+    @Query("DELETE FROM folder_audio WHERE folderUri = :uri")
+    suspend fun clearFolderAudio(uri: String)
+
+    @Upsert
+    suspend fun saveFolderAudio(entries: List<FolderAudio>)
 
     @Query("SELECT trackId FROM favorites")
     fun favoriteIds(): Flow<List<String>>

@@ -7,7 +7,7 @@ import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 enum class DownloadStage { QUEUED, DOWNLOADING, FINISHING, COMPLETE, FAILED, CANCELLED }
-enum class DownloadError { SERVER, RATE_LIMITED, TRANSFER, INVALID_AUDIO, FILE_LIMIT, STORAGE }
+enum class DownloadError { SERVER, RATE_LIMITED, TRANSFER, INVALID_AUDIO, FILE_LIMIT, STORAGE, SOURCE_UNAVAILABLE }
 
 @Entity(tableName = "downloads", primaryKeys = ["sourceId", "trackId"])
 data class DownloadTask(
@@ -39,6 +39,15 @@ interface DownloadDao {
 
     @Query("SELECT * FROM downloads WHERE stage IN ('QUEUED', 'DOWNLOADING', 'FINISHING')")
     suspend fun unfinished(): List<DownloadTask>
+
+    @Query("SELECT * FROM downloads WHERE sourceId = :source ORDER BY updatedAt DESC, trackId")
+    fun observeSource(source: String): Flow<List<DownloadTask>>
+
+    @Query("SELECT * FROM downloads WHERE sourceId = :source AND stage IN ('QUEUED', 'DOWNLOADING', 'FINISHING')")
+    suspend fun unfinishedSource(source: String): List<DownloadTask>
+
+    @Query("SELECT * FROM downloads WHERE sourceId NOT LIKE 'plugin:%' AND stage IN ('QUEUED', 'DOWNLOADING', 'FINISHING')")
+    suspend fun unfinishedLegacy(): List<DownloadTask>
 
     @Upsert
     suspend fun save(task: DownloadTask)

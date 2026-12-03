@@ -12,7 +12,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import app.semplice.player.PlayerActivity
@@ -26,6 +29,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -37,10 +43,19 @@ class PlaybackService : MediaSessionService() {
     private lateinit var session: MediaSession
     private var initialized = false
     private var queueIds: List<String> = emptyList()
+    private var preserveLocalResume = false
+    private var pluginsEnabled = false
 
     override fun onCreate() {
         super.onCreate()
-        player = ExoPlayer.Builder(this).build().apply {
+        val graph = sempliceGraph
+        val http = OkHttpDataSource.Factory(graph.pluginHttp).setUserAgent("Mozilla/5.0")
+        val source = DefaultDataSource.Factory(this) {
+            PluginAudioSource(http.createDataSource(), { graph.settings.settings.first().bilibiliEnabled }) { id ->
+                checkNotNull(graph.pluginSearch.providerFor(id.providerId)).resolveAudio(id)
+            }
+        }
+        player = ExoPlayer.Builder(this).setMediaSourceFactory(DefaultMediaSourceFactory(source)).build().apply {
             setAudioAttributes(AudioAttributes.DEFAULT, true)
             setHandleAudioBecomingNoisy(true)
             setWakeMode(C.WAKE_MODE_LOCAL)
@@ -49,6 +64,7 @@ class PlaybackService : MediaSessionService() {
             override fun onEvents(player: Player, events: Player.Events) {
                 if (events.contains(Player.EVENT_TIMELINE_CHANGED)) {
                     queueIds = List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId }
+                    if (queueIds.isNotEmpty()) preserveLocalResume = queueIds.any { it.startsWith("plugin:") }
                 }
                 if (events.containsAny(
                         Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION,
@@ -69,6 +85,31 @@ class PlaybackService : MediaSessionService() {
             .setSessionActivity(launch)
             .setCallback(SessionCallback())
             .build()
+        scope.launch {
+            graph.library.metadataChanges.collect { track ->
+                // Update the authoritative player timeline with its original
+                // LocalConfiguration intact, including while no UI is attached.
+                for (index in 0 until player.mediaItemCount) {
+                    val item = player.getMediaItemAt(index)
+                    if (item.mediaId != track.id) continue
+                    val tags = item.mediaMetadata.buildUpon().setTitle(track.title).setArtist(track.artist)
+                        .setAlbumTitle(track.album).build()
+                    player.replaceMediaItem(index, item.buildUpon().setMediaMetadata(tags).build())
+                }
+            }
+        }
+        scope.launch {
+            graph.settings.settings.map { it.bilibiliEnabled }.distinctUntilChanged().collect { enabled ->
+                pluginsEnabled = enabled
+                if (!enabled) {
+                    val current = player.currentMediaItem?.mediaId.orEmpty().startsWith("plugin:")
+                    if (current) player.pause()
+                    for (index in player.mediaItemCount - 1 downTo 0) {
+                        if (player.getMediaItemAt(index).mediaId.startsWith("plugin:")) player.removeMediaItem(index)
+                    }
+                }
+            }
+        }
         scope.launch {
             try {
                 restore()
@@ -112,8 +153,12 @@ class PlaybackService : MediaSessionService() {
         if (queueIds.size != player.mediaItemCount) {
             queueIds = List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId }
         }
+        val position = player.currentMediaItemIndex.coerceAtLeast(0)
+        if (queueIds.isEmpty() && preserveLocalResume || queueIds.getOrNull(position)?.startsWith("plugin:") == true) return
+        val localIds = queueIds.filterNot { it.startsWith("plugin:") }
+        val localIndex = queueIds.take(position).count { !it.startsWith("plugin:") }
         sempliceGraph.resume.save(PlaybackSnapshot(
-            queueIds, player.currentMediaItemIndex.coerceAtLeast(0),
+            localIds, localIndex,
             player.currentPosition.coerceAtLeast(0), player.shuffleModeEnabled, player.repeatMode,
         ))
     }
@@ -126,7 +171,7 @@ class PlaybackService : MediaSessionService() {
         super.onDestroy()
     }
 
-    private class SessionCallback : MediaSession.Callback {
+    private inner class SessionCallback : MediaSession.Callback {
         override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
             if (controller.uid == Process.myUid()) return super.onConnect(session, controller)
             if (!controller.isTrusted) return MediaSession.ConnectionResult.reject()
@@ -144,9 +189,12 @@ class PlaybackService : MediaSessionService() {
             if (controller.uid != Process.myUid()) return Futures.immediateFuture(emptyList())
             val items = mediaItems.mapNotNull { item ->
                 val uri = item.localConfiguration?.uri ?: item.requestMetadata.mediaUri
-                if (uri?.scheme != ContentResolver.SCHEME_CONTENT) null
-                else if (item.localConfiguration != null) item else item.buildUpon().setUri(uri).build()
+                val online = uri?.scheme == PLUGIN_SCHEME && pluginsEnabled && pluginId(uri) != null
+                if (uri == null || (uri.scheme != ContentResolver.SCHEME_CONTENT && !online)) null
+                else if (item.localConfiguration != null) item
+                else item.buildUpon().setUri(uri).apply { if (online) setMimeType("audio/mp4") }.build()
             }
+            if (items.any { it.mediaId.startsWith("plugin:") }) storePosition()
             return Futures.immediateFuture(items)
         }
     }

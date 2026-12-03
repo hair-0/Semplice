@@ -1,0 +1,95 @@
+package app.semplice.player.playback
+
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.TransferListener
+import app.semplice.player.plugins.PluginAudio
+import app.semplice.player.plugins.PluginFailure
+import app.semplice.player.plugins.PluginIssue
+import app.semplice.player.plugins.PluginTrack
+import app.semplice.player.plugins.PluginTrackId
+import app.semplice.player.plugins.biliTrackId
+import app.semplice.player.plugins.downloadKey
+import java.io.IOException
+import kotlinx.coroutines.runBlocking
+
+internal const val PLUGIN_SCHEME = "semplice-plugin"
+
+internal fun pluginId(uri: Uri): PluginTrackId? {
+    if (uri.scheme != PLUGIN_SCHEME || uri.authority != "bilibili" || uri.query != null ||
+        uri.fragment != null || uri.pathSegments.size != 2) return null
+    return biliTrackId(uri.pathSegments[0], uri.pathSegments[1])
+}
+
+internal fun PluginTrack.asMediaItem(): MediaItem {
+    val location = Uri.Builder().scheme(PLUGIN_SCHEME).authority(id.providerId)
+        .appendPath(id.sourceId).appendPath(id.trackId).build()
+    return MediaItem.Builder().setMediaId("plugin:${id.providerId}:${id.downloadKey()}")
+        .setUri(location).setMimeType("audio/mp4")
+        .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(location).build())
+        .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist).setAlbumTitle(album)
+            .setIsPlayable(true).build())
+        .build()
+}
+
+/** Runs on Media3's loader. It never hands a CDN URL to a controller or persists it. */
+@OptIn(UnstableApi::class)
+internal class PluginAudioSource(
+    private val http: DataSource,
+    private val enabled: suspend () -> Boolean,
+    private val resolve: suspend (PluginTrackId) -> PluginAudio,
+) : DataSource {
+    private var opened: Uri? = null
+    private var cached: Pair<PluginTrackId, PluginAudio>? = null
+
+    override fun addTransferListener(transferListener: TransferListener) = http.addTransferListener(transferListener)
+
+    override fun open(dataSpec: DataSpec): Long {
+        val id = pluginId(dataSpec.uri) ?: throw PluginFailure(PluginIssue.INVALID)
+        if (!runBlocking { enabled() }) throw PluginFailure(PluginIssue.DISABLED)
+        val previous = cached?.takeIf { it.first == id }?.second
+        val audio = previous ?: runBlocking { resolve(id) }
+        cached = id to audio
+        val length = try {
+            openAudio(dataSpec, audio)
+        } catch (error: HttpDataSource.InvalidResponseCodeException) {
+            if (previous == null || error.responseCode !in listOf(401, 403, 410)) throw error
+            val renewed = runBlocking { resolve(id) }
+            cached = id to renewed
+            openAudio(dataSpec, renewed)
+        }
+        opened = dataSpec.uri
+        return length
+    }
+
+    private fun openAudio(spec: DataSpec, audio: PluginAudio): Long {
+        var last: IOException? = null
+        for (url in audio.urls.take(3)) {
+            try {
+                return http.open(spec.withUri(Uri.parse(url.toString()))
+                    .withRequestHeaders(spec.httpRequestHeaders + mapOf("Referer" to audio.referer)))
+            } catch (error: IOException) {
+                runCatching { http.close() }
+                if (Thread.currentThread().isInterrupted ||
+                    (error is HttpDataSource.InvalidResponseCodeException && error.responseCode in setOf(412, 429))
+                ) throw error
+                last = error
+            }
+        }
+        throw last ?: PluginFailure(PluginIssue.UNAVAILABLE)
+    }
+
+    override fun getUri(): Uri? = opened
+    override fun getResponseHeaders(): Map<String, List<String>> = http.responseHeaders
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int = http.read(buffer, offset, length)
+    override fun close() {
+        opened = null
+        http.close()
+    }
+}

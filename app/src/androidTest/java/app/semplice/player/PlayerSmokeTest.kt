@@ -18,7 +18,9 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -28,6 +30,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.onRoot
 import androidx.core.content.ContextCompat
@@ -38,9 +42,17 @@ import androidx.media3.session.SessionToken
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semplice.player.library.Track
+import app.semplice.player.library.TrackOrder
 import app.semplice.player.data.ThemeMode
 import app.semplice.player.data.LauncherIconMode
+import app.semplice.player.data.SystemThemeSlot
+import app.semplice.player.data.ThemePack
+import app.semplice.player.library.LibraryCategory
 import app.semplice.player.playback.PlaybackService
+import app.semplice.player.playback.asMediaItem
+import app.semplice.player.plugins.PluginTrack
+import app.semplice.player.plugins.bilibiliPage
+import app.semplice.player.plugins.biliTrackId
 import com.google.common.util.concurrent.ListenableFuture
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -182,9 +194,15 @@ class PlayerSmokeTest {
                         folderKey = "qa", folder = "QA", durationMs = 24_000)
                 })
             }
+            graph.db.library().upsertTracks(listOf(Track(id = "qa-synthetic-z", uri = uri.toString(),
+                title = "Zzz QA index endpoint", artist = "Test")))
         }
         waitForTag("track:qa-synthetic-0")
-        compose.onNodeWithTag("song-list").performScrollToIndex(100)
+        val index = runBlocking {
+            graph.library.queueTracks(app.semplice.player.library.TrackSelection()).indexOfFirst { it.id == "qa-synthetic-99" }
+        }
+        check(index >= 0)
+        compose.onNodeWithTag("song-list").performScrollToIndex(index)
         waitForTag("track:qa-synthetic-99")
         val start = SystemClock.elapsedRealtime()
         compose.onNodeWithTag("track:qa-synthetic-99").performClick()
@@ -196,19 +214,143 @@ class PlayerSmokeTest {
         waitPlaying(player, "qa-synthetic-99")
         Log.i("SempliceQA", "10,000-row smoke: index 100 rendered and restored after tab switch in " +
             (SystemClock.elapsedRealtime() - start) + " ms")
+        val z = "track:qa-synthetic-z"
+        val position = runBlocking { graph.library.alphabet(TrackOrder.TITLE).first()["Z"] }
+        check(position != null && position > 9_000)
+        compose.onNodeWithTag("alphabet-index").performTouchInput {
+            click(Offset(center.x, height * (26.5f / 28f)))
+        }
+        try {
+            compose.waitUntil(12_000) { compose.onAllNodesWithTag(z).fetchSemanticsNodes().isNotEmpty() }
+        } catch (error: Throwable) {
+            throw AssertionError("Z target rank=$position, available=" +
+                runBlocking { graph.library.track("qa-synthetic-z")?.available } +
+                ", visible=" + compose.onAllNodesWithText("Benchmark", substring = true).fetchSemanticsNodes().take(8)
+                    .map { it.config.toString().take(130) }, error)
+        }
+    }
+
+    @Test fun reordersLibraryChipsByLongPressAndDoesNotChangeCurrentCategory() {
+        runBlocking { graph.settings.setLibraryOrder(LibraryCategory.entries) }
+        try {
+            compose.onNodeWithTag("tab-Library").performClick()
+            val strip = compose.onNodeWithTag("library-category-strip")
+            val bounds = strip.fetchSemanticsNode().boundsInRoot
+            val album = compose.onNodeWithTag("library-ALBUMS").fetchSemanticsNode().boundsInRoot.center - bounds.topLeft
+            val artist = compose.onNodeWithTag("library-ARTISTS").fetchSemanticsNode().boundsInRoot.center - bounds.topLeft
+            strip.performTouchInput {
+                down(album)
+                advanceEventTime(650)
+                moveTo(artist)
+                up()
+            }
+            compose.waitUntil(10_000) { runBlocking { graph.settings.settings.first().libraryOrder.first() } == LibraryCategory.ARTISTS }
+            compose.onNodeWithTag("library-ALBUMS").assertIsSelected()
+        } finally {
+            runBlocking { graph.settings.setLibraryOrder(LibraryCategory.entries) }
+        }
+    }
+
+    @Test fun themeCardsKeepDayAndNightIndependentAndLicensesUseAScrollPage() {
+        val prefs = graph.settings
+        runBlocking {
+            prefs.setTheme(ThemeMode.LIGHT)
+            prefs.setFollowSystem(true, false)
+        }
+        try {
+            compose.onNodeWithTag("tab-Settings").performClick()
+            compose.onNodeWithTag("settings-open-THEME").performClick()
+            waitForTag("setting-theme-day")
+            compose.onNodeWithTag("setting-theme-day").performClick()
+            compose.onNodeWithTag("theme-slot-DARK").performClick()
+            compose.waitUntil(10_000) {
+                runBlocking { prefs.settings.first().let { it.dayTheme == ThemePack.DARK && it.nightTheme == ThemePack.DARK } }
+            }
+            val before = rootColorLuminance()
+            compose.onNodeWithTag("setting-theme-follow").performClick()
+            compose.waitUntil(10_000) { runBlocking { prefs.settings.first().theme } == ThemeMode.DARK }
+            assertTrue(kotlin.math.abs(before - rootColorLuminance()) < .01f)
+            compose.onNodeWithContentDescription(context.getString(R.string.back)).performClick()
+            compose.onNodeWithTag("settings-open-ABOUT").performClick()
+            compose.onNodeWithTag("setting-licenses").performClick()
+            waitForTag("licenses-list")
+            compose.onNodeWithTag("licenses-list").performScrollToIndex(12)
+            compose.onNodeWithTag("licenses-list").performScrollToIndex(0)
+            compose.onNodeWithText("Miuix", substring = true).assertIsDisplayed()
+        } finally {
+            runBlocking {
+                prefs.bindTheme(SystemThemeSlot.DAY, ThemePack.LIGHT)
+                prefs.bindTheme(SystemThemeSlot.NIGHT, ThemePack.DARK)
+                prefs.setTheme(ThemeMode.SYSTEM)
+            }
+        }
+    }
+
+    @Test fun metadataEntryUpdatesThePlayingTitleWithoutRestartingAudio() {
+        val player = connect()
+        val uri = fixture("qa.wav", "audio/wav")
+        val id = trackId(uri)
+        runBlocking { graph.library.refreshNow() }
+        waitForTag("track:$id")
+        compose.runOnIdle { player.repeatMode = Player.REPEAT_MODE_ALL }
+        compose.onNodeWithTag("track:$id").performClick()
+        waitPlaying(player, id)
+        compose.onNodeWithTag("open-full-player").performClick()
+        waitForTag("player-controls")
+        compose.onNodeWithTag("show-metadata").performClick()
+        waitForTag("metadata-track-title")
+        compose.onNodeWithTag("metadata-track-title").performTextReplacement("QA metadata new title")
+        compose.onNodeWithTag("metadata-details").performScrollToNode(hasTestTag("metadata-save-local"))
+        compose.onNodeWithTag("metadata-save-local").performClick()
+        compose.waitUntil(10_000) { runBlocking { graph.library.track(id)?.title } == "QA metadata new title" }
+        waitPlaying(player, id)
+        compose.waitUntil(10_000) { compose.runOnIdle { player.currentMediaItem?.mediaMetadata?.title?.toString() } == "QA metadata new title" }
+        runBlocking { graph.db.library().removeOverride(id) }
+    }
+
+    @Test fun puttingAnOnlineItemInTheSessionKeepsTheLocalResumeSnapshot() {
+        val player = connect()
+        val uri = fixture("qa.wav", "audio/wav")
+        val id = trackId(uri)
+        try {
+            val local = runBlocking {
+                graph.settings.setBilibiliEnabled(true)
+                graph.library.refreshNow()
+                requireNotNull(graph.library.track(id))
+            }
+            compose.runOnIdle {
+                player.stop()
+                player.setMediaItems(listOf(local.asMediaItem()), 0, 450)
+            }
+            compose.waitUntil(10_000) { runBlocking { graph.resume.load()?.ids } == listOf(id) }
+            val old = runBlocking { graph.resume.load() }
+            val bv = "BV1r7411p7R4"
+            val part = PluginTrack(requireNotNull(biliTrackId(bv, "123")), "QA online", "", "", 0, 1, bilibiliPage(bv))
+            // Do not call prepare. This exercises the same session boundary without a network request.
+            compose.runOnIdle { player.setMediaItems(listOf(part.asMediaItem()), 0, 0) }
+            compose.waitUntil(10_000) { compose.runOnIdle { player.currentMediaItem?.mediaId?.startsWith("plugin:") } == true }
+            assertEquals(old, runBlocking { graph.resume.load() })
+            runBlocking { graph.settings.setBilibiliEnabled(false) }
+            compose.waitUntil(10_000) { compose.runOnIdle { player.mediaItemCount } == 0 }
+            assertEquals(old, runBlocking { graph.resume.load() })
+        } finally {
+            runBlocking { graph.settings.setBilibiliEnabled(false) }
+        }
     }
 
     @Test fun searchUsesOnlyThePluginEntryAndBackReturnsToSearch() {
+        runBlocking { graph.settings.setBilibiliEnabled(false) }
         compose.onNodeWithTag("tab-Search").performClick()
         compose.onNodeWithTag("search-field").assertDoesNotExist()
         compose.onNodeWithTag("search-manage-plugins").performClick()
         compose.onNodeWithTag("tab-Settings").assertIsSelected()
-        waitForTag("plugin-placeholder")
+        waitForTag("setting-bilibili")
         compose.onNodeWithTag("demo-source").assertDoesNotExist()
         compose.onNodeWithContentDescription(context.getString(R.string.back)).performClick()
         compose.onNodeWithTag("tab-Search").assertIsSelected()
         waitForTag("search-placeholder")
-        assertTrue(graph.pluginSearch.providerIds.isEmpty())
+        assertEquals(setOf("bilibili"), graph.pluginSearch.providerIds)
+        assertTrue(!runBlocking { graph.settings.settings.first().bilibiliEnabled })
     }
 
     @Test fun settingsOwnAudioPermissionAndLanguageAndThemeSurviveRecreation() {
@@ -238,7 +380,7 @@ class PlayerSmokeTest {
             compose.activityRule.scenario.recreate()
             waitForTag("settings-THEME")
             assertTrue(rootColorLuminance() < .08f)
-            compose.onNodeWithTag("setting-theme-mode").assertTextContains("Dark")
+            compose.onNodeWithTag("theme-DARK").assertIsSelected()
         } finally {
             runBlocking { graph.settings.setTheme(ThemeMode.SYSTEM) }
             compose.runOnUiThread { AppCompatDelegate.setApplicationLocales(LocaleListCompat.getEmptyLocaleList()) }
@@ -260,6 +402,7 @@ class PlayerSmokeTest {
         compose.onNodeWithText(context.getString(R.string.add_to_playlist)).assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.add_to_queue)).performClick()
         compose.onNodeWithTag("tab-Library").performClick()
+        compose.onNodeWithTag("library-category-strip").performScrollToNode(hasTestTag("library-PLAYLISTS"))
         compose.onNodeWithTag("library-PLAYLISTS").performClick()
         compose.onNodeWithText(name).performClick()
         compose.onNodeWithTag("playlist-add-songs").performClick()
@@ -339,10 +482,12 @@ class PlayerSmokeTest {
     }
 
     private fun chooseTheme(value: String) {
-        compose.onNodeWithTag("setting-theme-mode").performClick()
+        if (runBlocking { graph.settings.settings.first().theme } == ThemeMode.SYSTEM) {
+            compose.onNodeWithTag("setting-theme-follow").performClick()
+            compose.waitUntil(10_000) { runBlocking { graph.settings.settings.first().theme } != ThemeMode.SYSTEM }
+        }
         compose.onNodeWithTag("theme-$value").performClick()
-        val label = if (value == "LIGHT") "Light" else "Dark"
-        compose.waitUntil(10_000) { compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10_000) { runBlocking { graph.settings.settings.first().theme.name } == value }
     }
 
     private fun rootColorLuminance(): Float {

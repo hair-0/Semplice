@@ -42,7 +42,8 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class UpdatePipelineTest {
     private val context: Context get() = InstrumentationRegistry.getInstrumentation().targetContext
-    private val next = "0.3.1"
+    private val next = BuildConfig.VERSION_NAME.substringBeforeLast('.') + "." +
+        (BuildConfig.VERSION_NAME.substringAfterLast('.').toInt() + 1)
     private val asset = "Semplice-$next.apk"
 
     @Test fun waitsForManualCheckAndRejectsAnIncorrectHash() = runBlocking {
@@ -94,7 +95,7 @@ class UpdatePipelineTest {
     }
 
     /**
-     * Supply qa-update-fixture.apk (0.3.1, versionCode 4, same debug signer) in filesDir.
+     * Supply qa-update-fixture.apk (next patch, next versionCode, same debug signer) in filesDir.
      * The host drives Android's installer after this test, since self-updating kills instrumentation.
      */
     @Test fun stageMockReleaseForRealSystemInstaller() = runBlocking {
@@ -121,7 +122,7 @@ class UpdatePipelineTest {
             val ready = updates.await { it is UpdateState.Ready || it is UpdateState.Available && it.issue != null }
             assertTrue("Failed to prepare the signed APK: $ready", ready is UpdateState.Ready)
             ready as UpdateState.Ready
-            assertEquals(4L, ready.update.versionCode)
+            assertEquals(BuildConfig.VERSION_CODE.toLong() + 1, ready.update.versionCode)
             assertEquals(digest, UpdateFiles(directory).apk.sha256())
             assertEquals(3, mock.requestCount)
         }

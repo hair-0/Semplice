@@ -40,6 +40,22 @@ internal class MediaIndex(private val context: Context) {
         }
     }
 
+    fun embeddedTags(uri: Uri, fallback: TrackTags): TrackTags? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(context, uri)
+            TrackTags(
+                clean(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)).ifBlank { fallback.title },
+                clean(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)),
+                clean(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)),
+            )
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
     fun readableDocuments(rows: Collection<Track>): Set<String> {
         val grants = resolver.persistedUriPermissions
             .filter { it.isReadPermission }.map { it.uri.toString() }.toHashSet()
@@ -56,12 +72,15 @@ internal class MediaIndex(private val context: Context) {
 
     fun readDocument(uri: Uri): Track {
         require(uri.scheme == ContentResolver.SCHEME_CONTENT)
-        val displayName = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-            ?.use { if (it.moveToFirst()) it.getString(0) else null }
+        val (displayName, size) = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+            null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) to cursor.getLong(1) else null
+        } ?: (null to 0L)
         val retriever = MediaMetadataRetriever()
         val tags: List<String?> = try {
             retriever.setDataSource(context, uri)
-            if (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) != "yes") {
+            if (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) != "yes" ||
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes") {
                 throw IllegalArgumentException("Not an audio file")
             }
             listOf(
@@ -80,7 +99,10 @@ internal class MediaIndex(private val context: Context) {
             ContentUris.withAppendedId(MediaStore.Audio.Media.getContentUri(volume), rowId)
         } else null
         val indexed = media?.let { runCatching { readMedia(it) }.getOrNull() }
-        if (indexed != null) return indexed.copy(documentUri = uri.toString())
+        if (indexed != null) return indexed.copy(
+            uri = if (hasAudioPermission() || indexed.ownedByApp) indexed.uri else uri.toString(),
+            documentUri = uri.toString(),
+        )
         val fallbackTitle = displayName?.substringBeforeLast('.')?.takeIf(String::isNotBlank) ?: "Audio"
         val key = if (volume != null && rowId != null) mediaId(volume, rowId)
             else "doc:" + MessageDigest.getInstance("SHA-256")
@@ -93,6 +115,7 @@ internal class MediaIndex(private val context: Context) {
             albumKey = albumKey(album, artist), folderKey = "documents",
             durationMs = tags[3]?.toLongOrNull()?.coerceAtLeast(0) ?: 0,
             dateAdded = System.currentTimeMillis() / 1000L,
+            size = size,
         )
     }
 
@@ -143,4 +166,4 @@ internal class MediaIndex(private val context: Context) {
 
 internal fun mediaId(volume: String, id: Long) = "media:$volume:$id"
 private fun clean(text: String?) = text?.trim()?.takeUnless { it == MediaStore.UNKNOWN_STRING }.orEmpty()
-private fun albumKey(album: String, artist: String) = if (album.isEmpty()) "" else "${album.length}:$album$artist"
+internal fun albumKey(album: String, artist: String) = if (album.isEmpty()) "" else "${album.length}:$album$artist"

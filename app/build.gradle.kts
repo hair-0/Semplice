@@ -6,6 +6,8 @@ plugins {
     id("androidx.room")
 }
 
+val packageSeparateAbis = providers.gradleProperty("sempliceAbiApks").map { it.toBoolean() }.orElse(false)
+
 android {
     namespace = "app.semplice.player"
     compileSdk = 37
@@ -14,8 +16,9 @@ android {
         applicationId = "app.semplice.player"
         minSdk = 29
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0"
+        // The public name is restarting at 0.1.0. Keep Android's install counter increasing.
+        versionCode = 4
+        versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -26,6 +29,15 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+    sourceSets.getByName("androidTest").assets.srcDir("schemas")
+    splits {
+        abi {
+            isEnable = packageSeparateAbis.get()
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+            isUniversalApk = true
+        }
     }
 }
 
@@ -44,10 +56,12 @@ dependencies {
     implementation("androidx.room:room-paging:2.8.5")
     ksp("androidx.room:room-compiler:2.8.5")
     implementation("androidx.media3:media3-exoplayer:1.11.1")
+    implementation("androidx.media3:media3-datasource-okhttp:1.11.1")
     implementation("androidx.media3:media3-session:1.11.1")
     implementation("androidx.work:work-runtime-ktx:2.12.0")
     implementation("top.yukonga.miuix.kmp:miuix-ui:0.9.4")
     implementation("io.github.kyant0:backdrop:2.0.1")
+    implementation("io.github.kyant0:taglib:1.0.6")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
     implementation("com.squareup.okhttp3:okhttp:5.3.0")
 

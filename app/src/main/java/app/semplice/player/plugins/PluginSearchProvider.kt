@@ -1,21 +1,38 @@
 package app.semplice.player.plugins
 
-/** A future plugin owns its search results. Its ID must be stable across app launches. */
+import okhttp3.HttpUrl
+
+/** Search metadata is stable. A resolved URL is scoped to one connection, never an item ID. */
 interface PluginSearchProvider {
     val providerId: String
-    suspend fun search(keyword: String): List<PluginSearchResult>
+    suspend fun search(keyword: String, page: Int): PluginSearchPage
+    suspend fun tracks(sourceId: String): List<PluginTrack>
+    suspend fun resolveAudio(id: PluginTrackId): PluginAudio
 }
 
 data class PluginTrackId(val providerId: String, val sourceId: String, val trackId: String)
 
 data class PluginSearchResult(
-    val id: PluginTrackId,
+    val sourceId: String,
     val title: String,
     val artist: String = "",
-    val album: String = "",
+    val durationMs: Long = 0,
 )
 
-/** Empty in production until a plugin implementation and its installation flow exist. */
+data class PluginSearchPage(val results: List<PluginSearchResult>, val nextPage: Int?)
+
+data class PluginTrack(
+    val id: PluginTrackId,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val durationMs: Long,
+    val part: Int,
+    val sourceUrl: HttpUrl,
+)
+
+data class PluginAudio(val urls: List<HttpUrl>, val referer: String)
+
 class PluginSearchRegistry(providers: List<PluginSearchProvider> = emptyList()) {
     private val byId = providers.associateBy { it.providerId }
 

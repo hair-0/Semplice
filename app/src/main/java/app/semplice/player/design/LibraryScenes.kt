@@ -5,8 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,9 +14,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.AlertDialog
 import androidx.compose.material.Divider
@@ -29,6 +29,7 @@ import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -60,14 +61,14 @@ import app.semplice.player.library.TrackSelection
 internal fun SongsScene(model: MainViewModel, playingId: String?, bottom: Dp) {
     val count by model.library.count.collectAsStateWithLifecycle(0)
     val scanning by model.library.scanState.collectAsStateWithLifecycle()
+    val preferences by model.settings.collectAsStateWithLifecycle()
     var order by rememberSaveable { mutableStateOf(TrackOrder.TITLE) }
-    TopLine(stringResource(R.string.app_name), branded = true) {
+    TopLine(stringResource(R.string.local_library)) {
+        Text(pluralStringResource(R.plurals.library_count, count, count),
+            style = MaterialTheme.typography.caption, color = supportingColor())
         SortMenu(order, { order = it })
     }
-    SongList(model, TrackSelection(order = order), playingId, bottom, R.string.empty_library, R.string.empty_songs_detail) {
-        item(key = "songs-heading") {
-            SectionTitle(stringResource(R.string.library_eyebrow), stringResource(R.string.category_songs),
-                pluralStringResource(R.plurals.library_count, count, count))
+    if (scanning.running || scanning.failed) {
             if (scanning.running) {
                 LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 20.dp))
                 Text(stringResource(R.string.library_scanning), Modifier.padding(horizontal = 20.dp, vertical = 5.dp),
@@ -75,12 +76,14 @@ internal fun SongsScene(model: MainViewModel, playingId: String?, bottom: Dp) {
             }
             if (scanning.failed) Text(stringResource(R.string.library_scan_incomplete),
                 Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.body2)
-        }
     }
+    val alphabetFlow = remember(order) { model.library.alphabet(order) }
+    val positions by alphabetFlow.collectAsStateWithLifecycle(emptyMap())
+    SongList(model, TrackSelection(order = order), playingId, bottom, R.string.empty_library, R.string.empty_songs_detail,
+        alphabet = positions.takeIf { preferences.alphabet && order != TrackOrder.RECENT }.orEmpty())
 }
 
 @Composable
-@OptIn(ExperimentalLayoutApi::class)
 internal fun LibraryScene(
     model: MainViewModel, playingId: String?, bottom: Dp,
     onGroup: (TrackFilter, String, String) -> Unit, onPlaylist: (Long, String) -> Unit,
@@ -88,21 +91,11 @@ internal fun LibraryScene(
     var category by rememberSaveable { mutableStateOf(LibraryCategory.ALBUMS) }
     var order by rememberSaveable { mutableStateOf(TrackOrder.TITLE) }
     var newPlaylist by rememberSaveable { mutableStateOf(false) }
+    val preferences by model.settings.collectAsStateWithLifecycle()
     TopLine(stringResource(R.string.nav_library))
+    LibraryCategories(preferences.libraryOrder, category, { category = it }) { model.setLibraryOrder(it) }
 
     val header: LazyListScope.() -> Unit = {
-        item(key = "library-categories") {
-            FlowRow(
-                Modifier.fillMaxWidth().selectableGroup().padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                LibraryCategory.entries.forEach { item ->
-                    ChoicePill(stringResource(item.label), item == category, { category = item },
-                        modifier = Modifier.testTag("library-" + item.name))
-                }
-            }
-        }
         if (category == LibraryCategory.FAVORITES) item(key = "library-sort") {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(category.label), Modifier.weight(1f), style = MaterialTheme.typography.subtitle1)
@@ -133,6 +126,7 @@ internal fun LibraryScene(
                 }
             }
         }
+        LibraryCategory.DOWNLOADS -> DownloadsScene(model, bottom)
         else -> GroupList(model, category.group, bottom, header, onGroup)
     }
 
@@ -311,23 +305,56 @@ private fun PlaylistSongPicker(model: MainViewModel, playlistId: Long, onClose: 
 internal fun SongList(
     model: MainViewModel, selection: TrackSelection, playingId: String?, bottom: Dp,
     empty: Int, detail: Int? = null, playlistId: Long? = null, allowPlaylistActions: Boolean = false,
+    alphabet: Map<String, Int> = emptyMap(),
     header: LazyListScope.() -> Unit = {},
 ) {
-    val songs = remember(selection) { model.tracks(selection) }.collectAsLazyPagingItems()
+    var requestedRank by rememberSaveable(selection.order) { mutableIntStateOf(-1) }
+    var jumpGeneration by rememberSaveable(selection.order) { mutableIntStateOf(0) }
+    val list = rememberSaveable(selection.order, jumpGeneration, saver = LazyListState.Saver) {
+        LazyListState(firstVisibleItemIndex = requestedRank.coerceAtLeast(0))
+    }
+    // Starting a page at the exact target avoids briefly measuring placeholders
+    // at the old viewport, which can send Paging's refresh anchor back there.
+    val paged = remember(selection, jumpGeneration) {
+        if (requestedRank >= 0) model.library.tracks(selection, list.firstVisibleItemIndex)
+        else model.tracks(selection)
+    }
+    val songs = paged.collectAsLazyPagingItems()
     val favorites by model.favorites.collectAsStateWithLifecycle()
-    LazyColumn(contentPadding = PaddingValues(bottom = bottom + 8.dp), modifier = Modifier.testTag("song-list")) {
-        header()
-        if (songs.itemCount == 0 && songs.loadState.refresh is LoadState.NotLoading) item {
-            EmptyScene(Glyph.Music, stringResource(empty), detail?.let { stringResource(it) })
-        }
-        items(songs.itemCount, key = songs.itemKey { "track:" + it.id }) { index ->
-            val track = songs[index] ?: return@items
-            TrackRow(model, track, track.id in favorites, track.id == playingId, playlistId, allowPlaylistActions) {
-                model.play(track, selection)
+    Box(Modifier.fillMaxSize()) {
+        val awaitingJump = requestedRank >= 0 && songs.itemCount == 0 && alphabet.isNotEmpty() &&
+            songs.loadState.refresh !is LoadState.Error
+        if (awaitingJump) {
+            LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 20.dp))
+        } else {
+            LazyColumn(state = list, contentPadding = PaddingValues(bottom = bottom + 8.dp),
+                modifier = Modifier.fillMaxSize().testTag("song-list").padding(end = if (alphabet.isEmpty()) 0.dp else 30.dp)) {
+                header()
+                if (songs.itemCount == 0 && songs.loadState.refresh is LoadState.NotLoading) item {
+                    EmptyScene(Glyph.Music, stringResource(empty), detail?.let { stringResource(it) })
+                }
+                items(songs.itemCount, key = songs.itemKey { "track:" + it.id }) { index ->
+                    val track = songs[index]
+                    if (track == null) {
+                        Box(Modifier.fillMaxWidth().height(65.dp))
+                        return@items
+                    }
+                    TrackRow(model, track, track.id in favorites, track.id == playingId, playlistId, allowPlaylistActions) {
+                        model.play(track, selection)
+                    }
+                }
+                val load = if (songs.loadState.refresh is LoadState.NotLoading) songs.loadState.append else songs.loadState.refresh
+                pageLoadState(load, songs::retry)
             }
         }
-        val load = if (songs.loadState.refresh is LoadState.NotLoading) songs.loadState.append else songs.loadState.refresh
-        pageLoadState(load, songs::retry)
+        if (alphabet.isNotEmpty()) {
+            AlphabetRail(alphabet, { target ->
+                if (songs.itemCount == 0 || target in 0 until songs.itemCount) {
+                    requestedRank = target
+                    jumpGeneration++
+                }
+            }, Modifier.align(Alignment.CenterEnd).padding(top = 4.dp, bottom = bottom + 8.dp))
+        }
     }
 }
 
@@ -417,12 +444,13 @@ internal fun LazyListScope.pageLoadState(state: LoadState, retry: () -> Unit) {
     }
 }
 
-private val LibraryCategory.label: Int get() = when (this) {
+internal val LibraryCategory.label: Int get() = when (this) {
     LibraryCategory.ALBUMS -> R.string.category_albums
     LibraryCategory.ARTISTS -> R.string.category_artists
     LibraryCategory.FOLDERS -> R.string.category_folders
     LibraryCategory.FAVORITES -> R.string.category_favorites
     LibraryCategory.PLAYLISTS -> R.string.category_playlists
+    LibraryCategory.DOWNLOADS -> R.string.category_downloads
 }
 private val LibraryCategory.group: TrackFilter get() = when (this) {
     LibraryCategory.ALBUMS -> TrackFilter.ALBUM

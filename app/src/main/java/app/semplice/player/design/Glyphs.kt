@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
 internal enum class Glyph {
     Library, Search, Source, Settings, Back, Down, Forward, Import, Reload, Play, Pause, Previous, Next,
     Shuffle, Repeat, RepeatOne, Queue, Music, Heart, HeartOn, More, Sort, Close, Plus, Download, Check,
-    Up, Trash, ArrowDown, Brightness, Language, Info,
+    Up, Trash, ArrowDown, Brightness, Moon, Language, Info,
 }
 
 @Composable
@@ -76,6 +76,11 @@ private fun DrawScope.paintGlyph(glyph: Glyph, tint: Color) {
             drawCircle(tint, 4.2f, Offset(12f, 12f), style = outline)
             line(12, 2, 12, 5); line(12, 19, 12, 22); line(2, 12, 5, 12); line(19, 12, 22, 12)
             line(5, 5, 7, 7); line(17, 17, 19, 19); line(5, 19, 7, 17); line(17, 7, 19, 5)
+        }
+        Glyph.Moon -> path {
+            moveTo(15f, 3f); cubicTo(7f, 2f, 2f, 10f, 6f, 17f)
+            cubicTo(10f, 24f, 20f, 21f, 21f, 13f)
+            cubicTo(14f, 16f, 9f, 9f, 15f, 3f); close()
         }
         Glyph.Language -> {
             drawCircle(tint, 9f, Offset(12f, 12f), style = outline)

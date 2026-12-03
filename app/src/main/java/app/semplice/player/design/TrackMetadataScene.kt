@@ -1,0 +1,217 @@
+package app.semplice.player.design
+
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.text.format.Formatter
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material.LinearProgressIndicator
+import androidx.compose.material.MaterialTheme
+import androidx.compose.material.OutlinedButton
+import androidx.compose.material.OutlinedTextField
+import androidx.compose.material.Text
+import androidx.compose.material.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.semplice.player.MainViewModel
+import app.semplice.player.MetadataResult
+import app.semplice.player.R
+import app.semplice.player.library.FileTagInfo
+import app.semplice.player.library.Track
+import app.semplice.player.library.TrackTags
+import app.semplice.player.playback.QueueSong
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+
+@Composable
+internal fun TrackMetadataScene(model: MainViewModel, id: String, song: QueueSong?, onBack: () -> Unit) {
+    val track by remember(model, id) { model.library.observeTrack(id) }.collectAsStateWithLifecycle(null)
+    TopLine(stringResource(R.string.metadata_title), onBack)
+    val current = track
+    if (current != null) EditableTags(model, current)
+    else LazyColumn(contentPadding = PaddingValues(20.dp), modifier = Modifier.navigationBarsPadding()) {
+        item {
+            if (song != null && song.id.startsWith("plugin:")) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.testTag("metadata-read-only")) {
+                    Text(song.title, style = MaterialTheme.typography.h6)
+                    Text(song.artist)
+                    Text(song.album, color = supportingColor())
+                    Text(stringResource(R.string.metadata_online), color = supportingColor())
+                }
+            } else Text(stringResource(R.string.metadata_no_track))
+        }
+    }
+}
+
+private data class WriteAttempt(val uri: Uri? = null, val mayAsk: Boolean = true, val restore: Boolean = false)
+
+@Composable
+private fun EditableTags(model: MainViewModel, track: Track) {
+    val context = LocalContext.current
+    val settings by model.settings.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    var title by rememberSaveable(track.id) { mutableStateOf(track.title) }
+    var artist by rememberSaveable(track.id) { mutableStateOf(track.artist) }
+    var album by rememberSaveable(track.id) { mutableStateOf(track.album) }
+    var revision by remember { mutableIntStateOf(0) }
+    var awaitingRestore by rememberSaveable { mutableStateOf(false) }
+    var writing by remember { mutableStateOf<WriteAttempt?>(null) }
+    var localBusy by remember { mutableStateOf(false) }
+    var problem by rememberSaveable(track.id) { mutableIntStateOf(0) }
+    val info by produceState<FileTagInfo?>(null, track.uri, revision) {
+        value = model.fileTags.info(track)
+    }
+    val busy = writing != null || localBusy
+    val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        if (it.resultCode == Activity.RESULT_OK) writing = WriteAttempt(mayAsk = false, restore = awaitingRestore)
+        else problem = R.string.metadata_write_denied
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        val uri = it.data?.data
+        if (it.resultCode == Activity.RESULT_OK && uri != null) {
+            writing = WriteAttempt(uri, mayAsk = false, restore = awaitingRestore)
+        } else problem = R.string.metadata_write_denied
+    }
+    LaunchedEffect(writing) {
+        val request = writing ?: return@LaunchedEffect
+        problem = 0
+        awaitingRestore = request.restore
+        try {
+            when (val result = model.writeMetadata(track.id, TrackTags(title, artist, album), request.uri,
+                request.mayAsk, request.restore)) {
+                MetadataResult.Saved -> {
+                    revision++
+                    model.showMessage(if (request.restore) R.string.metadata_recovered else R.string.metadata_saved)
+                }
+                is MetadataResult.Error -> { problem = result.message; revision++ }
+                is MetadataResult.Consent -> consent.launch(IntentSenderRequest.Builder(result.sender).build())
+                MetadataResult.ChooseDocument -> {
+                    problem = R.string.metadata_choose_original
+                    picker.launch(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("audio/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            problem = R.string.metadata_write_denied
+        } finally {
+            writing = null
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxWidth().navigationBarsPadding().testTag("metadata-details"),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            OutlinedTextField(title, { title = it.take(250) }, Modifier.fillMaxWidth().testTag("metadata-track-title"),
+                label = { Text(stringResource(R.string.metadata_track_title)) }, singleLine = true, enabled = !busy)
+        }
+        item {
+            OutlinedTextField(artist, { artist = it.take(250) }, Modifier.fillMaxWidth().testTag("metadata-artist"),
+                label = { Text(stringResource(R.string.metadata_artist)) }, singleLine = true, enabled = !busy)
+        }
+        item {
+            OutlinedTextField(album, { album = it.take(250) }, Modifier.fillMaxWidth().testTag("metadata-album"),
+                label = { Text(stringResource(R.string.metadata_album)) }, singleLine = true, enabled = !busy)
+        }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                DetailLine(stringResource(R.string.metadata_duration), formatTime(track.durationMs))
+                val file = info
+                if (file != null) {
+                    DetailLine(stringResource(R.string.metadata_format), file.format)
+                    DetailLine(stringResource(R.string.metadata_size), Formatter.formatFileSize(context, file.size))
+                    DetailLine(stringResource(R.string.metadata_source), listOf(track.folder, file.name)
+                        .filter(String::isNotBlank).joinToString(" / "))
+                }
+            }
+        }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(stringResource(if (settings.writeFileTags) R.string.metadata_file_scope else R.string.metadata_local_only),
+                    color = supportingColor(), style = MaterialTheme.typography.body2)
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (problem != 0) Text(stringResource(problem), color = MaterialTheme.colors.error)
+                if (info?.recovery == true) {
+                    Text(stringResource(R.string.metadata_recovery_needed), style = MaterialTheme.typography.body2)
+                    OutlinedButton(onClick = { writing = WriteAttempt(restore = true) }, enabled = !busy) {
+                        Text(stringResource(R.string.metadata_recover))
+                    }
+                } else if (settings.writeFileTags) {
+                    OutlinedButton(onClick = { writing = WriteAttempt() },
+                        enabled = !busy && title.isNotBlank() && info?.canWriteFormat == true) {
+                        Text(stringResource(R.string.metadata_save_file))
+                    }
+                    if (info?.canWriteFormat == false) Text(stringResource(R.string.metadata_unwritable),
+                        style = MaterialTheme.typography.body2)
+                }
+                OutlinedButton(onClick = {
+                    scope.launch {
+                        localBusy = true
+                        problem = 0
+                        try {
+                            model.editMetadata(track.id, TrackTags(title, artist, album))
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            problem = R.string.action_failed
+                        } finally {
+                            localBusy = false
+                        }
+                    }
+                }, enabled = !busy && title.isNotBlank(), modifier = Modifier.testTag("metadata-save-local")) {
+                    Text(stringResource(R.string.metadata_save_local))
+                }
+                TextButton(onClick = {
+                    scope.launch {
+                        localBusy = true
+                        try {
+                            val original = model.library.originalTags(track.id) ?: return@launch
+                            model.editMetadata(track.id, null)
+                            title = original.title
+                            artist = original.artist
+                            album = original.album
+                            problem = 0
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            problem = R.string.action_failed
+                        } finally {
+                            localBusy = false
+                        }
+                    }
+                }, enabled = !busy) { Text(stringResource(R.string.metadata_restore)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailLine(label: String, text: String) {
+    if (text.isNotBlank()) Text("$label · $text", style = MaterialTheme.typography.body2, color = supportingColor())
+}

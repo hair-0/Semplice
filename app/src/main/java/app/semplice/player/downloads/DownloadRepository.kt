@@ -11,6 +11,9 @@ import androidx.work.WorkManager
 import androidx.work.workDataOf
 import app.semplice.player.data.SempliceDatabase
 import app.semplice.player.library.LibraryRepository
+import app.semplice.player.plugins.BILI_DOWNLOAD_SOURCE
+import app.semplice.player.plugins.PluginTrack
+import app.semplice.player.plugins.downloadKey
 import app.semplice.player.sources.CatalogItem
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -26,6 +29,7 @@ class DownloadRepository(private val context: Context, db: SempliceDatabase, pri
     private val gate = Mutex()
     private var orphanedWorkCancelled = false
     val tasks = dao.observe()
+    val pluginTasks = dao.observeSource(BILI_DOWNLOAD_SOURCE)
 
     internal suspend fun enqueue(item: CatalogItem) = withContext(Dispatchers.IO) {
         gate.withLock {
@@ -41,6 +45,29 @@ class DownloadRepository(private val context: Context, db: SempliceDatabase, pri
                     pendingUri = previous?.pendingUri, updatedAt = System.currentTimeMillis(),
                 ),
             )
+        }
+    }
+
+    internal suspend fun enqueue(track: PluginTrack) = withContext(Dispatchers.IO) {
+        gate.withLock {
+            val key = track.id.downloadKey()
+            val previous = dao.get(BILI_DOWNLOAD_SOURCE, key)
+            if (previous != null && previous.state in active) return@withLock
+            if (previous?.state == DownloadStage.COMPLETE && previous.pendingUri != null &&
+                runCatching { audio.ownedDownloadState(Uri.parse(previous.pendingUri)) }.getOrNull() == SharedAudioState.PUBLISHED
+            ) return@withLock
+            schedule(DownloadTask(BILI_DOWNLOAD_SOURCE, key, track.title, track.artist, track.sourceUrl.toString(),
+                "audio/mp4", UUID.randomUUID().toString(), updatedAt = System.currentTimeMillis()))
+        }
+    }
+
+    internal suspend fun stopPluginTasks() = withContext(Dispatchers.IO) {
+        gate.withLock {
+            for (task in dao.unfinishedSource(BILI_DOWNLOAD_SOURCE)) {
+                if (dao.cancel(task.token) == 0) continue // An already committing file is local.
+                work.cancelUniqueWork(downloadWorkName(task.sourceId, task.trackId)).result.get()
+                task.pendingUri?.let { runCatching { audio.deleteOwnedPendingDownload(Uri.parse(it)) } }
+            }
         }
     }
 
@@ -65,7 +92,7 @@ class DownloadRepository(private val context: Context, db: SempliceDatabase, pri
                     work.cancelAllWorkByTag(AudioDownloadWorker::class.java.name).result.get()
                     orphanedWorkCancelled = true
                 }
-                for (task in dao.unfinished()) {
+                for (task in dao.unfinishedLegacy()) {
                     attemptRetirement {
                         work.cancelUniqueWork(downloadWorkName(task.sourceId, task.trackId)).result.get()
                         val uri = task.pendingUri?.let(Uri::parse)
@@ -95,7 +122,9 @@ class DownloadRepository(private val context: Context, db: SempliceDatabase, pri
     private suspend fun schedule(task: DownloadTask) {
         dao.save(task)
         try {
-            val request = OneTimeWorkRequestBuilder<AudioDownloadWorker>()
+            val builder = if (task.sourceId == BILI_DOWNLOAD_SOURCE) OneTimeWorkRequestBuilder<PluginAudioDownloadWorker>()
+                else OneTimeWorkRequestBuilder<AudioDownloadWorker>()
+            val request = builder
                 .setConstraints(Constraints(requiredNetworkType = NetworkType.CONNECTED))
                 .setInputData(workDataOf("source" to task.sourceId, "track" to task.trackId, "token" to task.token))
                 .addTag(task.token)

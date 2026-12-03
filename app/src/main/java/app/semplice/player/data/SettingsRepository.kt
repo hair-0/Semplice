@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import app.semplice.player.library.LibraryCategory
 import java.io.IOException
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
@@ -23,37 +24,97 @@ enum class ThemeMode {
 }
 
 enum class LauncherIconMode { LIGHT, DARK }
+enum class ThemePack { LIGHT, DARK }
+enum class AccentMode { BLUE, PURPLE, TEAL, WALLPAPER }
+enum class SystemThemeSlot { DAY, NIGHT }
 
 data class AppSettings(
     val glass: Boolean = true,
-    val dynamicColor: Boolean = false,
     val theme: ThemeMode = ThemeMode.SYSTEM,
+    val dayTheme: ThemePack = ThemePack.LIGHT,
+    val nightTheme: ThemePack = ThemePack.DARK,
+    val accent: AccentMode = AccentMode.BLUE,
     val audioPermissionDeniedBefore: Boolean = false,
     val launcherIcon: LauncherIconMode = LauncherIconMode.LIGHT,
-)
+    val libraryOrder: List<LibraryCategory> = LibraryCategory.entries,
+    val alphabet: Boolean = true,
+    val writeFileTags: Boolean = false,
+    val bilibiliEnabled: Boolean = false,
+) {
+    fun effectiveTheme(systemDark: Boolean) = when (theme) {
+        ThemeMode.LIGHT -> ThemePack.LIGHT
+        ThemeMode.DARK -> ThemePack.DARK
+        ThemeMode.SYSTEM -> if (systemDark) nightTheme else dayTheme
+    }
+}
+
+internal fun libraryOrder(raw: String?) =
+    (raw.orEmpty().split(',').mapNotNull { name -> LibraryCategory.entries.firstOrNull { it.name == name } } +
+        LibraryCategory.entries).distinct()
 
 class SettingsRepository(context: Context) {
     private val store = context.settingsStore
     private val glassKey = booleanPreferencesKey("glass")
     private val dynamicKey = booleanPreferencesKey("dynamic_color")
     private val themeKey = stringPreferencesKey("theme_mode")
+    private val dayKey = stringPreferencesKey("day_theme")
+    private val nightKey = stringPreferencesKey("night_theme")
+    private val accentKey = stringPreferencesKey("theme_accent")
     private val audioDeniedKey = booleanPreferencesKey("audio_permission_denied_before")
     private val launcherIconKey = stringPreferencesKey("launcher_icon")
+    private val orderKey = stringPreferencesKey("library_category_order")
+    private val alphabetKey = booleanPreferencesKey("song_alphabet")
+    private val writeTagsKey = booleanPreferencesKey("write_file_tags")
+    private val bilibiliKey = booleanPreferencesKey("bilibili_enabled")
     val settings = store.data.catch { if (it is IOException) emit(emptyPreferences()) else throw it }
-        .map { values ->
-            AppSettings(
-                glass = values[glassKey] ?: true,
-                dynamicColor = values[dynamicKey] ?: false,
-                theme = ThemeMode.entries.firstOrNull { it.name == values[themeKey] } ?: ThemeMode.SYSTEM,
-                audioPermissionDeniedBefore = values[audioDeniedKey] ?: false,
-                launcherIcon = LauncherIconMode.entries.firstOrNull { it.name == values[launcherIconKey] }
-                    ?: LauncherIconMode.LIGHT,
-            )
-        }
+        .map(::decode)
+
+    private fun decode(values: androidx.datastore.preferences.core.Preferences) = AppSettings(
+        glass = values[glassKey] ?: true,
+        theme = ThemeMode.entries.firstOrNull { it.name == values[themeKey] } ?: ThemeMode.SYSTEM,
+        dayTheme = ThemePack.entries.firstOrNull { it.name == values[dayKey] } ?: ThemePack.LIGHT,
+        nightTheme = ThemePack.entries.firstOrNull { it.name == values[nightKey] } ?: ThemePack.DARK,
+        accent = AccentMode.entries.firstOrNull { it.name == values[accentKey] }
+            ?: if (values[dynamicKey] == true) AccentMode.WALLPAPER else AccentMode.BLUE,
+        audioPermissionDeniedBefore = values[audioDeniedKey] ?: false,
+        launcherIcon = LauncherIconMode.entries.firstOrNull { it.name == values[launcherIconKey] }
+            ?: LauncherIconMode.LIGHT,
+        libraryOrder = libraryOrder(values[orderKey]),
+        alphabet = values[alphabetKey] ?: true,
+        writeFileTags = values[writeTagsKey] ?: false,
+        bilibiliEnabled = values[bilibiliKey] ?: false,
+    )
 
     suspend fun setGlass(enabled: Boolean) { store.edit { it[glassKey] = enabled } }
-    suspend fun setDynamicColor(enabled: Boolean) { store.edit { it[dynamicKey] = enabled } }
     suspend fun setTheme(mode: ThemeMode) { store.edit { it[themeKey] = mode.name } }
+    suspend fun setFollowSystem(follow: Boolean, systemDark: Boolean) {
+        store.edit { values ->
+            val current = decode(values)
+            if (follow && current.theme != ThemeMode.SYSTEM) {
+                values[themeKey] = ThemeMode.SYSTEM.name
+                values[dayKey] = ThemePack.LIGHT.name
+                values[nightKey] = ThemePack.DARK.name
+            } else if (!follow && current.theme == ThemeMode.SYSTEM) {
+                values[themeKey] = current.effectiveTheme(systemDark).name
+            }
+        }
+    }
+    suspend fun chooseTheme(pack: ThemePack, systemDark: Boolean) {
+        store.edit { values ->
+            val key = if (decode(values).theme != ThemeMode.SYSTEM) themeKey else if (systemDark) nightKey else dayKey
+            values[key] = pack.name
+        }
+    }
+    suspend fun bindTheme(slot: SystemThemeSlot, pack: ThemePack) {
+        store.edit { it[if (slot == SystemThemeSlot.DAY) dayKey else nightKey] = pack.name }
+    }
+    suspend fun setAccent(value: AccentMode) { store.edit { it[accentKey] = value.name } }
+    suspend fun setAlphabet(value: Boolean) { store.edit { it[alphabetKey] = value } }
+    suspend fun setWriteFileTags(value: Boolean) { store.edit { it[writeTagsKey] = value } }
+    suspend fun setBilibiliEnabled(value: Boolean) { store.edit { it[bilibiliKey] = value } }
+    suspend fun setLibraryOrder(value: List<LibraryCategory>) {
+        store.edit { it[orderKey] = value.distinct().joinToString(",") { item -> item.name } }
+    }
     suspend fun recordAudioPermission(granted: Boolean) { store.edit { it[audioDeniedKey] = !granted } }
     internal suspend fun setLauncherIcon(mode: LauncherIconMode) { store.edit { it[launcherIconKey] = mode.name } }
 }

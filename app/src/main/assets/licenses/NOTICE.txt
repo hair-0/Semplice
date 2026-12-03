@@ -6,6 +6,14 @@ https://github.com/compose-miuix-ui/miuix
 Backdrop — Copyright 2025, Kyant
 https://github.com/Kyant0/AndroidLiquidGlass
 
+Kyant0 TagLib Android bindings (Apache License 2.0)
+https://github.com/Kyant0/taglib
+Native TagLib is available under LGPL 2.1 or MPL 1.1.
+https://github.com/taglib/taglib
+
+Theme mode and binding behavior adapted independently from MusicFree v1.0.0.
+https://github.com/maotoumao/MusicFree/tree/v1.0.0/src/pages/appearance
+
 Liquid glass navigation and its drag animation
 Copyright 2026, compose-miuix-ui contributors
 Adapted from the Apache-2.0 files LiquidGlassNavigationBar.kt, DampedDragAnimation.kt,

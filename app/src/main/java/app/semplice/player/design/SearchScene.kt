@@ -1,31 +1,172 @@
 package app.semplice.player.design
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.Divider
+import androidx.compose.material.LinearProgressIndicator
+import androidx.compose.material.MaterialTheme
+import androidx.compose.material.OutlinedTextField
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.semplice.player.MainViewModel
 import app.semplice.player.R
+import app.semplice.player.downloads.DownloadStage
+import app.semplice.player.plugins.BiliAction
+import app.semplice.player.plugins.PluginIssue
+import app.semplice.player.plugins.bilibiliPage
+import app.semplice.player.plugins.downloadKey
 
 @Composable
-internal fun SearchScene(bottom: Dp, onManagePlugins: () -> Unit) {
-    TopLine(stringResource(R.string.nav_search))
-    LazyColumn(
-        contentPadding = PaddingValues(top = 16.dp, bottom = bottom + 8.dp),
-        modifier = Modifier.fillMaxWidth().testTag("search-placeholder"),
-    ) {
-        item {
-            EmptyScene(Glyph.Search, stringResource(R.string.no_plugins), stringResource(R.string.plugin_search_placeholder)) {
-                TextButton(onClick = onManagePlugins, modifier = Modifier.testTag("search-manage-plugins")) {
-                    Text(stringResource(R.string.plugin_management))
+internal fun SearchScene(model: MainViewModel, bottom: Dp, onManagePlugins: () -> Unit) {
+    val preferences by model.settings.collectAsStateWithLifecycle()
+    if (!preferences.bilibiliEnabled) {
+        TopLine(stringResource(R.string.nav_search))
+        LazyColumn(contentPadding = PaddingValues(top = 16.dp, bottom = bottom + 8.dp),
+            modifier = Modifier.fillMaxWidth().testTag("search-placeholder")) {
+            item {
+                EmptyScene(Glyph.Search, stringResource(R.string.bili_name), stringResource(R.string.bili_disabled)) {
+                    TextButton(onClick = onManagePlugins, modifier = Modifier.testTag("search-manage-plugins")) {
+                        Text(stringResource(R.string.plugin_management))
+                    }
                 }
             }
         }
+        return
     }
+    val browser = model.biliBrowser
+    val view by browser.view.collectAsStateWithLifecycle()
+    val downloads by model.pluginDownloads.collectAsStateWithLifecycle()
+    val completed = downloads.filter { it.state == DownloadStage.COMPLETE }.mapTo(hashSetOf()) { it.trackId }
+    val focus = LocalFocusManager.current
+    val uriHandler = LocalUriHandler.current
+    var input by rememberSaveable { mutableStateOf(view.keyword) }
+    val search = { focus.clearFocus(); browser.search(input) }
+    TopLine(stringResource(R.string.bili_name)) {
+        GlyphButton(Glyph.Settings, stringResource(R.string.plugin_management), onManagePlugins)
+    }
+    OutlinedTextField(input, { input = it.take(2_048) },
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).testTag("bili-search-input"),
+        label = { Text(stringResource(R.string.bili_search_hint)) }, singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { search() }),
+        trailingIcon = { GlyphButton(Glyph.Search, stringResource(R.string.nav_search), search,
+            modifier = Modifier.testTag("bili-search-submit"), enabled = input.isNotBlank()) },
+    )
+    LazyColumn(contentPadding = PaddingValues(top = 5.dp, bottom = bottom + 12.dp),
+        modifier = Modifier.fillMaxWidth().testTag("bili-search-results")) {
+        view.videoId?.let { id ->
+            item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(onClick = { browser.back() }) { Text(stringResource(R.string.bili_new_search)) }
+                    TextButton(onClick = {
+                        runCatching { uriHandler.openUri(bilibiliPage(id, view.focusedPart).toString()) }
+                            .onFailure { model.showMessage(R.string.action_failed) }
+                    }) { Text(stringResource(R.string.bili_open_original)) }
+                }
+            }
+        }
+        view.issue?.let { issue ->
+            item {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+                    Text(stringResource(issue.label), color = MaterialTheme.colors.error)
+                    if (issue == PluginIssue.NETWORK || issue == PluginIssue.LIMIT) {
+                        TextButton(onClick = browser::retry) { Text(stringResource(R.string.retry)) }
+                    }
+                }
+            }
+        }
+        if (view.videoId == null) {
+            items(view.results, key = { it.sourceId }) { hit ->
+                Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable { browser.open(hit.sourceId, BiliAction.PLAY) }
+                    .padding(start = 20.dp, end = 8.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    SearchTrackText(hit.title, hit.artist, hit.durationMs, Modifier.weight(1f))
+                    GlyphButton(Glyph.Download, stringResource(R.string.bili_track_download),
+                        { browser.open(hit.sourceId, BiliAction.DOWNLOAD) })
+                }
+                Divider()
+            }
+        } else {
+            val parts = if (view.focusedPart == null) view.parts else view.parts.sortedBy { it.part != view.focusedPart }
+            items(parts, key = { it.id.downloadKey() }) { track ->
+                val downloaded = track.id.downloadKey() in completed
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 64.dp)
+                        .background(if (track.part == view.focusedPart) LocalDecorativeAccent.current.copy(alpha = .12f)
+                            else MaterialTheme.colors.background)
+                        .padding(start = 20.dp, end = 8.dp, top = 5.dp, bottom = 5.dp)
+                        .testTag("bili-part-${track.part}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val label = if (view.parts.size > 1) stringResource(R.string.bili_part, track.part) else track.artist
+                    SearchTrackText(track.title, label, track.durationMs, Modifier.weight(1f))
+                    GlyphButton(Glyph.Play, stringResource(R.string.play), { model.biliAction(track, BiliAction.PLAY) })
+                    GlyphButton(if (downloaded) Glyph.Check else Glyph.Download,
+                        stringResource(if (downloaded) R.string.bili_downloaded else R.string.bili_track_download),
+                        { model.biliAction(track, BiliAction.DOWNLOAD) })
+                }
+                Divider()
+            }
+        }
+        if (view.loading) item {
+            Column(Modifier.padding(16.dp)) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                Text(stringResource(R.string.bili_loading), Modifier.padding(top = 8.dp), color = supportingColor())
+            }
+        }
+        if (view.nextPage != null && !view.loading && view.issue == null) item {
+            TextButton(onClick = browser::more, modifier = Modifier.padding(start = 12.dp)) {
+                Text(stringResource(R.string.bili_more))
+            }
+        }
+        if (view.results.isEmpty() && view.parts.isEmpty() && !view.loading && view.issue == null) item {
+            EmptyScene(Glyph.Search, stringResource(if (view.submitted) R.string.bili_no_results else R.string.bili_search_prompt))
+        }
+    }
+}
+
+@Composable
+private fun SearchTrackText(title: String, artist: String, time: Long, modifier: Modifier) {
+    Column(modifier.padding(end = 8.dp)) {
+        Text(title, style = MaterialTheme.typography.subtitle1, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        val secondary = listOf(artist, formatTime(time).takeIf { time > 0 }.orEmpty())
+            .filter(String::isNotBlank).joinToString(" · ")
+        if (secondary.isNotBlank()) Text(secondary, style = MaterialTheme.typography.caption, color = supportingColor())
+    }
+}
+
+private val PluginIssue.label get() = when (this) {
+    PluginIssue.INVALID -> R.string.bili_invalid
+    PluginIssue.RESTRICTED -> R.string.bili_restricted
+    PluginIssue.LIMIT -> R.string.bili_limited
+    PluginIssue.UNAVAILABLE -> R.string.bili_unavailable
+    PluginIssue.NETWORK -> R.string.bili_network
+    PluginIssue.DISABLED -> R.string.bili_disabled
 }

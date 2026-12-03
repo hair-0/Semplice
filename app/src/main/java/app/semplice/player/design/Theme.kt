@@ -25,7 +25,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
-import app.semplice.player.data.ThemeMode
+import app.semplice.player.data.AccentMode
+import app.semplice.player.data.AppSettings
+import app.semplice.player.data.ThemePack
 
 private val ariaLight = lightColors(
     primary = Color.Black, secondary = Color.Black,
@@ -53,16 +55,16 @@ private val ariaTypography = Typography(
 )
 
 @Composable
-internal fun SempliceTheme(mode: ThemeMode, dynamicColor: Boolean, content: @Composable () -> Unit) {
+internal fun SempliceTheme(settings: AppSettings, content: @Composable () -> Unit) {
     val context = LocalContext.current
     val resources = LocalResources.current
-    val dark = mode.isDark(isSystemInDarkTheme())
+    val dark = settings.effectiveTheme(isSystemInDarkTheme()) == ThemePack.DARK
     val base = if (dark) ariaDark else ariaLight
-    // Wallpaper color is used for fills only. Text and icons always use the theme's ink.
-    val accent = if (dynamicColor && Build.VERSION.SDK_INT >= 31) {
+    // Neutral ink remains independent of accent. Opt specific controls into the accent.
+    val accent = if (settings.accent == AccentMode.WALLPAPER && Build.VERSION.SDK_INT >= 31) {
         val id = if (dark) android.R.color.system_accent1_200 else android.R.color.system_accent1_600
         Color(resources.getColor(id, context.theme))
-    } else if (dark) Color(0xFFBDC8F3) else Color(0xFF354A82)
+    } else fixedAccent(settings.accent, dark)
     SideEffect {
         context.activity()?.window?.let { window ->
             WindowCompat.getInsetsController(window, window.decorView).apply {
@@ -83,7 +85,13 @@ internal fun SempliceTheme(mode: ThemeMode, dynamicColor: Boolean, content: @Com
     }
 }
 
-internal val LocalDecorativeAccent = staticCompositionLocalOf { Color(0xFF354A82) }
+internal fun fixedAccent(mode: AccentMode, dark: Boolean): Color = when (mode) {
+    AccentMode.PURPLE -> if (dark) Color(0xFFD6B8FF) else Color(0xFF6439A2)
+    AccentMode.TEAL -> if (dark) Color(0xFF83E5CD) else Color(0xFF006758)
+    else -> if (dark) Color(0xFFA4C5FF) else Color(0xFF174FAD)
+}
+
+internal val LocalDecorativeAccent = staticCompositionLocalOf { fixedAccent(AccentMode.BLUE, false) }
 
 internal tailrec fun Context.activity(): Activity? = when (this) {
     is Activity -> this

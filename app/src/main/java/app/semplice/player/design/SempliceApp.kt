@@ -53,7 +53,7 @@ import kotlinx.coroutines.flow.StateFlow
 @Composable
 fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
     val preferences by model.settings.collectAsStateWithLifecycle()
-    SempliceTheme(preferences.theme, preferences.dynamicColor) {
+    SempliceTheme(preferences) {
         val context = LocalContext.current
         val resources = LocalResources.current
         val configuration = LocalConfiguration.current
@@ -70,6 +70,7 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
         var group by rememberSaveable { mutableStateOf(TrackFilter.ALL) }
         var expandedPlayer by rememberSaveable { mutableStateOf(false) }
         var expandedQueue by rememberSaveable { mutableStateOf(false) }
+        var metadataId by rememberSaveable { mutableStateOf<String?>(null) }
         val hasAudioPermission by model.library.hasPermission.collectAsStateWithLifecycle()
         val playerRequest by playerRequests.collectAsStateWithLifecycle()
         val keyboard = WindowInsets.ime.getBottom(density) > 0
@@ -95,22 +96,25 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
         }
         val onBack: () -> Unit = {
             when {
+                metadataId != null -> metadataId = null
                 expandedQueue -> expandedQueue = false
                 expandedPlayer -> expandedPlayer = false
-                tab == Tab.Settings && settingsPage == SettingsPage.UPDATE -> settingsPage = SettingsPage.ABOUT
+                tab == Tab.Settings && settingsPage in setOf(SettingsPage.UPDATE, SettingsPage.LICENSES) -> settingsPage = SettingsPage.ABOUT
+                tab == Tab.Settings && settingsPage == SettingsPage.FOLDERS -> settingsPage = SettingsPage.BASIC
                 tab == Tab.Settings && settingsPage != null -> {
                     if (pluginsOpenedFromSearch) tab = Tab.Search
                     settingsPage = null
                     pluginsOpenedFromSearch = false
                 }
                 tab == Tab.Library && libraryPage != null -> libraryPage = null
+                tab == Tab.Search && model.biliBrowser.back() -> Unit
                 else -> tab = Tab.Songs
             }
         }
         BackHandler(expandedPlayer || tab != Tab.Songs, onBack)
 
         LaunchedEffect(playerRequest) {
-            if (playerRequest > 0) { expandedQueue = false; expandedPlayer = true }
+            if (playerRequest > 0) { expandedQueue = false; metadataId = null; expandedPlayer = true }
         }
         LaunchedEffect(model, resources, configuration) { model.messages.collect { snackbar.showSnackbar(resources.getString(it)) } }
 
@@ -118,7 +122,9 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
         Box(Modifier.fillMaxSize().imePadding().windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))) {
             Column(Modifier.fillMaxSize().then(capturedLayer).background(MaterialTheme.colors.background).statusBarsPadding()) {
                 if (expandedPlayer) {
-                    FullPlayer(model, now, expandedQueue, { expandedQueue = it }, onBack)
+                    val focused = metadataId
+                    if (focused == null) FullPlayer(model, now, expandedQueue, { expandedQueue = it }, onBack) { metadataId = it.id }
+                    else TrackMetadataScene(model, focused, now.song?.takeIf { it.id == focused }, onBack)
                 } else {
                     val screenKey = when (tab) {
                         Tab.Library -> if (libraryPage == null) "Library" else "Library:$libraryPage:$group:$detailKey"
@@ -146,7 +152,7 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                                     },
                                 )
                             }
-                            Tab.Search -> SearchScene(bottomSpace) {
+                            Tab.Search -> SearchScene(model, bottomSpace) {
                                 pluginsOpenedFromSearch = true
                                 settingsPage = SettingsPage.PLUGINS
                                 tab = Tab.Settings
@@ -166,7 +172,7 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                         }
                         tab = next
                     },
-                    onOpenPlayer = { expandedQueue = false; expandedPlayer = true },
+                    onOpenPlayer = { expandedQueue = false; metadataId = null; expandedPlayer = true },
                     modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { chromePx = it.height },
                 )
             }

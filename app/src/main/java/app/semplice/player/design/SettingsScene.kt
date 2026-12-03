@@ -6,6 +6,7 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
@@ -24,6 +26,8 @@ import androidx.compose.material.Divider
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.RadioButton
 import androidx.compose.material.Switch
+import androidx.compose.material.SwitchDefaults
+import androidx.compose.material.RadioButtonDefaults
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.material.TopAppBar
@@ -51,8 +55,11 @@ import app.semplice.player.BuildConfig
 import app.semplice.player.MainViewModel
 import app.semplice.player.R
 import app.semplice.player.data.AppSettings
+import app.semplice.player.data.AccentMode
 import app.semplice.player.data.LauncherIconMode
+import app.semplice.player.data.SystemThemeSlot
 import app.semplice.player.data.ThemeMode
+import app.semplice.player.data.ThemePack
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -66,6 +73,8 @@ internal enum class SettingsPage(
     PLUGINS(R.string.plugin_management, R.string.settings_plugins_summary, Glyph.Source),
     ABOUT(R.string.about, R.string.version_name, Glyph.Info),
     UPDATE(R.string.update_title, R.string.update_entry_detail, Glyph.Download),
+    LICENSES(R.string.settings_licenses, R.string.settings_licenses_summary, Glyph.Library),
+    FOLDERS(R.string.folder_settings, R.string.folder_settings_hint, Glyph.Import),
 }
 
 private val rootSections = listOf(SettingsPage.BASIC, SettingsPage.THEME, SettingsPage.PLUGINS, SettingsPage.ABOUT)
@@ -75,10 +84,10 @@ internal fun SettingsScene(
     page: SettingsPage?, model: MainViewModel, settings: AppSettings, bottom: Dp,
     onOpen: (SettingsPage) -> Unit, onBack: () -> Unit, onPermissions: () -> Unit, onImport: () -> Unit,
 ) {
-    var choosingTheme by rememberSaveable { mutableStateOf(false) }
+    var choosingSlot by rememberSaveable { mutableStateOf<SystemThemeSlot?>(null) }
+    var choosingAccent by rememberSaveable { mutableStateOf(false) }
     var choosingLanguage by rememberSaveable { mutableStateOf(false) }
     var choosingIcon by rememberSaveable { mutableStateOf(false) }
-    var showingLicenses by rememberSaveable { mutableStateOf(false) }
     val language = AppLanguage.current()
     val uriHandler = LocalUriHandler.current
     val colors = MaterialTheme.colors
@@ -94,6 +103,14 @@ internal fun SettingsScene(
     )
     if (page == SettingsPage.UPDATE) {
         UpdateScene(model.updates, bottom)
+        return
+    }
+    if (page == SettingsPage.LICENSES) {
+        LicensesScene(bottom)
+        return
+    }
+    if (page == SettingsPage.FOLDERS) {
+        FolderSettings(model, bottom)
         return
     }
     LazyColumn(contentPadding = PaddingValues(top = 8.dp, bottom = bottom + 8.dp),
@@ -121,6 +138,8 @@ internal fun SettingsScene(
                 )
                 SettingRow(stringResource(R.string.import_audio), stringResource(R.string.settings_import_summary),
                     Glyph.Import, "setting-import", onClick = onImport)
+                SettingRow(stringResource(R.string.folder_settings), stringResource(R.string.folder_settings_hint),
+                    Glyph.Import, "settings-open-FOLDERS") { onOpen(SettingsPage.FOLDERS) }
                 SettingRow(stringResource(R.string.refresh),
                     stringResource(when {
                         scan.running -> R.string.library_scanning
@@ -128,28 +147,43 @@ internal fun SettingsScene(
                         else -> R.string.settings_scan_summary
                     }),
                     Glyph.Reload, "setting-scan", enabled = !scan.running, onClick = model.library::requestScan)
+                SwitchRow(stringResource(R.string.write_file_tags), stringResource(R.string.write_file_tags_hint),
+                    settings.writeFileTags, true, "setting-write-file-tags", model::setWriteFileTags)
             }
-            SettingsPage.THEME -> item {
-                SettingRow(stringResource(R.string.settings_theme_mode), stringResource(settings.theme.label),
-                    Glyph.Brightness, "setting-theme-mode") { choosingTheme = true }
+            SettingsPage.THEME -> {
+                item {
+                    ThemeCards(settings) { pack, dark -> model.chooseTheme(pack, dark) }
+                }
+                item {
+                    val systemDark = isSystemInDarkTheme()
+                    val follow = settings.theme == ThemeMode.SYSTEM
+                    AppearanceHeading(stringResource(R.string.theme_mode_section))
+                    SwitchRow(stringResource(R.string.follow_system), stringResource(R.string.theme_follow_hint),
+                        follow, true, "setting-theme-follow") { model.setFollowSystem(it, systemDark) }
+                    if (follow) {
+                        SettingRow(stringResource(R.string.theme_day), stringResource(settings.dayTheme.label),
+                            Glyph.Brightness, "setting-theme-day") { choosingSlot = SystemThemeSlot.DAY }
+                        SettingRow(stringResource(R.string.theme_night), stringResource(settings.nightTheme.label),
+                            Glyph.Moon, "setting-theme-night") { choosingSlot = SystemThemeSlot.NIGHT }
+                    }
+                }
+                item {
+                val accent = settings.accent.takeUnless { it == AccentMode.WALLPAPER && Build.VERSION.SDK_INT < 31 } ?: AccentMode.BLUE
+                SettingRow(stringResource(R.string.theme_accent), stringResource(accent.label),
+                    Glyph.Brightness, "setting-accent") { choosingAccent = true }
                 SettingRow(stringResource(R.string.launcher_icon_title), stringResource(settings.launcherIcon.label),
                     Glyph.Brightness, "setting-launcher-icon") { choosingIcon = true }
                 val supportsGlass = Build.VERSION.SDK_INT >= 33
                 SwitchRow(stringResource(R.string.glass),
                     stringResource(if (supportsGlass) R.string.glass_description else R.string.glass_unsupported),
                     supportsGlass && settings.glass, supportsGlass, "setting-glass", model::setGlass)
-                val supportsDynamic = Build.VERSION.SDK_INT >= 31
-                SwitchRow(stringResource(R.string.dynamic_color),
-                    stringResource(if (supportsDynamic) R.string.dynamic_color_description else R.string.dynamic_unavailable),
-                    supportsDynamic && settings.dynamicColor, supportsDynamic, "setting-dynamic", model::setDynamicColor)
+                SwitchRow(stringResource(R.string.alphabet_title), stringResource(R.string.alphabet_hint),
+                    settings.alphabet, true, "setting-alphabet", model::setAlphabet)
+                }
             }
             SettingsPage.PLUGINS -> item {
-                Column(Modifier.fillMaxWidth().testTag("plugin-placeholder").padding(start = 24.dp, end = 24.dp, top = 20.dp)) {
-                    GlyphIcon(Glyph.Source, size = 30.dp)
-                    Text(stringResource(R.string.no_plugins),
-                        Modifier.padding(top = 14.dp, bottom = 6.dp), style = MaterialTheme.typography.h6)
-                    Text(stringResource(R.string.plugin_placeholder), color = supportingColor(), style = MaterialTheme.typography.body2)
-                }
+                SwitchRow(stringResource(R.string.bili_name), stringResource(R.string.bili_description),
+                    settings.bilibiliEnabled, true, "setting-bilibili", model::setBilibiliEnabled)
             }
             SettingsPage.ABOUT -> item {
                 SettingRow(stringResource(R.string.version_name, BuildConfig.VERSION_NAME),
@@ -157,20 +191,28 @@ internal fun SettingsScene(
                 SettingRow(stringResource(R.string.update_title), stringResource(R.string.update_entry_detail),
                     Glyph.Download, "settings-open-UPDATE") { onOpen(SettingsPage.UPDATE) }
                 SettingRow(stringResource(R.string.settings_licenses), stringResource(R.string.settings_licenses_summary),
-                    Glyph.Library, "setting-licenses") { showingLicenses = true }
+                    Glyph.Library, "setting-licenses") { onOpen(SettingsPage.LICENSES) }
                 SettingRow(stringResource(R.string.settings_project), "GitHub", Glyph.Forward, "setting-project") {
                     runCatching { uriHandler.openUri("https://github.com/hair-0/Semplice") }
                         .onFailure { model.showMessage(R.string.action_failed) }
                 }
             }
-            SettingsPage.UPDATE -> Unit
+            SettingsPage.UPDATE, SettingsPage.LICENSES, SettingsPage.FOLDERS -> Unit
         }
     }
 
-    if (choosingTheme) ChoiceDialog(
-        R.string.settings_theme_mode, ThemeMode.entries, settings.theme, { it.label }, { "theme-" + it.name },
-        onClose = { choosingTheme = false },
-        onChoose = { choosingTheme = false; model.setTheme(it) },
+    choosingSlot?.let { slot ->
+        val day = slot == SystemThemeSlot.DAY
+        ChoiceDialog(
+            if (day) R.string.theme_day else R.string.theme_night, ThemePack.entries,
+            if (day) settings.dayTheme else settings.nightTheme, { it.label }, { "theme-slot-" + it.name },
+            onClose = { choosingSlot = null }, onChoose = { model.bindTheme(slot, it); choosingSlot = null },
+        )
+    }
+    if (choosingAccent) ChoiceDialog(
+        R.string.theme_accent, AccentMode.entries.filter { it != AccentMode.WALLPAPER || Build.VERSION.SDK_INT >= 31 },
+        settings.accent, { it.label }, { "accent-" + it.name },
+        onClose = { choosingAccent = false }, onChoose = { model.setAccent(it); choosingAccent = false },
     )
     if (choosingLanguage) ChoiceDialog(
         R.string.settings_language, AppLanguage.entries, language, { it.title }, { "language-" + it.name },
@@ -180,7 +222,6 @@ internal fun SettingsScene(
             if (it != language) AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(it.tag))
         },
     )
-    if (showingLicenses) LicensesDialog { showingLicenses = false }
     if (choosingIcon) LauncherIconDialog(settings.launcherIcon, onClose = { choosingIcon = false }) {
         choosingIcon = false
         if (it != settings.launcherIcon) model.setLauncherIcon(it)
@@ -225,7 +266,7 @@ private fun LauncherIconDialog(selected: LauncherIconMode, onClose: () -> Unit, 
 private val LauncherIconMode.label: Int get() = if (this == LauncherIconMode.DARK) R.string.theme_dark else R.string.theme_light
 
 @Composable
-private fun SettingRow(
+internal fun SettingRow(
     title: String, detail: String?, icon: Glyph, tag: String, enabled: Boolean = true, onClick: (() -> Unit)?,
 ) {
     Row(
@@ -245,7 +286,7 @@ private fun SettingRow(
 }
 
 @Composable
-private fun SwitchRow(title: String, detail: String, checked: Boolean, enabled: Boolean, tag: String, change: (Boolean) -> Unit) {
+internal fun SwitchRow(title: String, detail: String, checked: Boolean, enabled: Boolean, tag: String, change: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 68.dp)
             .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = change)
@@ -256,7 +297,12 @@ private fun SwitchRow(title: String, detail: String, checked: Boolean, enabled: 
             Text(title, style = MaterialTheme.typography.body1)
             Text(detail, color = supportingColor(), style = MaterialTheme.typography.body2)
         }
-        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
+        val accent = LocalDecorativeAccent.current
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled, colors = SwitchDefaults.colors(
+            checkedThumbColor = accent, checkedTrackColor = accent, checkedTrackAlpha = .5f,
+            uncheckedThumbColor = MaterialTheme.colors.onSurface.copy(alpha = .75f),
+            uncheckedTrackColor = MaterialTheme.colors.onSurface,
+        ))
     }
     SettingsDivider()
 }
@@ -283,7 +329,8 @@ private fun <T> ChoiceDialog(
                             .testTag(tag(option)),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        RadioButton(option == selected, onClick = null, modifier = Modifier.width(32.dp))
+                        RadioButton(option == selected, onClick = null, modifier = Modifier.width(32.dp),
+                            colors = RadioButtonDefaults.colors(selectedColor = LocalDecorativeAccent.current))
                         Text(stringResource(label(option)), Modifier.padding(start = 12.dp))
                     }
                 }
@@ -294,31 +341,24 @@ private fun <T> ChoiceDialog(
 }
 
 @Composable
-private fun LicensesDialog(onClose: () -> Unit) {
+private fun LicensesScene(bottom: Dp) {
     val assets = LocalContext.current.applicationContext.assets
-    val contents by produceState<String?>(null, assets) {
+    val contents by produceState<List<String>?>(null, assets) {
         value = withContext(Dispatchers.IO) {
-            listOf("licenses/NOTICE.txt", "licenses/Apache-2.0.txt").mapNotNull { file ->
-                runCatching { assets.open(file).bufferedReader().use { it.readText() } }.getOrNull()
-            }.joinToString("\n\n")
+            listOf("licenses/NOTICE.txt", "licenses/Apache-2.0.txt", "licenses/TagLib.txt").flatMap { file ->
+                runCatching { assets.open(file).bufferedReader().use { it.readLines() } }.getOrDefault(emptyList())
+                    .chunked(10).map { it.joinToString("\n") }
+            }
         }
     }
-    AlertDialog(
-        onDismissRequest = onClose,
-        title = { Text(stringResource(R.string.settings_licenses)) },
-        text = {
-            LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                item { Text(contents.orEmpty(), style = MaterialTheme.typography.body2) }
-            }
-        },
-        confirmButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.done)) } },
-    )
-}
-
-private val ThemeMode.label: Int get() = when (this) {
-    ThemeMode.SYSTEM -> R.string.follow_system
-    ThemeMode.LIGHT -> R.string.theme_light
-    ThemeMode.DARK -> R.string.theme_dark
+    LazyColumn(Modifier.fillMaxWidth().testTag("licenses-list"),
+        contentPadding = PaddingValues(start = 20.dp, top = 16.dp, end = 20.dp, bottom = bottom + 16.dp)) {
+        if (contents == null) item { androidx.compose.material.LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        if (contents?.isEmpty() == true) item { Text(stringResource(R.string.action_failed)) }
+        items(contents.orEmpty()) { paragraph ->
+            Text(paragraph, Modifier.fillMaxWidth(), style = MaterialTheme.typography.body2)
+        }
+    }
 }
 
 private enum class AppLanguage(val tag: String, @StringRes val title: Int) {

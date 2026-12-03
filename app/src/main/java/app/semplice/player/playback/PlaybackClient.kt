@@ -123,6 +123,22 @@ class PlaybackClient(private val app: Context) {
         return true
     }
 
+    fun holdFileForTagWrite(id: String): () -> Unit {
+        val player = controller ?: return {}
+        if (player.currentMediaItem?.mediaId != id || player.playbackState == Player.STATE_IDLE) return {}
+        val resume = player.playWhenReady
+        val position = player.currentPosition
+        player.pause()
+        player.stop()
+        return {
+            if (controller === player && player.currentMediaItem?.mediaId == id && player.playbackState == Player.STATE_IDLE) {
+                player.seekTo(position)
+                player.prepare()
+                if (resume) player.play()
+            }
+        }
+    }
+
     fun playQueued(index: Int) {
         val player = controller ?: return
         if (index !in 0 until player.mediaItemCount) return

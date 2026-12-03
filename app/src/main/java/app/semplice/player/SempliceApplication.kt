@@ -6,13 +6,17 @@ import androidx.room.Room
 import app.semplice.player.ai.AiPlaylistAdvisor
 import app.semplice.player.ai.UnavailableAiPlaylistAdvisor
 import app.semplice.player.data.SempliceDatabase
+import app.semplice.player.data.LibraryMigration
 import app.semplice.player.data.SettingsRepository
 import app.semplice.player.downloads.DownloadRepository
 import app.semplice.player.launcher.LauncherIcons
 import app.semplice.player.library.CoverCache
+import app.semplice.player.library.FileTags
 import app.semplice.player.library.LibraryRepository
 import app.semplice.player.playback.ResumeStore
 import app.semplice.player.plugins.PluginSearchRegistry
+import app.semplice.player.plugins.BilibiliProvider
+import app.semplice.player.plugins.biliMediaClient
 import app.semplice.player.sources.CatalogRepository
 import app.semplice.player.updates.AppUpdateCoordinator
 import app.semplice.player.updates.GitHubReleases
@@ -21,6 +25,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import okhttp3.OkHttpClient
 
 class SempliceApplication : Application() {
@@ -31,13 +36,15 @@ val Context.sempliceGraph: AppGraph get() = (applicationContext as SempliceAppli
 
 class AppGraph(app: Application) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    val db = Room.databaseBuilder(app, SempliceDatabase::class.java, "semplice.db").build()
+    val db = Room.databaseBuilder(app, SempliceDatabase::class.java, "semplice.db")
+        .addMigrations(LibraryMigration).build()
     val settings = SettingsRepository(app)
     internal val launcherIcons = LauncherIcons(app, settings)
     internal val updates by lazy {
         AppUpdateCoordinator(app, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), GitHubReleases())
     }
     val library = LibraryRepository(app, db, scope)
+    internal val fileTags = FileTags(app)
     val covers = CoverCache(app)
     val resume = ResumeStore(db.resume(), scope)
     val http by lazy {
@@ -59,6 +66,8 @@ class AppGraph(app: Application) {
     }
     val catalog by lazy { CatalogRepository(app, db, http) }
     val downloads by lazy { DownloadRepository(app, db, library) }
-    val pluginSearch = PluginSearchRegistry()
+    internal val bilibili = BilibiliProvider(isEnabled = { settings.settings.first().bilibiliEnabled })
+    internal val pluginHttp by lazy { biliMediaClient() }
+    val pluginSearch = PluginSearchRegistry(listOf(bilibili))
     val ai: AiPlaylistAdvisor = UnavailableAiPlaylistAdvisor
 }

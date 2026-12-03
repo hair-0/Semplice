@@ -1,0 +1,251 @@
+package app.semplice.player.library
+
+import android.content.ContentResolver
+import android.content.Context
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import android.system.Os
+import android.system.OsConstants
+import android.util.AtomicFile
+import com.kyant.taglib.TagLib
+import java.io.File
+import java.io.FileNotFoundException
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.security.MessageDigest
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+internal data class FileTagInfo(val name: String, val format: String, val size: Long, val canWriteFormat: Boolean, val recovery: Boolean)
+internal enum class TagWriteFailure { UNSUPPORTED, WRONG_FILE, FILE_CHANGED, WRITE_FAILED, RECOVERY }
+internal class TagWriteException(val failure: TagWriteFailure, cause: Throwable? = null) : IOException(failure.name, cause)
+
+/** Only touches an audio file after the user explicitly requests a tag write. */
+internal class FileTags(private val context: Context, private val afterWrite: () -> Unit = {}) {
+    private val resolver: ContentResolver get() = context.contentResolver
+    private val lock = Mutex()
+
+    suspend fun info(track: Track): FileTagInfo = withContext(Dispatchers.IO) {
+        val uri = Uri.parse(track.uri)
+        val details = runCatching {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
+                ?.use { if (it.moveToFirst()) it.getString(0).orEmpty() to it.getLong(1) else null }
+        }.getOrNull()
+        val name = details?.first?.takeIf(String::isNotBlank) ?: track.uri.substringAfterLast('/')
+        val type = runCatching { resolver.getType(uri) }.getOrNull().orEmpty()
+        val extension = audioExtension(name, type)
+        FileTagInfo(name, extension?.uppercase(Locale.ROOT) ?: type, details?.second ?: track.size,
+            extension != null, journal(track).baseFile.isFile)
+    }
+
+    fun sameFile(track: Track, uri: Uri): Boolean {
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT) return false
+        val original = Uri.parse(track.uri)
+        if (uri == original || uri.toString() == track.documentUri) return true
+        val key = documentKey(uri)
+        if (key != null && (key == documentKey(original) || key == track.documentUri?.let { documentKey(Uri.parse(it)) })) return true
+        fun canonical(value: Uri): Pair<String, String>? {
+            val media = if (value.authority == MediaStore.AUTHORITY) value
+                else runCatching { MediaStore.getMediaUri(context, value) }.getOrNull()
+            val parts = media?.pathSegments ?: return null
+            return if (parts.size >= 3 && parts.last().toLongOrNull() != null) parts.first() to parts.last() else null
+        }
+        val source = canonical(original)
+        return source != null && source == canonical(uri)
+    }
+
+    suspend fun write(track: Track, target: Uri, tags: TrackTags, holdPlayback: suspend () -> Unit) =
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                if (!sameFile(track, target)) throw TagWriteException(TagWriteFailure.WRONG_FILE)
+                val path = directory(track)
+                val journal = journal(track)
+                if (journal.baseFile.isFile) throw TagWriteException(TagWriteFailure.RECOVERY)
+                val info = info(track)
+                val ext = audioExtension(info.name, info.format)
+                    ?: throw TagWriteException(TagWriteFailure.UNSUPPORTED)
+                // Check permission and seekability without truncating or touching the file.
+                probe(target)
+                if (!path.isDirectory && !path.mkdirs()) throw IOException("Unable to create tag workspace")
+                val original = File(path, "original.$ext")
+                val candidate = File(path, "edited.$ext")
+                try {
+                    val originalHash = copySource(target, original)
+                    original.copyTo(candidate, overwrite = true)
+                    updateCandidate(candidate, tags)
+                    val candidateHash = candidate.inputStream().use { it.sha256() }
+                    if (digest(target) != originalHash) throw TagWriteException(TagWriteFailure.FILE_CHANGED)
+                    currentCoroutineContext().ensureActive()
+                    withContext(NonCancellable) {
+                        holdPlayback()
+                        // Retain a durable original before any attempt to change the source.
+                        journal.write(PendingWrite(ext, originalHash, candidateHash))
+                        try {
+                            replace(target, candidate)
+                            afterWrite()
+                            if (digest(target) != candidateHash) throw IOException("Written bytes did not verify")
+                        } catch (failure: Exception) {
+                            val restored = runCatching {
+                                replace(target, original)
+                                check(digest(target) == originalHash)
+                            }.isSuccess
+                            if (restored) journal.delete()
+                            throw TagWriteException(if (restored) TagWriteFailure.WRITE_FAILED else TagWriteFailure.RECOVERY, failure)
+                        }
+                        journal.delete()
+                    }
+                } finally {
+                    if (!journal.baseFile.isFile) path.deleteRecursively() else candidate.delete()
+                }
+            }
+        }
+
+    suspend fun restore(track: Track, target: Uri, holdPlayback: suspend () -> Unit) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            if (!sameFile(track, target)) throw TagWriteException(TagWriteFailure.WRONG_FILE)
+            val journal = journal(track)
+            val pending = try {
+                Json.decodeFromString<PendingWrite>(journal.openRead().bufferedReader().use { it.readText() })
+            } catch (failure: Exception) {
+                throw TagWriteException(TagWriteFailure.RECOVERY, failure)
+            }
+            if (pending.ext !in supported) throw TagWriteException(TagWriteFailure.RECOVERY)
+            val original = File(directory(track), "original.${pending.ext}")
+            if (!original.isFile || original.inputStream().use { it.sha256() } != pending.originalHash) {
+                throw TagWriteException(TagWriteFailure.RECOVERY)
+            }
+            probe(target)
+            withContext(NonCancellable) {
+                holdPlayback()
+                if (digest(target) != pending.originalHash) replace(target, original)
+                if (digest(target) != pending.originalHash) throw TagWriteException(TagWriteFailure.RECOVERY)
+                journal.delete()
+                directory(track).deleteRecursively()
+            }
+        }
+    }
+
+    private fun probe(uri: Uri) {
+        resolver.openFileDescriptor(uri, "rw")?.use { parcel ->
+            try {
+                Os.lseek(parcel.fileDescriptor, 0, OsConstants.SEEK_CUR)
+            } catch (failure: Exception) {
+                throw TagWriteException(TagWriteFailure.UNSUPPORTED, failure)
+            }
+        } ?: throw FileNotFoundException("No writable descriptor")
+    }
+
+    private suspend fun copySource(uri: Uri, output: File): String {
+        val context = currentCoroutineContext()
+        return open(uri).use { input ->
+            val digest = MessageDigest.getInstance("SHA-256")
+            FileOutputStream(output).use { stream ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    context.ensureActive()
+                    val bytes = input.read(buffer)
+                    if (bytes < 0) break
+                    stream.write(buffer, 0, bytes)
+                    digest.update(buffer, 0, bytes)
+                }
+                stream.fd.sync()
+            }
+            digest.digest().toHexString()
+        }
+    }
+
+    private fun updateCandidate(file: File, tags: TrackTags) {
+        fun read() = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).let {
+            TagLib.getMetadata(it.detachFd(), false)?.propertyMap
+        } ?: throw TagWriteException(TagWriteFailure.UNSUPPORTED)
+        val updated = HashMap(read())
+        val expected = mapOf("TITLE" to tags.title, "ARTIST" to tags.artist, "ALBUM" to tags.album)
+        for ((key, text) in expected) {
+            if (text.isEmpty()) updated.remove(key) else updated[key] = arrayOf(text)
+        }
+        val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_WRITE)
+        if (!TagLib.savePropertyMap(fd.detachFd(), updated)) throw TagWriteException(TagWriteFailure.UNSUPPORTED)
+        val after = read()
+        if (expected.any { (key, text) -> after[key]?.firstOrNull().orEmpty() != text }) {
+            throw TagWriteException(TagWriteFailure.WRITE_FAILED)
+        }
+        val extractor = MediaExtractor()
+        try {
+            extractor.setDataSource(file.absolutePath)
+            val types = (0 until extractor.trackCount).mapNotNull {
+                extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)
+            }
+            if (types.none { it.startsWith("audio/") } || types.any { it.startsWith("video/") }) {
+                throw TagWriteException(TagWriteFailure.UNSUPPORTED)
+            }
+        } finally {
+            extractor.release()
+        }
+    }
+
+    private fun replace(uri: Uri, file: File) {
+        resolver.openFileDescriptor(uri, "rw")?.use { parcel ->
+            Os.lseek(parcel.fileDescriptor, 0, OsConstants.SEEK_SET)
+            ParcelFileDescriptor.AutoCloseOutputStream(parcel.dup()).use { out ->
+                file.inputStream().use { it.copyTo(out, 64 * 1024) }
+                Os.ftruncate(parcel.fileDescriptor, file.length())
+                out.fd.sync()
+            }
+        } ?: throw FileNotFoundException("No writable descriptor")
+    }
+
+    private fun open(uri: Uri) = resolver.openInputStream(uri) ?: throw FileNotFoundException("No readable descriptor")
+    private fun digest(uri: Uri) = open(uri).use { it.sha256() }
+    private fun directory(track: Track) = File(context.filesDir, "tag-writes/" +
+        MessageDigest.getInstance("SHA-256").digest(track.id.toByteArray()).toHexString())
+    private fun journal(track: Track) = AtomicFile(File(directory(track), "pending.json"))
+
+    @Serializable
+    private data class PendingWrite(val ext: String, val originalHash: String, val candidateHash: String)
+
+    private fun AtomicFile.write(pending: PendingWrite) {
+        val stream = startWrite()
+        try {
+            stream.write(Json.encodeToString(pending).toByteArray())
+            finishWrite(stream)
+        } catch (failure: Exception) {
+            failWrite(stream)
+            throw failure
+        }
+    }
+
+    private fun InputStream.sha256(): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val bytes = read(buffer)
+            if (bytes < 0) break
+            digest.update(buffer, 0, bytes)
+        }
+        return digest.digest().toHexString()
+    }
+
+    private companion object {
+        val supported = setOf("mp3", "flac", "m4a")
+        fun audioExtension(name: String, type: String): String? =
+            name.substringAfterLast('.', "").lowercase(Locale.ROOT).takeIf { it in supported } ?: when (type.lowercase(Locale.ROOT)) {
+                "audio/mpeg", "mp3" -> "mp3"
+                "audio/flac", "audio/x-flac", "flac" -> "flac"
+                "audio/mp4", "audio/m4a", "audio/x-m4a", "m4a" -> "m4a"
+                else -> null
+            }
+    }
+}

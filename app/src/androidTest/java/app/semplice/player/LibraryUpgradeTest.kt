@@ -1,0 +1,153 @@
+package app.semplice.player
+
+import android.database.sqlite.SQLiteDatabase
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import androidx.room.Room
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import app.semplice.player.data.LibraryMigration
+import app.semplice.player.data.SempliceDatabase
+import app.semplice.player.downloads.DownloadTask
+import app.semplice.player.downloads.SharedAudio
+import app.semplice.player.library.TrackTags
+import app.semplice.player.library.FileTags
+import app.semplice.player.library.TagWriteException
+import app.semplice.player.library.TagWriteFailure
+import app.semplice.player.sources.AudioType
+import java.security.MessageDigest
+import java.io.IOException
+import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class LibraryUpgradeTest {
+    private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
+    private val context get() = instrumentation.targetContext
+    private val graph get() = context.sempliceGraph
+
+    @Test fun migratesRealVersionOneSchemaWithoutDroppingData() = runBlocking(Dispatchers.IO) {
+        val name = "semplice-qa-${UUID.randomUUID()}.db"
+        val path = context.getDatabasePath(name)
+        path.parentFile?.mkdirs()
+        SQLiteDatabase.openOrCreateDatabase(path, null).use { legacy ->
+            val contents = instrumentation.context.assets.open("app.semplice.player.data.SempliceDatabase/1.json")
+                .bufferedReader().use { it.readText() }
+            val tables = JSONObject(contents).getJSONObject("database").getJSONArray("entities")
+            repeat(tables.length()) { index ->
+                val definition = tables.getJSONObject(index)
+                val table = definition.getString("tableName")
+                legacy.execSQL(definition.getString("createSql").replace("\${TABLE_NAME}", table))
+                val indices = definition.optJSONArray("indices")
+                repeat(indices?.length() ?: 0) { i ->
+                    legacy.execSQL(requireNotNull(indices).getJSONObject(i).getString("createSql").replace("\${TABLE_NAME}", table))
+                }
+            }
+            legacy.execSQL("""INSERT INTO tracks
+                (id,uri,ownedByApp,title,artist,album,albumKey,folderKey,folder,durationMs,dateAdded,dateModified,size,available)
+                VALUES ('media:external_primary:9','content://media/external_primary/audio/media/9',1,'晴天','周杰伦',
+                    'Legacy','6:Legacy周杰伦','','',10000,5,6,90,1)""")
+            legacy.execSQL("INSERT INTO favorites (trackId) VALUES ('media:external_primary:9')")
+            legacy.execSQL("INSERT INTO playlists (id,name) VALUES (3,'Old mix')")
+            legacy.execSQL("INSERT INTO playlist_entries (playlistId,trackId,position) VALUES (3,'media:external_primary:9',0)")
+            legacy.execSQL("""INSERT INTO playback_resume (id,queueJson,`index`,positionMs,shuffle,repeatMode)
+                VALUES (0,'["media:external_primary:9"]',0,3456,0,0)""")
+            legacy.execSQL("""INSERT INTO downloads
+                (sourceId,trackId,title,artist,url,mimeType,token,stage,trackKey,received,total,updatedAt)
+                VALUES ('legacy','file','Download','','https://example.invalid/x','audio/mp4','qa','COMPLETE',
+                    'media:external_primary:9',90,90,7)""")
+            legacy.version = 1
+        }
+        val upgraded = Room.databaseBuilder(context, SempliceDatabase::class.java, name)
+            .addMigrations(LibraryMigration).build()
+        try {
+            val key = "media:external_primary:9"
+            val track = requireNotNull(upgraded.library().track(key))
+            assertEquals('Q', track.titleSort.first())
+            assertEquals('Z', track.artistSort.first())
+            assertTrue(upgraded.library().isFavorite(key))
+            assertEquals(key, upgraded.library().playlistTracksForQueue(3).single().id)
+            assertEquals(3456L, upgraded.resume().load()?.positionMs)
+            assertEquals(key, upgraded.downloads().get("legacy", "file")?.trackKey)
+        } finally {
+            upgraded.close()
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test fun overridesKeepOriginalBytesAndThreeFormatsActuallyWriteTags() = runBlocking(Dispatchers.IO) {
+        for (type in listOf(AudioType.MP3, AudioType.FLAC, AudioType.M4A)) {
+            val task = DownloadTask("qa-tag", type.name, "QA original ${type.name}", "QA artist", "",
+                type.mime, UUID.randomUUID().toString(), updatedAt = 0)
+            val media = SharedAudio(context)
+            val uri = media.reserve(task, type)
+            try {
+                instrumentation.context.assets.open("audio/qa.${type.extension}").use { input ->
+                    media.open(uri).use { input.copyTo(it) }
+                }
+                media.publish(uri)
+                val track = graph.library.indexPublished(uri)
+                require(graph.fileTags.info(track).canWriteFormat)
+                val initial = hash(uri)
+                val local = TrackTags("Semplice only", "This app", "QA")
+                graph.library.saveMetadata(track.id, local)
+                graph.library.refreshNow()
+                assertEquals(local.title, graph.library.track(track.id)?.title)
+                assertEquals(initial, hash(uri))
+                val updated = TrackTags("写回 ${type.name}", "QA author", "QA album")
+                graph.fileTags.write(track, uri, updated) {}
+                assertNotEquals(initial, hash(uri))
+                val readback = MediaMetadataRetriever()
+                try {
+                    readback.setDataSource(context, uri)
+                    assertEquals(updated.title, readback.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE))
+                    assertEquals(updated.artist, readback.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST))
+                    assertEquals(updated.album, readback.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM))
+                    assertEquals("yes", readback.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO))
+                } finally {
+                    readback.release()
+                }
+                assertFalse(graph.fileTags.info(track).recovery)
+                graph.db.library().removeOverride(track.id)
+            } finally {
+                context.contentResolver.delete(uri, null, null)
+                graph.library.refreshNow()
+            }
+        }
+    }
+
+    @Test fun failedWriteRestoresExactOriginalBytes() = runBlocking(Dispatchers.IO) {
+        val storage = SharedAudio(context)
+        val task = DownloadTask("qa-tag", "failed-write", "Rollback", "", "",
+            AudioType.MP3.mime, UUID.randomUUID().toString(), updatedAt = 0)
+        val uri = storage.reserve(task, AudioType.MP3)
+        try {
+            storage.open(uri).use { output ->
+                instrumentation.context.assets.open("audio/qa.mp3").use { it.copyTo(output) }
+            }
+            storage.publish(uri)
+            val track = graph.library.indexPublished(uri)
+            val initial = hash(uri)
+            val writer = FileTags(context) { throw IOException("Injected failure after source write") }
+            val failure = runCatching { writer.write(track, uri, TrackTags("Do not keep", "", "")) {} }.exceptionOrNull()
+            assertEquals(TagWriteFailure.WRITE_FAILED, (failure as TagWriteException).failure)
+            assertEquals(initial, hash(uri))
+            assertFalse(writer.info(track).recovery)
+        } finally {
+            context.contentResolver.delete(uri, null, null)
+            graph.library.refreshNow()
+        }
+    }
+
+    private fun hash(uri: Uri): String = context.contentResolver.openInputStream(uri)!!.use {
+        MessageDigest.getInstance("SHA-256").digest(it.readBytes()).toHexString()
+    }
+}

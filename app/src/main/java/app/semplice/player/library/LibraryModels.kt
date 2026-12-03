@@ -1,13 +1,15 @@
 package app.semplice.player.library
 
 import androidx.room.Entity
+import androidx.room.ColumnInfo
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
 @Entity(
     tableName = "tracks",
-    indices = [Index("volume"), Index("albumKey"), Index("artist"), Index("folderKey"), Index("available", "title")],
+    indices = [Index("volume"), Index("albumKey"), Index("artist"), Index("folderKey"), Index("available", "title"),
+        Index("available", "titleSort", "id"), Index("available", "artistSort", "titleSort", "id")],
 )
 data class Track(
     @PrimaryKey val id: String,
@@ -26,7 +28,46 @@ data class Track(
     val dateModified: Long = 0,
     val size: Long = 0,
     val available: Boolean = true,
+    @ColumnInfo(defaultValue = "''") val titleSort: String = alphabetSortKey(title),
+    @ColumnInfo(defaultValue = "''") val artistSort: String = alphabetSortKey(artist),
 )
+
+@Entity(tableName = "metadata_overrides")
+data class MetadataOverride(
+    @PrimaryKey val trackId: String,
+    val title: String?,
+    val artist: String?,
+    val album: String?,
+    val originalTitle: String,
+    val originalArtist: String,
+    val originalAlbum: String,
+    val fileBacked: Boolean,
+)
+
+data class TrackTags(val title: String, val artist: String, val album: String) {
+    internal fun normalized() = TrackTags(title.trim().take(250), artist.trim().take(250), album.trim().take(250))
+}
+
+internal fun Track.tags() = TrackTags(title, artist, album)
+
+internal fun MetadataOverride.originalTags() = TrackTags(originalTitle, originalArtist, originalAlbum)
+
+internal fun Track.withTags(tags: TrackTags) = copy(
+    title = tags.title, artist = tags.artist, album = tags.album,
+    albumKey = albumKey(tags.album, tags.artist),
+    titleSort = alphabetSortKey(tags.title), artistSort = alphabetSortKey(tags.artist),
+)
+
+@Entity(tableName = "music_folders")
+data class MusicFolder(@PrimaryKey val uri: String, val name: String, val lastScan: Long = 0, val hasAccess: Boolean = true)
+
+@Entity(
+    tableName = "folder_audio", primaryKeys = ["folderUri", "documentKey"],
+    foreignKeys = [ForeignKey(entity = MusicFolder::class, parentColumns = ["uri"],
+        childColumns = ["folderUri"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("trackId"), Index("documentKey")],
+)
+data class FolderAudio(val folderUri: String, val documentKey: String, val documentUri: String, val trackId: String)
 
 @Entity(tableName = "favorites")
 data class Favorite(@PrimaryKey val trackId: String)
@@ -53,7 +94,7 @@ data class LibraryGroup(val id: String, val name: String, val count: Int)
 data class PlaylistSummary(val id: Long, val name: String, val count: Int)
 
 enum class TrackOrder { TITLE, ARTIST, RECENT }
-enum class LibraryCategory { ALBUMS, ARTISTS, FOLDERS, FAVORITES, PLAYLISTS }
+enum class LibraryCategory { ALBUMS, ARTISTS, FOLDERS, FAVORITES, PLAYLISTS, DOWNLOADS }
 enum class TrackFilter { ALL, ALBUM, ARTIST, FOLDER, FAVORITES, PLAYLIST }
 
 data class TrackSelection(
