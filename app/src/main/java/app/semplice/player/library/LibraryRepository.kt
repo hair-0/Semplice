@@ -122,10 +122,11 @@ class LibraryRepository(
     }
 
     fun tracks(selection: TrackSelection, initialOffset: Int? = null): Flow<PagingData<Track>> {
-        val indexable = selection.filter == TrackFilter.ALL && selection.query.isEmpty() && selection.order in setOf(TrackOrder.TITLE, TrackOrder.ARTIST)
+        val indexable = selection.filter == TrackFilter.ALL && selection.query.isEmpty() && selection.order in setOf(TrackOrder.TITLE, TrackOrder.ARTIST, TrackOrder.RECENT)
         return Pager(if (indexable) indexedConfig else pagingConfig, initialKey = initialOffset.takeIf { indexable }) {
             when {
                 indexable && selection.order == TrackOrder.TITLE -> dao.indexedTitle()
+                indexable && selection.order == TrackOrder.RECENT -> dao.indexedRecent()
                 indexable -> dao.indexedArtist()
                 selection.filter == TrackFilter.PLAYLIST -> dao.playlistTracks(selection.key.toLong(), selection.order.name, selection.scope)
                 else -> dao.tracks(selection.filter.name, selection.key, searchPattern(selection.query), selection.order.name, selection.scope)
@@ -167,6 +168,7 @@ class LibraryRepository(
                     if (tags == null) {
                         if (saved?.fileBacked == true) dao.saveOverrides(listOf(saved.copy(title = null, artist = null, album = null)))
                         else dao.removeOverride(id)
+                        organization.deleteRecordingDetails(id)
                     }
                     val next = if (tags == null) original else tags.normalized().also { edit ->
                         require(edit.title.isNotBlank())

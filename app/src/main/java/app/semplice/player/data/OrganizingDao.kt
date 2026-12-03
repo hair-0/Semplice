@@ -28,8 +28,19 @@ data class SearchRecord(val provider: String, val key: String, val text: String,
 @Entity(tableName = "published_downloads", primaryKeys = ["sourceId", "trackId"])
 data class PublishedDownload(val sourceId: String, val trackId: String, val trackKey: String)
 
+@Entity(tableName = "recording_details")
+data class RecordingDetails(@PrimaryKey val trackId: String, val releaseYear: Int?, val trackNumber: Int?,
+    val source: String)
+
 @Dao
 interface OrganizingDao {
+    @Query("SELECT * FROM recording_details WHERE trackId = :id")
+    fun recordingDetails(id: String): Flow<RecordingDetails?>
+    @Query("SELECT * FROM recording_details WHERE trackId = :id")
+    suspend fun recordingDetailsNow(id: String): RecordingDetails?
+    @Upsert suspend fun saveRecordingDetails(item: RecordingDetails)
+    @Query("DELETE FROM recording_details WHERE trackId = :id")
+    suspend fun deleteRecordingDetails(id: String)
     @Query("SELECT * FROM scan_exclusions") fun exclusions(): Flow<List<ScanExclusion>>
     @Query("SELECT * FROM scan_exclusions") suspend fun exclusionRows(): List<ScanExclusion>
     @Upsert suspend fun saveExclusion(item: ScanExclusion)
@@ -52,6 +63,8 @@ interface OrganizingDao {
     @Upsert suspend fun saveSearch(record: SearchRecord)
     @Query("DELETE FROM search_history WHERE provider = :provider AND `key` IN (:keys)")
     suspend fun deleteSearches(provider: String, keys: List<String>)
+    @Query("DELETE FROM search_history") suspend fun clearSearchHistory()
+    @Query("SELECT COUNT(*) FROM search_history") fun searchHistoryCount(): Flow<Int>
     @Query("""DELETE FROM search_history WHERE provider = :provider AND `key` NOT IN
         (SELECT `key` FROM search_history WHERE provider = :provider ORDER BY searchedAt DESC, `key` LIMIT 200)""")
     suspend fun pruneSearches(provider: String)

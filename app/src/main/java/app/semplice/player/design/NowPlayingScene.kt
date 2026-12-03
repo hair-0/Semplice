@@ -41,7 +41,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Button
 import androidx.compose.material.ButtonDefaults
 import androidx.compose.material.CircularProgressIndicator
-import androidx.compose.material.DropdownMenu
 import androidx.compose.material.DropdownMenuItem
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Slider
@@ -107,6 +106,9 @@ import app.semplice.player.playback.PlaybackClient
 import app.semplice.player.playback.QueueSong
 import app.semplice.player.plugins.bilibiliPage
 import app.semplice.player.plugins.parseBiliTrackKey
+import app.semplice.player.plugins.onlineMediaId
+import app.semplice.player.plugins.NETEASE_ID
+import app.semplice.player.plugins.neteasePage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
@@ -142,7 +144,12 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
         if (cover != null) Color(0xFFFF713F) else LocalDecorativeAccent.current,
         if (cover != null) Color(0xFFED560D) else LocalDecorativeAccent.current)
     val online = song.id.startsWith("plugin:bilibili:")
-    val source = stringResource(if (online) R.string.bili_name else R.string.player_local_source)
+    val plugin = onlineMediaId(song.id)
+    val source = stringResource(when {
+        online -> R.string.bili_name
+        plugin?.providerId == NETEASE_ID -> R.string.netease_search
+        else -> R.string.player_local_source
+    })
     var showEffects by rememberSaveable { mutableStateOf(false) }
     var fallback by rememberSaveable { mutableStateOf<String?>(null) }
     val comments: () -> Unit = {
@@ -158,7 +165,9 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
     val share: () -> Unit = {
         val video = if (online) parseBiliTrackKey(song.id.removePrefix("plugin:bilibili:")) else null
         val title = listOf(song.title, song.artist).filter(String::isNotBlank).joinToString(" · ")
-        val value = listOfNotNull(title.takeIf(String::isNotEmpty), video?.let { bilibiliPage(it.sourceId).toString() }).joinToString("\n")
+        val url = video?.let { bilibiliPage(it.sourceId).toString() }
+            ?: plugin?.takeIf { it.providerId == NETEASE_ID }?.let { neteasePage(it.sourceId).toString() }
+        val value = listOfNotNull(title.takeIf(String::isNotEmpty), url).joinToString("\n")
         runCatching { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
             .putExtra(Intent.EXTRA_TEXT, value), shareLabel)) }.onFailure { model.showMessage(R.string.action_failed) }
     }
@@ -169,10 +178,16 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
         if (id != null && uri != null) model.importLyrics(id, uri)
     }
     val chooseLyrics: () -> Unit = { lyricTarget = song.id; pick.launch(arrayOf("*/*")) }
-    val lyrics = key(song.id, track?.uri, rev) {
-        val loaded by produceState(LyricSheet()) { value = model.lyrics.load(song.id, model.library.grantedTreeDocument(song.id)) }
+    val loadedLyrics = key(song.id, track?.uri, rev) {
+        val loaded by produceState<LyricSheet?>(null) {
+            value = model.lyrics.load(song.id, model.library.grantedTreeDocument(song.id))
+        }
         loaded
     }
+    val lyrics = loadedLyrics ?: LyricSheet()
+    var editor by remember(song.entryId) { mutableStateOf<LyricAction?>(null) }
+    val aiEnabled by model.aiEnabled.collectAsStateWithLifecycle()
+    val openEditor: (LyricAction) -> Unit = { editor = it }
     val pager = rememberPagerState { 2 }
     val scope = rememberCoroutineScope()
     val position = playerClock(model.playback, now)
@@ -185,7 +200,8 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
             favorite = { model.toggleFavorite(song.id) }, download = { model.downloadPlaying(song) },
             showInfo = { onMetadata(song) }, share = share, pick = chooseLyrics, reset = { model.clearLyrics(song.id) },
             effects = { showEffects = true }, comments = comments, changeCover = chooseCover,
-            resetCover = { model.changeCover(song.id, null) })
+            resetCover = { model.changeCover(song.id, null) }, lyricAction = openEditor,
+            lyricReady = loadedLyrics != null, aiEnabled = aiEnabled, canFormat = lyrics.lines.isNotEmpty())
     }
     BoxWithConstraints(Modifier.fillMaxSize().testTag("full-player")) {
         if (cover != null) CoverBackdrop(cover, Modifier.matchParentSize())
@@ -209,6 +225,10 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
                     Column(Modifier.weight(1.15f).fillMaxHeight().testTag("player-controls")) {
                         PlayerIdentity(song, source, palette, compact = true)
                         LyricsPane(lyrics, position, palette, chooseLyrics, { model.playback.seekTo(it) }, Modifier.weight(1f))
+                        TextButton(onClick = { openEditor(LyricAction.EDIT) }, enabled = loadedLyrics != null,
+                            modifier = Modifier.testTag("player-edit-lyrics")) {
+                            Text(stringResource(R.string.lyric_edit), color = palette.ink)
+                        }
                         installControls(if (availableHeight < 315.dp) 48.dp else 56.dp, availableWidth < 545.dp)
                         Spacer(Modifier.height(8.dp))
                     }
@@ -224,7 +244,10 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
                             if (!compact) tools(false, false)
                         } else {
                             LyricsPane(lyrics, position, palette, chooseLyrics, { model.playback.seekTo(it) }, Modifier.weight(1f))
-                            if (!compact) tools(false, true)
+                            if (!compact) tools(false, true) else TextButton(onClick = { openEditor(LyricAction.EDIT) },
+                                enabled = loadedLyrics != null, modifier = Modifier.testTag("player-edit-lyrics")) {
+                                Text(stringResource(R.string.lyric_edit), color = palette.ink)
+                            }
                         }
                     }
                 }
@@ -240,6 +263,9 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
         }
     }
     if (showEffects) AudioEffectsDialog(model.effects) { showEffects = false }
+    editor?.let { action -> loadedLyrics?.let {
+        LyricsEditor(model, now, song, track, it, position, duration, action) { editor = null }
+    } }
     fallback?.let { BilibiliFallback(model, it) { fallback = null } }
 }
 
@@ -346,17 +372,19 @@ private fun PlayerNav(colors: PlayerPalette, pager: PagerState?, compact: Boolea
 private fun PlayerTools(colors: PlayerPalette, compact: Boolean, lyric: Boolean, local: Boolean, online: Boolean,
     starred: Boolean, imported: Boolean, favorite: () -> Unit, download: () -> Unit, showInfo: () -> Unit, share: () -> Unit,
     pick: () -> Unit, reset: () -> Unit, effects: () -> Unit, comments: () -> Unit, changeCover: () -> Unit,
-    resetCover: () -> Unit) {
+    resetCover: () -> Unit, lyricAction: (LyricAction) -> Unit, lyricReady: Boolean, aiEnabled: Boolean,
+    canFormat: Boolean) {
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.then(if (compact) Modifier else Modifier.fillMaxWidth().heightIn(min = 62.dp)),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween) {
         if (!compact) {
-            if (lyric) TextButton(onClick = pick) { Text(stringResource(R.string.player_pick_lyrics), color = colors.ink) }
+            if (lyric) TextButton(onClick = { lyricAction(LyricAction.EDIT) }, enabled = lyricReady,
+                modifier = Modifier.testTag("player-edit-lyrics")) { Text(stringResource(R.string.lyric_edit), color = colors.ink) }
             if (!lyric && local) PlayerToolButton(if (starred) Glyph.HeartOn else Glyph.Heart,
                 stringResource(R.string.player_tool_favorite),
                 stringResource(if (starred) R.string.favorite_remove else R.string.favorite_add),
-                if (starred) colors.accent else colors.ink, colors.secondary, favorite)
+                if (starred) Color(0xFFFF7286) else colors.ink, colors.secondary, favorite)
             if (!lyric && online) PlayerToolButton(Glyph.Download, stringResource(R.string.category_downloads),
                 stringResource(R.string.bili_track_download), colors.ink, colors.secondary, download)
             if (!lyric) PlayerToolButton(Glyph.Equalizer, stringResource(R.string.player_audio_effects_short),
@@ -370,7 +398,7 @@ private fun PlayerTools(colors: PlayerPalette, compact: Boolean, lyric: Boolean,
                 Modifier.testTag("player-more"), tint = colors.ink)
             else PlayerToolButton(Glyph.More, stringResource(R.string.player_tool_more), stringResource(R.string.more),
                 colors.ink, colors.secondary, { menu = true }, Modifier.testTag("player-more"))
-            DropdownMenu(menu, { menu = false }) {
+            GlassMenu(menu, { menu = false }) {
                 if (compact) DropdownMenuItem({ menu = false; share() }) { Text(stringResource(R.string.player_share)) }
                 if (compact && local) DropdownMenuItem({ menu = false; favorite() }) {
                     Text(stringResource(if (starred) R.string.favorite_remove else R.string.favorite_add))
@@ -392,6 +420,18 @@ private fun PlayerTools(colors: PlayerPalette, compact: Boolean, lyric: Boolean,
                     Text(stringResource(R.string.metadata_title))
                 }
                 DropdownMenuItem({ menu = false; pick() }) { Text(stringResource(R.string.player_pick_lyrics)) }
+                DropdownMenuItem({ menu = false; lyricAction(LyricAction.EDIT) }, enabled = lyricReady,
+                    modifier = Modifier.testTag("player-edit-lyrics-menu")) { Text(stringResource(R.string.lyric_edit)) }
+                if (aiEnabled && lyricReady) {
+                    if (local) DropdownMenuItem({ menu = false; lyricAction(LyricAction.FIND) }) {
+                        Text(stringResource(R.string.ai_find_lyrics))
+                    }
+                    if (canFormat) DropdownMenuItem({ menu = false; lyricAction(LyricAction.FORMAT) }) {
+                        Text(stringResource(R.string.lyric_ai_format))
+                    }
+                    if (local) DropdownMenuItem({ menu = false; lyricAction(LyricAction.TRANSCRIBE) },
+                        modifier = Modifier.testTag("player-ai-transcribe")) { Text(stringResource(R.string.lyric_ai_transcribe)) }
+                }
                 if (imported) DropdownMenuItem({ menu = false; reset() }) { Text(stringResource(R.string.player_reset_lyrics)) }
             }
         }

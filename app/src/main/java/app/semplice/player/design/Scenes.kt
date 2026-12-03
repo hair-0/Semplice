@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.AlertDialog
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedTextField
 import androidx.compose.material.Text
@@ -52,6 +51,7 @@ internal fun TopLine(
     title: String,
     onBack: (() -> Unit)? = null,
     branded: Boolean = false,
+    wordmark: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     Row(
@@ -67,7 +67,10 @@ internal fun TopLine(
         }
         Text(
             title, Modifier.weight(1f).padding(start = if (onBack != null) 2.dp else 8.dp, end = 4.dp),
-            style = MaterialTheme.typography.h6, color = MaterialTheme.colors.onBackground,
+            style = if (wordmark) MaterialTheme.typography.h5.copy(
+                fontFamily = androidx.compose.ui.text.font.FontFamily(androidx.compose.ui.text.font.Font(R.font.dancing_script)),
+                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+            else MaterialTheme.typography.h6, color = MaterialTheme.colors.onBackground,
             maxLines = 2, overflow = TextOverflow.Ellipsis,
         )
         actions()
@@ -110,7 +113,7 @@ internal fun EmptyScene(glyph: Glyph, title: String, detail: String? = null, act
 internal fun Artwork(track: Track?, cache: CoverCache, size: Dp, modifier: Modifier = Modifier, large: Boolean = false,
     coverId: String? = track?.id) {
     val pixels = with(LocalDensity.current) { size.roundToPx() }.let { if (large) it.coerceAtMost(640) else 128 }
-    val corner = if (large) 18.dp else 6.dp
+    val corner = if (large) LocalCornerRadius.current else LocalCornerRadius.current / 2
     val ink = MaterialTheme.colors.onSurface
     Box(
         modifier.size(size).clip(RoundedCornerShape(corner))
@@ -148,7 +151,7 @@ internal fun InputDialog(
     onSubmit: (String) -> Unit,
 ) {
     var input by rememberSaveable { mutableStateOf(initial) }
-    AlertDialog(
+    GlassAlert(
         onDismissRequest = onClose,
         title = { Text(title) },
         text = { OutlinedTextField(
@@ -161,12 +164,13 @@ internal fun InputDialog(
 }
 
 @Composable
-internal fun ConfirmDialog(title: String, body: String, onClose: () -> Unit, confirm: () -> Unit) {
-    AlertDialog(
+internal fun ConfirmDialog(title: String, body: String, onClose: () -> Unit, confirm: () -> Unit,
+    @androidx.annotation.StringRes confirmLabel: Int = R.string.remove) {
+    GlassAlert(
         onDismissRequest = onClose,
         title = { Text(title) },
         text = { Text(body) },
-        confirmButton = { TextButton(onClick = confirm) { Text(stringResource(R.string.remove)) } },
+        confirmButton = { TextButton(onClick = confirm) { Text(stringResource(confirmLabel)) } },
         dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.cancel)) } },
     )
 }

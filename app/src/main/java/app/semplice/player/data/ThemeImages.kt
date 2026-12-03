@@ -45,7 +45,7 @@ internal class ThemeImages(private val context: Context, private val settings: S
                 dest.outputStream().use { if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) throw IOException("Encoding failed") }
                 withContext(NonCancellable) {
                     settings.setBackground(pack, old?.copy(file = name) ?: ThemeBackground(name))
-                    old?.let { File(folder, it.file).delete() }
+                    old?.let { cleanInactive(setOf(it.file)) }
                 }
             } catch (e: Exception) {
                 // Cancellation after committing may arrive when returning to the original dispatcher.
@@ -61,7 +61,29 @@ internal class ThemeImages(private val context: Context, private val settings: S
         edits.withLock {
             val old = settings.settings.first().background(pack)
             settings.setBackground(pack, null)
-            old?.let { File(folder, it.file).delete() }
+            old?.let { cleanInactive(setOf(it.file)) }
+        }
+    }
+
+    private fun references(value: AppSettings) = value.snapshot().files + value.themePresets.flatMap { it.style.files }
+    private suspend fun cleanInactive(old: Set<String>) {
+        val removed = old - references(settings.settings.first())
+        for (name in removed) if (name.matches(Regex("[0-9a-f]{32}\\.png"))) {
+            File(folder, name).delete()
+            images.snapshot().keys.filter { it.startsWith("$name:") }.forEach { images.remove(it) }
+        }
+    }
+
+    suspend fun savePreset(name: String) = edits.withLock { settings.createPreset(name) }
+    suspend fun renamePreset(id: String, name: String) = edits.withLock { settings.editPreset(id, name = name) }
+    suspend fun updatePreset(id: String) = changePreset { settings.editPreset(id, replaceAppearance = true) }
+    suspend fun deletePreset(id: String) = changePreset { settings.editPreset(id, remove = true) }
+    suspend fun applyPreset(id: String) = changePreset { settings.applyPreset(id) }
+    private suspend fun changePreset(action: suspend () -> Unit) = withContext(Dispatchers.IO + NonCancellable) {
+        edits.withLock {
+            val before = references(settings.settings.first())
+            action()
+            cleanInactive(before)
         }
     }
 

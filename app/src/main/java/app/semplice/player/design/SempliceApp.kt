@@ -7,6 +7,7 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -106,7 +107,8 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                 tab == Tab.Settings && settingsPage in setOf(SettingsPage.UPDATE, SettingsPage.LICENSES) -> settingsPage = SettingsPage.ABOUT
                 tab == Tab.Settings && settingsPage == SettingsPage.AI -> settingsPage = SettingsPage.PLUGINS
                 tab == Tab.Settings && settingsPage == SettingsPage.FOLDERS -> settingsPage = SettingsPage.BASIC
-                tab == Tab.Settings && settingsPage == SettingsPage.BACKGROUND -> settingsPage = SettingsPage.THEME
+                tab == Tab.Settings && settingsPage in setOf(SettingsPage.BACKGROUND, SettingsPage.VISUALS, SettingsPage.PRESETS) ->
+                    settingsPage = SettingsPage.THEME
                 tab == Tab.Settings && settingsPage != null -> {
                     if (pluginsOpenedFromSearch) tab = Tab.Search
                     settingsPage = null
@@ -128,11 +130,20 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
         LaunchedEffect(model) { model.textMessages.collect { snackbar.showSnackbar(it) } }
 
         val capturedLayer = if (backdrop == null) Modifier else Modifier.layerBackdrop(backdrop)
+        val nestedPage = if (expandedPlayer) metadataId != null else when (tab) {
+            Tab.Library -> libraryPage != null
+            Tab.Settings -> settingsPage != null
+            Tab.Search -> searchDownloads
+            Tab.Songs -> songsPage != null
+        }
         Box(Modifier.fillMaxSize().imePadding().windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))) {
             val dark = !MaterialTheme.colors.isLight
             Box(Modifier.fillMaxSize().then(capturedLayer)) {
                 Wallpaper(model.themeImages, preferences.background(if (dark) ThemePack.DARK else ThemePack.LIGHT),
                     dark, Modifier.matchParentSize())
+                if (nestedPage && LocalGlassEnabled.current) {
+                    Box(Modifier.matchParentSize().background(MaterialTheme.colors.surface.copy(alpha = .17f)))
+                }
                 Column(Modifier.fillMaxSize().then(if (immersivePlayer) Modifier else Modifier.statusBarsPadding())) {
                     if (expandedPlayer) {
                         val focused = metadataId

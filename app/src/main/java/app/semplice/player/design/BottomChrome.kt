@@ -8,7 +8,16 @@ package app.semplice.player.design
 // keeps high-contrast labels sharp, and has a four-destination local nav bar.
 
 import androidx.annotation.StringRes
+import android.animation.ValueAnimator
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,6 +41,7 @@ import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -102,7 +112,7 @@ internal fun BottomChrome(
             val track by remember(song.id) { model.library.observeTrack(song.id) }.collectAsStateWithLifecycle(initialValue = null)
             MiniPlayerFrame(backdrop, Modifier.fillMaxWidth().testTag("mini-player")) {
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 8.dp, end = 5.dp, top = 5.dp, bottom = 5.dp),
+                    Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 8.dp, end = 2.dp, top = 5.dp, bottom = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(
@@ -113,8 +123,15 @@ internal fun BottomChrome(
                     ) {
                         Artwork(track, model.covers, 40.dp)
                         Column(Modifier.weight(1f).padding(start = 6.dp, end = 2.dp, top = 3.dp, bottom = 3.dp)) {
-                            Text(song.title.ifBlank { stringResource(R.string.unknown_title) },
-                                style = MaterialTheme.typography.subtitle1, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val moving = miniMarqueeEnabled()
+                            key(song.entryId) {
+                                Text(song.title.ifBlank { stringResource(R.string.unknown_title) },
+                                    modifier = if (moving) Modifier.fillMaxWidth().basicMarquee(
+                                        iterations = Int.MAX_VALUE, initialDelayMillis = 2600, repeatDelayMillis = 4300,
+                                        velocity = 30.dp) else Modifier.fillMaxWidth(),
+                                    style = MaterialTheme.typography.subtitle1, maxLines = 1,
+                                    overflow = if (moving) TextOverflow.Clip else TextOverflow.Ellipsis)
+                            }
                             Text(song.artist.ifBlank { stringResource(R.string.unknown_artist) },
                                 style = MaterialTheme.typography.caption, color = MaterialTheme.colors.onSurface,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -289,4 +306,18 @@ private fun MiniPlayerFrame(backdrop: Backdrop?, modifier: Modifier, content: @C
         shadowElevation = if (backdrop != null) 0.dp else 3.dp,
         content = content,
     )
+}
+
+@Composable
+private fun miniMarqueeEnabled(): Boolean {
+    val resolver = LocalContext.current.contentResolver
+    val enabled = remember { mutableStateOf(ValueAnimator.areAnimatorsEnabled()) }
+    DisposableEffect(resolver) {
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) { enabled.value = ValueAnimator.areAnimatorsEnabled() }
+        }
+        resolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, observer)
+        onDispose { resolver.unregisterContentObserver(observer) }
+    }
+    return enabled.value
 }

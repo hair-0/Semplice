@@ -16,12 +16,17 @@ import androidx.compose.material.lightColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.isSpecified
+import androidx.compose.ui.unit.Dp
+import app.semplice.player.data.FontChoice
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -69,12 +74,14 @@ internal fun SempliceTheme(settings: AppSettings, normalSystemBars: Boolean, con
         if (normalSystemBars) updateSystemBars(context, !dark)
     }
     val wallpaper = settings.background(if (dark) ThemePack.DARK else ThemePack.LIGHT)
-    CompositionLocalProvider(LocalDecorativeAccent provides accent,
-        LocalCardOpacity provides (wallpaper?.surfaceOpacity?.div(100f) ?: 1f)) {
+    val type = remember(settings.font, settings.fontPercent) { themedTypography(settings.font, settings.fontPercent) }
+    val radius = settings.corners.radius.dp
+    CompositionLocalProvider(LocalDecorativeAccent provides accent, LocalGlassEnabled provides settings.glass,
+        LocalCornerRadius provides radius, LocalCardOpacity provides (wallpaper?.surfaceOpacity?.div(100f) ?: 1f)) {
         MaterialTheme(
             colors = base,
-            shapes = Shapes(RoundedCornerShape(4.dp), RoundedCornerShape(8.dp), RoundedCornerShape(12.dp)),
-            typography = ariaTypography,
+            shapes = Shapes(RoundedCornerShape(radius / 4), RoundedCornerShape(radius / 2), RoundedCornerShape(radius)),
+            typography = type,
         ) {
             CompositionLocalProvider(LocalContentColor provides base.onSurface, LocalContentAlpha provides 1f, content = content)
         }
@@ -87,6 +94,25 @@ internal fun fixedAccent(mode: AccentMode, dark: Boolean): Color = when (mode) {
     else -> if (dark) Color(0xFFA4C5FF) else Color(0xFF174FAD)
 }
 
+private fun themedTypography(choice: FontChoice, percent: Int): Typography {
+    val family = when (choice) {
+        FontChoice.SYSTEM -> FontFamily.Default
+        FontChoice.SANS -> FontFamily.SansSerif
+        FontChoice.SERIF -> FontFamily.Serif
+    }
+    val scale = percent / 100f
+    fun TextStyle.custom() = copy(fontFamily = family, fontSize = if (fontSize.isSpecified) fontSize * scale else fontSize,
+        lineHeight = if (lineHeight.isSpecified) lineHeight * scale else lineHeight)
+    return with(ariaTypography) {
+        copy(h1 = h1.custom(), h2 = h2.custom(), h3 = h3.custom(), h4 = h4.custom(), h5 = h5.custom(), h6 = h6.custom(),
+            subtitle1 = subtitle1.custom(), subtitle2 = subtitle2.custom(), body1 = body1.custom(), body2 = body2.custom(),
+            button = button.custom(), caption = caption.custom(), overline = overline.custom())
+    }
+}
+
+internal val LocalGlassEnabled = staticCompositionLocalOf { true }
+internal val LocalCornerRadius = staticCompositionLocalOf<Dp> { 16.dp }
+@Composable internal fun favoriteInk() = if (MaterialTheme.colors.isLight) Color(0xFFC62845) else Color(0xFFFF647C)
 internal val LocalDecorativeAccent = staticCompositionLocalOf { fixedAccent(AccentMode.BLUE, false) }
 internal val LocalCardOpacity = staticCompositionLocalOf { 1f }
 internal fun themePalette(dark: Boolean) = if (dark) ariaDark else ariaLight

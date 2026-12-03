@@ -165,6 +165,11 @@ class DownloadRepository(private val context: Context, private val db: SempliceD
         return key.takeIf { runCatching { audio.ownedDownloadState(Uri.parse(track.uri)) }.getOrNull() == SharedAudioState.PUBLISHED }
     }
 
+    internal suspend fun clearHistory() = withContext(Dispatchers.IO) {
+        // Never touches WorkManager, MediaStore, or the independent publication table.
+        gate.withLock { dao.clearHistory() }
+    }
+
     internal suspend fun deleteRecords(tasks: List<DownloadTask>) = withContext(Dispatchers.IO + NonCancellable) {
         gate.withLock {
             for (entry in tasks.distinctBy { it.token }) {

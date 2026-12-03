@@ -43,6 +43,9 @@ interface LibraryDao {
     @Query("SELECT * FROM tracks WHERE available = 1 ORDER BY artistSort, titleSort, id")
     fun indexedArtist(): PagingSource<Int, Track>
 
+    @Query("SELECT * FROM tracks WHERE available = 1 ORDER BY dateAdded DESC, titleSort, id")
+    fun indexedRecent(): PagingSource<Int, Track>
+
     @Query("""SELECT substr(titleSort, 1, 1) AS bucket, COUNT(*) AS count FROM tracks
         WHERE available = 1 GROUP BY bucket ORDER BY bucket""")
     fun titleBuckets(): Flow<List<AlphabetBucket>>

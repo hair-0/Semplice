@@ -34,6 +34,7 @@ import app.semplice.player.library.TagWriteFailure
 import app.semplice.player.library.WrongFolder
 import app.semplice.player.playback.PlaybackClient
 import app.semplice.player.playback.HistoryEntry
+import app.semplice.player.playback.LyricLine
 import app.semplice.player.playback.QueueSong
 import app.semplice.player.playback.asMediaItem
 import app.semplice.player.plugins.BiliAction
@@ -47,6 +48,17 @@ import app.semplice.player.plugins.PluginTrack
 import app.semplice.player.plugins.biliTrackId
 import app.semplice.player.plugins.downloadKey
 import app.semplice.player.plugins.parseBiliTrackKey
+import app.semplice.player.plugins.BILI_ID
+import app.semplice.player.plugins.NETEASE_ID
+import app.semplice.player.plugins.NeteaseBrowser
+import app.semplice.player.plugins.PluginSearchResult
+import app.semplice.player.plugins.asNeteaseTrack
+import app.semplice.player.plugins.PluginFailure
+import app.semplice.player.plugins.PluginIssue
+import app.semplice.player.plugins.neteaseTrackId
+import app.semplice.player.plugins.onlineMediaId
+import app.semplice.player.plugins.sourceTrackId
+import app.semplice.player.plugins.sourceKey
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -75,14 +87,50 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     internal val updates = graph.updates
     internal val effects = graph.effects
     internal val aiTools = graph.aiTools
-    internal suspend fun applyAiChange(original: Track, candidate: MusicCandidate) {
+    internal val aiEnabled = aiTools.profiles.enabled
+    internal fun setAiEnabled(enabled: Boolean) = runAction { aiTools.profiles.setEnabled(enabled) }
+    internal fun recordingDetails(id: String) = graph.db.organizing().recordingDetails(id)
+
+    internal data class WriteGrant(val uri: Uri? = null)
+    internal enum class AiApplied { LOCAL, FILE, LOCAL_ONLY }
+    internal suspend fun applyAiChange(original: Track, candidate: MusicCandidate, writeBack: Boolean = false,
+        authorize: suspend (MetadataResult) -> WriteGrant? = { null }): AiApplied {
+        if (!aiEnabled.value) throw AiFailure(AiIssue.DISABLED)
         val current = library.availableByIds(listOf(original.id))[original.id] ?: throw AiFailure(AiIssue.CHANGED)
         if (original.title != current.title || original.artist != current.artist ||
-            original.album != current.album || original.durationMs != current.durationMs) throw AiFailure(AiIssue.CHANGED)
-        when (val change = candidate.change) {
-            is AiChange.Lyrics -> { lyrics.saveText(current.id, change.text); lyricChanges.value++ }
-            is AiChange.Cover -> covers.setOverride(current.id, aiTools.cover(change.release))
-            is AiChange.Metadata -> library.saveMetadata(current.id, change.tags)
+            original.album != current.album || original.durationMs != current.durationMs ||
+            original.uri != current.uri) throw AiFailure(AiIssue.CHANGED)
+        return when (val change = candidate.change) {
+            is AiChange.Lyrics -> {
+                lyrics.saveText(current.id, change.text); lyricChanges.value++
+                AiApplied.LOCAL
+            }
+            is AiChange.Cover -> { covers.setOverride(current.id, aiTools.cover(change.release)); AiApplied.LOCAL }
+            is AiChange.Metadata -> {
+                var written = false
+                if (writeBack && settings.value.writeFileTags && fileTags.info(current).canWriteFormat) {
+                    val attempt = writeMetadata(current.id, change.tags, null, true, false)
+                    written = attempt == MetadataResult.Saved
+                    if (attempt is MetadataResult.Consent || attempt == MetadataResult.ChooseDocument) {
+                        val grant = try { authorize(attempt) } catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { null }
+                        val stillMatches = library.track(current.id)?.let { it.title == current.title &&
+                            it.artist == current.artist && it.album == current.album && it.uri == current.uri } == true
+                        if (!stillMatches) throw AiFailure(AiIssue.CHANGED)
+                        if (grant != null && aiEnabled.value) {
+                            written = writeMetadata(current.id, change.tags, grant.uri, false, false) == MetadataResult.Saved
+                        }
+                    }
+                }
+                if (!aiEnabled.value && !written) throw AiFailure(AiIssue.DISABLED)
+                if (!written) library.saveMetadata(current.id, change.tags)
+                val dao = graph.db.organizing()
+                val previous = dao.recordingDetailsNow(current.id)?.takeIf { it.source == candidate.source }
+                dao.saveRecordingDetails(app.semplice.player.data.RecordingDetails(
+                    current.id, change.releaseYear ?: previous?.releaseYear,
+                    change.trackNumber ?: previous?.trackNumber, candidate.source))
+                if (written) AiApplied.FILE else if (writeBack) AiApplied.LOCAL_ONLY else AiApplied.LOCAL
+            }
         }
     }
     internal val fileTags = graph.fileTags
@@ -92,7 +140,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val history = graph.history.recent.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val pluginDownloads = graph.downloads.pluginTasks.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     internal val biliBrowser = BiliBrowser(graph.bilibili, viewModelScope, graph.biliPacer, ::biliAction)
-    internal val searchHistory = graph.db.organizing().searchHistory(graph.bilibili.providerId)
+    internal val neteaseBrowser = NeteaseBrowser(graph.netease, viewModelScope)
+    internal val searchHistoryCount = graph.db.organizing().searchHistoryCount()
+    internal val downloadHistoryCount = graph.db.downloads().historyCount()
+    internal fun searchHistory(source: String) = graph.db.organizing().searchHistory(source)
+    internal suspend fun clearSearchHistory() = graph.db.organizing().clearSearchHistory()
+    internal fun clearDownloadHistory() = runAction { graph.downloads.clearHistory() }
+    internal fun searchNetease(input: String) {
+        val query = input.trim()
+        neteaseBrowser.search(query)
+        if (query.length in 1..200) storeSearch(NETEASE_ID, "query:" + historyKeyword(query), query)
+    }
+    internal fun setNeteaseEnabled(value: Boolean) = runAction {
+        graph.settings.setNeteaseEnabled(value)
+        if (!value) neteaseBrowser.clear()
+    }
+
+    internal suspend fun playNetease(sourceId: String, result: PluginSearchResult? = null): Boolean {
+        if (!graph.settings.settings.first().neteaseEnabled) throw PluginFailure(PluginIssue.DISABLED)
+        val track = result?.takeIf { it.sourceId == sourceId }?.asNeteaseTrack()
+            ?: graph.netease.tracks(sourceId).single()
+        val audio = graph.netease.resolveAudio(track.id)
+        return playback.play(listOf(track.asMediaItem(audio.preview)), 0).also {
+            if (!it) showMessage(R.string.player_connecting)
+        }
+    }
     internal fun searchBilibili(input: String) {
         biliBrowser.search(input)
         val parsed = runCatching { parseBiliQuery(input) }.getOrNull() ?: return
@@ -100,16 +172,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             is BiliQuery.Keyword -> "query:" + historyKeyword(parsed.text) to parsed.text
             is BiliQuery.Video -> "video:${parsed.id}:${parsed.part}" to bilibiliPage(parsed.id, parsed.part).toString()
         }
-        runAction {
-            val dao = graph.db.organizing()
-            graph.db.withTransaction {
-                dao.saveSearch(SearchRecord(graph.bilibili.providerId, key, label, System.currentTimeMillis()))
-                dao.pruneSearches(graph.bilibili.providerId)
-            }
+        storeSearch(BILI_ID, key, label)
+    }
+    private fun storeSearch(provider: String, key: String, label: String) = runAction {
+        val dao = graph.db.organizing()
+        graph.db.withTransaction {
+            dao.saveSearch(SearchRecord(provider, key, label, System.currentTimeMillis()))
+            dao.pruneSearches(provider)
         }
     }
-    internal fun deleteSearchHistory(keys: Set<String>) = runAction {
-        graph.db.organizing().deleteSearches(graph.bilibili.providerId, keys.toList())
+    internal fun deleteSearchHistory(provider: String, keys: Set<String>) = runAction {
+        graph.db.organizing().deleteSearches(provider, keys.toList())
     }
     internal fun deleteDownloadRecords(tasks: List<DownloadTask>) = runAction { graph.downloads.deleteRecords(tasks) }
     // Keep a paging snapshot for each tab's root lists so restoring scroll doesn't
@@ -193,9 +266,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun playHistory(entry: HistoryEntry) {
         startPlayback?.cancel()
         startPlayback = runAction(R.string.failed_playback) {
-            val online = entry.videoId?.let { video -> entry.cid?.let { biliTrackId(video, it) } }
+            val online = onlineMediaId(entry.mediaId)
+                ?: entry.videoId?.let { video -> entry.cid?.let { biliTrackId(video, it) } }
+            if (online?.providerId == NETEASE_ID) {
+                playNetease(online.sourceId)
+                return@runAction
+            }
             val localId = if (online == null) entry.mediaId else
-                withContext(Dispatchers.IO) { graph.downloads.published(BILI_DOWNLOAD_SOURCE, online.downloadKey()) }
+                withContext(Dispatchers.IO) { graph.downloads.published(online.sourceKey, online.downloadKey()) }
             val localItem = localId?.let { library.availableByIds(listOf(it))[it] }
             val item = when {
                 localItem != null -> localItem.asMediaItem()
@@ -216,6 +294,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     internal fun clearLyrics(id: String) = runAction(R.string.player_lyrics_failed) {
         lyrics.clear(id)
         lyricChanges.value++
+    }
+    internal suspend fun saveLyricDraft(song: QueueSong, draft: List<LyricLine>) {
+        if (playback.now.value.song?.entryId != song.entryId) throw AiFailure(AiIssue.CHANGED)
+        lyrics.saveDraft(song.id, draft)
+        lyricChanges.value++
+    }
+
+    internal suspend fun transcribePlaying(song: QueueSong): List<LyricLine> {
+        if (playback.now.value.song?.entryId != song.entryId) throw AiFailure(AiIssue.CHANGED)
+        val track = library.availableByIds(listOf(song.id))[song.id] ?: throw AiFailure(AiIssue.AUDIO)
+        return aiTools.transcribe(getApplication<Application>(), track)
     }
 
     fun importAudio(uri: Uri) = importAudio(listOf(uri))
@@ -330,8 +419,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     internal fun favoriteQueue(items: List<QueueSong>) = runAction {
         val online = items.mapNotNull { song ->
-            if (!song.id.startsWith("plugin:bilibili:")) return@mapNotNull null
-            val id = parseBiliTrackKey(song.id.removePrefix("plugin:bilibili:")) ?: return@mapNotNull null
+            val id = onlineMediaId(song.id) ?: return@mapNotNull null
             OnlineFavorite(id.providerId, id.sourceId, id.trackId, song.title, song.artist, song.album, song.artwork)
         }
         library.favoriteBatch(items.map { it.id }.filterNot { it.startsWith("plugin:") }, online)
@@ -341,6 +429,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     internal fun playOnlineFavorite(favorite: OnlineFavorite) {
         startPlayback?.cancel()
         startPlayback = runAction(R.string.failed_playback) {
+            val id = sourceTrackId(favorite.provider, favorite.video, favorite.part) ?: return@runAction
+            if (id.providerId == NETEASE_ID) {
+                playNetease(id.sourceId)
+                return@runAction
+            }
             if (!graph.settings.settings.first().bilibiliEnabled) {
                 showMessage(R.string.bili_disabled)
                 return@runAction
@@ -367,6 +460,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun removeFromPlaylist(id: Long, track: Track) = runAction { library.removeFromPlaylist(id, track.id) }
 
+    internal fun setFont(value: app.semplice.player.data.FontChoice) = runAction { graph.settings.setFont(value) }
+    internal fun setFontPercent(value: Int) = runAction { graph.settings.setFontPercent(value) }
+    internal fun setCorners(value: app.semplice.player.data.CornerChoice) = runAction { graph.settings.setCorners(value) }
+    internal fun saveThemePreset(value: String) = runAction { themeImages.savePreset(value) }
+    internal fun renameThemePreset(id: String, value: String) = runAction { themeImages.renamePreset(id, value) }
+    internal fun updateThemePreset(id: String) = runAction { themeImages.updatePreset(id) }
+    internal fun deleteThemePreset(id: String) = runAction { themeImages.deletePreset(id) }
+    internal fun applyThemePreset(id: String) = runAction { themeImages.applyPreset(id) }
     fun setGlass(value: Boolean) = runAction { graph.settings.setGlass(value) }
     fun setFollowSystem(value: Boolean, systemDark: Boolean) = runAction { graph.settings.setFollowSystem(value, systemDark) }
     fun chooseTheme(value: ThemePack, systemDark: Boolean) = runAction { graph.settings.chooseTheme(value, systemDark) }

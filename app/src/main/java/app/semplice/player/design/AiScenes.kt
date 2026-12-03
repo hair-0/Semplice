@@ -1,7 +1,13 @@
 package app.semplice.player.design
 
+import android.app.Activity
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,10 +21,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.AlertDialog
 import androidx.compose.material.Checkbox
 import androidx.compose.material.Divider
-import androidx.compose.material.DropdownMenu
 import androidx.compose.material.DropdownMenuItem
 import androidx.compose.material.LinearProgressIndicator
 import androidx.compose.material.MaterialTheme
@@ -51,7 +55,9 @@ import app.semplice.player.ai.AiChange
 import app.semplice.player.ai.AiFailure
 import app.semplice.player.ai.AiIssue
 import app.semplice.player.ai.AiProfileInfo
-import app.semplice.player.ai.AiProtocol
+import app.semplice.player.ai.AiVendor
+import app.semplice.player.MetadataResult
+import kotlinx.coroutines.CompletableDeferred
 import app.semplice.player.ai.AiTask
 import app.semplice.player.ai.MusicCandidate
 import app.semplice.player.library.Track
@@ -66,17 +72,18 @@ import kotlinx.coroutines.withContext
 internal fun AiSettingsScene(model: MainViewModel, bottom: Dp) {
     val tools = model.aiTools
     val scope = rememberCoroutineScope()
-    var protocol by rememberSaveable { mutableStateOf(AiProtocol.OPENAI) }
-    var base by rememberSaveable { mutableStateOf(protocol.defaultBase) }
+    var vendor by rememberSaveable { mutableStateOf(AiVendor.OPENAI) }
+    var base by rememberSaveable { mutableStateOf(vendor.endpoint) }
     var modelName by rememberSaveable { mutableStateOf("") }
     var secret by remember { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf<AiProfileInfo?>(null) }
+    val aiEnabled by model.aiEnabled.collectAsStateWithLifecycle()
     var working by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(Unit) { protocol = tools.profiles.activeInfo().protocol }
-    LaunchedEffect(protocol) {
-        val previous = tools.profiles.info(protocol)
+    LaunchedEffect(Unit) { vendor = tools.profiles.activeInfo().vendor }
+    LaunchedEffect(vendor) {
+        val previous = tools.profiles.info(vendor)
         info = previous
         base = previous.base
         modelName = previous.model
@@ -87,13 +94,13 @@ internal fun AiSettingsScene(model: MainViewModel, bottom: Dp) {
         status = null
         scope.launch {
             try {
-                val profile = tools.profiles.draft(protocol, base, modelName, secret)
+                val profile = tools.profiles.draft(vendor, base, modelName, secret)
                 if (test) {
                     tools.test(profile)
                     status = R.string.ai_connected
                 } else {
                     tools.profiles.save(profile)
-                    info = tools.profiles.info(protocol)
+                    info = tools.profiles.info(vendor)
                     secret = ""
                     status = R.string.ai_saved
                 }
@@ -107,12 +114,15 @@ internal fun AiSettingsScene(model: MainViewModel, bottom: Dp) {
     LazyColumn(Modifier.fillMaxWidth().testTag("ai-settings"),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = bottom + 12.dp),
         verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        item { Text(stringResource(R.string.ai_settings_hint), color = supportingColor()) }
         item {
-            TextButton({ menu = true }, enabled = !working) { Text(protocol.label) }
-            DropdownMenu(menu, { menu = false }) {
-                AiProtocol.entries.forEach { value ->
-                    DropdownMenuItem({ protocol = value; status = null; menu = false }) { Text(value.label) }
+            SwitchRow(stringResource(R.string.ai_enabled), stringResource(R.string.ai_settings_hint),
+                aiEnabled, !working, "ai-enabled", model::setAiEnabled)
+        }
+        item {
+            TextButton({ menu = true }, enabled = !working) { Text(vendor.label) }
+            GlassMenu(menu, { menu = false }) {
+                AiVendor.entries.forEach { value ->
+                    DropdownMenuItem({ vendor = value; status = null; menu = false }) { Text(value.label) }
                 }
             }
         }
@@ -133,7 +143,7 @@ internal fun AiSettingsScene(model: MainViewModel, bottom: Dp) {
         }
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton({ action(true) }, enabled = !working, modifier = Modifier.testTag("ai-test")) {
+                TextButton({ action(true) }, enabled = !working && aiEnabled, modifier = Modifier.testTag("ai-test")) {
                     Text(stringResource(R.string.ai_test))
                 }
                 TextButton({ action(false) }, enabled = !working, modifier = Modifier.testTag("ai-save")) {
@@ -147,8 +157,8 @@ internal fun AiSettingsScene(model: MainViewModel, bottom: Dp) {
             TextButton(onClick = {
                 scope.launch {
                     try {
-                        tools.profiles.clear(protocol)
-                        info = tools.profiles.info(protocol)
+                        tools.profiles.clear(vendor)
+                        info = tools.profiles.info(vendor)
                         secret = ""
                         status = null
                     } catch (e: CancellationException) { throw e }
@@ -162,10 +172,11 @@ internal fun AiSettingsScene(model: MainViewModel, bottom: Dp) {
 private data class AiRow(val candidate: MusicCandidate? = null, val message: Int? = null, val applied: Boolean = false)
 
 @Composable
-internal fun AiBatchDialog(model: MainViewModel, ids: Set<String>, onClose: () -> Unit) {
+internal fun AiBatchDialog(model: MainViewModel, ids: Set<String>, initialTask: AiTask = AiTask.METADATA,
+    onClose: () -> Unit) {
     val tools = model.aiTools
     val scope = rememberCoroutineScope()
-    var task by rememberSaveable { mutableStateOf(AiTask.LYRICS) }
+    var task by rememberSaveable { mutableStateOf(initialTask) }
     var menu by remember { mutableStateOf(false) }
     val settings by produceState<AiProfileInfo?>(null) { value = tools.profiles.activeInfo() }
     val tracks by produceState(emptyList<Track>(), ids) {
@@ -176,8 +187,13 @@ internal fun AiBatchDialog(model: MainViewModel, ids: Set<String>, onClose: () -
     var running by remember { mutableStateOf(false) }
     var job by remember { mutableStateOf<Job?>(null) }
     var generalError by remember { mutableStateOf<Int?>(null) }
+    val appSettings by model.settings.collectAsStateWithLifecycle()
+    val enabled by model.aiEnabled.collectAsStateWithLifecycle()
+    var writeOffer by remember { mutableStateOf(false) }
+    val authorize = rememberAiWriteAuthorization()
+    LaunchedEffect(enabled) { if (!enabled) { job?.cancel(); onClose() } }
 
-    fun execute(targets: List<Track>, applying: Boolean) {
+    fun execute(targets: List<Track>, applying: Boolean, write: Boolean = false) {
         if (running || targets.isEmpty()) return
         running = true
         generalError = null
@@ -188,9 +204,14 @@ internal fun AiBatchDialog(model: MainViewModel, ids: Set<String>, onClose: () -
                     val outcome = try {
                         if (applying) {
                             val candidate = requireNotNull(outcomes[track.id]?.candidate)
-                            model.applyAiChange(track, candidate)
+                            val result = model.applyAiChange(track, candidate, write, authorize)
                             selected = selected - track.id
-                            AiRow(candidate, R.string.ai_applied, applied = true)
+                            val message = when (result) {
+                                MainViewModel.AiApplied.LOCAL -> R.string.ai_applied
+                                MainViewModel.AiApplied.FILE -> R.string.ai_file_applied
+                                MainViewModel.AiApplied.LOCAL_ONLY -> R.string.ai_local_fallback
+                            }
+                            AiRow(candidate, message, applied = true)
                         } else {
                             val candidate = tools.suggest(track, task, requireNotNull(profile))
                             AiRow(candidate, if (candidate == null) R.string.ai_no_match else null)
@@ -213,14 +234,20 @@ internal fun AiBatchDialog(model: MainViewModel, ids: Set<String>, onClose: () -
     }
 
     val canApply = selected.any { outcomes[it]?.candidate != null && outcomes[it]?.applied != true }
-    AlertDialog(onDismissRequest = { job?.cancel(); onClose() }, title = { Text(stringResource(R.string.ai_tools)) },
+    val pending = tracks.filter { it.id in selected && outcomes[it.id]?.applied != true }
+    if (writeOffer) GlassAlert(onDismissRequest = { writeOffer = false },
+        title = { Text(stringResource(R.string.ai_write_confirm)) },
+        text = { Text(stringResource(R.string.ai_write_scope)) },
+        confirmButton = { TextButton({ writeOffer = false; execute(pending, true, true) }) { Text(stringResource(R.string.metadata_save_file)) } },
+        dismissButton = { TextButton({ writeOffer = false; execute(pending, true) }) { Text(stringResource(R.string.metadata_save_local)) } })
+    GlassAlert(onDismissRequest = { job?.cancel(); onClose() }, title = { Text(stringResource(R.string.ai_tools)) },
         text = {
             Column {
                 Text(stringResource(R.string.ai_batch_privacy), style = MaterialTheme.typography.body2)
                 if (settings?.configured == false) Text(stringResource(R.string.ai_configure_first), color = supportingColor())
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     TextButton({ menu = true }, enabled = !running) { Text(stringResource(task.label)) }
-                    DropdownMenu(menu, { menu = false }) {
+                    GlassMenu(menu, { menu = false }) {
                         AiTask.entries.forEach { kind ->
                             DropdownMenuItem({
                                 menu = false
@@ -259,7 +286,9 @@ internal fun AiBatchDialog(model: MainViewModel, ids: Set<String>, onClose: () -
                 }
             }
         },
-        confirmButton = { TextButton({ execute(tracks.filter { it.id in selected && outcomes[it.id]?.applied != true }, true) },
+        confirmButton = { TextButton({
+            if (task == AiTask.METADATA && appSettings.writeFileTags) writeOffer = true else execute(pending, true)
+        },
             enabled = !running && canApply, modifier = Modifier.testTag("ai-apply-selected")) {
             Text(stringResource(R.string.ai_apply_selected))
         } },
@@ -277,6 +306,8 @@ private fun AiPreview(model: MainViewModel, track: Track, candidate: MusicCandid
                 style = MaterialTheme.typography.caption)
             Text(stringResource(R.string.ai_new_value, display(change.tags.title, change.tags.artist, change.tags.album)),
                 style = MaterialTheme.typography.body2)
+            change.releaseYear?.let { Text(stringResource(R.string.ai_release_year, it), style = MaterialTheme.typography.caption) }
+            change.trackNumber?.let { Text(stringResource(R.string.ai_track_number, it), style = MaterialTheme.typography.caption) }
         }
         is AiChange.Lyrics -> Text(remember(change.text) { parseLyrics(change.text).take(3).joinToString("\n") { it.text } },
             style = MaterialTheme.typography.body2)
@@ -315,12 +346,15 @@ private val AiTask.label get() = when (this) {
     AiTask.COVER -> R.string.ai_find_covers
     AiTask.METADATA -> R.string.ai_fix_metadata
 }
-private val Exception.aiMessage get() = when ((this as? AiFailure)?.issue) {
+internal val Exception.aiMessage get() = when ((this as? AiFailure)?.issue) {
     AiIssue.CONFIGURATION -> R.string.ai_configure_first
     AiIssue.AUTHENTICATION -> R.string.ai_auth_error
     AiIssue.RATE_LIMIT -> R.string.ai_rate_limit
     AiIssue.PROTOCOL -> R.string.ai_protocol_error
     AiIssue.CHANGED -> R.string.ai_changed
+    AiIssue.DISABLED -> R.string.ai_disabled
+    AiIssue.AUDIO -> R.string.ai_audio_unavailable
+    AiIssue.AUDIO_CONFIGURATION -> R.string.ai_audio_configure
     AiIssue.SOURCE -> R.string.ai_source_error
     else -> R.string.ai_network_error
 }

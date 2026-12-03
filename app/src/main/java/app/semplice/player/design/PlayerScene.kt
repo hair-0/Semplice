@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.Divider
-import androidx.compose.material.DropdownMenu
 import androidx.compose.material.DropdownMenuItem
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
@@ -49,11 +48,14 @@ import java.util.Locale
 
 @Composable
 internal fun QueueSheet(model: MainViewModel, now: NowPlaying, close: () -> Unit) {
+    val blur = isGlassBlurAvailable()
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        ApplyWindowFrost(blur)
+        val corners = LocalCornerRadius.current
         Box(Modifier.fillMaxSize()) {
             Box(Modifier.matchParentSize().clickable(onClick = close))
             Surface(Modifier.align(Alignment.BottomCenter).widthIn(max = 640.dp).fillMaxWidth().fillMaxHeight(.76f),
-                shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp), color = MaterialTheme.colors.surface) {
+                shape = RoundedCornerShape(topStart = corners, topEnd = corners), color = frostedSurface(blur)) {
                 Column { QueueScene(model, now, close) }
             }
         }
@@ -142,7 +144,7 @@ private fun QueueRow(model: MainViewModel, song: QueueSong, playing: Boolean, ed
         if (editing) DragOrderHandle(song.entryId, 61.dp, drag)
         else Box {
             GlyphButton(Glyph.More, stringResource(R.string.more), { menu = true })
-            DropdownMenu(menu, { menu = false }) {
+            GlassMenu(menu, { menu = false }) {
                 if (moveUp != null) DropdownMenuItem({ menu = false; moveUp() }) { Text(stringResource(R.string.move_up)) }
                 if (moveDown != null) DropdownMenuItem({ menu = false; moveDown() }) { Text(stringResource(R.string.move_down)) }
                 DropdownMenuItem({ menu = false; remove() }) { Text(stringResource(R.string.remove_from_queue)) }

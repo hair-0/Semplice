@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.AlertDialog
 import androidx.compose.material.Divider
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
@@ -98,7 +97,7 @@ internal fun HistoryScene(model: MainViewModel, bottom: Dp, onBack: () -> Unit) 
             Divider(Modifier.padding(start = 52.dp), color = MaterialTheme.colors.onSurface.copy(alpha = .08f))
         }
     }
-    if (removingAll) AlertDialog(onDismissRequest = { removingAll = false },
+    if (removingAll) GlassAlert(onDismissRequest = { removingAll = false },
         title = { Text(stringResource(R.string.history_clear)) },
         text = { Text(stringResource(R.string.history_clear_body)) },
         confirmButton = { TextButton(onClick = { model.clearHistory(); removingAll = false }) {

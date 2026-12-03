@@ -367,6 +367,40 @@ class PlayerSmokeTest {
         runBlocking { graph.db.library().removeOverride(id) }
     }
 
+    @Test fun manualLyricsSaveBothTimedAndUntimedLinesWithoutEnablingAi() {
+        val player = connect()
+        val uri = fixture("qa.wav", "audio/wav")
+        val id = trackId(uri)
+        val originalAi = graph.aiTools.profiles.enabled.value
+        try {
+            runBlocking { graph.aiTools.profiles.setEnabled(false); graph.library.refreshNow() }
+            waitForTag("track:$id")
+            compose.onNodeWithText("Semplice").assertIsDisplayed()
+            compose.onNodeWithTag("track:$id").performClick()
+            waitPlaying(player, id)
+            compose.runOnIdle { player.pause(); player.seekTo(450L) }
+            compose.onNodeWithTag("open-full-player").performClick()
+            waitForTag("player-controls")
+            compose.onNodeWithTag("player-more").performClick()
+            compose.onNodeWithTag("player-ai-transcribe").assertDoesNotExist()
+            compose.onNodeWithTag("player-edit-lyrics-menu").performClick()
+            waitForTag("lyrics-editor")
+            compose.onNodeWithTag("lyric-text-0").performTextReplacement("Timed QA words")
+            compose.onNodeWithTag("lyric-stamp-0").performClick()
+            compose.onNodeWithTag("lyric-add").performClick()
+            waitForTag("lyric-text-1")
+            compose.onNodeWithTag("lyric-text-1").performTextReplacement("Untimed QA words")
+            compose.onNodeWithTag("lyric-save").performClick()
+            compose.waitUntil(10_000) { runBlocking { graph.lyrics.load(id, null).lines.size } == 2 }
+            val stored = runBlocking { graph.lyrics.load(id, null) }
+            assertEquals(listOf("Timed QA words", "Untimed QA words"), stored.lines.map { it.text })
+            assertTrue(stored.lines.first().timeMs != null)
+            assertEquals(null, stored.lines.last().timeMs)
+        } finally {
+            runBlocking { graph.lyrics.clear(id); graph.aiTools.profiles.setEnabled(originalAi) }
+        }
+    }
+
     @Test fun puttingAnOnlineItemInTheSessionKeepsTheLocalResumeSnapshot() {
         val player = connect()
         val uri = fixture("qa.wav", "audio/wav")
@@ -408,7 +442,7 @@ class PlayerSmokeTest {
         compose.onNodeWithContentDescription(context.getString(R.string.back)).performClick()
         compose.onNodeWithTag("tab-Search").assertIsSelected()
         waitForTag("search-placeholder")
-        assertEquals(setOf("bilibili"), graph.pluginSearch.providerIds)
+        assertEquals(setOf("bilibili", "netease"), graph.pluginSearch.providerIds)
         assertTrue(!runBlocking { graph.settings.settings.first().bilibiliEnabled })
     }
 
@@ -422,6 +456,7 @@ class PlayerSmokeTest {
                 graph.settings.setBilibiliEnabled(true)
                 dao.saveSearch(app.semplice.player.data.SearchRecord("bilibili", first, "QA search one", 100L))
                 dao.saveSearch(app.semplice.player.data.SearchRecord("bilibili", other, "QA search two", 200L))
+                dao.saveSearch(app.semplice.player.data.SearchRecord("netease", other, "QA NetEase", 300L))
             }
             compose.onNodeWithTag("tab-Search").performClick()
             waitForTag("bili-search-input")
@@ -434,6 +469,9 @@ class PlayerSmokeTest {
             compose.onNodeWithTag("search-history-delete").performClick()
             compose.waitUntil(10_000) { runBlocking { dao.searchHistory("bilibili").first().none { it.key == first } } }
             assertTrue(runBlocking { dao.searchHistory("bilibili").first().any { it.key == other } })
+            compose.onNodeWithTag("search-history-clear-all").performClick()
+            compose.onNodeWithText(context.getString(R.string.remove)).performClick()
+            compose.waitUntil(10_000) { runBlocking { dao.searchHistoryCount().first() } == 0 }
             compose.onNodeWithText(context.getString(R.string.done)).performClick()
             compose.onNodeWithTag("search-source-netease").performClick()
             compose.onNodeWithTag("bili-search-submit").assertDoesNotExist()
@@ -442,6 +480,7 @@ class PlayerSmokeTest {
         } finally {
             runBlocking {
                 dao.deleteSearches("bilibili", listOf(first, other))
+                dao.deleteSearches("netease", listOf(other))
                 graph.settings.setBilibiliEnabled(oldEnabled)
             }
         }

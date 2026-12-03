@@ -15,13 +15,33 @@ import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 
+@Serializable
 internal data class LyricLine(val timeMs: Long?, val text: String)
 internal data class LyricSheet(val lines: List<LyricLine> = emptyList(), val imported: Boolean = false) {
+    private val cues = lines.mapIndexedNotNull { index, line -> line.timeMs?.let { it to index } }
+
     fun activeAt(position: Long): Int {
-        if (lines.firstOrNull()?.timeMs == null) return -1
-        val match = lines.binarySearchBy(position) { it.timeMs }
-        return if (match >= 0) match else -match - 2
+        // Use the last cue at or before the clock, even where some lines are still untimed.
+        var low = 0
+        var high = cues.size
+        while (low < high) {
+            val middle = (low + high) ushr 1
+            if (cues[middle].first <= position) low = middle + 1 else high = middle
+        }
+        return cues.getOrNull(low - 1)?.second ?: -1
+    }
+}
+
+internal fun validLyricDraft(lines: List<LyricLine>): Boolean {
+    var previous = 0L
+    return lines.size in 1..5_000 && lines.any { it.text.isNotBlank() } && lines.all {
+        val at = it.timeMs
+        val valid = it.text.length <= 4_000 && '\u0000' !in it.text && (at == null || at >= previous)
+        if (at != null) previous = at
+        valid
     }
 }
 
@@ -29,6 +49,20 @@ private val timeTag = Regex("""\[([0-9]{1,4}):([0-9]{2})(?:[.:]([0-9]{1,3}))?]""
 private val offsetTag = Regex("""\[offset:([+-]?[0-9]+)]""", RegexOption.IGNORE_CASE)
 private val otherTag = Regex("""^\[[A-Za-z][A-Za-z0-9]*:.*]$""")
 private const val MAX_LRC = 512 * 1024
+private const val DRAFT_HEADER = "SempliceLyrics/1\n"
+
+internal fun encodeLyricDraft(lines: List<LyricLine>): ByteArray {
+    if (!validLyricDraft(lines)) throw IOException("Invalid lyric draft")
+    return (DRAFT_HEADER + Json.encodeToString(lines)).encodeToByteArray().also {
+        if (it.size > MAX_LRC) throw IOException("Lyric draft is too large")
+    }
+}
+
+internal fun decodeLyricDraft(text: String): List<LyricLine>? {
+    if (!text.startsWith(DRAFT_HEADER)) return null
+    return runCatching { Json.decodeFromString<List<LyricLine>>(text.removePrefix(DRAFT_HEADER)) }
+        .getOrNull()?.takeIf(::validLyricDraft).orEmpty()
+}
 
 internal fun parseLyrics(text: String): List<LyricLine> {
     if ('\u0000' in text) return emptyList()
@@ -68,7 +102,7 @@ private fun parseBytes(bytes: ByteArray): List<LyricLine> {
     } catch (_: CharacterCodingException) {
         bytes.toString(charset("GB18030"))
     }
-    return parseLyrics(text)
+    return decodeLyricDraft(text) ?: parseLyrics(text)
 }
 
 internal class LyricsStore(private val app: Context) {
@@ -97,8 +131,16 @@ internal class LyricsStore(private val app: Context) {
         save(id, text.encodeToByteArray())
     }
 
+    suspend fun saveDraft(id: String, lines: List<LyricLine>) = withContext(Dispatchers.IO) {
+        write(id, encodeLyricDraft(lines))
+    }
+
     private fun save(id: String, bytes: ByteArray) {
         if (bytes.size > MAX_LRC || parseBytes(bytes).isEmpty()) throw IOException("No lyrics")
+        write(id, bytes)
+    }
+
+    private fun write(id: String, bytes: ByteArray) {
         if (!directory.isDirectory && !directory.mkdirs()) throw IOException("Cannot store LRC")
         val file = file(id)
         val output = file.startWrite()

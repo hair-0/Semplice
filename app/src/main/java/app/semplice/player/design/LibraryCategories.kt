@@ -12,7 +12,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material.AlertDialog
 import androidx.compose.material.Text
 import androidx.compose.material.Switch
 import androidx.compose.material.TextButton
@@ -59,7 +58,7 @@ internal fun EditLibraryCategories(initial: List<LibraryCategory>, initialHidden
     var draft by remember(initial) { mutableStateOf(initial) }
     var hidden by remember(initialHidden) { mutableStateOf(initialHidden) }
     fun move(item: LibraryCategory, by: Int) { draft = moveCategory(draft, item, by) }
-    AlertDialog(
+    GlassAlert(
         onDismissRequest = onClose,
         title = { Text(stringResource(R.string.edit_library_tabs)) },
         text = {

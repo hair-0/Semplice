@@ -18,10 +18,8 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.AlertDialog
 import androidx.compose.material.Checkbox
 import androidx.compose.material.Divider
-import androidx.compose.material.DropdownMenu
 import androidx.compose.material.DropdownMenuItem
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
@@ -143,7 +141,7 @@ private fun ManagePlaylists(entries: List<PlaylistSummary>, starred: Boolean, on
     var ids by remember { mutableStateOf(emptySet<Long>()) }
     var confirm by rememberSaveable { mutableStateOf(false) }
     val verb = stringResource(if (starred) R.string.unstar_playlist else R.string.delete_playlist)
-    AlertDialog(onDismissRequest = onClose, title = { Text(stringResource(R.string.playlist_manage)) },
+    GlassAlert(onDismissRequest = onClose, title = { Text(stringResource(R.string.playlist_manage)) },
         text = {
             LazyColumn(Modifier.heightIn(max = 320.dp)) {
                 items(entries, key = { it.id }) { item ->

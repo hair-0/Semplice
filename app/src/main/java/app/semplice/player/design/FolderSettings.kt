@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.AlertDialog
 import androidx.compose.material.Divider
 import androidx.compose.material.LinearProgressIndicator
 import androidx.compose.material.MaterialTheme
@@ -118,7 +117,7 @@ internal fun FolderSettings(model: MainViewModel, bottom: Dp) {
         }
     }
     removing?.let { uri ->
-        AlertDialog(onDismissRequest = { removing = null },
+        GlassAlert(onDismissRequest = { removing = null },
             title = { Text(stringResource(R.string.folder_remove)) },
             text = { Text(stringResource(R.string.folder_remove_hint)) },
             confirmButton = { TextButton(onClick = { removing = null; model.removeMusicFolder(uri) }) {

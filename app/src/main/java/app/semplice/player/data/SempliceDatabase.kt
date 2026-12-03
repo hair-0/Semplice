@@ -30,9 +30,9 @@ import app.semplice.player.sources.MusicSource
         MusicSource::class, CatalogTrack::class, DownloadTask::class, MusicFolder::class, FolderAudio::class,
         MetadataOverride::class, StarredPlaylist::class, HistoryEntry::class,
         ScanExclusion::class, ListRank::class, ListMode::class, OnlineFavorite::class, SearchRecord::class,
-        PublishedDownload::class,
+        PublishedDownload::class, RecordingDetails::class,
     ],
-    version = 4,
+    version = 5,
 )
 abstract class SempliceDatabase : RoomDatabase() {
     abstract fun library(): LibraryDao
@@ -108,5 +108,12 @@ internal val ManualLibraryMigration = object : Migration(3, 4) {
         db.execSQL("""UPDATE tracks SET available = 0 WHERE ownedByApp = 0 AND documentUri IS NULL
             AND NOT EXISTS (SELECT 1 FROM folder_audio WHERE folder_audio.trackId = tracks.id)
             AND id NOT IN (SELECT trackKey FROM published_downloads)""")
+    }
+}
+
+internal val RecordingDetailsMigration = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("""CREATE TABLE recording_details (trackId TEXT NOT NULL PRIMARY KEY,
+            releaseYear INTEGER, trackNumber INTEGER, source TEXT NOT NULL)""")
     }
 }

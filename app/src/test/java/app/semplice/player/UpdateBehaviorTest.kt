@@ -85,9 +85,9 @@ class UpdateBehaviorTest {
         val blocked = runCatching {
             pacer.search("Piano", 2) { throw PluginFailure(PluginIssue.LIMIT, retryAfterMs = 7000L) }
         }.exceptionOrNull() as PluginFailure
-        assertEquals(1000L, testScheduler.currentTime)
+        assertEquals(0L, testScheduler.currentTime)
         assertEquals(7000L, blocked.retryAfterMs)
-        assertEquals(8000L, pacer.cooldown.value?.untilMs)
+        assertEquals(7000L, pacer.cooldown.value?.untilMs)
         assertEquals(PluginIssue.LIMIT, (runCatching {
             pacer.search("other", 1) { error("should not call the provider") }
         }.exceptionOrNull() as PluginFailure).issue)

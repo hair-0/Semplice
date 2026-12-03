@@ -9,6 +9,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.semplice.player.data.LibraryMigration
 import app.semplice.player.data.HistoryAndFavoritesMigration
 import app.semplice.player.data.ManualLibraryMigration
+import app.semplice.player.data.RecordingDetailsMigration
 import app.semplice.player.data.SempliceDatabase
 import app.semplice.player.downloads.DownloadTask
 import app.semplice.player.downloads.SharedAudio
@@ -45,6 +46,8 @@ class LibraryUpgradeTest {
     @Test fun migratesRealVersionTwoSchemaWithoutDroppingData() = checkUpgrade(2)
 
     @Test fun migratesVersionThreeAndHidesOnlyAutomaticallyDiscoveredTracks() = checkUpgrade(3)
+
+    @Test fun migratesVersionFourAndKeepsExistingLibraryAndRecordingDetails() = checkUpgrade(4)
 
     private fun checkUpgrade(version: Int) = runBlocking(Dispatchers.IO) {
         val name = "semplice-qa-${UUID.randomUUID()}.db"
@@ -90,10 +93,15 @@ class LibraryUpgradeTest {
                 legacy.execSQL("""INSERT INTO metadata_overrides(trackId,title,originalTitle,originalArtist,originalAlbum,fileBacked)
                     VALUES ('media:external_primary:9','Edited','晴天','周杰伦','Legacy',0)""")
             }
+            if (version >= 4) {
+                legacy.execSQL("UPDATE tracks SET available = 0 WHERE id = 'legacy-auto'")
+                legacy.execSQL("""INSERT INTO published_downloads (sourceId,trackId,trackKey)
+                    VALUES ('legacy','file','media:external_primary:9')""")
+            }
             legacy.version = version
         }
         val upgraded = Room.databaseBuilder(context, SempliceDatabase::class.java, name)
-            .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration).build()
+            .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration, RecordingDetailsMigration).build()
         try {
             val key = "media:external_primary:9"
             val track = requireNotNull(upgraded.library().track(key))
@@ -118,6 +126,10 @@ class LibraryUpgradeTest {
             assertEquals(key, upgraded.library().playlists().first().single().coverTrackId)
             upgraded.history().record(HistoryEntry(key, 8, "晴天", "周杰伦", null, null))
             assertEquals(key, upgraded.history().recent().first().single().mediaId)
+            upgraded.organizing().saveRecordingDetails(app.semplice.player.data.RecordingDetails(
+                key, 2003, 3, "https://musicbrainz.org/recording/fixture"))
+            assertEquals(2003, upgraded.organizing().recordingDetailsNow(key)?.releaseYear)
+            assertEquals(3, upgraded.organizing().recordingDetailsNow(key)?.trackNumber)
         } finally {
             upgraded.close()
             context.deleteDatabase(name)

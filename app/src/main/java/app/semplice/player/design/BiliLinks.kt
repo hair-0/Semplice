@@ -5,7 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.material.AlertDialog
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
@@ -51,7 +50,7 @@ internal fun bilibiliAppLink(link: Uri): Uri? {
 @Composable
 internal fun BilibiliFallback(model: MainViewModel, link: String, close: () -> Unit) {
     val context = LocalContext.current
-    AlertDialog(onDismissRequest = close, title = { Text(stringResource(R.string.bili_app_not_available)) },
+    GlassAlert(onDismissRequest = close, title = { Text(stringResource(R.string.bili_app_not_available)) },
         text = { Text(stringResource(R.string.bili_fallback_hint)) },
         confirmButton = { TextButton(onClick = {
             close()

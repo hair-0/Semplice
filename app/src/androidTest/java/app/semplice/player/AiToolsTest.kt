@@ -2,6 +2,7 @@ package app.semplice.player
 
 import android.content.Context
 import android.content.ContextWrapper
+import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semplice.player.ai.AiChange
@@ -12,23 +13,31 @@ import app.semplice.player.ai.AiProfile
 import app.semplice.player.ai.AiProfiles
 import app.semplice.player.ai.AiProtocol
 import app.semplice.player.ai.AiTask
+import app.semplice.player.ai.AiVendor
+import app.semplice.player.ai.AudioTranscriptionSkill
 import app.semplice.player.ai.ModelClient
 import app.semplice.player.ai.MusicCandidate
 import app.semplice.player.ai.MusicLookup
 import app.semplice.player.library.Track
 import app.semplice.player.library.TrackTags
+import app.semplice.player.playback.LyricLine
+import java.io.File
 import java.net.InetAddress
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.OkHttpClient
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
+import okio.Buffer
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -50,14 +59,20 @@ class AiToolsTest {
             profiles.save(saved)
             assertTrue(profiles.activeInfo().configured)
             assertEquals(key, profiles.active()?.key)
+            assertFalse(profiles.enabled.value)
+            assertNull(profiles.audioProfile())
             assertFalse(prefs.all.toString().contains(key))
             assertFalse(prefs.all.toString().contains("fixture-model"))
             val refused = runCatching {
                 profiles.draft(AiProtocol.OPENAI, "https://other.invalid/v1", "fixture-model", "")
             }.exceptionOrNull() as AiFailure
             assertEquals(AiIssue.CONFIGURATION, refused.issue)
+            profiles.save(profiles.draft(AiVendor.GEMINI, AiVendor.GEMINI.endpoint, "fixture-gemini", "separate-key"))
+            assertEquals("separate-key", profiles.active()?.key)
+            assertEquals(key, profiles.draft(AiVendor.OPENAI, "https://example.invalid/v1", "fixture-model", "").key)
             profiles.clear(AiProtocol.OPENAI)
-            assertNull(profiles.active())
+            assertFalse(profiles.info(AiVendor.OPENAI).configured)
+            assertEquals("separate-key", profiles.active()?.key)
         } finally {
             context.deleteSharedPreferences(name)
         }
@@ -79,7 +94,12 @@ class AiToolsTest {
                 override suspend fun candidates(track: Track, task: AiTask) = listOf(candidate)
                 override suspend fun cover(release: String): ByteArray = error("No cover requested")
             }
-            val tools = AiLibraryTools(AiProfiles(context), lookup, ModelClient(transport))
+            val isolated = object : ContextWrapper(context) {
+                override fun getSharedPreferences(name: String?, mode: Int) =
+                    context.getSharedPreferences("ai-network-fixture", mode)
+            }
+            val profiles = AiProfiles(isolated).apply { setEnabled(true) }
+            val tools = AiLibraryTools(profiles, lookup, ModelClient(transport))
             val a = AiProfile(AiProtocol.OPENAI, server.url("/v1/").toString(), "fixture-model", "test-only")
             val b = a.copy(protocol = AiProtocol.ANTHROPIC)
             val track = Track("private-id", "content://private/path", title = "Fixture", artist = "QA", durationMs = 10_000)
@@ -112,9 +132,40 @@ class AiToolsTest {
                 .headersDelay(3, TimeUnit.SECONDS).build())
             val pending = async { tools.suggest(track, AiTask.METADATA, a) }
             assertNotNull(server.takeRequest(3, TimeUnit.SECONDS))
-            pending.cancelAndJoin()
+            profiles.setEnabled(false)
+            pending.join()
             assertTrue(pending.isCancelled)
+            assertEquals(AiIssue.DISABLED, (runCatching { tools.test(a) }.exceptionOrNull() as AiFailure).issue)
             assertNull(context.sempliceGraph.library.track(track.id))
+        }
+    }
+
+    @Test fun transcriptionUsesOnlyNativeOpenAiAndDoesNotSendSongNameOrFabricateCues() = runBlocking(Dispatchers.IO) {
+        val audio = File.createTempFile("private-filename-", ".wav", context.cacheDir)
+        try {
+            audio.writeText("test audio bytes")
+            val transport = OkHttpClient.Builder().addInterceptor { chain ->
+                val request = chain.request()
+                assertEquals("https://api.openai.com/v1/audio/transcriptions", request.url.toString())
+                assertEquals("Bearer test-key", request.header("Authorization"))
+                assertEquals("POST", request.method)
+                val content = Buffer().also { request.body!!.writeTo(it) }.readUtf8()
+                assertTrue(content.contains("filename=\"audio.wav\""))
+                assertTrue(content.contains("gpt-transcribe"))
+                assertFalse(content.contains(audio.name) || content.contains("Private Song Name"))
+                Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                    .body("""{"text":"Transcribed\nNo timeline"}""".toResponseBody("application/json".toMediaType())).build()
+            }.build()
+            val track = Track("local-edit", Uri.fromFile(audio).toString(), title = "Private Song Name")
+            val profile = AiProfile(AiProtocol.OPENAI, "https://api.openai.com/v1", "fixture-model", "test-key")
+            val skill = AudioTranscriptionSkill(transport)
+            assertEquals(listOf(LyricLine(null, "Transcribed"), LyricLine(null, "No timeline")), skill.run(context, track, profile))
+            val rejected = runCatching { skill.run(context, track, profile.copy(base = "https://example.invalid/v1")) }
+                .exceptionOrNull() as AiFailure
+            assertEquals(AiIssue.AUDIO, rejected.issue)
+            assertTrue(context.cacheDir.listFiles().orEmpty().none { it.name.startsWith("transcribe-") })
+        } finally {
+            audio.delete()
         }
     }
 }

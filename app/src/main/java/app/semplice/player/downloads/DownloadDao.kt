@@ -55,6 +55,12 @@ interface DownloadDao {
     @Query("DELETE FROM downloads WHERE token = :token")
     suspend fun deleteRecord(token: String)
 
+    @Query("DELETE FROM downloads WHERE stage IN ('COMPLETE', 'FAILED', 'CANCELLED')")
+    suspend fun clearHistory()
+
+    @Query("SELECT COUNT(*) FROM downloads WHERE stage IN ('COMPLETE', 'FAILED', 'CANCELLED')")
+    fun historyCount(): Flow<Int>
+
     @Query("UPDATE downloads SET stage = 'CANCELLED' WHERE token = :token AND stage IN ('QUEUED', 'DOWNLOADING', 'FINISHING')")
     suspend fun interruptForRemoval(token: String)
 

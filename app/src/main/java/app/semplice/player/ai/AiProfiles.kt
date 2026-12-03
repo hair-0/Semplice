@@ -21,39 +21,69 @@ internal class AiProfiles(context: Context) {
     private val lock = Mutex()
     private val alias = "semplice-model-profiles-v1"
 
-    suspend fun info(protocol: AiProtocol): AiProfileInfo = withContext(Dispatchers.IO) {
+    private val mutableEnabled = kotlinx.coroutines.flow.MutableStateFlow(store.getBoolean("enabled",
+        store.getString("active", null)?.let { store.contains(it) } == true))
+    val enabled: kotlinx.coroutines.flow.StateFlow<Boolean> = mutableEnabled
+
+    internal suspend fun setEnabled(value: Boolean) = withContext(Dispatchers.IO) {
         lock.withLock {
-            val active = activeProtocol()
-            val old = load(protocol)
-            AiProfileInfo(protocol, old?.base ?: protocol.defaultBase, old?.model.orEmpty(), old != null, active == protocol)
+            if (!store.edit().putBoolean("enabled", value).commit()) throw AiFailure(AiIssue.CONFIGURATION)
+            mutableEnabled.value = value
         }
     }
-    suspend fun activeInfo(): AiProfileInfo = info(activeProtocol())
 
-    suspend fun active(): AiProfile? = withContext(Dispatchers.IO) { lock.withLock { load(activeProtocol()) } }
+    private fun activeVendor() = AiVendor.entries.firstOrNull { it.name == store.getString("active_slot", null) } ?: AiVendor.OPENAI
+    private fun slot(vendor: AiVendor) = "model:" + vendor.name
 
-    suspend fun draft(protocol: AiProtocol, base: String, model: String, secret: String): AiProfile = withContext(Dispatchers.IO) {
+    suspend fun info(vendor: AiVendor): AiProfileInfo = withContext(Dispatchers.IO) {
+        lock.withLock { migrate(); describe(vendor) }
+    }
+    suspend fun info(protocol: AiProtocol): AiProfileInfo = info(AiVendor.native(protocol))
+    suspend fun activeInfo(): AiProfileInfo = withContext(Dispatchers.IO) {
+        lock.withLock { migrate(); describe(activeVendor()) }
+    }
+    suspend fun active(): AiProfile? = withContext(Dispatchers.IO) {
+        lock.withLock { migrate(); load(slot(activeVendor())) }
+    }
+    internal suspend fun audioProfile(): AiProfile? = withContext(Dispatchers.IO) {
         lock.withLock {
-            val endpoint = apiEndpoint(base, protocol)
-            val previous = load(protocol)
-            val key = secret.trim().ifEmpty {
-                previous?.takeIf { apiEndpoint(it.base, protocol) == endpoint }?.key.orEmpty()
+            migrate()
+            load(slot(AiVendor.OPENAI))?.takeIf {
+                apiEndpoint(it.base, it.protocol) == apiEndpoint(AiVendor.OPENAI.endpoint, AiProtocol.OPENAI)
             }
-            if (key.isEmpty() || key.length > 4096 || key.any { it.isISOControl() || it.code > 126 } ||
+        }
+    }
+
+    private fun describe(vendor: AiVendor): AiProfileInfo {
+        val stored = load(slot(vendor))
+        return AiProfileInfo(vendor.protocol, stored?.base ?: vendor.endpoint, stored?.model.orEmpty(),
+            stored != null, activeVendor() == vendor, vendor)
+    }
+
+    suspend fun draft(protocol: AiProtocol, base: String, model: String, secret: String): AiProfile =
+        draft(AiVendor.native(protocol), base, model, secret)
+
+    suspend fun draft(vendor: AiVendor, base: String, model: String, secret: String): AiProfile = withContext(Dispatchers.IO) {
+        lock.withLock {
+            migrate()
+            val endpoint = apiEndpoint(base, vendor.protocol)
+            val previous = load(slot(vendor))
+            val secretValue = secret.trim().ifEmpty {
+                previous?.takeIf { apiEndpoint(it.base, it.protocol) == endpoint }?.key.orEmpty()
+            }
+            if (secretValue.isEmpty() || secretValue.length > 4096 || secretValue.any { it.isISOControl() || it.code > 126 } ||
                 model.isBlank() || model.length > 200) throw AiFailure(AiIssue.CONFIGURATION)
-            AiProfile(protocol, endpoint.toString(), model.trim(), key)
+            AiProfile(vendor.protocol, endpoint.toString(), model.trim(), secretValue, vendor)
         }
     }
 
     suspend fun save(profile: AiProfile) = withContext(Dispatchers.IO) {
         lock.withLock {
             try {
-                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                cipher.init(Cipher.ENCRYPT_MODE, key())
-                cipher.updateAAD(profile.protocol.name.encodeToByteArray())
-                val encrypted = cipher.doFinal(Json.encodeToString(profile).encodeToByteArray())
-                check(store.edit().putString(profile.protocol.name, Base64.encodeToString(cipher.iv + encrypted, Base64.NO_WRAP))
-                    .putString("active", profile.protocol.name).commit())
+                migrate()
+                require(profile.vendor.protocol == profile.protocol)
+                check(store.edit().putString(slot(profile.vendor), seal(profile, slot(profile.vendor)))
+                    .putString("active_slot", profile.vendor.name).commit())
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -62,22 +92,41 @@ internal class AiProfiles(context: Context) {
         }
     }
 
-    suspend fun clear(protocol: AiProtocol) = withContext(Dispatchers.IO) {
-        lock.withLock { check(store.edit().remove(protocol.name).commit()) }
+    suspend fun clear(vendor: AiVendor) = withContext(Dispatchers.IO) {
+        lock.withLock { migrate(); check(store.edit().remove(slot(vendor)).commit()) }
+    }
+    suspend fun clear(protocol: AiProtocol) = clear(AiVendor.native(protocol))
+
+    private fun migrate() {
+        if (store.getBoolean("slots_v2", false)) return
+        val edit = store.edit()
+        val active = store.getString("active", null)
+        for (protocol in AiProtocol.entries) {
+            val legacy = load(protocol.name)?.takeIf { it.protocol == protocol } ?: continue
+            val preset = AiVendor.recognize(protocol, legacy.base)
+            edit.putString(slot(preset), seal(legacy.copy(vendor = preset), slot(preset)))
+            if (active == protocol.name) edit.putString("active_slot", preset.name)
+            edit.remove(protocol.name)
+        }
+        check(edit.putBoolean("enabled", mutableEnabled.value).putBoolean("slots_v2", true).commit())
     }
 
-    private fun activeProtocol() = AiProtocol.entries.firstOrNull { it.name == store.getString("active", null) } ?: AiProtocol.OPENAI
+    private fun seal(profile: AiProfile, slot: String): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key())
+        cipher.updateAAD(slot.encodeToByteArray())
+        return Base64.encodeToString(cipher.iv + cipher.doFinal(Json.encodeToString(profile).encodeToByteArray()), Base64.NO_WRAP)
+    }
 
-    private fun load(protocol: AiProtocol): AiProfile? {
-        val stored = store.getString(protocol.name, null) ?: return null
+    private fun load(slot: String): AiProfile? {
+        val stored = store.getString(slot, null) ?: return null
         return runCatching {
             val bytes = Base64.decode(stored, Base64.NO_WRAP)
             require(bytes.size > 28)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
-            cipher.updateAAD(protocol.name.encodeToByteArray())
+            cipher.updateAAD(slot.encodeToByteArray())
             Json.decodeFromString<AiProfile>(cipher.doFinal(bytes.copyOfRange(12, bytes.size)).decodeToString())
-                .takeIf { it.protocol == protocol }
         }.getOrNull()
     }
 

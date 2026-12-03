@@ -2,7 +2,6 @@ package app.semplice.player.design
 
 import android.graphics.Bitmap
 import android.net.Uri
-import androidx.compose.material.AlertDialog
 import androidx.compose.material.Checkbox
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.LaunchedEffect
@@ -56,6 +55,11 @@ import app.semplice.player.MainViewModel
 import app.semplice.player.R
 import app.semplice.player.downloads.DownloadStage
 import app.semplice.player.plugins.BiliAction
+import app.semplice.player.plugins.BILI_ID
+import app.semplice.player.plugins.NETEASE_ID
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import app.semplice.player.plugins.PluginIssue
 import app.semplice.player.plugins.BiliQuery
 import app.semplice.player.plugins.parseBiliQuery
@@ -95,29 +99,39 @@ internal fun SearchScene(model: MainViewModel, bottom: Dp, onDownloads: () -> Un
         if (!openOfficialBilibili(context, Uri.parse(url))) fallback = url
     }
     TopLine(stringResource(R.string.nav_search)) {
-        if (!netease) GlyphButton(Glyph.Clock, stringResource(R.string.search_history), { history = true },
+        GlyphButton(Glyph.Clock, stringResource(R.string.search_history), { history = true },
             Modifier.testTag("search-history"))
-        GlyphButton(Glyph.Settings, stringResource(R.string.plugin_management), onManagePlugins)
         GlyphButton(Glyph.Download, stringResource(R.string.download_manager), onDownloads, Modifier.testTag("search-downloads"))
+        GlyphButton(Glyph.Puzzle, stringResource(R.string.plugin_management), onManagePlugins, Modifier.testTag("search-plugins"))
     }
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         ChoicePill(stringResource(R.string.bili_name), !netease, { netease = false }, Modifier.testTag("search-source-bili"))
         ChoicePill(stringResource(R.string.netease_search), netease, {
             netease = true
             focus.clearFocus()
-            browser.clear()
         }, Modifier.testTag("search-source-netease"))
     }
-    if (history) SearchHistoryDialog(model, { history = false }, preferences.bilibiliEnabled) {
-        input = it; model.searchBilibili(it); history = false
+    if (history) SearchHistoryDialog(model, if (netease) NETEASE_ID else BILI_ID,
+        { history = false }, if (netease) preferences.neteaseEnabled else preferences.bilibiliEnabled) {
+        if (netease) model.searchNetease(it)
+        else { input = it; model.searchBilibili(it) }
+        history = false
     }
     fallback?.let { BilibiliFallback(model, it) { fallback = null } }
+    if (netease && preferences.neteaseEnabled) {
+        NeteaseSearchContent(model, bottom)
+        return
+    }
     if (netease || !preferences.bilibiliEnabled) {
         LazyColumn(contentPadding = PaddingValues(top = 16.dp, bottom = bottom + 8.dp),
             modifier = Modifier.fillMaxWidth().testTag("search-placeholder")) {
             item {
                 if (netease) EmptyScene(Glyph.Search, stringResource(R.string.netease_search),
-                    stringResource(R.string.netease_pending))
+                    stringResource(R.string.netease_disabled)) {
+                    TextButton(onClick = onManagePlugins, modifier = Modifier.testTag("netease-manage-plugins")) {
+                        Text(stringResource(R.string.plugin_management))
+                    }
+                }
                 else EmptyScene(Glyph.Search, stringResource(R.string.bili_name), stringResource(R.string.bili_disabled)) {
                     TextButton(onClick = onManagePlugins, modifier = Modifier.testTag("search-manage-plugins")) {
                         Text(stringResource(R.string.plugin_management))
@@ -228,13 +242,20 @@ internal fun SearchScene(model: MainViewModel, bottom: Dp, onDownloads: () -> Un
 }
 
 @Composable
-private fun SearchHistoryDialog(model: MainViewModel, close: () -> Unit, canSearch: Boolean, run: (String) -> Unit) {
-    val rows by model.searchHistory.collectAsStateWithLifecycle(emptyList())
+private fun SearchHistoryDialog(model: MainViewModel, provider: String, close: () -> Unit, canSearch: Boolean, run: (String) -> Unit) {
+    val rows by remember(provider) { model.searchHistory(provider) }.collectAsStateWithLifecycle(emptyList())
+    val total by model.searchHistoryCount.collectAsStateWithLifecycle(0)
+    val scope = rememberCoroutineScope()
+    var clear by rememberSaveable { mutableStateOf(false) }
     var editing by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable { mutableStateOf(emptyList<String>()) }
-    AlertDialog(onDismissRequest = close, title = { Text(stringResource(R.string.search_history)) },
+    GlassAlert(onDismissRequest = close, title = { Text(stringResource(R.string.search_history)) },
         text = {
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp).testTag("search-history-list")) {
+                item {
+                    TextButton(onClick = { clear = true }, enabled = total > 0,
+                        modifier = Modifier.testTag("search-history-clear-all")) { Text(stringResource(R.string.clear_history)) }
+                }
                 if (rows.isEmpty()) item { Text(stringResource(R.string.search_history_empty)) }
                 items(rows, key = { it.key }) { row ->
                     val checked = row.key in selected
@@ -251,7 +272,7 @@ private fun SearchHistoryDialog(model: MainViewModel, close: () -> Unit, canSear
         confirmButton = {
             TextButton(onClick = {
                 if (editing) {
-                    model.deleteSearchHistory(selected.toSet()); selected = emptyList(); editing = false
+                    model.deleteSearchHistory(provider, selected.toSet()); selected = emptyList(); editing = false
                 } else editing = true
             }, enabled = if (editing) selected.isNotEmpty() else rows.isNotEmpty(),
                 modifier = Modifier.testTag(if (editing) "search-history-delete" else "search-history-edit")) {
@@ -259,10 +280,25 @@ private fun SearchHistoryDialog(model: MainViewModel, close: () -> Unit, canSear
             }
         },
         dismissButton = { TextButton(close) { Text(stringResource(R.string.done)) } })
+    if (clear) ConfirmDialog(stringResource(R.string.clear_history), stringResource(R.string.search_clear_all_hint),
+        onClose = { clear = false }, confirm = {
+            clear = false
+            scope.launch {
+                try {
+                    model.clearSearchHistory()
+                    selected = emptyList()
+                    editing = false
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    model.showMessage(R.string.action_failed)
+                }
+            }
+        })
 }
 
 @Composable
-private fun SearchArtwork(model: MainViewModel, url: String?) {
+internal fun SearchArtwork(model: MainViewModel, url: String?) {
     key(url) {
         val bitmap by produceState<Bitmap?>(null) { value = url?.let { model.biliArtwork.load(it) } }
         Box(Modifier.size(width = 88.dp, height = 50.dp).clip(RoundedCornerShape(6.dp))
@@ -275,7 +311,7 @@ private fun SearchArtwork(model: MainViewModel, url: String?) {
 }
 
 @Composable
-private fun SearchTrackText(title: String, artist: String, time: Long, modifier: Modifier) {
+internal fun SearchTrackText(title: String, artist: String, time: Long, modifier: Modifier) {
     Column(modifier.padding(end = 8.dp)) {
         Text(title, style = MaterialTheme.typography.subtitle1, maxLines = 2, overflow = TextOverflow.Ellipsis)
         val secondary = listOf(artist, formatTime(time).takeIf { time > 0 }.orEmpty())

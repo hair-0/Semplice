@@ -18,11 +18,9 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.AlertDialog
 import androidx.compose.material.Divider
 import androidx.compose.material.Checkbox
 import androidx.activity.compose.BackHandler
-import androidx.compose.material.DropdownMenu
 import androidx.compose.material.DropdownMenuItem
 import androidx.compose.material.LinearProgressIndicator
 import androidx.compose.material.MaterialTheme
@@ -42,6 +40,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -76,23 +80,24 @@ internal fun SongsScene(model: MainViewModel, playingId: String?, bottom: Dp, on
     var batchPlaylist by rememberSaveable { mutableStateOf(false) }
     var newPlaylist by rememberSaveable { mutableStateOf(false) }
     var aiTools by rememberSaveable { mutableStateOf(false) }
+    val aiEnabled by model.aiEnabled.collectAsStateWithLifecycle()
     val selection = TrackSelection(order = order)
     val entryIds = remember(selected) { selected.toSet() }
     val closeSelection = { selecting = false; selected = emptyList<String>() }
     BackHandler(selecting, onBack = closeSelection)
-    TopLine(if (selecting) stringResource(R.string.selected_count, selected.size) else stringResource(R.string.local_library),
-        onBack = closeSelection.takeIf { selecting }) {
+    TopLine(if (selecting) stringResource(R.string.selected_count, selected.size) else stringResource(R.string.app_name),
+        onBack = closeSelection.takeIf { selecting }, wordmark = !selecting) {
         if (selecting) {
             GlyphButton(Glyph.Plus, stringResource(R.string.add_to_playlist), { batchPlaylist = true },
                 Modifier.testTag("batch-add-to-playlist"), enabled = selected.isNotEmpty())
-            GlyphButton(Glyph.Source, stringResource(R.string.ai_tools), { aiTools = true },
+            if (aiEnabled) GlyphButton(Glyph.Lightbulb, stringResource(R.string.ai_tools), { aiTools = true },
                 Modifier.testTag("batch-ai-tools"), enabled = selected.isNotEmpty())
         } else {
             Text(pluralStringResource(R.plurals.library_count, count, count),
                 style = MaterialTheme.typography.caption, color = supportingColor())
-            SortMenu(order, { order = it })
             GlyphButton(Glyph.MultiSelect, stringResource(R.string.select_songs), { selecting = true },
                 Modifier.testTag("songs-multiselect"), enabled = count > 0)
+            SortMenu(order, { order = it })
         }
     }
     val alphabetFlow = remember(order) { model.library.alphabet(order) }
@@ -100,7 +105,7 @@ internal fun SongsScene(model: MainViewModel, playingId: String?, bottom: Dp, on
     val shortcuts = preferences.showHistoryShortcut || preferences.showDownloadsShortcut
     SongList(model, selection, playingId, bottom, R.string.empty_library, R.string.empty_songs_detail,
         alphabet = positions.takeIf { preferences.alphabet && order != TrackOrder.RECENT && !selecting }.orEmpty(),
-        headerCount = if (shortcuts) 1 else 0, selected = entryIds,
+        headerCount = if (shortcuts) 1 else 0, selected = entryIds, numberCount = count,
         selectTrack = if (selecting) ({ id -> selected = if (id in entryIds) selected - id else selected + id }) else null) {
         if (shortcuts) item(key = "songs-shortcuts") {
             HomeShortcuts(model, preferences.showHistoryShortcut, preferences.showDownloadsShortcut, onHistory, onDownloads)
@@ -116,7 +121,7 @@ internal fun SongsScene(model: MainViewModel, playingId: String?, bottom: Dp, on
             newPlaylist = false
             model.addBatchToPlaylist(null, it, selection, entryIds, closeSelection)
         })
-    if (aiTools) AiBatchDialog(model, entryIds) { aiTools = false }
+    if (aiEnabled && aiTools) AiBatchDialog(model, entryIds) { aiTools = false }
 }
 
 @Composable
@@ -191,7 +196,7 @@ private fun SortMenu(order: TrackOrder, onSort: (TrackOrder) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         GlyphButton(Glyph.Sort, stringResource(R.string.sort), { open = true })
-        DropdownMenu(open, { open = false }) {
+        GlassMenu(open, { open = false }) {
             TrackOrder.entries.filterNot { it == TrackOrder.CUSTOM }.forEach { item ->
                 DropdownMenuItem(onClick = { onSort(item); open = false }) {
                     Text(stringResource(item.label), Modifier.weight(1f))
@@ -253,7 +258,7 @@ internal fun PinOnlyMenu(pinned: Boolean, onPin: () -> Unit) {
     var show by remember { mutableStateOf(false) }
     Box {
         GlyphButton(Glyph.More, stringResource(R.string.more), { show = true })
-        DropdownMenu(show, { show = false }) { PinMenuItem(pinned) { show = false; onPin() } }
+        GlassMenu(show, { show = false }) { PinMenuItem(pinned) { show = false; onPin() } }
     }
 }
 
@@ -268,12 +273,13 @@ private fun OnlineFavoritesList(model: MainViewModel, entries: List<OnlineFavori
                 .padding(start = 20.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(row.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(row.artist.ifBlank { "bilibili" }, color = supportingColor(), style = MaterialTheme.typography.caption)
+                    Text(row.artist.ifBlank { stringResource(if (row.provider == "netease") R.string.netease_search else R.string.bili_name) },
+                        color = supportingColor(), style = MaterialTheme.typography.caption)
                 }
                 if (ranks[row.key]?.pinned == true) GlyphIcon(Glyph.StarOn, size = 15.dp)
                 Box {
                     GlyphButton(Glyph.More, stringResource(R.string.more), { menu = true })
-                    DropdownMenu(menu, { menu = false }) {
+                    GlassMenu(menu, { menu = false }) {
                         PinMenuItem(ranks[row.key]?.pinned == true) { menu = false; model.togglePin(scope, row.key) }
                         DropdownMenuItem({ menu = false; model.removeOnlineFavorite(row) }) {
                             Text(stringResource(R.string.favorite_remove))
@@ -329,7 +335,7 @@ internal fun PlaylistDetailScene(
             modifier = Modifier.testTag("playlist-add-songs"))
         Box {
             GlyphButton(Glyph.More, stringResource(R.string.more), { menu = true })
-            DropdownMenu(menu, { menu = false }) {
+            GlassMenu(menu, { menu = false }) {
                 if (playlist != null) DropdownMenuItem({
                     menu = false
                     model.setPlaylistStar(id, !playlist.starred)
@@ -358,7 +364,7 @@ private fun PlaylistSongPicker(model: MainViewModel, playlistId: Long, onClose: 
     var query by rememberSaveable { mutableStateOf("") }
     val songs = remember(query) { model.library.tracks(TrackSelection(query = query)) }.collectAsLazyPagingItems()
     val members by remember(playlistId) { model.library.playlistMembers(playlistId) }.collectAsStateWithLifecycle(emptySet())
-    AlertDialog(
+    GlassAlert(
         onDismissRequest = onClose,
         title = { Text(stringResource(R.string.playlist_add_songs)) },
         text = {
@@ -404,7 +410,7 @@ internal fun SongList(
     model: MainViewModel, selection: TrackSelection, playingId: String?, bottom: Dp,
     empty: Int, detail: Int? = null, playlistId: Long? = null, allowPlaylistActions: Boolean = false,
     alphabet: Map<String, Int> = emptyMap(), headerCount: Int = 0,
-    selected: Set<String> = emptySet(), selectTrack: ((String) -> Unit)? = null,
+    selected: Set<String> = emptySet(), selectTrack: ((String) -> Unit)? = null, numberCount: Int? = null,
     header: LazyListScope.() -> Unit = {},
 ) {
     var requestedRank by rememberSaveable(selection.order) { mutableIntStateOf(-1) }
@@ -433,6 +439,13 @@ internal fun SongList(
     }
     val favorites by model.favorites.collectAsStateWithLifecycle()
     val ranks = if (selection.scope.isNotBlank()) listRanks(model, selection.scope) else emptyMap()
+    val measurer = rememberTextMeasurer()
+    val numberStyle = MaterialTheme.typography.caption.copy(fontFeatureSettings = "tnum")
+    val density = LocalDensity.current
+    val digits = (numberCount ?: 1).toString().length.coerceAtLeast(1)
+    val numberWidth = remember(measurer, numberStyle, density, digits) {
+        with(density) { measurer.measure("8".repeat(digits), numberStyle).size.width.toDp() + 6.dp }
+    }
     Box(Modifier.fillMaxSize()) {
         val awaitingJump = jumpPending && songs.itemCount == 0 && songs.loadState.refresh is LoadState.Loading
         if (awaitingJump) {
@@ -451,7 +464,8 @@ internal fun SongList(
                         return@items
                     }
                     TrackRow(model, track, track.id in favorites, track.id == playingId, playlistId, allowPlaylistActions,
-                        selection.scope, ranks[track.id]?.pinned == true, track.id in selected, selectTrack != null) {
+                        selection.scope, ranks[track.id]?.pinned == true, track.id in selected, selectTrack != null,
+                        if (numberCount == null) null else index + 1, numberWidth) {
                         if (selectTrack != null) selectTrack(track.id) else model.play(track, selection)
                     }
                 }
@@ -475,7 +489,7 @@ internal fun SongList(
 private fun TrackRow(
     model: MainViewModel, track: Track, favored: Boolean, playing: Boolean, playlistId: Long?,
     allowPlaylistActions: Boolean, scope: String, pinned: Boolean, checked: Boolean, selecting: Boolean,
-    onPlay: () -> Unit,
+    number: Int?, numberWidth: Dp, onPlay: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     var playlistPicker by rememberSaveable { mutableStateOf(false) }
@@ -489,8 +503,12 @@ private fun TrackRow(
             .testTag("track:" + track.id).padding(start = 20.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Artwork(track, model.covers, 46.dp)
-        Column(Modifier.weight(1f).padding(start = 12.dp, end = 4.dp)) {
+        if (number != null) Text(number.toString(),
+            Modifier.width(numberWidth).padding(end = 5.dp).testTag("song-number:" + track.id),
+            color = supportingColor(), style = MaterialTheme.typography.caption.copy(fontFeatureSettings = "tnum"),
+            textAlign = TextAlign.End, maxLines = 1)
+        Artwork(track, model.covers, if (number == null) 46.dp else 38.dp)
+        Column(Modifier.weight(1f).padding(start = 10.dp, end = 4.dp)) {
             Text(track.title.ifBlank { stringResource(R.string.unknown_title) }, style = MaterialTheme.typography.subtitle1,
                 color = color.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val description = listOf(track.artist, track.album).filter(String::isNotBlank).joinToString("  ·  ")
@@ -498,12 +516,12 @@ private fun TrackRow(
                 color = supportingColor(), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (pinned) GlyphIcon(Glyph.StarOn, tint = LocalDecorativeAccent.current, size = 15.dp)
-        if (favored) GlyphIcon(Glyph.HeartOn, tint = color.primary, size = 15.dp)
+        if (favored) GlyphIcon(Glyph.HeartOn, tint = favoriteInk(), size = 16.dp)
         if (selecting) Checkbox(checked, { onPlay() }, Modifier.testTag("select-track:" + track.id))
         else Box {
             GlyphButton(Glyph.More, stringResource(R.string.more), { menu = true },
                 modifier = Modifier.testTag("track-menu:" + track.id))
-            DropdownMenu(menu, { menu = false }) {
+            GlassMenu(menu, { menu = false }) {
                 if (scope.isNotBlank()) PinMenuItem(pinned) { menu = false; model.togglePin(scope, track.id) }
                 DropdownMenuItem({ menu = false; chooseCover() }) { Text(stringResource(R.string.cover_change)) }
                 DropdownMenuItem({ menu = false; model.changeCover(track.id, null) }) { Text(stringResource(R.string.cover_reset)) }
@@ -536,7 +554,7 @@ private fun TrackRow(
 
 @Composable
 private fun PlaylistPicker(items: List<PlaylistSummary>, onClose: () -> Unit, onNew: () -> Unit, onSelect: (Long) -> Unit) {
-    AlertDialog(onDismissRequest = onClose,
+    GlassAlert(onDismissRequest = onClose,
         title = { Text(stringResource(R.string.add_to_playlist)) },
         text = {
             LazyColumn(Modifier.heightIn(max = 280.dp)) {

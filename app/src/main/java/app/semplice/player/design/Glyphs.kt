@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
 internal enum class Glyph {
     Library, Search, Source, Settings, Back, Down, Forward, Import, Reload, Play, Pause, Previous, Next,
     Shuffle, Repeat, RepeatOne, Queue, Music, Heart, HeartOn, More, Sort, Close, Plus, Download, Check,
-    Up, Trash, ArrowDown, Brightness, Moon, Language, Info, Clock, Edit, Reorder, Share, Star, StarOn, Comment, Equalizer, MultiSelect,
+    Up, Trash, ArrowDown, Brightness, Moon, Language, Info, Clock, Edit, Reorder, Share, Star, StarOn, Comment, Equalizer, MultiSelect, Puzzle, Palette, Lightbulb,
 }
 
 @Composable
@@ -89,6 +89,24 @@ private fun DrawScope.paintGlyph(glyph: Glyph, tint: Color) {
                 moveTo(12f, 3f); cubicTo(6f, 7.5f, 6f, 16.5f, 12f, 21f)
                 cubicTo(18f, 16.5f, 18f, 7.5f, 12f, 3f)
             }
+        }
+        Glyph.Puzzle -> path {
+            moveTo(3f, 8f); lineTo(8f, 8f); lineTo(8f, 6f)
+            cubicTo(8f, 2.5f, 14f, 2.5f, 14f, 6f)
+            lineTo(14f, 8f); lineTo(20f, 8f); lineTo(20f, 12f)
+            cubicTo(16f, 11f, 16f, 17f, 20f, 16f)
+            lineTo(20f, 21f); lineTo(3f, 21f); close()
+        }
+        Glyph.Palette -> {
+            path { moveTo(21f, 12f); cubicTo(21f, 4f, 13f, 1f, 7f, 5f)
+                cubicTo(1f, 9f, 2f, 17f, 8f, 20f); cubicTo(13f, 23f, 17f, 20f, 15f, 16f)
+                cubicTo(14f, 14f, 15f, 13f, 17f, 13f); cubicTo(19f, 13f, 21f, 14f, 21f, 12f); close() }
+            dot(7f, 11f); dot(10f, 7.5f); dot(15f, 7.5f); dot(7f, 15f)
+        }
+        Glyph.Lightbulb -> {
+            path { moveTo(10f, 17f); lineTo(10f, 15.5f); cubicTo(3f, 12f, 6f, 4f, 12f, 4f)
+                cubicTo(18f, 4f, 21f, 12f, 14f, 15.5f); lineTo(14f, 17f); close() }
+            line(10, 20, 14, 20); line(11, 22, 13, 22)
         }
         Glyph.Comment -> {
             path { moveTo(4f, 4f); lineTo(20f, 4f); lineTo(20f, 16f); lineTo(10f, 16f);

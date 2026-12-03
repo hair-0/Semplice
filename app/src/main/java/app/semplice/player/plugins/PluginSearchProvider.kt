@@ -18,6 +18,9 @@ data class PluginSearchResult(
     val artist: String = "",
     val durationMs: Long = 0,
     val artwork: HttpUrl? = null,
+    val album: String = "",
+    val releaseYear: Int? = null,
+    val trackNumber: Int? = null,
 )
 
 data class PluginSearchPage(val results: List<PluginSearchResult>, val nextPage: Int?)
@@ -33,7 +36,23 @@ data class PluginTrack(
     val artwork: HttpUrl? = null,
 )
 
-data class PluginAudio(val urls: List<HttpUrl>, val referer: String)
+data class PreviewClip(val startMs: Long, val endMs: Long)
+data class PluginAudio(val urls: List<HttpUrl>, val referer: String, val preview: PreviewClip? = null)
+
+internal fun sourceTrackId(provider: String, source: String, track: String): PluginTrackId? = when (provider) {
+    BILI_ID -> biliTrackId(source, track)
+    NETEASE_ID -> if (source == track) neteaseTrackId(source) else null
+    else -> null
+}
+
+internal fun onlineMediaId(mediaId: String): PluginTrackId? {
+    if (!mediaId.startsWith("plugin:")) return null
+    val fields = mediaId.removePrefix("plugin:").split(':')
+    return if (fields.size == 3) sourceTrackId(fields[0], fields[1], fields[2]) else null
+}
+
+internal val PluginTrackId.sourceKey: String get() = "plugin:$providerId"
+internal val PluginTrackId.mimeType: String? get() = if (providerId == BILI_ID) "audio/mp4" else null
 
 class PluginSearchRegistry(providers: List<PluginSearchProvider> = emptyList()) {
     private val byId = providers.associateBy { it.providerId }

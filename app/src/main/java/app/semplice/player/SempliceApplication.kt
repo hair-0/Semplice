@@ -5,12 +5,21 @@ import android.content.Context
 import androidx.room.Room
 import app.semplice.player.ai.AiPlaylistAdvisor
 import app.semplice.player.ai.AiProfiles
+import app.semplice.player.ai.PublicMusicLookup
+import app.semplice.player.ai.AiChange
+import app.semplice.player.ai.MusicCandidate
+import app.semplice.player.ai.deleteInterruptedTranscriptions
+import app.semplice.player.library.TrackTags
+import app.semplice.player.plugins.NeteaseProvider
+import app.semplice.player.plugins.neteaseMediaClient
+import app.semplice.player.plugins.neteasePage
 import app.semplice.player.ai.AiLibraryTools
 import app.semplice.player.ai.UnavailableAiPlaylistAdvisor
 import app.semplice.player.data.SempliceDatabase
 import app.semplice.player.data.LibraryMigration
 import app.semplice.player.data.HistoryAndFavoritesMigration
 import app.semplice.player.data.ManualLibraryMigration
+import app.semplice.player.data.RecordingDetailsMigration
 import app.semplice.player.data.SettingsRepository
 import app.semplice.player.data.ThemeImages
 import app.semplice.player.downloads.DownloadRepository
@@ -36,6 +45,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
 class SempliceApplication : Application() {
@@ -46,8 +56,12 @@ val Context.sempliceGraph: AppGraph get() = (applicationContext as SempliceAppli
 
 class AppGraph(app: Application) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    init {
+        val processStartMs = System.currentTimeMillis()
+        scope.launch { deleteInterruptedTranscriptions(app, processStartMs) }
+    }
     val db = Room.databaseBuilder(app, SempliceDatabase::class.java, "semplice.db")
-        .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration).build()
+        .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration, RecordingDetailsMigration).build()
     val settings = SettingsRepository(app)
     internal val themeImages = ThemeImages(app, settings)
     internal val launcherIcons = LauncherIcons(app, settings)
@@ -84,7 +98,18 @@ class AppGraph(app: Application) {
     internal val bilibili = BilibiliProvider(isEnabled = { settings.settings.first().bilibiliEnabled })
     internal val biliArtwork by lazy { BiliArtwork() }
     internal val pluginHttp by lazy { biliMediaClient() }
-    val pluginSearch = PluginSearchRegistry(listOf(bilibili))
-    internal val aiTools by lazy { AiLibraryTools(AiProfiles(app)) }
+    internal val netease = NeteaseProvider(isEnabled = { settings.settings.first().neteaseEnabled })
+    internal val neteaseHttp by lazy { neteaseMediaClient() }
+    val pluginSearch = PluginSearchRegistry(listOf(bilibili, netease))
+    internal val aiTools by lazy {
+        AiLibraryTools(AiProfiles(app), PublicMusicLookup(secondaryMetadata = { track ->
+            if (!settings.settings.first().neteaseEnabled) emptyList()
+            else netease.search(track.title, 1).results.map {
+                val tags = TrackTags(it.title, it.artist, it.album)
+                MusicCandidate(tags, it.durationMs, neteasePage(it.sourceId).toString(),
+                    AiChange.Metadata(tags, it.releaseYear, it.trackNumber), it.album)
+            }
+        }))
+    }
     val ai: AiPlaylistAdvisor = UnavailableAiPlaylistAdvisor
 }

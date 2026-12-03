@@ -21,7 +21,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.AlertDialog
 import androidx.compose.material.Divider
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.RadioButton
@@ -68,14 +67,16 @@ internal enum class SettingsPage(
     val icon: Glyph,
 ) {
     BASIC(R.string.settings_basic, R.string.settings_basic_summary, Glyph.Settings),
-    THEME(R.string.appearance, R.string.settings_theme_summary, Glyph.Brightness),
-    PLUGINS(R.string.plugin_management, R.string.settings_plugins_summary, Glyph.Source),
-    AI(R.string.ai_tools, R.string.ai_settings_hint, Glyph.Source),
+    THEME(R.string.appearance, R.string.settings_theme_summary, Glyph.Palette),
+    PLUGINS(R.string.plugin_management, R.string.settings_plugins_summary, Glyph.Puzzle),
+    AI(R.string.ai_tools, R.string.ai_settings_hint, Glyph.Lightbulb),
     ABOUT(R.string.about, R.string.version_name, Glyph.Info),
     UPDATE(R.string.update_title, R.string.update_entry_detail, Glyph.Download),
     LICENSES(R.string.settings_licenses, R.string.settings_licenses_summary, Glyph.Library),
     FOLDERS(R.string.folder_settings, R.string.folder_settings_hint, Glyph.Import),
-    BACKGROUND(R.string.wallpaper_title, R.string.wallpaper_hint, Glyph.Brightness),
+    BACKGROUND(R.string.wallpaper_title, R.string.wallpaper_hint, Glyph.Palette),
+    VISUALS(R.string.visual_options, R.string.appearance_preview, Glyph.Palette),
+    PRESETS(R.string.theme_presets, R.string.theme_preset_empty, Glyph.Palette),
 }
 
 private val rootSections = listOf(SettingsPage.BASIC, SettingsPage.THEME, SettingsPage.PLUGINS, SettingsPage.ABOUT)
@@ -92,8 +93,17 @@ internal fun SettingsScene(
     val language = AppLanguage.current()
     val uriHandler = LocalUriHandler.current
     val colors = MaterialTheme.colors
+    val aiEnabled by model.aiEnabled.collectAsStateWithLifecycle()
 
     TopLine(stringResource(page?.title ?: R.string.settings), if (page == null) null else onBack)
+    if (page == SettingsPage.VISUALS) {
+        VisualOptionsScene(model, settings, bottom)
+        return
+    }
+    if (page == SettingsPage.PRESETS) {
+        ThemePresetsScene(model, settings, bottom)
+        return
+    }
     if (page == SettingsPage.AI) {
         AiSettingsScene(model, bottom)
         return
@@ -164,11 +174,17 @@ internal fun SettingsScene(
                     val accent = settings.accent.takeUnless { it == AccentMode.WALLPAPER && Build.VERSION.SDK_INT < 31 } ?: AccentMode.BLUE
                     SettingRow(stringResource(R.string.theme_accent), stringResource(accent.label),
                         Glyph.Brightness, "setting-accent") { choosingAccent = true }
+                    SettingRow(stringResource(R.string.visual_options), null, Glyph.Palette, "settings-open-VISUALS") {
+                        onOpen(SettingsPage.VISUALS)
+                    }
+                    SettingRow(stringResource(R.string.theme_presets), null, Glyph.Palette, "settings-open-PRESETS") {
+                        onOpen(SettingsPage.PRESETS)
+                    }
                     SettingRow(stringResource(R.string.wallpaper_title), stringResource(R.string.wallpaper_hint),
                         Glyph.Brightness, "settings-open-BACKGROUND") { onOpen(SettingsPage.BACKGROUND) }
                     SettingRow(stringResource(R.string.launcher_icon_title), stringResource(settings.launcherIcon.label),
                         Glyph.Brightness, "setting-launcher-icon") { choosingIcon = true }
-                    val supportsGlass = Build.VERSION.SDK_INT >= 33
+                    val supportsGlass = Build.VERSION.SDK_INT >= 31
                     SwitchRow(stringResource(R.string.glass),
                         stringResource(if (supportsGlass) R.string.glass_description else R.string.glass_unsupported),
                         supportsGlass && settings.glass, supportsGlass, "setting-glass", model::setGlass)
@@ -184,8 +200,11 @@ internal fun SettingsScene(
             SettingsPage.PLUGINS -> item {
                 SwitchRow(stringResource(R.string.bili_name), stringResource(R.string.bili_description),
                     settings.bilibiliEnabled, true, "setting-bilibili", model::setBilibiliEnabled)
+                SwitchRow(stringResource(R.string.netease_search), stringResource(R.string.netease_description),
+                    settings.neteaseEnabled, true, "setting-netease", model::setNeteaseEnabled)
+                SwitchRow(stringResource(R.string.ai_enabled), null, aiEnabled, true, "setting-ai-tools", model::setAiEnabled)
                 SettingRow(stringResource(R.string.ai_tools), stringResource(R.string.ai_entry_hint),
-                    Glyph.Source, "settings-open-AI") { onOpen(SettingsPage.AI) }
+                    Glyph.Lightbulb, "settings-open-AI") { onOpen(SettingsPage.AI) }
             }
             SettingsPage.ABOUT -> item {
                 SettingRow(stringResource(R.string.version_name, BuildConfig.VERSION_NAME),
@@ -199,7 +218,7 @@ internal fun SettingsScene(
                         .onFailure { model.showMessage(R.string.action_failed) }
                 }
             }
-            SettingsPage.UPDATE, SettingsPage.LICENSES, SettingsPage.FOLDERS, SettingsPage.BACKGROUND, SettingsPage.AI -> Unit
+            SettingsPage.UPDATE, SettingsPage.LICENSES, SettingsPage.FOLDERS, SettingsPage.BACKGROUND, SettingsPage.AI, SettingsPage.VISUALS, SettingsPage.PRESETS -> Unit
         }
     }
 
@@ -232,7 +251,7 @@ internal fun SettingsScene(
 
 @Composable
 private fun LauncherIconDialog(selected: LauncherIconMode, onClose: () -> Unit, onChoose: (LauncherIconMode) -> Unit) {
-    AlertDialog(
+    GlassAlert(
         onDismissRequest = onClose,
         title = { Text(stringResource(R.string.launcher_icon_title)) },
         text = {
@@ -288,7 +307,7 @@ internal fun SettingRow(
 }
 
 @Composable
-internal fun SwitchRow(title: String, detail: String, checked: Boolean, enabled: Boolean, tag: String, change: (Boolean) -> Unit) {
+internal fun SwitchRow(title: String, detail: String?, checked: Boolean, enabled: Boolean, tag: String, change: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 68.dp)
             .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = change)
@@ -297,7 +316,7 @@ internal fun SwitchRow(title: String, detail: String, checked: Boolean, enabled:
     ) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
             Text(title, style = MaterialTheme.typography.body1)
-            Text(detail, color = supportingColor(), style = MaterialTheme.typography.body2)
+            detail?.let { Text(it, color = supportingColor(), style = MaterialTheme.typography.body2) }
         }
         val accent = LocalDecorativeAccent.current
         Switch(checked = checked, onCheckedChange = null, enabled = enabled, colors = SwitchDefaults.colors(
@@ -319,7 +338,7 @@ private fun <T> ChoiceDialog(
     @StringRes heading: Int, options: List<T>, selected: T, label: (T) -> Int,
     tag: (T) -> String, onClose: () -> Unit, onChoose: (T) -> Unit,
 ) {
-    AlertDialog(
+    GlassAlert(
         onDismissRequest = onClose,
         title = { Text(stringResource(heading)) },
         text = {
@@ -347,7 +366,8 @@ private fun LicensesScene(bottom: Dp) {
     val assets = LocalContext.current.applicationContext.assets
     val contents by produceState<List<String>?>(null, assets) {
         value = withContext(Dispatchers.IO) {
-            listOf("licenses/NOTICE.txt", "licenses/Apache-2.0.txt", "licenses/TagLib.txt").flatMap { file ->
+            listOf("licenses/NOTICE.txt", "licenses/Apache-2.0.txt", "licenses/TagLib.txt",
+                "licenses/OFL-Dancing-Script.txt").flatMap { file ->
                 runCatching { assets.open(file).bufferedReader().use { it.readLines() } }.getOrDefault(emptyList())
                     .chunked(10).map { it.joinToString("\n") }
             }

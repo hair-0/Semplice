@@ -40,6 +40,7 @@ import app.semplice.player.downloads.DownloadStage
 @Composable
 internal fun DownloadsScene(model: MainViewModel, bottom: Dp) {
     val tasks by model.pluginDownloads.collectAsStateWithLifecycle()
+    val historyCount by model.downloadHistoryCount.collectAsStateWithLifecycle(0)
     val config by model.settings.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = "downloads:history"
@@ -48,6 +49,7 @@ internal fun DownloadsScene(model: MainViewModel, bottom: Dp) {
     var editing by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var confirm by rememberSaveable { mutableStateOf(false) }
+    var clearAll by rememberSaveable { mutableStateOf(false) }
     val (active, finished) = remember(tasks) { tasks.partition { it.state in activeStages } }
     val history = remember(finished, ranks, order) {
         if (order == TrackOrder.RECENT) finished.sortedByDescending { ranks[it.trackId]?.pinned == true }
@@ -62,6 +64,8 @@ internal fun DownloadsScene(model: MainViewModel, bottom: Dp) {
                 modifier = Modifier.testTag("download-delete-selected"))
             TextButton({ editing = false; selected = emptyList() }) { Text(stringResource(R.string.done)) }
         } else {
+            GlyphButton(Glyph.Trash, stringResource(R.string.clear_history), { clearAll = true }, enabled = historyCount > 0,
+                modifier = Modifier.testTag("downloads-clear-history"))
             ListOrderButton(model, scope, order, recentOption = true) { history.map { OrderRow(it.trackId, it.title) } }
             GlyphButton(Glyph.Edit, stringResource(R.string.download_select_records), { editing = true },
                 Modifier.testTag("download-edit-records"), enabled = tasks.isNotEmpty())
@@ -130,6 +134,8 @@ internal fun DownloadsScene(model: MainViewModel, bottom: Dp) {
             Divider()
         }
     }
+    if (clearAll) ConfirmDialog(stringResource(R.string.clear_history), stringResource(R.string.download_clear_all_hint),
+        onClose = { clearAll = false }, confirm = { clearAll = false; model.clearDownloadHistory() })
     if (confirm) ConfirmDialog(stringResource(R.string.delete_records),
         stringResource(if (forDelete.any { it.state in activeStages }) R.string.download_delete_active
             else R.string.download_delete_hint),

@@ -13,8 +13,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.AlertDialog
-import androidx.compose.material.DropdownMenu
 import androidx.compose.material.DropdownMenuItem
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
@@ -67,7 +65,7 @@ internal fun ListOrderButton(model: MainViewModel, scope: String, order: TrackOr
     Box {
         GlyphButton(glyph, stringResource(if (glyph == Glyph.More) R.string.more else R.string.sort),
             { menu = true }, Modifier.testTag(tag))
-        DropdownMenu(menu, { menu = false }) {
+        GlassMenu(menu, { menu = false }) {
             extra { menu = false }
             val options = if (recentOption) listOf(TrackOrder.RECENT, TrackOrder.TITLE, TrackOrder.CUSTOM)
                 else listOf(TrackOrder.TITLE, TrackOrder.CUSTOM)
@@ -90,7 +88,7 @@ internal fun ListOrderButton(model: MainViewModel, scope: String, order: TrackOr
         }
         val ranks = listRanks(model, scope)
         val initial = loaded
-        if (initial == null) AlertDialog(onDismissRequest = { edit = false },
+        if (initial == null) GlassAlert(onDismissRequest = { edit = false },
             text = { androidx.compose.material.LinearProgressIndicator(Modifier.fillMaxWidth()) },
             confirmButton = { TextButton({ edit = false }) { Text(stringResource(R.string.cancel)) } })
         else EditListOrder(initial, ranks, { edit = false }) {
@@ -111,7 +109,7 @@ private fun EditListOrder(initial: List<OrderRow>, ranks: Map<String, ListRank>,
         val wanted = sameGroup[(sameGroup.indexOf(from) + steps).coerceIn(sameGroup.indices)]
         if (from != wanted) draft = draft.toMutableList().apply { removeAt(from); add(wanted, row) }
     }
-    AlertDialog(onDismissRequest = close, title = { Text(stringResource(R.string.sort_edit_order)) },
+    GlassAlert(onDismissRequest = close, title = { Text(stringResource(R.string.sort_edit_order)) },
         text = {
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp)) {
                 items(draft, key = { it.id }) { row ->

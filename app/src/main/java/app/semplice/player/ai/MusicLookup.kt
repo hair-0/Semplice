@@ -22,9 +22,10 @@ internal enum class AiTask { LYRICS, COVER, METADATA }
 internal sealed interface AiChange {
     data class Lyrics(val text: String) : AiChange
     data class Cover(val release: String) : AiChange
-    data class Metadata(val tags: TrackTags) : AiChange
+    data class Metadata(val tags: TrackTags, val releaseYear: Int? = null, val trackNumber: Int? = null) : AiChange
 }
-internal data class MusicCandidate(val tags: TrackTags, val duration: Long, val source: String, val change: AiChange)
+internal data class MusicCandidate(val tags: TrackTags, val duration: Long, val source: String,
+    val change: AiChange, val version: String = "")
 
 internal interface MusicLookup {
     suspend fun candidates(track: Track, task: AiTask): List<MusicCandidate>
@@ -33,7 +34,9 @@ internal interface MusicLookup {
 
 private val uuid = Regex("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", RegexOption.IGNORE_CASE)
 
-internal class PublicMusicLookup(client: OkHttpClient = OkHttpClient()) : MusicLookup {
+internal class PublicMusicLookup(client: OkHttpClient = OkHttpClient(),
+    private val secondaryMetadata: suspend (Track) -> List<MusicCandidate> = { emptyList() },
+) : MusicLookup {
     private val http = client.newBuilder().followRedirects(false).followSslRedirects(false)
         .callTimeout(20, TimeUnit.SECONDS).build()
     private val brainz = Mutex()
@@ -41,7 +44,7 @@ internal class PublicMusicLookup(client: OkHttpClient = OkHttpClient()) : MusicL
 
     override suspend fun candidates(track: Track, task: AiTask): List<MusicCandidate> = when (task) {
         AiTask.LYRICS -> lyrics(track)
-        AiTask.METADATA -> musicbrainz(track).map { it.item }
+        AiTask.METADATA -> metadata(track)
         AiTask.COVER -> musicbrainz(track).filter { it.release != null }.distinctBy { it.release }.take(5).mapNotNull { release ->
             val mbid = requireNotNull(release.release)
             if (!hasFront(mbid)) null
@@ -61,6 +64,19 @@ internal class PublicMusicLookup(client: OkHttpClient = OkHttpClient()) : MusicL
             MusicCandidate(TrackTags(title, row.text("artistName").take(250), row.text("albumName").take(250)),
                 (row.text("duration").toDoubleOrNull()?.times(1000)?.toLong() ?: 0L).coerceAtLeast(0),
                 "https://lrclib.net/api/get/$id", AiChange.Lyrics(lyrics))
+        }
+    }
+
+    private suspend fun metadata(track: Track): List<MusicCandidate> {
+        val primary = try { Result.success(musicbrainz(track).map { it.item }) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: AiFailure) { Result.failure(e) }
+        val secondary = try { secondaryMetadata(track) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { emptyList() }
+        if (primary.isFailure && secondary.isEmpty()) return primary.getOrThrow()
+        return (primary.getOrDefault(emptyList()).take(8) + secondary.take(6)).distinctBy {
+            Triple(it.tags, it.duration, it.version)
         }
     }
 
@@ -88,8 +104,15 @@ internal class PublicMusicLookup(client: OkHttpClient = OkHttpClient()) : MusicL
                 val album = release.text("title").take(250)
                 val releaseId = release.text("id").takeIf(uuid::matches)
                 val tags = TrackTags(title, names, album)
-                Release(MusicCandidate(tags, duration, "https://musicbrainz.org/recording/$id", AiChange.Metadata(tags)),
-                    releaseId)
+                val year = release.text("date").take(4).toIntOrNull()?.takeIf { it in 1000..9999 }
+                val trackNumber = release["media"].objects().flatMap { it["tracks"].objects() }.firstOrNull {
+                    it["recording"].objectValue()?.text("id") == id
+                }?.text("position")?.toIntOrNull()?.takeIf { it > 0 }
+                val page = if (releaseId != null) "https://musicbrainz.org/release/$releaseId"
+                    else "https://musicbrainz.org/recording/$id"
+                val variant = listOf(recording.text("disambiguation"), release.text("disambiguation"))
+                    .filter(String::isNotBlank).joinToString(" / ").take(250)
+                Release(MusicCandidate(tags, duration, page, AiChange.Metadata(tags, year, trackNumber), variant), releaseId)
             }
         }.take(20)
     }

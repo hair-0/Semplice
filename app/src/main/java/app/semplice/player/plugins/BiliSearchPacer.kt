@@ -3,7 +3,6 @@ package app.semplice.player.plugins
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -22,12 +21,10 @@ internal fun retryAfterMillis(header: String?, wallTime: Long = System.currentTi
     }.getOrNull()?.coerceIn(0L, 604800_000L)
 }
 
-internal class BiliSearchPacer(internal val now: () -> Long = { System.nanoTime() / 1_000_000L },
-    private val pause: suspend (Long) -> Unit = { delay(it) }) {
+internal class BiliSearchPacer(internal val now: () -> Long = { System.nanoTime() / 1_000_000L }) {
     private data class Cached(val page: PluginSearchPage, val at: Long)
     private val recent = LinkedHashMap<Pair<String, Int>, Cached>()
     private val gate = Mutex()
-    private var lastStart: Long? = null
     private val mutable = MutableStateFlow<SearchCooldown?>(null)
     val cooldown = mutable.asStateFlow()
 
@@ -39,8 +36,6 @@ internal class BiliSearchPacer(internal val now: () -> Long = { System.nanoTime(
             if (it.untilMs > time) throw PluginFailure(it.issue, retryAfterMs = it.untilMs - time)
             mutable.value = null
         }
-        lastStart?.let { started -> (1000L - (time - started)).takeIf { it > 0 }?.let { pause(it) } }
-        lastStart = now()
         try {
             fetch().also {
                 recent[key] = Cached(it, now())
@@ -48,7 +43,7 @@ internal class BiliSearchPacer(internal val now: () -> Long = { System.nanoTime(
             }
         } catch (e: PluginFailure) {
             if (e.issue == PluginIssue.VERIFY || e.issue == PluginIssue.LIMIT) {
-                mutable.value = SearchCooldown(now() + (e.retryAfterMs ?: 60_000L).coerceAtLeast(1000L), e.issue)
+                e.retryAfterMs?.takeIf { it > 0 }?.let { mutable.value = SearchCooldown(now() + it, e.issue) }
             }
             throw e
         }

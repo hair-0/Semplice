@@ -9,7 +9,6 @@ import app.semplice.player.playback.LyricSheet
 import app.semplice.player.playback.parseLyrics
 import app.semplice.player.plugins.BiliBrowser
 import app.semplice.player.plugins.BiliSearchPacer
-import kotlinx.coroutines.test.advanceTimeBy
 import app.semplice.player.plugins.PluginAudio
 import app.semplice.player.plugins.PluginFailure
 import app.semplice.player.plugins.PluginIssue
@@ -70,18 +69,15 @@ class NextPlayerTest {
         runCurrent()
         browser.more()
         runCurrent()
-        advanceTimeBy(1000)
-        runCurrent()
         assertEquals(PluginIssue.VERIFY, browser.view.value.issue)
+        assertEquals(0L, testScheduler.currentTime)
         assertEquals("钢琴", browser.view.value.keyword)
         assertEquals(listOf(first), browser.view.value.results)
         assertFalse(browser.view.value.loading)
         browser.retry()
         runCurrent()
-        assertEquals(1, calls)
-        advanceTimeBy(60_000)
-        browser.retry()
-        runCurrent()
+        assertEquals(2, calls)
+        assertEquals(0L, testScheduler.currentTime)
         assertEquals(listOf(first, next), browser.view.value.results)
         assertNull(browser.view.value.issue)
     }

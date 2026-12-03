@@ -7,8 +7,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.AlertDialog
-import androidx.compose.material.DropdownMenu
 import androidx.compose.material.DropdownMenuItem
 import androidx.compose.material.Slider
 import androidx.compose.material.Switch
@@ -32,7 +30,7 @@ import kotlin.math.roundToInt
 internal fun AudioEffectsDialog(effects: SessionAudioEffects, onClose: () -> Unit) {
     val state by effects.state.collectAsStateWithLifecycle()
     var presets by remember { mutableStateOf(false) }
-    AlertDialog(onDismissRequest = onClose, title = { Text(stringResource(R.string.player_audio_effects)) },
+    GlassAlert(onDismissRequest = onClose, title = { Text(stringResource(R.string.player_audio_effects)) },
         text = {
             Column(Modifier.fillMaxWidth().heightIn(max = 430.dp).verticalScroll(rememberScrollState())) {
                 if (state.bands.isEmpty()) Text(stringResource(R.string.effects_not_supported))
@@ -43,7 +41,7 @@ internal fun AudioEffectsDialog(effects: SessionAudioEffects, onClose: () -> Uni
                     }
                     if (state.presets.isNotEmpty()) {
                         TextButton({ presets = true }) { Text(stringResource(R.string.effects_presets)) }
-                        DropdownMenu(presets, { presets = false }) {
+                        GlassMenu(presets, { presets = false }) {
                             state.presets.forEachIndexed { index, name ->
                                 DropdownMenuItem({ effects.preset(index); presets = false }) { Text(name) }
                             }

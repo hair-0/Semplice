@@ -48,7 +48,13 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun TrackMetadataScene(model: MainViewModel, id: String, song: QueueSong?, onBack: () -> Unit) {
     val track by remember(model, id) { model.library.observeTrack(id) }.collectAsStateWithLifecycle(null)
-    TopLine(stringResource(R.string.metadata_title), onBack)
+    val aiEnabled by model.aiEnabled.collectAsStateWithLifecycle()
+    var findTags by rememberSaveable(id) { mutableStateOf(false) }
+    TopLine(stringResource(R.string.metadata_title), onBack) {
+        if (aiEnabled && track != null) GlyphButton(Glyph.Lightbulb, stringResource(R.string.ai_fix_metadata),
+            { findTags = true }, Modifier.testTag("metadata-ai"))
+    }
+    if (aiEnabled && findTags && track != null) AiBatchDialog(model, setOf(id)) { findTags = false }
     val current = track
     if (current != null) EditableTags(model, current)
     else LazyColumn(contentPadding = PaddingValues(20.dp), modifier = Modifier.navigationBarsPadding()) {
@@ -83,6 +89,7 @@ private fun EditableTags(model: MainViewModel, track: Track) {
     val info by produceState<FileTagInfo?>(null, track.uri, revision) {
         value = model.fileTags.info(track)
     }
+    val details by remember(track.id) { model.recordingDetails(track.id) }.collectAsStateWithLifecycle(null)
     val busy = writing != null || localBusy
     val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         if (it.resultCode == Activity.RESULT_OK) writing = WriteAttempt(mayAsk = false, restore = awaitingRestore)
@@ -142,6 +149,8 @@ private fun EditableTags(model: MainViewModel, track: Track) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 DetailLine(stringResource(R.string.metadata_duration), formatTime(track.durationMs))
+                details?.releaseYear?.let { Text(stringResource(R.string.ai_release_year, it), color = supportingColor()) }
+                details?.trackNumber?.let { Text(stringResource(R.string.ai_track_number, it), color = supportingColor()) }
                 val file = info
                 if (file != null) {
                     DetailLine(stringResource(R.string.metadata_format), file.format)

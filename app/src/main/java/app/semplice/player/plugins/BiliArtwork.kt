@@ -8,7 +8,7 @@ import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
-/** Only fetch artwork from Bilibili's image CDN. These requests never carry account information. */
+/** Fetch artwork from the enabled integrations’ allowlisted image CDNs without credentials. */
 internal class BiliArtwork {
     private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .callTimeout(10, TimeUnit.SECONDS).build()
@@ -17,7 +17,7 @@ internal class BiliArtwork {
     }
 
     suspend fun load(raw: String): Bitmap? {
-        val uri = biliArtwork(raw) ?: return null
+        val uri = biliArtwork(raw) ?: neteaseMedia(raw) ?: return null
         val key = uri.toString()
         images.get(key)?.let { return it }
         return try {

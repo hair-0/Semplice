@@ -28,12 +28,34 @@ internal enum class AiProtocol(val defaultBase: String, val label: String) {
 }
 
 @Serializable
-internal data class AiProfile(val protocol: AiProtocol, val base: String, val model: String, val key: String) {
+internal enum class AiVendor(val label: String, val protocol: AiProtocol, val endpoint: String) {
+    OPENAI("OpenAI", AiProtocol.OPENAI, "https://api.openai.com/v1"),
+    ANTHROPIC("Anthropic", AiProtocol.ANTHROPIC, "https://api.anthropic.com/v1"),
+    GEMINI("Google Gemini", AiProtocol.OPENAI, "https://generativelanguage.googleapis.com/v1beta/openai"),
+    DEEPSEEK("DeepSeek", AiProtocol.OPENAI, "https://api.deepseek.com/chat/completions"),
+    OPENROUTER("OpenRouter", AiProtocol.OPENAI, "https://openrouter.ai/api/v1"),
+    KIMI("Kimi", AiProtocol.OPENAI, "https://api.moonshot.cn/v1"),
+    QWEN("Qwen · 通义千问", AiProtocol.OPENAI, "https://dashscope.aliyuncs.com/compatible-mode/v1"),
+    CUSTOM_OPENAI("OpenAI-compatible", AiProtocol.OPENAI, ""),
+    CUSTOM_ANTHROPIC("Anthropic-compatible", AiProtocol.ANTHROPIC, "");
+
+    companion object {
+        fun native(protocol: AiProtocol) = if (protocol == AiProtocol.OPENAI) OPENAI else ANTHROPIC
+        fun recognize(protocol: AiProtocol, endpoint: String): AiVendor = entries.firstOrNull {
+            it.protocol == protocol && it.endpoint.isNotEmpty() &&
+                runCatching { apiEndpoint(it.endpoint, protocol) == apiEndpoint(endpoint, protocol) }.getOrDefault(false)
+        } ?: if (protocol == AiProtocol.OPENAI) CUSTOM_OPENAI else CUSTOM_ANTHROPIC
+    }
+}
+
+@Serializable
+internal data class AiProfile(val protocol: AiProtocol, val base: String, val model: String, val key: String,
+    val vendor: AiVendor = AiVendor.native(protocol)) {
     override fun toString() = "AiProfile(protocol=$protocol, configured=true)"
 }
 internal data class AiProfileInfo(val protocol: AiProtocol, val base: String = protocol.defaultBase, val model: String = "",
-    val configured: Boolean = false, val active: Boolean = false)
-internal enum class AiIssue { CONFIGURATION, AUTHENTICATION, RATE_LIMIT, NETWORK, PROTOCOL, SOURCE, CHANGED }
+    val configured: Boolean = false, val active: Boolean = false, val vendor: AiVendor = AiVendor.native(protocol))
+internal enum class AiIssue { CONFIGURATION, AUTHENTICATION, RATE_LIMIT, NETWORK, PROTOCOL, SOURCE, CHANGED, DISABLED, AUDIO, AUDIO_CONFIGURATION }
 internal class AiFailure(val issue: AiIssue) : IOException(issue.name)
 
 internal fun apiEndpoint(raw: String, protocol: AiProtocol): HttpUrl {
@@ -58,13 +80,13 @@ private val jsonType = "application/json; charset=utf-8".toMediaType()
 
 internal interface AiAdapter {
     val protocol: AiProtocol
-    fun request(profile: AiProfile, system: String, prompt: String): Request
+    fun request(profile: AiProfile, system: String, prompt: String, outputBudget: Int = 128): Request
     fun parse(json: JsonObject): String
 }
 
 private object OpenAiAdapter : AiAdapter {
     override val protocol = AiProtocol.OPENAI
-    override fun request(profile: AiProfile, system: String, prompt: String): Request {
+    override fun request(profile: AiProfile, system: String, prompt: String, outputBudget: Int): Request {
         val json = buildJsonObject {
             put("model", profile.model)
             putJsonArray("messages") {
@@ -83,11 +105,11 @@ private object OpenAiAdapter : AiAdapter {
 
 private object AnthropicAdapter : AiAdapter {
     override val protocol = AiProtocol.ANTHROPIC
-    override fun request(profile: AiProfile, system: String, prompt: String): Request {
+    override fun request(profile: AiProfile, system: String, prompt: String, outputBudget: Int): Request {
         val json = buildJsonObject {
             put("model", profile.model)
             put("system", system)
-            put("max_tokens", 128)
+            put("max_tokens", outputBudget)
             putJsonArray("messages") {
                 add(buildJsonObject { put("role", "user"); put("content", prompt) })
             }
@@ -117,10 +139,10 @@ internal class ModelClient(client: OkHttpClient = OkHttpClient()) {
     private val http = client.newBuilder().followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).callTimeout(45, TimeUnit.SECONDS).build()
 
-    suspend fun answer(profile: AiProfile, system: String, prompt: String): String {
+    suspend fun answer(profile: AiProfile, system: String, prompt: String, outputBudget: Int = 128): String {
         val adapter = aiAdapter(profile.protocol)
         try {
-            return http.consume(adapter.request(profile, system, prompt)) { response ->
+            return http.consume(adapter.request(profile, system, prompt, outputBudget)) { response ->
                 when (response.code) {
                     401, 403 -> throw AiFailure(AiIssue.AUTHENTICATION)
                     429 -> throw AiFailure(AiIssue.RATE_LIMIT)

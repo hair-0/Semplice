@@ -1,7 +1,11 @@
 package app.semplice.player.data
 
 import android.content.Context
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.util.UUID
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -13,6 +17,7 @@ import kotlinx.coroutines.flow.map
 
 private val Context.settingsStore by preferencesDataStore(name = "semplice_settings")
 
+@Serializable
 enum class ThemeMode {
     SYSTEM, LIGHT, DARK;
 
@@ -24,10 +29,13 @@ enum class ThemeMode {
 }
 
 enum class LauncherIconMode { LIGHT, DARK }
+@Serializable
 enum class ThemePack { LIGHT, DARK }
+@Serializable
 enum class AccentMode { BLUE, PURPLE, TEAL, WALLPAPER }
 enum class SystemThemeSlot { DAY, NIGHT }
 
+@Serializable
 data class ThemeBackground(val file: String, val blur: Int = 12, val visibility: Int = 45, val surfaceOpacity: Int = 80)
 
 private val backgroundFile = Regex("[a-f0-9]{32}\\.png")
@@ -37,6 +45,30 @@ internal fun decodeBackground(raw: String?): ThemeBackground? {
     return ThemeBackground(fields[0], fields[1].toIntOrNull()?.coerceIn(0, 60) ?: 12,
         fields[2].toIntOrNull()?.coerceIn(0, 100) ?: 45, fields[3].toIntOrNull()?.coerceIn(0, 100) ?: 80)
 }
+
+@Serializable
+enum class FontChoice { SYSTEM, SANS, SERIF }
+@Serializable
+enum class CornerChoice(val radius: Int) { SMALL(8), STANDARD(16), LARGE(24) }
+
+@Serializable
+data class ThemeAppearance(
+    val glass: Boolean,
+    val theme: ThemeMode,
+    val dayTheme: ThemePack,
+    val nightTheme: ThemePack,
+    val accent: AccentMode,
+    val lightBackground: ThemeBackground? = null,
+    val darkBackground: ThemeBackground? = null,
+    val font: FontChoice = FontChoice.SYSTEM,
+    val fontPercent: Int = 100,
+    val corners: CornerChoice = CornerChoice.STANDARD,
+) {
+    val files get() = setOfNotNull(lightBackground?.file, darkBackground?.file)
+}
+
+@Serializable
+data class ThemePreset(val id: String, val name: String, val style: ThemeAppearance)
 
 data class AppSettings(
     val glass: Boolean = true,
@@ -55,7 +87,14 @@ data class AppSettings(
     val showDownloadsShortcut: Boolean = true,
     val lightBackground: ThemeBackground? = null,
     val darkBackground: ThemeBackground? = null,
+    val font: FontChoice = FontChoice.SYSTEM,
+    val fontPercent: Int = 100,
+    val corners: CornerChoice = CornerChoice.STANDARD,
+    val themePresets: List<ThemePreset> = emptyList(),
+    val neteaseEnabled: Boolean = false,
 ) {
+    fun snapshot() = ThemeAppearance(glass, theme, dayTheme, nightTheme, accent, lightBackground, darkBackground,
+        font, fontPercent, corners)
     val visibleLibraryCategories get() = libraryOrder.filterNot { it in hiddenLibraryCategories }.ifEmpty { libraryOrder.take(1) }
     fun background(pack: ThemePack) = if (pack == ThemePack.LIGHT) lightBackground else darkBackground
     fun effectiveTheme(systemDark: Boolean) = when (theme) {
@@ -79,6 +118,12 @@ class SettingsRepository(context: Context) {
     private val accentKey = stringPreferencesKey("theme_accent")
     private val audioDeniedKey = booleanPreferencesKey("audio_permission_denied_before")
     private val launcherIconKey = stringPreferencesKey("launcher_icon")
+    private val fontKey = stringPreferencesKey("app_font")
+    private val scaleKey = intPreferencesKey("app_font_percent")
+    private val cornersKey = stringPreferencesKey("app_corners")
+    private val presetsKey = stringPreferencesKey("theme_presets")
+    private val neteaseKey = booleanPreferencesKey("netease_enabled")
+    private val themeJson = Json { ignoreUnknownKeys = true }
     private val orderKey = stringPreferencesKey("library_category_order")
     private val hiddenLibraryKey = stringPreferencesKey("library_hidden_categories")
     private val alphabetKey = booleanPreferencesKey("song_alphabet")
@@ -112,6 +157,11 @@ class SettingsRepository(context: Context) {
         showDownloadsShortcut = values[downloadsShortcutKey] ?: true,
         lightBackground = decodeBackground(values[lightBackgroundKey]),
         darkBackground = decodeBackground(values[darkBackgroundKey]),
+        font = FontChoice.entries.firstOrNull { it.name == values[fontKey] } ?: FontChoice.SYSTEM,
+        fontPercent = (values[scaleKey] ?: 100).coerceIn(85, 130),
+        corners = CornerChoice.entries.firstOrNull { it.name == values[cornersKey] } ?: CornerChoice.STANDARD,
+        themePresets = decodePresets(values[presetsKey]),
+        neteaseEnabled = values[neteaseKey] ?: false,
     )
 
     suspend fun setGlass(enabled: Boolean) { store.edit { it[glassKey] = enabled } }
@@ -159,6 +209,59 @@ class SettingsRepository(context: Context) {
                 surfaceOpacity?.coerceIn(0, 100) ?: old.surfaceOpacity).joinToString(",")
         }
     }
+    private fun decodePresets(raw: String?): List<ThemePreset> = raw?.let {
+        runCatching { themeJson.decodeFromString<List<ThemePreset>>(it) }.getOrNull()
+    }.orEmpty().distinctBy(ThemePreset::id).map { row ->
+        val style = row.style
+        row.copy(style = style.copy(
+            lightBackground = style.lightBackground?.let { decodeBackground(it.encoded()) },
+            darkBackground = style.darkBackground?.let { decodeBackground(it.encoded()) },
+            fontPercent = style.fontPercent.coerceIn(85, 130)))
+    }
+    private fun ThemeBackground.encoded() = listOf(file, blur, visibility, surfaceOpacity).joinToString(",")
+
+    internal suspend fun setFont(value: FontChoice) { store.edit { it[fontKey] = value.name } }
+    internal suspend fun setFontPercent(value: Int) { store.edit { it[scaleKey] = value.coerceIn(85, 130) } }
+    internal suspend fun setCorners(value: CornerChoice) { store.edit { it[cornersKey] = value.name } }
+    internal suspend fun setNeteaseEnabled(value: Boolean) { store.edit { it[neteaseKey] = value } }
+
+    internal suspend fun createPreset(name: String) {
+        val title = name.trim().also { require(it.isNotBlank() && it.length <= 80) }
+        store.edit {
+            val current = decode(it)
+            val added = ThemePreset(UUID.randomUUID().toString(), title, current.snapshot())
+            it[presetsKey] = themeJson.encodeToString(current.themePresets + added)
+        }
+    }
+
+    internal suspend fun editPreset(id: String, name: String? = null, replaceAppearance: Boolean = false, remove: Boolean = false) {
+        val title = name?.trim()?.also { require(it.isNotBlank() && it.length <= 80) }
+        store.edit {
+            val current = decode(it)
+            it[presetsKey] = themeJson.encodeToString(current.themePresets.mapNotNull { item ->
+                if (item.id != id) item
+                else if (remove) null
+                else item.copy(name = title ?: item.name, style = if (replaceAppearance) current.snapshot() else item.style)
+            })
+        }
+    }
+
+    internal suspend fun applyPreset(id: String) {
+        store.edit {
+            val appearance = decodePresets(it[presetsKey]).firstOrNull { row -> row.id == id }?.style ?: return@edit
+            it[glassKey] = appearance.glass
+            it[themeKey] = appearance.theme.name
+            it[dayKey] = appearance.dayTheme.name
+            it[nightKey] = appearance.nightTheme.name
+            it[accentKey] = appearance.accent.name
+            it[fontKey] = appearance.font.name
+            it[scaleKey] = appearance.fontPercent
+            it[cornersKey] = appearance.corners.name
+            appearance.lightBackground?.let { v -> it[lightBackgroundKey] = v.encoded() } ?: it.remove(lightBackgroundKey)
+            appearance.darkBackground?.let { v -> it[darkBackgroundKey] = v.encoded() } ?: it.remove(darkBackgroundKey)
+        }
+    }
+
     suspend fun setLibraryOrder(value: List<LibraryCategory>, hidden: Set<LibraryCategory> = emptySet()) {
         require(value.any { it !in hidden })
         store.edit {
