@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.util.LruCache
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -17,7 +18,7 @@ internal class BiliArtwork {
     }
 
     suspend fun load(raw: String): Bitmap? {
-        val uri = biliArtwork(raw) ?: return null
+        val uri = biliArtwork(raw) ?: raw.toHttpUrlOrNull()?.takeIf { it.isHttps && it.port == 443 && it.username.isEmpty() && it.password.isEmpty() && it.host == "i.ytimg.com" } ?: return null
         val key = uri.toString()
         images.get(key)?.let { return it }
         return try {

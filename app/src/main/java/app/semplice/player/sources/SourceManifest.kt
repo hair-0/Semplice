@@ -77,6 +77,7 @@ internal fun requireHttps(input: String): String {
 enum class AudioType(val mime: String, val extension: String, private vararg val aliases: String) {
     MP3("audio/mpeg", "mp3", "audio/mp3", "audio/x-mp3"),
     FLAC("audio/flac", "flac", "audio/x-flac"),
+    WEBM("audio/webm", "webm"),
     M4A("audio/mp4", "m4a", "audio/m4a", "audio/x-m4a"),
     AAC("audio/aac", "aac", "audio/aacp", "audio/x-aac"),
     WAV("audio/wav", "wav", "audio/x-wav", "audio/wave", "audio/vnd.wave"),

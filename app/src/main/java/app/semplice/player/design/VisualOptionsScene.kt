@@ -1,5 +1,6 @@
 package app.semplice.player.design
 
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -7,7 +8,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.DropdownMenuItem
@@ -55,7 +55,7 @@ import kotlin.math.roundToInt
 internal fun VisualOptionsScene(model: MainViewModel, settings: AppSettings, bottom: Dp) {
     val style = settings.visual
     val cardOpacity = (LocalCardOpacity.current * 100).roundToInt()
-    LazyColumn(Modifier.fillMaxWidth().testTag("visual-options"),
+    TrackedColumn(Modifier.fillMaxWidth().testTag("visual-options"),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottom + 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -67,6 +67,9 @@ internal fun VisualOptionsScene(model: MainViewModel, settings: AppSettings, bot
         }
         item { ValueSlider(stringResource(R.string.app_font_scale), settings.fontPercent, 80..150, "%", model::setFontPercent, "font-size") }
         items(FontSlot.entries) { slot -> FontOptions(model, slot, style.font(slot)) }
+        item { TextOverrides(model, settings) }
+        item { ValueSlider(stringResource(R.string.queue_opacity), style.queueOpacity, 0..100, "%",
+            { value -> model.editVisual { it.copy(queueOpacity = value) } }, "queue-opacity") }
         item { AppearanceHeading(stringResource(R.string.global_cards)) }
         item { CardOptions(style.card(null, settings.corners.radius, cardOpacity)) { change ->
             model.editVisual { it.copy(cards = change(it.cards)) }
@@ -84,6 +87,43 @@ internal fun VisualOptionsScene(model: MainViewModel, settings: AppSettings, bot
             if (own != null) CardOptions(style.card(which, settings.corners.radius, cardOpacity)) { change ->
                 set { change(it ?: CardTuning()) }
             }
+        }
+        item { SwitchRow(stringResource(R.string.page_motion), null, style.pageMotion, true, "page_motion") { enabled ->
+            model.editVisual { it.copy(pageMotion = enabled) }
+        } }
+        item { SwitchRow(stringResource(R.string.inline_shortcuts), null, style.inlineShortcuts, true, "inline_shortcuts") { enabled ->
+            model.editVisual { it.copy(inlineShortcuts = enabled) }
+        } }
+        item { SwitchRow(stringResource(R.string.round_cover), null, style.roundCover, true, "round_cover") { enabled ->
+            model.editVisual { it.copy(roundCover = enabled) }
+        } }
+        item { SwitchRow(stringResource(R.string.artwork_palette), null, style.artworkPalette, true, "artwork_palette") { enabled ->
+            model.editVisual { it.copy(artworkPalette = enabled) }
+        } }
+        item { SwitchRow(stringResource(R.string.icon_only), null, style.iconOnly, true, "icon_only") { enabled ->
+            model.editVisual { it.copy(iconOnly = enabled) }
+        } }
+        item { SwitchRow(stringResource(R.string.scroll_thumb), null, style.showScrollThumb, true, "scroll_thumb") { enabled ->
+            model.editVisual { it.copy(showScrollThumb = enabled) }
+        } }
+        item { ValueSlider(stringResource(R.string.cover_radius), style.coverRadius, 0..40, " dp",
+            { value -> model.editVisual { it.copy(coverRadius = value) } }, "cover_radius") }
+        item { ValueSlider(stringResource(R.string.mini_controls), style.miniControls, 40..72, "%",
+            { value -> model.editVisual { it.copy(miniControls = value) } }, "mini_controls") }
+        item { ValueSlider(stringResource(R.string.lyrics_scale), style.lyricsScale, 70..180, "%",
+            { value -> model.editVisual { it.copy(lyricsScale = value) } }, "lyrics_scale") }
+        item { ValueSlider(stringResource(R.string.scroll_thickness), style.scrollThumb, 1..8, " dp",
+            { value -> model.editVisual { it.copy(scrollThumb = value) } }, "scroll_thickness") }
+        item { AppearanceHeading(stringResource(R.string.seek_style))
+            Row { listOf(R.string.seek_line, R.string.seek_capsule, R.string.seek_wave).forEachIndexed { index, label ->
+                ChoicePill(stringResource(label), style.seekStyle == index, { model.editVisual { it.copy(seekStyle = index) } })
+            } }
+        }
+        item { AppearanceHeading(stringResource(R.string.bubble_tint))
+            Row { listOf(null, 0xff2674e8.toInt(), 0xffab5ac7.toInt(), 0xff169982.toInt()).forEachIndexed { index, value ->
+                val label = listOf(R.string.follow_material, R.string.tint_blue, R.string.tint_purple, R.string.tint_teal)[index]
+                ChoicePill(stringResource(label), style.pillColor == value, { model.editVisual { it.copy(pillColor = value) } })
+            } }
         }
         item { AppearanceHeading(stringResource(R.string.mini_size)) }
         item { ValueSlider(stringResource(R.string.height), style.miniHeight, 56..88, " dp",
@@ -117,8 +157,27 @@ private fun FontOptions(model: MainViewModel, slot: FontSlot, selected: String) 
             ChoicePill(if (key == "system") stringResource(R.string.font_system) else label, selected == key,
                 { model.editVisual { it.withFont(slot, key) } }, Modifier.testTag("font-" + slot.name + "-" + key))
         }
-        if (selected.endsWith(".font")) item { ChoicePill(stringResource(R.string.local_font), true, {}) }
+        items(app.semplice.player.data.catalogFonts.filter { it.slot == slot || slot == FontSlot.NUMBERS && it.slot == FontSlot.ENGLISH }) { font ->
+            CatalogFontChoice(model, font, selected) { style, name -> style.withFont(slot, name) }
+        }
+        if (selected.endsWith(".font") && app.semplice.player.data.catalogFonts.none { it.digest + ".font" == selected }) item { ChoicePill(stringResource(R.string.local_font), true, {}) }
     }
+}
+
+@Composable
+internal fun CatalogFontChoice(model: MainViewModel, font: app.semplice.player.data.CatalogFont, selected: String?,
+    apply: (app.semplice.player.data.VisualStyle, String) -> app.semplice.player.data.VisualStyle) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    val name = font.digest + ".font"
+    ChoicePill(font.label + if (busy) " …" else "", selected == name, {
+        if (!busy) { busy = true; scope.launch {
+            try { model.themeImages.installFont(font, apply) }
+            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { model.showMessage(R.string.font_failed) }
+            finally { busy = false }
+        } }
+    })
 }
 
 @Composable
@@ -146,7 +205,7 @@ private fun CardOptions(card: CardTuning, change: ((CardTuning) -> CardTuning) -
 }
 
 @Composable
-private fun ValueSlider(label: String, value: Int, range: IntRange, suffix: String, commit: (Int) -> Unit, tag: String) {
+internal fun ValueSlider(label: String, value: Int, range: IntRange, suffix: String, commit: (Int) -> Unit, tag: String) {
     var draft by remember(value) { mutableFloatStateOf(value.toFloat()) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
@@ -165,7 +224,7 @@ internal fun ThemePresetsScene(model: MainViewModel, settings: AppSettings, bott
     var renaming by rememberSaveable { mutableStateOf<String?>(null) }
     var removing by rememberSaveable { mutableStateOf<String?>(null) }
     var updating by rememberSaveable { mutableStateOf<String?>(null) }
-    LazyColumn(Modifier.fillMaxWidth().testTag("theme-presets"),
+    TrackedColumn(Modifier.fillMaxWidth().testTag("theme-presets"),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = bottom + 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {

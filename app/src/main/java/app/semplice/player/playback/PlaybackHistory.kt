@@ -25,14 +25,14 @@ data class HistoryEntry(
 
 @Dao
 interface HistoryDao {
-    @Query("SELECT * FROM playback_history WHERE (mediaId NOT LIKE 'plugin:%' OR mediaId LIKE 'plugin:bilibili:%') ORDER BY playedAt DESC, mediaId")
+    @Query("SELECT * FROM playback_history WHERE (mediaId NOT LIKE 'plugin:%' OR mediaId LIKE 'plugin:bilibili:%' OR mediaId LIKE 'plugin:youtube:%') ORDER BY playedAt DESC, mediaId")
     fun recent(): Flow<List<HistoryEntry>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun save(value: HistoryEntry)
 
-    @Query("""DELETE FROM playback_history WHERE (mediaId NOT LIKE 'plugin:%' OR mediaId LIKE 'plugin:bilibili:%') AND mediaId NOT IN
-        (SELECT mediaId FROM playback_history WHERE (mediaId NOT LIKE 'plugin:%' OR mediaId LIKE 'plugin:bilibili:%') ORDER BY playedAt DESC, mediaId LIMIT 50)""")
+    @Query("""DELETE FROM playback_history WHERE (mediaId NOT LIKE 'plugin:%' OR mediaId LIKE 'plugin:bilibili:%' OR mediaId LIKE 'plugin:youtube:%') AND mediaId NOT IN
+        (SELECT mediaId FROM playback_history WHERE (mediaId NOT LIKE 'plugin:%' OR mediaId LIKE 'plugin:bilibili:%' OR mediaId LIKE 'plugin:youtube:%') ORDER BY playedAt DESC, mediaId LIMIT 50)""")
     suspend fun trim()
 
     @Transaction
@@ -48,7 +48,8 @@ interface HistoryDao {
     suspend fun clear()
 }
 
-internal class PlaybackHistory(private val dao: HistoryDao, scope: CoroutineScope) {
+internal class PlaybackHistory(private val dao: HistoryDao, scope: CoroutineScope,
+    private val recordingEnabled: suspend () -> Boolean = { true }) {
     private val pending = Channel<suspend HistoryDao.() -> Unit>(Channel.UNLIMITED)
     val recent = dao.recent()
 
@@ -64,7 +65,7 @@ internal class PlaybackHistory(private val dao: HistoryDao, scope: CoroutineScop
         }
     }
 
-    fun record(value: HistoryEntry) { pending.trySend { this.record(value) } }
+    fun record(value: HistoryEntry) { pending.trySend { if (recordingEnabled()) this.record(value) } }
     fun remove(id: String) { pending.trySend { this.remove(id) } }
     fun clear() { pending.trySend { this.clear() } }
 }

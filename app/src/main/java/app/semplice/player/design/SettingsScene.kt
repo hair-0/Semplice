@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -72,11 +71,12 @@ internal enum class SettingsPage(
     AI(R.string.ai_tools, R.string.ai_settings_hint, Glyph.Lightbulb),
     ABOUT(R.string.about, R.string.version_name, Glyph.Info),
     UPDATE(R.string.update_title, R.string.update_entry_detail, Glyph.Download),
-    LICENSES(R.string.settings_licenses, R.string.settings_licenses_summary, Glyph.Library),
-    FOLDERS(R.string.folder_settings, R.string.folder_settings_hint, Glyph.Import),
-    BACKGROUND(R.string.wallpaper_title, R.string.wallpaper_hint, Glyph.Palette),
-    VISUALS(R.string.visual_options, R.string.appearance_preview, Glyph.Palette),
-    PRESETS(R.string.theme_presets, R.string.theme_preset_empty, Glyph.Palette),
+    LOGS(R.string.local_log, R.string.local_log_hint, Glyph.Queue),
+    LICENSES(R.string.settings_licenses, R.string.settings_licenses_summary, Glyph.Book),
+    FOLDERS(R.string.folder_settings, R.string.folder_settings_hint, Glyph.Folder),
+    BACKGROUND(R.string.wallpaper_title, R.string.wallpaper_hint, Glyph.Wallpaper),
+    VISUALS(R.string.visual_options, R.string.appearance_preview, Glyph.Equalizer),
+    PRESETS(R.string.theme_presets, R.string.theme_preset_empty, Glyph.Layers),
 }
 
 private val rootSections = listOf(SettingsPage.BASIC, SettingsPage.THEME, SettingsPage.PLUGINS, SettingsPage.ABOUT)
@@ -89,6 +89,8 @@ internal fun SettingsScene(
     var choosingSlot by rememberSaveable { mutableStateOf<SystemThemeSlot?>(null) }
     var choosingAccent by rememberSaveable { mutableStateOf(false) }
     var choosingLanguage by rememberSaveable { mutableStateOf(false) }
+    var choosingText by rememberSaveable { mutableStateOf(false) }
+    if (choosingText) SongLanguageDialog(model, null) { choosingText = false }
     var choosingIcon by rememberSaveable { mutableStateOf(false) }
     val language = AppLanguage.current()
     val uriHandler = LocalUriHandler.current
@@ -112,6 +114,7 @@ internal fun SettingsScene(
         UpdateScene(model.updates, bottom)
         return
     }
+    if (page == SettingsPage.LOGS) { LogScene(model, bottom); return }
     if (page == SettingsPage.LICENSES) {
         LicensesScene(bottom)
         return
@@ -124,7 +127,7 @@ internal fun SettingsScene(
         ThemeBackgroundScene(model, settings, bottom)
         return
     }
-    LazyColumn(contentPadding = PaddingValues(top = 8.dp, bottom = bottom + 8.dp),
+    TrackedColumn(contentPadding = PaddingValues(top = 8.dp, bottom = bottom + 8.dp),
         modifier = Modifier.testTag("settings-" + (page?.name ?: "root"))) {
         when (page) {
             null -> items(rootSections.size) { index ->
@@ -149,11 +152,20 @@ internal fun SettingsScene(
                 SettingRow(stringResource(R.string.import_audio), stringResource(R.string.settings_import_summary),
                     Glyph.Import, "setting-import", onClick = onImport)
                 SettingRow(stringResource(R.string.folder_settings), stringResource(R.string.folder_settings_hint),
-                    Glyph.Import, "settings-open-FOLDERS") { onOpen(SettingsPage.FOLDERS) }
+                    Glyph.Folder, "settings-open-FOLDERS") { onOpen(SettingsPage.FOLDERS) }
+                SettingRow(stringResource(R.string.song_language), stringResource(R.string.linked_language_hint), Glyph.Lyrics, "song-languages") { choosingText = true }
+                SettingsGroup(R.string.sharing_playback) {
+                AppearanceHeading(stringResource(R.string.share_default))
+                Row { app.semplice.player.data.ShareMode.entries.forEach { mode ->
+                    ChoicePill(stringResource(mode.shareLabel), settings.shareMode == mode, { model.setShareMode(mode) })
+                } }
+                SwitchRow(stringResource(R.string.record_history), null, settings.recordHistory, true,
+                    "setting-record-history", model::setRecordHistory)
                 SwitchRow(stringResource(R.string.row_long_press), stringResource(R.string.row_long_press_hint),
                     settings.longPress, true, "setting-long-press", model::setLongPress)
                 SwitchRow(stringResource(R.string.write_file_tags), stringResource(R.string.write_file_tags_hint),
                     settings.writeFileTags, true, "setting-write-file-tags", model::setWriteFileTags)
+                }
             }
             SettingsPage.THEME -> {
                 item {
@@ -175,31 +187,34 @@ internal fun SettingsScene(
                 item {
                     val accent = settings.accent.takeUnless { it == AccentMode.WALLPAPER && Build.VERSION.SDK_INT < 31 } ?: AccentMode.BLUE
                     SettingRow(stringResource(R.string.theme_accent), stringResource(accent.label),
-                        Glyph.Brightness, "setting-accent") { choosingAccent = true }
-                    SettingRow(stringResource(R.string.visual_options), null, Glyph.Palette, "settings-open-VISUALS") {
+                        Glyph.Drop, "setting-accent") { choosingAccent = true }
+                    SettingRow(stringResource(R.string.visual_options), null, Glyph.Equalizer, "settings-open-VISUALS") {
                         onOpen(SettingsPage.VISUALS)
                     }
-                    SettingRow(stringResource(R.string.theme_presets), null, Glyph.Palette, "settings-open-PRESETS") {
+                    SettingRow(stringResource(R.string.theme_presets), null, Glyph.Layers, "settings-open-PRESETS") {
                         onOpen(SettingsPage.PRESETS)
                     }
                     SettingRow(stringResource(R.string.wallpaper_title), stringResource(R.string.wallpaper_hint),
-                        Glyph.Brightness, "settings-open-BACKGROUND") { onOpen(SettingsPage.BACKGROUND) }
+                        Glyph.Wallpaper, "settings-open-BACKGROUND") { onOpen(SettingsPage.BACKGROUND) }
                     SettingRow(stringResource(R.string.launcher_icon_title), stringResource(settings.launcherIcon.label),
-                        Glyph.Brightness, "setting-launcher-icon") { choosingIcon = true }
-                    AppearanceHeading(stringResource(R.string.glass))
+                        Glyph.Star, "setting-launcher-icon") { choosingIcon = true }
+                    SettingsGroup(R.string.glass) {
                     MaterialChoices(settings.material) { mode -> model.editVisual { it.copy(material = mode) } }
                     SwitchRow(stringResource(R.string.queue_numbers), null, settings.queueNumbers, true,
                         "setting-queue-numbers", model::setQueueNumbers)
                     SwitchRow(stringResource(R.string.alphabet_title), stringResource(R.string.alphabet_hint),
                         settings.alphabet, true, "setting-alphabet", model::setAlphabet)
-                    AppearanceHeading(stringResource(R.string.songs_home_shortcuts))
+                    }
+                    SettingsGroup(R.string.songs_home_shortcuts) {
                     SwitchRow(stringResource(R.string.history_title), stringResource(R.string.history_shortcut_hint),
                         settings.showHistoryShortcut, true, "setting-history-shortcut", model::setHistoryShortcut)
                     SwitchRow(stringResource(R.string.download_manager), stringResource(R.string.download_shortcut_hint),
                         settings.showDownloadsShortcut, true, "setting-download-shortcut", model::setDownloadsShortcut)
+                    }
                 }
             }
             SettingsPage.PLUGINS -> item {
+                SwitchRow(stringResource(R.string.youtube_name), stringResource(R.string.youtube_enable), settings.youtubeEnabled, true, "plugin-youtube", model::setYoutubeEnabled)
                 SwitchRow(stringResource(R.string.bili_name), stringResource(R.string.bili_description),
                     settings.bilibiliEnabled, true, "setting-bilibili", model::setBilibiliEnabled)
                 SwitchRow(stringResource(R.string.online_lyrics), stringResource(R.string.online_lyrics_hint),
@@ -210,17 +225,20 @@ internal fun SettingsScene(
             }
             SettingsPage.ABOUT -> item {
                 SettingRow(stringResource(R.string.version_name, BuildConfig.VERSION_NAME),
-                    null, Glyph.Info, "setting-version", onClick = null)
+                    null, Glyph.Tag, "setting-version", onClick = null)
+                SettingRow(stringResource(R.string.local_log), stringResource(R.string.local_log_hint), Glyph.Queue, "local-log") { onOpen(SettingsPage.LOGS) }
+                SwitchRow(stringResource(R.string.startup_updates), null, settings.startupUpdates, true,
+                    "startup-updates", model::setStartupUpdates)
                 SettingRow(stringResource(R.string.update_title), stringResource(R.string.update_entry_detail),
                     Glyph.Download, "settings-open-UPDATE") { onOpen(SettingsPage.UPDATE) }
                 SettingRow(stringResource(R.string.settings_licenses), stringResource(R.string.settings_licenses_summary),
-                    Glyph.Library, "setting-licenses") { onOpen(SettingsPage.LICENSES) }
-                SettingRow(stringResource(R.string.settings_project), "GitHub", Glyph.Forward, "setting-project") {
+                    Glyph.Book, "setting-licenses") { onOpen(SettingsPage.LICENSES) }
+                SettingRow(stringResource(R.string.settings_project), "GitHub", Glyph.GitHub, "setting-project") {
                     runCatching { uriHandler.openUri("https://github.com/hair-0/Semplice") }
                         .onFailure { model.showMessage(R.string.action_failed) }
                 }
             }
-            SettingsPage.UPDATE, SettingsPage.LICENSES, SettingsPage.FOLDERS, SettingsPage.BACKGROUND, SettingsPage.AI, SettingsPage.VISUALS, SettingsPage.PRESETS -> Unit
+            SettingsPage.LOGS, SettingsPage.UPDATE, SettingsPage.LICENSES, SettingsPage.FOLDERS, SettingsPage.BACKGROUND, SettingsPage.AI, SettingsPage.VISUALS, SettingsPage.PRESETS -> Unit
         }
     }
 
@@ -268,7 +286,11 @@ private fun LauncherIconDialog(selected: LauncherIconMode, onClose: () -> Unit, 
                     ) {
                         RadioButton(option == selected, onClick = null, modifier = Modifier.width(34.dp))
                         Image(
-                            painterResource(if (dark) R.drawable.aria_foreground_dark else R.drawable.aria_foreground),
+                            painterResource(when (option) {
+                                LauncherIconMode.MIKU -> R.drawable.miku_preview
+                                LauncherIconMode.DARK -> R.drawable.gram_dark_preview
+                                LauncherIconMode.LIGHT -> R.drawable.gram_light_preview
+                            }),
                             contentDescription = null,
                             modifier = Modifier.padding(start = 8.dp).size(44.dp).clip(RoundedCornerShape(10.dp))
                                 .background(colorResource(if (dark) R.color.aria_icon_background_dark else R.color.aria_icon_background)),
@@ -286,7 +308,11 @@ private fun LauncherIconDialog(selected: LauncherIconMode, onClose: () -> Unit, 
     )
 }
 
-private val LauncherIconMode.label: Int get() = if (this == LauncherIconMode.DARK) R.string.theme_dark else R.string.theme_light
+private val LauncherIconMode.label: Int get() = when (this) {
+    LauncherIconMode.LIGHT -> R.string.theme_light
+    LauncherIconMode.DARK -> R.string.theme_dark
+    LauncherIconMode.MIKU -> R.string.miku_icon
+}
 
 @Composable
 internal fun SettingRow(
@@ -328,6 +354,19 @@ internal fun SwitchRow(title: String, detail: String?, checked: Boolean, enabled
         ))
     }
     SettingsDivider()
+}
+
+@Composable
+private fun SettingsGroup(title: Int, content: @Composable () -> Unit) {
+    var open by rememberSaveable { mutableStateOf(true) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 3.dp)) {
+        Row(Modifier.fillMaxWidth().clickable { open = !open }.heightIn(min = 48.dp).padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(title), Modifier.weight(1f), color = MaterialTheme.colors.primary, style = MaterialTheme.typography.subtitle2)
+            GlyphIcon(if (open) Glyph.Up else Glyph.Down, stringResource(if (open) R.string.collapse_section else R.string.expand_section), size = 18.dp)
+        }
+        if (open) content()
+    }
 }
 
 @Composable
@@ -376,7 +415,7 @@ private fun LicensesScene(bottom: Dp) {
             }
         }
     }
-    LazyColumn(Modifier.fillMaxWidth().testTag("licenses-list"),
+    TrackedColumn(Modifier.fillMaxWidth().testTag("licenses-list"),
         contentPadding = PaddingValues(start = 20.dp, top = 16.dp, end = 20.dp, bottom = bottom + 16.dp)) {
         if (contents == null) item { androidx.compose.material.LinearProgressIndicator(Modifier.fillMaxWidth()) }
         if (contents?.isEmpty() == true) item { Text(stringResource(R.string.action_failed)) }

@@ -26,6 +26,7 @@ internal class AppUpdateCoordinator(
     private val source: UpdateSource,
     directory: File = File(context.filesDir, "app-updates"),
 ) {
+    private val log = app.semplice.player.data.LocalLog(context.applicationContext)
     private val files = UpdateFiles(directory)
     private val verifier = UpdateArchiveVerifier(context)
     private val installer = UpdateInstaller(context)
@@ -47,6 +48,11 @@ internal class AppUpdateCoordinator(
         }
     }
 
+    suspend fun checkOnStart() {
+        recovery.join()
+        check()
+    }
+
     @MainThread
     fun check() {
         if (state.value is UpdateState.Loading || state.value is UpdateState.Checking ||
@@ -56,7 +62,9 @@ internal class AppUpdateCoordinator(
         scope.launch {
             try {
                 val installed = StableVersion.parse(BuildConfig.VERSION_NAME) ?: throw UpdateFailure(UpdateIssue.BAD_RELEASE)
-                mutableState.value = when (val result = source.check(installed)) {
+                val result = source.check(installed)
+                log.event("updates", when (result) { ReleaseCheck.Current -> "current"; ReleaseCheck.NoRelease -> "no_release"; is ReleaseCheck.Available -> "available" })
+                mutableState.value = when (result) {
                     ReleaseCheck.Current -> UpdateState.Current
                     ReleaseCheck.NoRelease -> UpdateState.NoRelease
                     is ReleaseCheck.Available -> UpdateState.Available(result.offer)

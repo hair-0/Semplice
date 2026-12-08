@@ -20,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -112,6 +113,7 @@ internal fun BottomChrome(
         val song = now.song
         if (song != null) {
             val track by remember(song.id) { model.library.observeTrack(song.id) }.collectAsStateWithLifecycle(initialValue = null)
+            val locate = LocalLocateSong.current
             val visual = LocalStyleSettings.current.visual
             val height = visual.miniHeight.coerceIn(56, 88).dp
             val type = MaterialTheme.typography
@@ -127,7 +129,9 @@ internal fun BottomChrome(
                     ) {
                         Row(
                             Modifier.weight(1f).heightIn(min = 48.dp)
-                                .clickable(onClickLabel = stringResource(R.string.open_player), onClick = onOpenPlayer)
+                                .then(if (track != null && LocalStyleSettings.current.longPress) Modifier.combinedClickable(onClickLabel = stringResource(R.string.open_player),
+                                    onLongClickLabel = stringResource(R.string.locate_song), onLongClick = { locate(song.id) }, onClick = onOpenPlayer)
+                                    else Modifier.clickable(onClickLabel = stringResource(R.string.open_player), onClick = onOpenPlayer))
                                 .testTag("open-full-player").padding(start = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -135,7 +139,7 @@ internal fun BottomChrome(
                             Column(Modifier.weight(1f).padding(start = 6.dp, end = 2.dp, top = 3.dp, bottom = 3.dp)) {
                                 val moving = miniMarqueeEnabled()
                                 key(song.entryId) {
-                                    Text(song.title.ifBlank { stringResource(R.string.unknown_title) },
+                                    Text(songTitle(song.id, song.title).ifBlank { stringResource(R.string.unknown_title) },
                                         modifier = if (moving) Modifier.fillMaxWidth().basicMarquee(
                                             iterations = Int.MAX_VALUE, initialDelayMillis = 2600, repeatDelayMillis = 4300,
                                             velocity = 30.dp) else Modifier.fillMaxWidth(),
@@ -147,12 +151,16 @@ internal fun BottomChrome(
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
+                        val buttonsWidth = (miniWidth * (visual.miniControls.coerceIn(40, 72) / 100f))
+                            .coerceIn(minOf(miniWidth - 72.dp, 192.dp), miniWidth - 72.dp)
+                        Row(Modifier.width(buttonsWidth), horizontalArrangement = Arrangement.SpaceEvenly) {
                         GlyphButton(Glyph.Previous, stringResource(R.string.previous), model.playback::previous,
                             Modifier.testTag("mini-previous"))
                         GlyphButton(if (now.showPause) Glyph.Pause else Glyph.Play,
                             stringResource(if (now.showPause) R.string.pause else R.string.play), model.playback::toggle)
                         GlyphButton(Glyph.Next, stringResource(R.string.next), model.playback::next, enabled = now.hasNext)
                         GlyphButton(Glyph.Queue, stringResource(R.string.queue), onOpenQueue, Modifier.testTag("mini-queue"))
+                        }
                     }
                 }
             }
@@ -173,6 +181,7 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, onTab: (Tab) ->
     val glass = pageBackdrop != null
     val colors = MaterialTheme.colors
     val neutral = androidx.compose.ui.graphics.lerp(colors.surface, LocalDecorativeAccent.current, if (colors.isLight) .075f else .035f)
+    val bubble = LocalStyleSettings.current.visual.pillColor?.let(::Color)
     val dark = !colors.isLight
     val shape = RoundedCornerShape(percent = 50)
     val decorative = LocalDecorativeAccent.current
@@ -185,6 +194,7 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, onTab: (Tab) ->
         shape = { shape },
         effects = {
             padding = 40.dp.toPx()
+            sceneBloom(.48f)
             colorControls(saturation = if (dark) 1.925f else 2.1f)
             blur(15.6.dp.toPx())
             lens(19.dp.toPx(), 25.dp.toPx(), depthEffect = true, chromaticAberration = true)
@@ -221,6 +231,7 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, onTab: (Tab) ->
                     shape = { shape },
                     effects = {
                         val pressure = motion.pressProgress
+                        sceneBloom(.42f + .32f * pressure)
                         lens((5.dp + 8.dp * pressure).toPx(), (6.dp + 12.dp * pressure).toPx(),
                             depthEffect = true, chromaticAberration = true)
                     },
@@ -234,13 +245,13 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, onTab: (Tab) ->
                     layerBlock = { scaleX = motion.stretchX; scaleY = motion.stretchY },
                     onDrawSurface = {
                         val pressure = motion.pressProgress
-                        drawRect(if (dark) Color.White else Color.Black, alpha = .105f + .04f * pressure)
+                        drawRect(bubble ?: if (dark) Color.White else Color.Black, alpha = if (bubble == null) .105f + .04f * pressure else .32f + .10f * pressure)
                         drawRect(Color.Black, alpha = .03f * pressure)
                     },
                 ) else Modifier.graphicsLayer {
                     scaleX = motion.stretchX
                     scaleY = motion.stretchY
-                }.background(colors.onSurface.copy(alpha = if (dark) .18f else .1f), shape)
+                }.background((bubble ?: colors.onSurface).copy(alpha = if (bubble != null) .32f else if (dark) .18f else .1f), shape)
                 Box(
                     Modifier.offset {
                         val band = motion.panelOffset * 4.dp.toPx() * if (direction == LayoutDirection.Ltr) 1f else -1f
@@ -289,7 +300,7 @@ private fun MiniPlayerFrame(backdrop: Backdrop?, modifier: Modifier, content: @C
     val edge = if (colors.isLight) Color.Black.copy(alpha = .12f) else Color.White.copy(alpha = .16f)
     val material = if (backdrop == null) Modifier.glassMaterial(shape, LocalStyleSettings.current.material, 1f, LocalPageLayers.current) else Modifier.drawBackdrop(
         backdrop = backdrop, shape = { shape },
-        effects = { vibrancy(); blur(4.dp.toPx()); lens(20.dp.toPx(), 24.dp.toPx()) },
+        effects = { sceneBloom(); vibrancy(); blur(4.dp.toPx()); lens(20.dp.toPx(), 24.dp.toPx()) },
         onDrawSurface = { drawRect(tint) },
     )
     MiuixSurface(
@@ -304,7 +315,7 @@ private fun MiniPlayerFrame(backdrop: Backdrop?, modifier: Modifier, content: @C
 }
 
 @Composable
-private fun miniMarqueeEnabled(): Boolean {
+internal fun miniMarqueeEnabled(): Boolean {
     val resolver = LocalContext.current.contentResolver
     val enabled = remember { mutableStateOf(ValueAnimator.areAnimatorsEnabled()) }
     DisposableEffect(resolver) {

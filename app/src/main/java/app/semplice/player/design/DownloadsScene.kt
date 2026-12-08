@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.Divider
 import androidx.compose.material.LinearProgressIndicator
@@ -71,14 +70,10 @@ internal fun DownloadsScene(model: MainViewModel, bottom: Dp) {
                 Modifier.testTag("download-edit-records"), enabled = tasks.isNotEmpty())
         }
     }
-    LazyColumn(contentPadding = PaddingValues(top = 6.dp, bottom = bottom + 8.dp),
-        modifier = Modifier.fillMaxWidth().testTag("plugin-downloads")) {
-        if (tasks.isEmpty()) item { EmptyScene(Glyph.Download, stringResource(R.string.download_empty)) }
-        if (active.isNotEmpty()) item {
-            Text(stringResource(R.string.download_in_progress), Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
-                style = MaterialTheme.typography.caption, color = supportingColor())
-        }
-        items(active + history, key = { it.trackId }) { task ->
+    LibraryItems(active + history, bottom, { it.trackId }, Modifier.fillMaxWidth().testTag("plugin-downloads"),
+        empty = { EmptyScene(Glyph.Download, stringResource(R.string.download_empty)) },
+        header = if (active.isEmpty()) null else ({ Text(stringResource(R.string.download_in_progress),
+            Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.caption, color = supportingColor()) })) { task ->
             val state = task.state
             val checked = task.token in selected
             val toggle = { selected = if (checked) selected - task.token else selected + task.token }
@@ -115,7 +110,7 @@ internal fun DownloadsScene(model: MainViewModel, bottom: Dp) {
                         DownloadStage.QUEUED, DownloadStage.DOWNLOADING ->
                             TextButton(onClick = { model.cancelDownload(task) }) { Text(stringResource(R.string.cancel)) }
                         DownloadStage.FAILED, DownloadStage.CANCELLED ->
-                            TextButton(onClick = { model.retryDownload(task) }, enabled = config.bilibiliEnabled) { Text(stringResource(R.string.retry)) }
+                            TextButton(onClick = { model.retryDownload(task) }, enabled = config.sourceEnabled(task.sourceId.removePrefix("plugin:"))) { Text(stringResource(R.string.retry)) }
                         DownloadStage.COMPLETE ->
                             TextButton(onClick = { model.playDownload(task) }) { Text(stringResource(R.string.play)) }
                         DownloadStage.FINISHING -> Unit
@@ -132,7 +127,6 @@ internal fun DownloadsScene(model: MainViewModel, bottom: Dp) {
                 }
             }
             Divider()
-        }
     }
     if (clearAll) ConfirmDialog(stringResource(R.string.clear_history), stringResource(R.string.download_clear_all_hint),
         onClose = { clearAll = false }, confirm = { clearAll = false; model.clearDownloadHistory() })

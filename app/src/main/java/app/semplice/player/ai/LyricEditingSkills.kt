@@ -90,6 +90,15 @@ internal fun deleteInterruptedTranscriptions(context: Context, processStartMs: L
 }
 
 internal fun transcriptionLyrics(reply: String): List<LyricLine> {
+    val segments = runCatching { Json.parseToJsonElement(reply).objectValue()?.get("segments").objects() }.getOrDefault(emptyList())
+    if (segments.isNotEmpty()) {
+        val timed = segments.mapNotNull { segment ->
+            val start = segment.text("start").toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 } ?: return@mapNotNull null
+            segment.text("text").trim().takeIf { it.isNotBlank() }?.let { LyricLine((start * 1000).toLong(), it) }
+        }
+        if (!validLyricDraft(timed)) throw AiFailure(AiIssue.PROTOCOL)
+        return timed
+    }
     val result = runCatching {
         (Json.parseToJsonElement(reply).objectValue()?.get("text") as? JsonPrimitive)?.takeIf { it.isString }?.content
     }
@@ -145,7 +154,9 @@ internal class AudioTranscriptionSkill(client: OkHttpClient = OkHttpClient()) {
             }
             ensureActive()
             val body = MultipartBody.Builder().setType(MultipartBody.FORM)
-                .addFormDataPart("model", "gpt-transcribe")
+                .addFormDataPart("model", "whisper-1")
+                .addFormDataPart("response_format", "verbose_json")
+                .addFormDataPart("timestamp_granularities[]", "segment")
                 // Never disclose the device's filename, storage path or library tags.
                 .addFormDataPart("file", "audio.$ext", temp.asRequestBody(supportedAudio.getValue(ext).toMediaType()))
                 .build()

@@ -14,6 +14,7 @@ import app.semplice.player.data.LibraryMigration
 import app.semplice.player.data.HistoryAndFavoritesMigration
 import app.semplice.player.data.ManualLibraryMigration
 import app.semplice.player.data.RecordingDetailsMigration
+import app.semplice.player.data.LocalLog
 import app.semplice.player.data.SettingsRepository
 import app.semplice.player.data.ThemeImages
 import app.semplice.player.downloads.DownloadRepository
@@ -24,9 +25,13 @@ import app.semplice.player.library.LibraryRepository
 import app.semplice.player.playback.ResumeStore
 import app.semplice.player.playback.SessionAudioEffects
 import app.semplice.player.playback.PlaybackHistory
+import app.semplice.player.playback.SongLanguages
 import app.semplice.player.playback.LyricsStore
 import app.semplice.player.plugins.PluginSearchRegistry
 import app.semplice.player.plugins.BilibiliProvider
+import app.semplice.player.plugins.YouTubeProvider
+import app.semplice.player.plugins.youtubeMedia
+import app.semplice.player.plugins.allowedBiliMedia
 import app.semplice.player.plugins.DirectLyrics
 import app.semplice.player.plugins.BiliArtwork
 import app.semplice.player.plugins.BiliSearchPacer
@@ -57,6 +62,7 @@ class AppGraph(app: Application) {
     }
     val db = Room.databaseBuilder(app, SempliceDatabase::class.java, "semplice.db")
         .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration, RecordingDetailsMigration).build()
+    internal val diagnostics = LocalLog(app)
     val settings = SettingsRepository(app)
     internal val themeImages = ThemeImages(app, settings)
     internal val launcherIcons = LauncherIcons(app, settings)
@@ -68,8 +74,9 @@ class AppGraph(app: Application) {
     val covers = CoverCache(app)
     internal val effects by lazy { SessionAudioEffects(app) }
     val resume = ResumeStore(db.resume(), scope)
-    internal val history by lazy { PlaybackHistory(db.history(), scope) }
-    internal val lyrics = LyricsStore(app)
+    internal val history by lazy { PlaybackHistory(db.history(), scope) { settings.settings.first().recordHistory } }
+    internal val lyrics = LyricsStore(app, library::grantedTreeDocument)
+    internal val languages = SongLanguages(app, lyrics::companionLanguage)
     val http by lazy {
         OkHttpClient.Builder()
             .followSslRedirects(false)
@@ -92,8 +99,9 @@ class AppGraph(app: Application) {
     internal val biliPacer = BiliSearchPacer()
     internal val bilibili = BilibiliProvider(isEnabled = { settings.settings.first().bilibiliEnabled })
     internal val biliArtwork by lazy { BiliArtwork() }
-    internal val pluginHttp by lazy { biliMediaClient() }
-    val pluginSearch = PluginSearchRegistry(listOf(bilibili))
+    internal val youtube = YouTubeProvider(enabled = { settings.settings.first().youtubeEnabled })
+    internal val pluginHttp by lazy { biliMediaClient(allowed = { allowedBiliMedia(it) || youtubeMedia(it) }) }
+    val pluginSearch = PluginSearchRegistry(listOf(bilibili, youtube))
     internal val lyricLookup by lazy { DirectLyrics() }
     internal val aiTools by lazy { AiLibraryTools(AiProfiles(app), PublicMusicLookup()) }
     val ai: AiPlaylistAdvisor = UnavailableAiPlaylistAdvisor

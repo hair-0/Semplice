@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.LinearProgressIndicator
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedButton
@@ -57,7 +56,7 @@ internal fun TrackMetadataScene(model: MainViewModel, id: String, song: QueueSon
     if (aiEnabled && findTags && track != null) AiBatchDialog(model, setOf(id)) { findTags = false }
     val current = track
     if (current != null) EditableTags(model, current)
-    else LazyColumn(contentPadding = PaddingValues(20.dp), modifier = Modifier.navigationBarsPadding()) {
+    else TrackedColumn(contentPadding = PaddingValues(20.dp), modifier = Modifier.navigationBarsPadding()) {
         item {
             if (song != null && song.id.startsWith("plugin:")) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.testTag("metadata-read-only")) {
@@ -91,6 +90,14 @@ private fun EditableTags(model: MainViewModel, track: Track) {
     }
     val details by remember(track.id) { model.recordingDetails(track.id) }.collectAsStateWithLifecycle(null)
     val busy = writing != null || localBusy
+    var askParent by rememberSaveable { mutableStateOf(false) }
+    val parent = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) scope.launch {
+            val target = runCatching { model.library.grantWriteFolder(track.id, uri) }.getOrNull()
+            if (target != null) writing = WriteAttempt(target, mayAsk = false, restore = awaitingRestore)
+            else problem = R.string.metadata_wrong_folder
+        }
+    }
     val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         if (it.resultCode == Activity.RESULT_OK) writing = WriteAttempt(mayAsk = false, restore = awaitingRestore)
         else problem = R.string.metadata_write_denied
@@ -98,6 +105,7 @@ private fun EditableTags(model: MainViewModel, track: Track) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         val uri = it.data?.data
         if (it.resultCode == Activity.RESULT_OK && uri != null) {
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
             writing = WriteAttempt(uri, mayAsk = false, restore = awaitingRestore)
         } else problem = R.string.metadata_write_denied
     }
@@ -116,8 +124,7 @@ private fun EditableTags(model: MainViewModel, track: Track) {
                 is MetadataResult.Consent -> consent.launch(IntentSenderRequest.Builder(result.sender).build())
                 MetadataResult.ChooseDocument -> {
                     problem = R.string.metadata_choose_original
-                    picker.launch(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                        .setType("audio/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+                    askParent = true
                 }
             }
         } catch (e: CancellationException) {
@@ -129,7 +136,15 @@ private fun EditableTags(model: MainViewModel, track: Track) {
         }
     }
 
-    LazyColumn(
+    if (askParent) GlassAlert({ askParent = false }, title = { Text(stringResource(R.string.metadata_grant_folder)) },
+        text = { Text(stringResource(R.string.metadata_grant_hint)) },
+        confirmButton = { TextButton({ askParent = false; parent.launch(null) }) { Text(stringResource(R.string.metadata_grant_folder)) } },
+        dismissButton = { TextButton({ askParent = false
+            picker.launch(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION))
+        }) { Text(stringResource(R.string.metadata_single_file)) } })
+
+    TrackedColumn(
         modifier = Modifier.fillMaxWidth().navigationBarsPadding().testTag("metadata-details"),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),

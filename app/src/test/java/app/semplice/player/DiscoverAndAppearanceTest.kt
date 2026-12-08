@@ -31,7 +31,7 @@ class DiscoverAndAppearanceTest {
         assertEquals(CardTuning(18, 35, SurfaceMaterial.FROSTED), style.card(HomeCard.HISTORY, 8, 100))
         assertEquals(CardTuning(18, 65, SurfaceMaterial.LIQUID), style.card(HomeCard.DOWNLOADS, 8, 100))
         assertEquals(style, Json.decodeFromString<VisualStyle>(Json.encodeToString(style)))
-        assertEquals(listOf(DiscoverModule.AI, DiscoverModule.BILIBILI, DiscoverModule.LYRICS, DiscoverModule.DOWNLOADS),
+        assertEquals(listOf(DiscoverModule.AI, DiscoverModule.BILIBILI, DiscoverModule.LYRICS, DiscoverModule.DOWNLOADS, DiscoverModule.YOUTUBE),
             restoredOrder("AI,unknown,AI", DiscoverModule.entries))
     }
 

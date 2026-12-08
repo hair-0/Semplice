@@ -6,6 +6,9 @@ import app.semplice.player.playback.parseLyrics
 import app.semplice.player.plugins.consume
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -42,12 +45,74 @@ internal class PublicMusicLookup(client: OkHttpClient = OkHttpClient()) : MusicL
 
     override suspend fun candidates(track: Track, task: AiTask): List<MusicCandidate> = when (task) {
         AiTask.LYRICS -> lyrics(track)
-        AiTask.METADATA -> musicbrainz(track).map { it.item }.distinctBy { Triple(it.tags, it.duration, it.version) }.take(8)
-        AiTask.COVER -> musicbrainz(track).filter { it.release != null }.distinctBy { it.release }.take(5).mapNotNull { release ->
-            val mbid = requireNotNull(release.release)
-            if (!hasFront(mbid)) null
-            else release.item.copy(source = "https://coverartarchive.org/release/$mbid", change = AiChange.Cover(mbid))
+        AiTask.METADATA, AiTask.COVER -> catalog(track, task)
+    }
+
+    private suspend fun catalog(track: Track, task: AiTask): List<MusicCandidate> = coroutineScope {
+        val title = lookupTitle(track)
+        val artist = lookupArtist(track)
+        val term = listOf(artist, title).filter(String::isNotBlank).joinToString(" ")
+        val chinese = term.any { it.code in 0x3400..0x9fff }
+        val country = if (term.any { it.code in 0x3040..0x30ff }) "JP" else if (chinese) "HK" else "US"
+        val collect: suspend (suspend () -> List<MusicCandidate>) -> Result<List<MusicCandidate>> = { query ->
+            try { Result.success(query()) } catch (e: CancellationException) { throw e }
+            catch (e: IOException) { Result.failure(e) }
         }
+        val apple = async { collect {
+            apple(term, country, task).ifEmpty { apple(title, if (country == "HK") "CN" else "GB", task) }
+        } }
+        val mb = async { collect {
+            musicbrainz(track.copy(title = title, artist = artist)).mapNotNull { row ->
+                if (task == AiTask.METADATA) row.item
+                else row.release?.let { row.item.copy(source = "https://coverartarchive.org/release/$it", change = AiChange.Cover(it)) }
+            }
+        } }
+        val results = mutableListOf(apple.await(), mb.await())
+        if (results.none { hit -> hit.getOrNull().orEmpty().any { recordingScore(track, it) >= 8 } }) {
+            results.add(collect { deezer(term, task) })
+        }
+        if (results.all { it.isFailure }) throw results.first().exceptionOrNull()!!
+        results.flatMap { it.getOrNull().orEmpty() }.sortedByDescending { recordingScore(track, it) }
+            .distinctBy { listOf(it.tags, it.duration / 1000, it.version) }.take(16)
+    }
+
+    private suspend fun deezer(term: String, task: AiTask): List<MusicCandidate> {
+        val endpoint = "https://api.deezer.com/search".toHttpUrl().newBuilder()
+            .addQueryParameter("q", term).addQueryParameter("limit", "16").build()
+        return json(endpoint).objectValue()?.get("data").objects().mapNotNull { row ->
+            val id = row.text("id").toLongOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
+            val album = row["album"].objectValue() ?: return@mapNotNull null
+            val tags = TrackTags(row.text("title"), row["artist"].objectValue()?.text("name").orEmpty(), album.text("title"))
+            if (tags.title.isBlank()) return@mapNotNull null
+            val change = if (task == AiTask.METADATA) AiChange.Metadata(tags) else {
+                val art = album.text("cover_big").takeIf(::catalogArt) ?: return@mapNotNull null
+                AiChange.Cover(art)
+            }
+            MusicCandidate(tags, (row.text("duration").toLongOrNull() ?: 0) * 1000, "https://www.deezer.com/track/$id", change)
+        }
+    }
+
+    private suspend fun apple(term: String, country: String, task: AiTask): List<MusicCandidate> {
+        val url = "https://itunes.apple.com/search".toHttpUrl().newBuilder().addQueryParameter("term", term)
+            .addQueryParameter("entity", "song").addQueryParameter("country", country)
+            .addQueryParameter("limit", "20").build()
+        return json(url).objectValue()?.get("results").objects().mapNotNull { row ->
+            val tags = TrackTags(row.text("trackName"), row.text("artistName"), row.text("collectionName"))
+            val source = row.text("trackViewUrl")
+            if (tags.title.isBlank() || !source.startsWith("https://music.apple.com/")) return@mapNotNull null
+            val change = if (task == AiTask.METADATA) AiChange.Metadata(tags,
+                row.text("releaseDate").take(4).toIntOrNull(), row.text("trackNumber").toIntOrNull()) else {
+                val art = row.text("artworkUrl100").replace("100x100bb", "600x600bb")
+                if (!catalogArt(art)) return@mapNotNull null
+                AiChange.Cover(art)
+            }
+            MusicCandidate(tags, row.text("trackTimeMillis").toLongOrNull() ?: 0, source, change)
+        }
+    }
+
+    private fun catalogArt(value: String): Boolean {
+        val url = runCatching { value.toHttpUrl() }.getOrNull() ?: return false
+        return url.isHttps && url.port == 443 && url.username.isEmpty() && url.password.isEmpty() && (url.host.endsWith(".mzstatic.com") || url.host == "cdn-images.dzcdn.net" || url.host.endsWith(".dzcdn.net"))
     }
 
     private suspend fun lyrics(track: Track): List<MusicCandidate> {
@@ -72,9 +137,11 @@ internal class PublicMusicLookup(client: OkHttpClient = OkHttpClient()) : MusicL
             val now = System.nanoTime() / 1_000_000
             if (brainzRequestAt > 0 && now - brainzRequestAt < 1050) delay(1050L - (now - brainzRequestAt))
             brainzRequestAt = System.nanoTime() / 1_000_000
-            val title = track.title.take(250).replace("\\", "\\\\").replace("\"", "\\\"")
+            val title = lookupTitle(track).take(250).replace("\\", "\\\\").replace("\"", "\\\"")
+            val artist = lookupArtist(track).replace('"', ' ')
+            val query = if (artist.isEmpty()) "recording:\"$title\"" else "recording:\"$title\" AND artist:\"$artist\""
             json("https://musicbrainz.org/ws/2/recording".toHttpUrl().newBuilder()
-                .addQueryParameter("query", "recording:\"$title\"").addQueryParameter("fmt", "json")
+                .addQueryParameter("query", query).addQueryParameter("fmt", "json")
                 .addQueryParameter("limit", "8").build())
         }
         return response.objectValue()?.get("recordings").objects().flatMap { recording ->
@@ -107,6 +174,7 @@ internal class PublicMusicLookup(client: OkHttpClient = OkHttpClient()) : MusicL
             .any { it.text("front") == "true" && it.text("approved") != "false" }
 
     override suspend fun cover(release: String): ByteArray {
+        if (catalogArt(release)) return get(release.toHttpUrl(), 4_194_304L, "image/*") ?: throw AiFailure(AiIssue.SOURCE)
         if (!uuid.matches(release)) throw AiFailure(AiIssue.PROTOCOL)
         return get("https://coverartarchive.org/release/$release/front-500".toHttpUrl(),
             maxBytes = 4_194_304L, accept = "image/*") ?: throw AiFailure(AiIssue.SOURCE)

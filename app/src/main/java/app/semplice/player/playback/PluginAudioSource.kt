@@ -46,7 +46,7 @@ internal fun PluginTrack.asMediaItem(): MediaItem {
 @OptIn(UnstableApi::class)
 internal class PluginAudioSource(
     private val http: DataSource,
-    private val enabled: suspend () -> Boolean,
+    private val enabled: suspend (PluginTrackId) -> Boolean,
     private val resolve: suspend (PluginTrackId) -> PluginAudio,
 ) : DataSource {
     private var opened: Uri? = null
@@ -58,7 +58,7 @@ internal class PluginAudioSource(
 
     override fun open(dataSpec: DataSpec): Long {
         val id = pluginId(dataSpec.uri) ?: throw PluginFailure(PluginIssue.INVALID)
-        if (!runBlocking { enabled() }) throw PluginFailure(PluginIssue.DISABLED)
+        if (!runBlocking { enabled(id) }) throw PluginFailure(PluginIssue.DISABLED)
         val previous = cached?.takeIf { it.first == id }?.second
         val audio = previous ?: runBlocking { resolve(id) }
         cached = id to audio

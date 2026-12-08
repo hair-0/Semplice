@@ -21,7 +21,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.Divider
 import androidx.compose.material.DropdownMenuItem
@@ -33,6 +32,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -55,8 +55,18 @@ internal fun QueueSheet(model: MainViewModel, now: NowPlaying, close: () -> Unit
         Box(Modifier.fillMaxSize()) {
             Box(Modifier.matchParentSize().clickable(onClick = close))
             Surface(Modifier.align(Alignment.BottomCenter).widthIn(max = 640.dp).fillMaxWidth().fillMaxHeight(.76f),
-                shape = RoundedCornerShape(topStart = corners, topEnd = corners), color = frostedSurface(blur)) {
-                Column { QueueScene(model, now, close) }
+                shape = RoundedCornerShape(topStart = corners, topEnd = corners), color = androidx.compose.ui.graphics.Color.Transparent) {
+                val style = LocalStyleSettings.current
+                val dark = !MaterialTheme.colors.isLight
+                val pack = if (dark) app.semplice.player.data.ThemePack.DARK else app.semplice.player.data.ThemePack.LIGHT
+                val page = app.semplice.player.data.StylePage.QUEUE
+                val background = style.background(pack, page)
+                androidx.compose.runtime.CompositionLocalProvider(LocalStylePage provides page) {
+                    Box {
+                        Wallpaper(model.themeImages, background, dark, Modifier.matchParentSize().graphicsLayer { alpha = style.visual.queueOpacity / 100f })
+                        Column { QueueScene(model, now, close) }
+                    }
+                }
             }
         }
     }
@@ -100,7 +110,7 @@ private fun QueueScene(model: MainViewModel, now: NowPlaying, onBack: () -> Unit
         GlyphButton(Glyph.Trash, stringResource(R.string.remove_from_queue), { remove(chosen) },
             Modifier.testTag("queue-remove-batch"), enabled = chosen.isNotEmpty())
     }
-    LazyColumn(Modifier.fillMaxWidth().navigationBarsPadding().testTag("queue-list"),
+    TrackedColumn(Modifier.fillMaxWidth().navigationBarsPadding().testTag("queue-list"),
         contentPadding = PaddingValues(bottom = 12.dp)) {
         if (queue.isEmpty()) item { EmptyScene(Glyph.Queue, stringResource(R.string.empty_queue)) }
         itemsIndexed(queue, key = { _, song -> song.entryId }) { index, song ->
@@ -122,6 +132,7 @@ private fun QueueScene(model: MainViewModel, now: NowPlaying, onBack: () -> Unit
 private fun QueueRow(model: MainViewModel, song: QueueSong, rank: Int?, numberWidth: androidx.compose.ui.unit.Dp, playing: Boolean, editing: Boolean, selected: Boolean,
     onPlay: () -> Unit, drag: (Int) -> Unit, moveUp: (() -> Unit)?, moveDown: (() -> Unit)?, remove: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
+    val locate = LocalLocateSong.current
     val colors = MaterialTheme.colors
     val track by remember(song.id) { model.library.observeTrack(song.id) }.collectAsStateWithLifecycle(null)
     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp)
@@ -139,7 +150,7 @@ private fun QueueRow(model: MainViewModel, song: QueueSong, rank: Int?, numberWi
             }
         }
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
-            Text(song.title.ifBlank { stringResource(R.string.unknown_title) },
+            Text(songTitle(song.id, song.title).ifBlank { stringResource(R.string.unknown_title) },
                 style = MaterialTheme.typography.subtitle1, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(song.artist.ifBlank { stringResource(R.string.unknown_artist) },
                 style = MaterialTheme.typography.caption, color = supportingColor(), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -148,6 +159,7 @@ private fun QueueRow(model: MainViewModel, song: QueueSong, rank: Int?, numberWi
         else Box {
             GlyphButton(Glyph.More, stringResource(R.string.more), { menu = true })
             GlassMenu(menu, { menu = false }) {
+                    if (track != null) DropdownMenuItem({ menu = false; locate(song.id) }) { Text(stringResource(R.string.locate_song)) }
                 DropdownMenuItem({ menu = false; model.favoriteQueue(listOf(song)) }) { Text(stringResource(R.string.favorite_add)) }
                 if (moveUp != null) DropdownMenuItem({ menu = false; moveUp() }) { Text(stringResource(R.string.move_up)) }
                 if (moveDown != null) DropdownMenuItem({ menu = false; moveDown() }) { Text(stringResource(R.string.move_down)) }

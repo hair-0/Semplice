@@ -1,39 +1,52 @@
+<p align="center"><img src="docs/images/gram_light.png" alt="Semplice 唱机图标" width="100"></p>
+
 # Semplice
 
-Semplice 是面向本地音乐的 Android 播放器。播放、收藏、歌单和断点续播都保存在设备上，无需账号。在「发现」中可按需使用 bilibili 和在线歌词插件。
+一款为自己的音乐文件设计的 Android 播放器。选好文件或音乐文件夹，就可以离线播放、建歌单、看同步歌词。元数据、旁置歌词和封面可以随音乐一起迁移。支持 Android 10 及以上，界面提供中文和 English。
 
-## 使用
+[下载已发布的安装包](https://github.com/hair-0/Semplice/releases) · [更新日志](CHANGELOG.md) · [第三方许可与参考项目](THIRD_PARTY_NOTICES.md)
 
-以下说明对应 [v0.1.4](docs/releases/v0.1.4.md)。上一版的改动见 [v0.1.3 记录](docs/releases/v0.1.3.md)。
+## 界面
 
-- **歌曲**显示 `Semplice` 花体字标及已入库曲目数。列表按当前排序连续编号，收藏以红色爱心标记。右上角可多选、排序或把歌曲添加到歌单。开启 AI 后可在多选模式进入批量整理。「最近播放」和「下载管理」快捷入口可独立隐藏。
-- **音乐库**的右上角可调整栏目顺序、显示项和默认页。栏目条目支持置顶、名称排序和自定义顺序。歌单仍可切换本地和收藏，单曲和歌单均可更换封面。
-- **发现**提供 bilibili 搜索、在线歌词、AI 曲库工具和下载管理入口，右上角可调整顺序或隐藏模块。bilibili 支持关键词、BV 号和视频链接，× 可重置当前搜索。
-- **在线歌词**可在插件管理中开启。按歌名和艺人在 LRCLIB 或酷狗搜索，预览后导入纯文本或带时间戳的歌词。播放页也可使用该入口。
-- **基本设置 → 音乐文件夹**可选多个音频文件、添加音乐目录或手动重扫。在启动、回到前台和恢复播放时，不会发现新曲目。「扫描排除项」默认排除 Notification、Notifications、Ringtones 和 Alarms，可开关预设或添加自己的目录规则。旧版自动入库的曲目隐藏，重新导入后恢复原有歌单和收藏关联。
-- **外观与主题**提供浅色、深色和独立的系统日夜绑定。两种主题可分别设置背景、模糊、可见度和卡片不透明度，中英文字体和序号字体可分别选择或导入，字号可调至 80–150%。卡片可调整圆角、透明度和材质，悬浮播放栏可调整宽高。保存的主题支持日夜预览。弹窗使用磨砂表面，支持的设备可显示窗口模糊。「桌面图标」可独立选择浅色或深色。底栏支持液态、磨砂和纯色。Android 13 起可显示折射，Android 12 使用实时磨砂，Android 10–11 使用半透明着色。按住底栏气泡可以拖动切换栏目。
-- **播放器**保留封面和歌词双页。迷你播放器提供上一首和共享队列入口，长歌名在系统允许动画时滚动显示。全屏播放可调节音效、编辑元数据或手动调整歌词。歌词编辑支持试听、打点和 0.1 秒微调。仅 bilibili 在线音频提供打开原视频看评论的入口。
-- **设置 → 插件管理 → AI 曲库工具 (Beta)** 默认关闭。启用后可配置 OpenAI、Anthropic、Gemini、DeepSeek、OpenRouter、Kimi、Qwen 或自定义协议服务。元数据匹配使用现有歌名从公开资料库查候选，预览后才应用。启用「写入文件标签」后可选择把歌名、歌手和专辑写回有写权限的 MP3、FLAC 或 M4A。年份和音轨号留在曲库内。
-- **歌词 AI (Beta)** 可查找公开来源、调整现有歌词排版，或听写本地歌曲。听写仅在确认后将这一首音频发送到 OpenAI 官方地址，需要单独保存该服务的密钥。生成结果是可继续编辑的未打点草稿。
-- **关于 → 应用更新**可手动检查 GitHub 上的正式版本、下载并验证新版 APK。安装时按 Android 提示允许 Semplice 安装应用并确认更新。日常打开播放器不会自动检查或下载更新。
+| 歌曲 | 音乐库 | 探索 |
+|:---:|:---:|:---:|
+| <img src="docs/images/songs.webp" alt="歌曲列表和索引" width="210"> | <img src="docs/images/library.webp" alt="可配置标签的音乐库" width="210"> | <img src="docs/images/explore.webp" alt="探索中的插件和工具" width="210"> |
 
-当系统开启主题图标时，桌面可用系统颜色重绘 Aria 图标。切换浅色和深色后，部分启动器需要等待刷新或重新固定图标。
+| 正在播放 | 同步歌词 | 播放队列 |
+|:---:|:---:|:---:|
+| <img src="docs/images/player.webp" alt="播放详情" width="210"> | <img src="docs/images/lyrics.webp" alt="同步歌词" width="210"> | <img src="docs/images/queue.webp" alt="播放队列" width="210"> |
 
-## 下载与升级
+截图取自 Android 16 模拟器，曲库使用本项目的合成音频和示例歌词。
 
-`v0.1.4` 的本地签名产物位于 `build/deliverables/v0.1.4/`。源码标签本身不包含 APK，从 GitHub 下载时请以 [Releases](https://github.com/hair-0/Semplice/releases) 的附件为准。Semplice 支持 Android 10 及以上，只需安装一个适合自己设备的 APK。
+## 从自己的曲库开始
 
-| APK | 适用设备 |
+1. 在「歌曲」轻点分划线右侧的曲库计数，或进入「设置 → 基本设置 → 音乐文件夹」。选择文件或文件夹后，Semplice 才会将这些音频加入曲库。通知音和系统铃声目录默认排除。
+2. 点击歌曲开始播放。迷你播放器可切歌、打开队列。播放详情支持查看标签、音效、歌词以及定位到歌曲列表。音乐库支持歌单、专辑、艺人、文件夹和收藏，每个栏目可选择列表或网格。
+3. 编辑元数据时，可选择仅保存在曲库或写入文件。对受 Android 管理的音频，系统有时会要求确认写入。授权音乐目录后，编辑器可在音频旁保存同名 `.lrc`。只读目录会保留应用内副本。
+4. 在「设置 → 外观与主题」调整液态玻璃、磨砂、字号、壁纸、封面与进度条，并保存日夜预设。设置与音乐库各页可以继承全局样式。播放队列支持独立背景和透明度。
+
+<p><img src="docs/images/gram_light.png" alt="浅色图标" width="52"> <img src="docs/images/gram_dark.png" alt="深色图标" width="52"> <img src="docs/images/miku.png" alt="Miku 图标" width="52"></p>
+
+## 探索与歌词
+
+- **在线音源**。bilibili 和 YouTube 有独立的插件开关、搜索记录和下载入口。YouTube 依赖设备实际能够访问的公开音轨，部分视频只支持通过官方页面收听。
+- **在线歌词**。可单独启停 LRCLIB、酷狗、AMLL 和 QQ 音乐。支持预览后导入时间轴或纯文本。QQ 音乐默认关闭。AMLL 使用歌曲的 Apple Music ID 读取原生 TTML。 [AMLL 歌词库](https://github.com/amll-dev/amll-ttml-db)
+- **AI 曲库工具（Beta）**。从探索选择工具和歌曲，可查询并核对元数据、查找缺失封面、查找或整理歌词、按音频听写、切换歌名和歌词的语言。公开音乐目录无需密钥。模型辅助检索、翻译和音频听写使用用户配置的服务，上传音频前会单独确认。
+- **语言显示**。歌名与歌词共用简繁和中日切换设置，支持全局或单曲覆盖。歌词编辑器保留原文，显示版本可另存为 LRC。
+
+## 选择安装包
+
+手机通常下载 **arm64-v8a** 即可。不确定处理器架构时可选通用包。所有包使用相同的发布证书，可覆盖安装较早版本。
+
+| 下载文件 | 适用设备 |
 | --- | --- |
-| `Semplice-0.1.4.apk` | 通用版，包含下列全部架构。不确定选哪个就用它 |
-| `Semplice-0.1.4-arm64-v8a.apk` | 大多数近年的 Android 手机和平板 |
-| `Semplice-0.1.4-armeabi-v7a.apk` | 较旧的 32 位 ARM 设备 |
-| `Semplice-0.1.4-x86_64.apk` | 64 位 x86 设备或模拟器 |
-| `Semplice-0.1.4-x86.apk` | 32 位 x86 设备或模拟器 |
+| `Semplice-0.1.5-arm64-v8a.apk` | 64 位 ARM 手机和平板 |
+| `Semplice-0.1.5.apk` | 通用，包含四种架构 |
+| `Semplice-0.1.5-armeabi-v7a.apk` | 32 位 ARM |
+| `Semplice-0.1.5-x86_64.apk` | 64 位 x86 设备或模拟器 |
+| `Semplice-0.1.5-x86.apk` | 32 位 x86 设备或模拟器 |
 
-`v0.1.4` 的 Android 安装编号为 `8`。已有同签名的旧版可手动覆盖安装，不需要先卸载。
-
-将 `SHA256SUMS` 和下载的 APK 放在同一目录，可用 `sha256sum --ignore-missing -c SHA256SUMS` 校验。
+可在「设置 → 关于 → 检查更新」检测正式版，也可打开启动检查。安装仍需 Android 系统确认。将 `SHA256SUMS` 和 APK 放在同一目录，运行 `sha256sum --ignore-missing -c SHA256SUMS` 可自行核对摘要。
 
 ## 构建
 
@@ -60,7 +73,7 @@ python3 tools/sign_release_apks.py \
   --expected-cert-sha256 b17603ab05ad28d5c7912af07764b8699747db4f064199bcbca788ece4744d6e
 ~~~
 
-签名后的 APK 和 `SHA256SUMS` 位于 `build/deliverables/vX.Y.Z/`。把它们作为同一 GitHub Release 的附件上传，使用对应的 `vX.Y.Z` 标签并将正式 Release 标为 Latest。**通用包保持命名为 `Semplice-X.Y.Z.apk`**，不要加 `-universal`。应用内更新只识别这一文件名，并使用 GitHub 附件元数据中的 SHA-256 摘要校验下载。每次更新应用版本时，也要递增 `versionCode`。
+签名包与 `SHA256SUMS` 位于 `build/deliverables/vX.Y.Z/`。GitHub Release 使用对应的 `vX.Y.Z` 标签。通用包命名为 `Semplice-X.Y.Z.apk`。应用更新会按设备 ABI 优先选择安装包，找不到匹配的 ABI 时再选通用包，并验证摘要、应用身份、证书与安装编号。
 
 ## 开发
 

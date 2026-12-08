@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.LinearProgressIndicator
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedButton
@@ -54,7 +53,7 @@ internal fun UpdateScene(updates: AppUpdateCoordinator, bottom: Dp) {
         }
     }
 
-    LazyColumn(
+    TrackedColumn(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = bottom + 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = Modifier.fillMaxWidth().testTag("settings-UPDATE"),
@@ -158,6 +157,7 @@ private fun UpdateProblem(issue: UpdateIssue?) {
         stringResource(when (issue) {
             UpdateIssue.NETWORK -> R.string.update_error_network
             UpdateIssue.RATE_LIMITED -> R.string.update_error_rate
+            UpdateIssue.INCOMPATIBLE -> R.string.update_incompatible
             UpdateIssue.BAD_RELEASE -> R.string.update_error_release
             UpdateIssue.STORAGE -> R.string.update_error_storage
             UpdateIssue.BAD_APK -> R.string.update_error_apk

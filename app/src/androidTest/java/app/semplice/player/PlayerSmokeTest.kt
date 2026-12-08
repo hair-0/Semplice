@@ -33,6 +33,7 @@ import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.onRoot
 import androidx.core.content.ContextCompat
 import androidx.core.os.LocaleListCompat
@@ -121,6 +122,17 @@ class PlayerSmokeTest {
                 runBlocking { graph.settings.setGlass(true) }
             }
         }
+    }
+
+    @Test fun swipingThePageAndTappingTheDockKeepTheSameSelection() {
+        waitForTag("song-list")
+        compose.onNodeWithTag("song-list").performTouchInput { swipeLeft() }
+        compose.onNodeWithTag("tab-Library").assertIsSelected()
+        compose.onNodeWithTag("tab-Settings").performTouchInput { click() }
+        compose.onNodeWithTag("tab-Settings").assertIsSelected()
+        compose.onNodeWithTag("settings-open-THEME").assertIsDisplayed()
+        compose.onNodeWithTag("tab-Songs").performTouchInput { click() }
+        compose.onNodeWithTag("song-list").assertIsDisplayed()
     }
 
     private fun dragFromSongsToSearch() {
@@ -450,7 +462,7 @@ class PlayerSmokeTest {
         compose.onNodeWithContentDescription(context.getString(R.string.back)).performClick()
         compose.onNodeWithTag("tab-Search").assertIsSelected()
         waitForTag("search-placeholder")
-        assertEquals(setOf("bilibili"), graph.pluginSearch.providerIds)
+        assertEquals(setOf("bilibili", "youtube"), graph.pluginSearch.providerIds)
         assertTrue(!runBlocking { graph.settings.settings.first().bilibiliEnabled })
     }
 
@@ -473,6 +485,7 @@ class PlayerSmokeTest {
             compose.onNodeWithTag("bili-search-clear").performClick()
             assertTrue(runBlocking { dao.searchHistory("bilibili").first().any { it.key == first } })
             compose.onNodeWithTag("search-history").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("QA search one").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("search-history-edit").performClick()
             compose.onNodeWithTag("search-history-select:$first").performClick()
             compose.onNodeWithTag("search-history-delete").performClick()
@@ -636,19 +649,20 @@ class PlayerSmokeTest {
             compose.runOnIdle { player.repeatMode = Player.REPEAT_MODE_ALL }
             compose.onNodeWithTag("track:$track").performClick()
             waitPlaying(player, track)
-            assertLauncher(".MainActivity", R.mipmap.ic_launcher)
+            assertLauncher(".MainActivity", R.mipmap.gram_light)
 
             compose.onNodeWithTag("tab-Settings").performClick()
             compose.onNodeWithTag("settings-open-THEME").performClick()
-            chooseIcon("DARK", ".LauncherDark", R.mipmap.ic_launcher_dark)
+            chooseIcon("DARK", ".LauncherDark", R.mipmap.gram_dark)
             assertEquals(ThemeMode.LIGHT, runBlocking { graph.settings.settings.first().theme })
             waitPlaying(player, track)
             compose.activityRule.scenario.recreate()
             waitForTag("setting-launcher-icon")
-            assertLauncher(".LauncherDark", R.mipmap.ic_launcher_dark)
+            assertLauncher(".LauncherDark", R.mipmap.gram_dark)
             assertEquals(LauncherIconMode.DARK, runBlocking { graph.settings.settings.first().launcherIcon })
 
-            chooseIcon("LIGHT", ".MainActivity", R.mipmap.ic_launcher)
+            chooseIcon("MIKU", ".LauncherMiku", R.mipmap.miku)
+            chooseIcon("LIGHT", ".MainActivity", R.mipmap.gram_light)
             waitPlaying(player, track)
         } finally {
             compose.runOnIdle { player.repeatMode = Player.REPEAT_MODE_OFF }

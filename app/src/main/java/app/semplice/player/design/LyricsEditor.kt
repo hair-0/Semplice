@@ -1,5 +1,7 @@
 package app.semplice.player.design
 
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -11,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -99,6 +100,12 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
         rowSnapshot.asSequence().filter { it.line.timeMs != null && it.line.timeMs <= position.value }
             .maxByOrNull { it.line.timeMs ?: 0L }?.key
     }
+    val undo = remember(song.entryId) { mutableStateListOf<List<LyricLine>>() }
+    fun rememberCues() {
+        if (undo.size == 12) undo.removeAt(0)
+        undo.add(rows.map { it.line })
+    }
+    var alignIndex by rememberSaveable(song.entryId) { mutableIntStateOf(0) }
     val replace: (List<LyricLine>) -> Unit = { lines ->
         rows.clear()
         rows.addAll(lines.map { LyricEditRow(sequence++, it) })
@@ -113,15 +120,13 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
                 val result = when (task) {
                     LyricAction.FIND -> {
                         val local = track ?: throw AiFailure(AiIssue.SOURCE)
-                        val tools = model.aiTools
-                        val profile = tools.profiles.active() ?: throw AiFailure(AiIssue.CONFIGURATION)
-                        (tools.suggest(local, AiTask.LYRICS, profile)?.change as? AiChange.Lyrics)?.let { parseLyrics(it.text) }
+                        model.findTrackLyrics(local)
                     }
                     LyricAction.FORMAT -> model.aiTools.format(snapshot)
                     LyricAction.TRANSCRIBE -> model.transcribePlaying(song)
                     LyricAction.EDIT -> null
                 }
-                if (result.isNullOrEmpty()) error = R.string.ai_no_match else replace(result)
+                if (result.isNullOrEmpty()) error = R.string.ai_no_match else { rememberCues(); replace(result) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -168,7 +173,7 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
             Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(stringResource(R.string.lyric_edit), style = MaterialTheme.typography.h6)
+                        Text(stringResource(action.label), style = MaterialTheme.typography.h6)
                         Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.caption)
                     }
@@ -196,12 +201,25 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
                     Text(lyricTimestamp(position.value), Modifier.padding(start = 6.dp),
                         style = MaterialTheme.typography.caption)
                 }
+                if (rows.isNotEmpty()) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton({ if (undo.isNotEmpty()) { replace(undo.removeAt(undo.lastIndex)); alignIndex = (alignIndex - 1).coerceAtLeast(0) } },
+                        enabled = undo.isNotEmpty() && !locked) { Text(stringResource(R.string.lyric_undo)) }
+                    TextButton({ val index = alignIndex.coerceIn(rows.indices)
+                        rememberCues()
+                        update(index, rows[index].line.copy(timeMs = playback.positionMs().coerceAtLeast(0)))
+                        alignIndex = (index + 1).coerceAtMost(rows.lastIndex)
+                        scope.launch { list.animateScrollToItem(alignIndex) }
+                    }, enabled = !locked) { Text(stringResource(R.string.stamp_next, alignIndex.coerceAtMost(rows.lastIndex) + 1)) }
+                    TextButton({ val index = alignIndex.coerceIn(rows.indices)
+                        rows[index].line.timeMs?.let(preview)
+                    }, enabled = rows.getOrNull(alignIndex)?.line?.timeMs != null && !locked) { GlyphIcon(Glyph.Play, stringResource(R.string.lyric_audition)) }
+                }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().testTag("lyric-ai-progress"))
                 Text(stringResource(R.string.lyric_help), Modifier.padding(bottom = 4.dp),
                     style = MaterialTheme.typography.caption)
                 error?.let { Text(stringResource(it), Modifier.padding(bottom = 4.dp).testTag("lyric-error"),
                     color = MaterialTheme.colors.error, style = MaterialTheme.typography.caption) }
-                LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list,
+                TrackedColumn(Modifier.weight(1f).fillMaxWidth(), state = list,
                     contentPadding = PaddingValues(top = 3.dp, bottom = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     itemsIndexed(rows, key = { _, row -> row.key }) { index, row ->
@@ -218,13 +236,13 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
                                     Modifier.weight(1f).padding(start = 5.dp), style = MaterialTheme.typography.caption,
                                     color = if (activeKey == row.key) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface)
                                 GlyphButton(Glyph.Clock, stringResource(R.string.lyric_stamp),
-                                    { update(index, row.line.copy(timeMs = playback.positionMs().let {
+                                    { rememberCues(); alignIndex = (index + 1).coerceAtMost(rows.lastIndex); update(index, row.line.copy(timeMs = playback.positionMs().let {
                                         if (duration > 0) it.coerceAtMost(duration) else it
                                     })) }, Modifier.testTag("lyric-stamp-$index"), enabled = !locked)
                                 GlyphButton(Glyph.Play, stringResource(R.string.lyric_audition),
                                     { cue?.let(preview) }, enabled = cue != null)
                                 GlyphButton(Glyph.Trash, stringResource(R.string.lyric_remove_line), {
-                                    rows.removeAt(index)
+                                    rememberCues(); rows.removeAt(index)
                                     error = null
                                 }, enabled = !locked)
                             }

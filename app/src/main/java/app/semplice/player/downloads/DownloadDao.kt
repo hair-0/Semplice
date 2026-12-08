@@ -40,6 +40,9 @@ interface DownloadDao {
     @Query("SELECT * FROM downloads WHERE stage IN ('QUEUED', 'DOWNLOADING', 'FINISHING')")
     suspend fun unfinished(): List<DownloadTask>
 
+    @Query("SELECT * FROM downloads WHERE sourceId IN ('plugin:bilibili','plugin:youtube') ORDER BY updatedAt DESC, trackId")
+    fun observePlugins(): Flow<List<DownloadTask>>
+
     @Query("SELECT * FROM downloads WHERE sourceId = :source ORDER BY updatedAt DESC, trackId")
     fun observeSource(source: String): Flow<List<DownloadTask>>
 

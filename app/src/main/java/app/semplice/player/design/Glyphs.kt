@@ -14,6 +14,14 @@ import androidx.compose.ui.unit.dp
 import app.semplice.player.R
 
 internal enum class Glyph(@DrawableRes val image: Int) {
+    Grid(R.drawable.lucide_grid),
+    Wallpaper(R.drawable.lucide_wallpaper),
+    Layers(R.drawable.lucide_layers),
+    Drop(R.drawable.lucide_drop),
+    Book(R.drawable.lucide_book),
+    Tag(R.drawable.lucide_tag),
+    GitHub(R.drawable.lucide_github),
+    Folder(R.drawable.lucide_folder),
     Library(R.drawable.lucide_library),
     Search(R.drawable.lucide_search),
     Source(R.drawable.lucide_source),
@@ -38,6 +46,7 @@ internal enum class Glyph(@DrawableRes val image: Int) {
     Sort(R.drawable.lucide_sort),
     Close(R.drawable.lucide_close),
     Plus(R.drawable.lucide_plus),
+    Minus(R.drawable.lucide_minus),
     Download(R.drawable.lucide_download),
     Check(R.drawable.lucide_check),
     Up(R.drawable.lucide_up),

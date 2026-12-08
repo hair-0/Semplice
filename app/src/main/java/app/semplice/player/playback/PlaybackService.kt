@@ -57,7 +57,7 @@ class PlaybackService : MediaSessionService() {
         val graph = sempliceGraph
         val http = OkHttpDataSource.Factory(graph.pluginHttp).setUserAgent("Mozilla/5.0")
         val source = DefaultDataSource.Factory(this) {
-            PluginAudioSource(http.createDataSource(), { graph.settings.settings.first().bilibiliEnabled }) { id ->
+            PluginAudioSource(http.createDataSource(), { id -> graph.settings.settings.first().sourceEnabled(id.providerId) }) { id ->
                 checkNotNull(graph.pluginSearch.providerFor(id.providerId)).resolveAudio(id)
             }
         }
@@ -73,6 +73,10 @@ class PlaybackService : MediaSessionService() {
         })
         graph.effects.attach(player.audioSessionId)
         player.addListener(object : Player.Listener {
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                scope.launch { graph.diagnostics.event("playback", error.errorCodeName) }
+            }
+
             override fun onEvents(player: Player, events: Player.Events) {
                 if (player.isPlaying && events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
                     player.currentMediaItem?.let { item ->
@@ -81,7 +85,7 @@ class PlaybackService : MediaSessionService() {
                             lastHistoryTime = maxOf(System.currentTimeMillis(), lastHistoryTime + 1)
                             val online = item.localConfiguration?.uri?.let(::pluginId)
                             graph.history.record(HistoryEntry(item.mediaId, lastHistoryTime,
-                                item.mediaMetadata.title?.toString().orEmpty(), item.mediaMetadata.artist?.toString().orEmpty(),
+                                item.mediaMetadata.extras?.getString(ORIGINAL_QUEUE_TITLE) ?: item.mediaMetadata.title?.toString().orEmpty(), item.mediaMetadata.artist?.toString().orEmpty(),
                                 online?.sourceId, online?.trackId))
                         }
                     }
@@ -118,13 +122,22 @@ class PlaybackService : MediaSessionService() {
                     if (item.mediaId != track.id) continue
                     val tags = item.mediaMetadata.buildUpon().setTitle(track.title).setArtist(track.artist)
                         .setAlbumTitle(track.album).build()
-                    player.replaceMediaItem(index, item.buildUpon().setMediaMetadata(tags).build())
+                    player.replaceMediaItem(index, item.buildUpon().setMediaMetadata(tags).build().withDisplayTitle(graph.languages, track.title))
+                }
+            }
+        }
+        scope.launch {
+            graph.languages.revision.collect {
+                for (index in 0 until player.mediaItemCount) {
+                    val item = player.getMediaItemAt(index)
+                    val updated = item.withDisplayTitle(graph.languages)
+                    if (updated !== item) player.replaceMediaItem(index, updated)
                 }
             }
         }
         scope.launch {
             graph.settings.settings.map {
-                buildSet { if (it.bilibiliEnabled) add(BILI_ID) }
+                graph.pluginSearch.providerIds.filterTo(mutableSetOf()) { source -> it.sourceEnabled(source) }
             }.distinctUntilChanged().collect { enabled ->
                 enabledPlugins = enabled
                 fun disabled(id: String) = onlineMediaId(id)?.providerId?.let { it !in enabled } == true
@@ -161,7 +174,7 @@ class PlaybackService : MediaSessionService() {
         graph.library.refreshNow()
         val tracks = graph.library.availableByIds(snapshot.ids)
         val plan = restoreQueue(snapshot, tracks.keys) ?: return
-        val sequence = withContext(Dispatchers.Default) { plan.ids.map { tracks.getValue(it).asMediaItem().withQueueIdentity() } }
+        val sequence = withContext(Dispatchers.Default) { plan.ids.map { tracks.getValue(it).asMediaItem().withQueueIdentity().withDisplayTitle(graph.languages) } }
         if (player.mediaItemCount != 0) return // A tap during restore is newer than the saved session.
         val duration = tracks.getValue(plan.ids[plan.index]).durationMs
         val position = plan.positionMs.let { if (duration > 0) it.coerceAtMost(duration) else it }
@@ -227,11 +240,21 @@ class PlaybackService : MediaSessionService() {
                 }
             }
             if (items.any { it.mediaId.startsWith("plugin:") }) storePosition()
-            return Futures.immediateFuture(items)
+            return Futures.immediateFuture(items.map { it.withDisplayTitle(sempliceGraph.languages) })
         }
     }
 
     companion object { const val OPEN_PLAYER = "app.semplice.player.OPEN_PLAYER" }
+}
+
+internal const val ORIGINAL_QUEUE_TITLE = "semplice.originalTitle"
+
+private fun MediaItem.withDisplayTitle(languages: SongLanguages,
+    original: String = mediaMetadata.extras?.getString(ORIGINAL_QUEUE_TITLE) ?: mediaMetadata.title?.toString().orEmpty()): MediaItem {
+    val visible = languages.title(mediaId, original)
+    if (mediaMetadata.title == visible && mediaMetadata.extras?.getString(ORIGINAL_QUEUE_TITLE) == original) return this
+    val extras = android.os.Bundle(mediaMetadata.extras ?: android.os.Bundle.EMPTY).apply { putString(ORIGINAL_QUEUE_TITLE, original) }
+    return buildUpon().setMediaMetadata(mediaMetadata.buildUpon().setTitle(visible).setExtras(extras).build()).build()
 }
 
 internal fun Track.asMediaItem(): MediaItem {

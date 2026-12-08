@@ -18,6 +18,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
+import app.semplice.player.data.StylePage
+import app.semplice.player.data.TextRole
 import app.semplice.player.R
 import app.semplice.player.data.fontFile
 
@@ -49,7 +51,7 @@ private fun cjk(code: Int) = Character.UnicodeScript.of(code) in cjkScripts ||
     code in 0x3000..0x303F || code in 0xFF01..0xFF60
 private val cjkScripts = setOf(Character.UnicodeScript.HAN, Character.UnicodeScript.BOPOMOFO)
 
-internal fun styledScripts(text: String, chinese: FontFamily): AnnotatedString = buildAnnotatedString {
+internal fun styledScripts(text: String, chinese: FontFamily, size: TextUnit = TextUnit.Unspecified): AnnotatedString = buildAnnotatedString {
     append(text)
     var from = -1
     var index = 0
@@ -58,12 +60,12 @@ internal fun styledScripts(text: String, chinese: FontFamily): AnnotatedString =
         if (cjk(code)) {
             if (from < 0) from = index
         } else if (from >= 0) {
-            addStyle(SpanStyle(fontFamily = chinese), from, index)
+            addStyle(SpanStyle(fontFamily = chinese, fontSize = size), from, index)
             from = -1
         }
         index += Character.charCount(code)
     }
-    if (from >= 0) addStyle(SpanStyle(fontFamily = chinese), from, text.length)
+    if (from >= 0) addStyle(SpanStyle(fontFamily = chinese, fontSize = size), from, text.length)
 }
 
 @Composable
@@ -71,10 +73,29 @@ internal fun ScriptText(text: String, modifier: Modifier = Modifier, color: Colo
     fontSize: TextUnit = TextUnit.Unspecified, fontWeight: FontWeight? = null, textAlign: TextAlign? = null,
     lineHeight: TextUnit = TextUnit.Unspecified, overflow: TextOverflow = TextOverflow.Clip, maxLines: Int = Int.MAX_VALUE,
     style: TextStyle = LocalTextStyle.current) {
-    val chinese = LocalChineseFont.current
-    val annotated = remember(text, chinese) { if (chinese == null) AnnotatedString(text) else styledScripts(text, chinese) }
-    MaterialText(annotated, modifier, color = color, fontSize = fontSize, fontWeight = fontWeight,
-        textAlign = textAlign, lineHeight = lineHeight, overflow = overflow, maxLines = maxLines, style = style)
+    val page = LocalStylePage.current
+    val typography = androidx.compose.material.MaterialTheme.typography
+    val role = when {
+        page == StylePage.LYRICS -> TextRole.LYRICS
+        style == typography.button -> TextRole.CONTROLS
+        style == typography.h5 || style == typography.h6 || style == typography.subtitle1 -> TextRole.TITLE
+        else -> TextRole.BODY
+    }
+    val opts = LocalStyleSettings.current.visual.typeOverrides
+    val layers = listOfNotNull(opts["$page/$role"], opts["$page/ALL"], opts["GLOBAL/$role"], opts["GLOBAL/ALL"])
+    val choice = layers.firstOrNull()
+    val chinese = layers.firstNotNullOfOrNull { it.chinese }?.let { typeface(it, FontFamily.Default) } ?: LocalChineseFont.current
+    val english = layers.firstNotNullOfOrNull { it.english }?.let { typeface(it, FontFamily.Default) }
+    val baseSize = if (fontSize.isSp) fontSize else style.fontSize
+    val hanSize = if (choice != null && baseSize.isSp) baseSize * (choice.chineseSize / 100f) else TextUnit.Unspecified
+    val annotated = remember(text, chinese, hanSize) {
+        if (chinese == null && !hanSize.isSp) AnnotatedString(text) else styledScripts(text, chinese ?: FontFamily.Default, hanSize)
+    }
+    MaterialText(annotated, modifier, color = color,
+        fontSize = if (choice != null && baseSize.isSp) baseSize * (choice.englishSize / 100f) else fontSize,
+        fontWeight = layers.firstNotNullOfOrNull { it.weight }?.let { FontWeight(it.coerceIn(1, 1000)) } ?: fontWeight,
+        textAlign = textAlign, lineHeight = lineHeight, overflow = overflow, maxLines = maxLines,
+        style = if (english == null) style else style.copy(fontFamily = english))
 }
 
 @Composable

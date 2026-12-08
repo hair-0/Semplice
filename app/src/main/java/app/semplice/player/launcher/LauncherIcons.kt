@@ -18,6 +18,7 @@ internal class LauncherIcons(context: Context, private val settings: SettingsRep
     private val gate = Mutex()
     private val aliases = mapOf(
         LauncherIconMode.LIGHT to ComponentName(context, "app.semplice.player.MainActivity"),
+        LauncherIconMode.MIKU to ComponentName(context, "app.semplice.player.LauncherMiku"),
         LauncherIconMode.DARK to ComponentName(context, "app.semplice.player.LauncherDark"),
     )
 
@@ -48,23 +49,15 @@ internal class LauncherIcons(context: Context, private val settings: SettingsRep
     }
 
     private fun enableOnly(selected: LauncherIconMode) {
-        val other = LauncherIconMode.entries.single { it != selected }
-        if (enabled(selected) && !enabled(other)) return
-        val newAlias = aliases.getValue(selected)
-        val oldAlias = aliases.getValue(other)
+        val changed = (listOf(selected) + LauncherIconMode.entries.filter { it != selected })
+            .filter { enabled(it) != (it == selected) }
+        if (changed.isEmpty()) return
         val flags = PackageManager.DONT_KILL_APP
-        val on = PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-        val off = PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-        if (Build.VERSION.SDK_INT >= 33) {
-            pm.setComponentEnabledSettings(listOf(
-                PackageManager.ComponentEnabledSetting(newAlias, on, flags),
-                PackageManager.ComponentEnabledSetting(oldAlias, off, flags),
-            ))
-        } else {
-            // Never leave the launcher without an entry, even if the second change fails.
-            pm.setComponentEnabledSetting(newAlias, on, flags)
-            pm.setComponentEnabledSetting(oldAlias, off, flags)
-        }
-        check(enabled(selected) && !enabled(other))
+        fun state(mode: LauncherIconMode) = if (mode == selected) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+        if (Build.VERSION.SDK_INT >= 33) pm.setComponentEnabledSettings(changed.map { mode ->
+            PackageManager.ComponentEnabledSetting(aliases.getValue(mode), state(mode), flags)
+        }) else changed.forEach { mode -> pm.setComponentEnabledSetting(aliases.getValue(mode), state(mode), flags) }
+        check(LauncherIconMode.entries.all { enabled(it) == (it == selected) })
     }
 }

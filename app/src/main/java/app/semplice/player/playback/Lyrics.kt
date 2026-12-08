@@ -15,6 +15,7 @@ import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -105,7 +106,14 @@ private fun parseBytes(bytes: ByteArray): List<LyricLine> {
     return decodeLyricDraft(text) ?: parseLyrics(text)
 }
 
-internal class LyricsStore(private val app: Context) {
+internal fun portableLyrics(lines: List<LyricLine>): ByteArray = lines.joinToString("\n", postfix = "\n") { line ->
+    val prefix = line.timeMs?.let { ms -> "[%02d:%02d.%03d]".format(java.util.Locale.ROOT,
+        ms / 60000, ms / 1000 % 60, ms % 1000) }.orEmpty()
+    line.text.lines().joinToString("\n") { prefix + it }
+}.encodeToByteArray()
+
+internal class LyricsStore(private val app: Context, private val documentFor: suspend (String) -> Uri? = { null }) {
+    private val writes = kotlinx.coroutines.sync.Mutex()
     private val resolver get() = app.contentResolver
     private val directory get() = File(app.filesDir, "track-lyrics")
 
@@ -132,12 +140,80 @@ internal class LyricsStore(private val app: Context) {
     }
 
     suspend fun saveDraft(id: String, lines: List<LyricLine>) = withContext(Dispatchers.IO) {
-        write(id, encodeLyricDraft(lines))
+        store(id, encodeLyricDraft(lines), lines)
     }
 
-    private fun save(id: String, bytes: ByteArray) {
-        if (bytes.size > MAX_LRC || parseBytes(bytes).isEmpty()) throw IOException("No lyrics")
-        write(id, bytes)
+    private suspend fun save(id: String, bytes: ByteArray): Boolean {
+        val lines = parseBytes(bytes)
+        if (bytes.size > MAX_LRC || lines.isEmpty()) throw IOException("No lyrics")
+        return store(id, bytes, lines)
+    }
+
+    private suspend fun store(id: String, original: ByteArray, lines: List<LyricLine>): Boolean = writes.withLock {
+        write(id, original)
+        val doc = documentFor(id) ?: return@withLock false
+        try {
+            val portable = portableLyrics(lines)
+            if (portable.size > MAX_LRC) return@withLock false
+            val destination = siblingLyrics(doc, create = true) ?: return@withLock false
+            val before = resolver.openInputStream(destination)?.use(::readBounded) ?: return@withLock false
+            if (!before.contentEquals(portable)) {
+                // Retain the previous sidecar until the new version has been reread successfully.
+                write("$id:previous-sidecar", before)
+                try {
+                    writeSibling(destination, portable)
+                    check(resolver.openInputStream(destination)?.use(::readBounded)?.contentEquals(portable) == true)
+                } catch (failure: Exception) {
+                    runCatching { writeSibling(destination, before) }
+                    throw failure
+                }
+            }
+            true
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { false }
+    }
+
+    suspend fun companionLanguage(id: String, target: TextLanguage): Pair<String, List<LyricLine>>? = withContext(Dispatchers.IO) {
+        val doc = documentFor(id) ?: return@withContext null
+        val names = when (target) {
+            TextLanguage.CHINESE -> listOf("zh", "zh-Hans", "zh-Hant")
+            TextLanguage.JAPANESE -> listOf("ja")
+            TextLanguage.ORIGINAL -> return@withContext null
+        }
+        for (name in names) {
+            val version = siblingLyrics(doc, suffix = name) ?: continue
+            val bytes = resolver.openInputStream(version)?.use(::readBounded) ?: continue
+            val lines = parseBytes(bytes)
+            if (lines.isNotEmpty()) {
+                val title = Regex("""(?im)^\[ti:([^\]\r\n]{1,250})]""").find(bytes.decodeToString())?.groupValues?.get(1).orEmpty()
+                return@withContext title to lines
+            }
+        }
+        null
+    }
+
+    suspend fun exportVersion(id: String, lines: List<LyricLine>, suffix: String, title: String, fallback: Uri? = null): Boolean = withContext(Dispatchers.IO) {
+        require(suffix in setOf("ja", "zh", "zh-Hans", "zh-Hant", "original") && validLyricDraft(lines))
+        val safeTitle = title.filter { it != ']' && !it.isISOControl() }.take(250)
+        val bytes = "[ti:$safeTitle]\n".encodeToByteArray() + portableLyrics(lines)
+        require(bytes.size <= MAX_LRC)
+        writes.withLock {
+            val doc = if (fallback == null) documentFor(id) else null
+            val out = fallback ?: doc?.let { siblingLyrics(it, true, suffix) } ?: return@withLock false
+            if (fallback == null) {
+                val previous = resolver.openInputStream(out)?.use(::readBounded) ?: return@withLock false
+                try {
+                    writeSibling(out, bytes)
+                    check(resolver.openInputStream(out)?.use(::readBounded)?.contentEquals(bytes) == true)
+                } catch (error: Exception) { runCatching { writeSibling(out, previous) }; throw error }
+            } else writeSibling(out, bytes)
+            true
+        }
+    }
+
+    private fun writeSibling(uri: Uri, bytes: ByteArray) {
+        val stream = resolver.openOutputStream(uri, "wt") ?: throw IOException("Read-only document")
+        stream.use { it.write(bytes) }
     }
 
     private fun write(id: String, bytes: ByteArray) {
@@ -158,7 +234,7 @@ internal class LyricsStore(private val app: Context) {
     private fun file(id: String) = AtomicFile(File(directory, MessageDigest.getInstance("SHA-256")
         .digest(id.toByteArray()).joinToString("") { "%02x".format(it) } + ".lrc"))
 
-    private fun siblingLyrics(doc: Uri): Uri? {
+    private fun siblingLyrics(doc: Uri, create: Boolean = false, suffix: String? = null): Uri? {
         if (!DocumentsContract.isTreeUri(doc)) return null
         val id = DocumentsContract.getDocumentId(doc)
         val tree = DocumentsContract.getTreeDocumentId(doc)
@@ -170,21 +246,27 @@ internal class LyricsStore(private val app: Context) {
         parent ?: return null
         val name = resolver.query(doc, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)
             ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: return null
-        val target = name.substringBeforeLast('.') + ".lrc"
+        val target = name.substringBeforeLast('.') + (suffix?.let { ".$it" } ?: "") + ".lrc"
         val siblings = DocumentsContract.buildChildDocumentsUriUsingTree(doc, parent)
-        return resolver.query(siblings, arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME),
+        val existing = resolver.query(siblings, arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE),
             null, null, null)?.use { cursor ->
             val key = cursor.getColumnIndexOrThrow(Document.COLUMN_DOCUMENT_ID)
             val label = cursor.getColumnIndexOrThrow(Document.COLUMN_DISPLAY_NAME)
             var found: Uri? = null
             while (cursor.moveToNext()) {
-                if (cursor.getString(label).equals(target, ignoreCase = true)) {
+                val sibling = cursor.getString(label).orEmpty()
+                if (create && cursor.getString(key) != id && cursor.getString(2).orEmpty().startsWith("audio/") &&
+                    sibling.substringBeforeLast('.').equals(name.substringBeforeLast('.'), ignoreCase = true)) return null
+                if (sibling.equals(target, ignoreCase = true)) {
                     found = cursor.getString(key)?.let { DocumentsContract.buildDocumentUriUsingTree(doc, it) }
-                    if (found != null) break
+                    if (!create && found != null) break
                 }
             }
             found
         }
+        if (existing != null || !create) return existing
+        return DocumentsContract.createDocument(resolver,
+            DocumentsContract.buildDocumentUriUsingTree(doc, parent), "application/octet-stream", target)
     }
 
     private fun readLyrics(input: InputStream) = parseBytes(readBounded(input))

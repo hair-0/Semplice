@@ -2,7 +2,6 @@ package app.semplice.player.design
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.*
 import androidx.compose.runtime.*
@@ -30,12 +29,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 private val DiscoverModule.label get() = when (this) {
+    DiscoverModule.YOUTUBE -> R.string.youtube_name
     DiscoverModule.BILIBILI -> R.string.bili_name
     DiscoverModule.LYRICS -> R.string.online_lyrics
     DiscoverModule.AI -> R.string.ai_tools
     DiscoverModule.DOWNLOADS -> R.string.download_manager
 }
 private val DiscoverModule.icon get() = when (this) {
+    DiscoverModule.YOUTUBE -> Glyph.Play
     DiscoverModule.BILIBILI -> Glyph.Search
     DiscoverModule.LYRICS -> Glyph.Lyrics
     DiscoverModule.AI -> Glyph.Lightbulb
@@ -46,11 +47,36 @@ private val DiscoverModule.icon get() = when (this) {
 internal fun DiscoverScene(model: MainViewModel, bottom: Dp, open: (DiscoverModule) -> Unit, plugins: () -> Unit) {
     val prefs = LocalStyleSettings.current
     var editing by rememberSaveable { mutableStateOf(false) }
+    if (editing) {
+        var order by remember { mutableStateOf(prefs.discoverOrder) }
+        var hidden by remember { mutableStateOf(prefs.hiddenModules) }
+        androidx.activity.compose.BackHandler { editing = false }
+        TopLine(stringResource(R.string.discover_edit), { editing = false }) {
+            GlyphButton(Glyph.Check, stringResource(R.string.save), { model.setModules(order, hidden); editing = false })
+        }
+        TrackedColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = bottom + 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(order, key = { it.name }) { module ->
+                val index = order.indexOf(module)
+                Row(Modifier.fillMaxWidth().glassMaterial(androidx.compose.foundation.shape.RoundedCornerShape(LocalCornerRadius.current),
+                    app.semplice.player.data.SurfaceMaterial.LIQUID, .64f, LocalWallpaperLayers.current)
+                    .padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    GlyphIcon(module.icon, size = 18.dp)
+                    Text(stringResource(module.label), Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.body2)
+                    Switch(module !in hidden, { hidden = if (it) hidden - module else hidden + module })
+                    val move: (Int) -> Unit = { by -> order = order.toMutableList().apply { removeAt(index); add(index + by, module) } }
+                    IconButton({ move(-1) }, enabled = index > 0) { GlyphIcon(Glyph.Up, stringResource(R.string.move_earlier), size = 16.dp) }
+                    IconButton({ move(1) }, enabled = index < order.lastIndex) { GlyphIcon(Glyph.ArrowDown, stringResource(R.string.move_later), size = 16.dp) }
+                }
+            }
+        }
+        return
+    }
     TopLine(stringResource(R.string.discover)) {
         GlyphButton(Glyph.Edit, stringResource(R.string.discover_edit), { editing = true })
         GlyphButton(Glyph.Puzzle, stringResource(R.string.plugin_management), plugins, Modifier.testTag("discover-plugins"))
     }
-    LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottom + 8.dp),
+    TrackedColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottom + 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         items(prefs.discoverOrder.filterNot { it in prefs.hiddenModules }, key = { it.name }) { module ->
             Row(Modifier.fillMaxWidth().glassCard().clickable { open(module) }.heightIn(min = 64.dp)
@@ -61,22 +87,7 @@ internal fun DiscoverScene(model: MainViewModel, bottom: Dp, open: (DiscoverModu
             }
         }
     }
-    if (editing) {
-        var order by remember { mutableStateOf(prefs.discoverOrder) }
-        var hidden by remember { mutableStateOf(prefs.hiddenModules) }
-        GlassAlert({ editing = false }, title = { Text(stringResource(R.string.discover_edit)) },
-            text = { LazyColumn { items(order, key = { it.name }) { module ->
-                val index = order.indexOf(module)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(module.label), Modifier.weight(1f))
-                    Switch(module !in hidden, { hidden = if (it) hidden - module else hidden + module })
-                    val move: (Int) -> Unit = { by -> order = order.toMutableList().apply { removeAt(index); add(index + by, module) } }
-                    GlyphButton(Glyph.Up, stringResource(R.string.move_earlier), { move(-1) }, enabled = index > 0)
-                    GlyphButton(Glyph.ArrowDown, stringResource(R.string.move_later), { move(1) }, enabled = index < order.lastIndex)
-                }
-            } } }, confirmButton = { TextButton({ model.setModules(order, hidden); editing = false }) { Text(stringResource(R.string.save)) } },
-            dismissButton = { TextButton({ editing = false }) { Text(stringResource(R.string.cancel)) } })
-    }
+
 }
 
 @Composable
@@ -84,30 +95,62 @@ internal fun TrackToolScene(module: DiscoverModule, model: MainViewModel, now: N
     back: () -> Unit, plugins: () -> Unit) {
     val ai by model.aiEnabled.collectAsStateWithLifecycle()
     val enabled = if (module == DiscoverModule.LYRICS) LocalStyleSettings.current.lyricsEnabled else ai
-    var query by rememberSaveable { mutableStateOf("") }
+    var task by rememberSaveable { mutableStateOf(LibraryTask.METADATA) }
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }
-    TopLine(stringResource(module.label), back)
+    BackOnly(back)
     if (!enabled) {
         EmptyScene(module.icon, stringResource(module.label), stringResource(R.string.enable_module)) {
             TextButton(plugins) { Text(stringResource(R.string.plugin_management)) }
         }
         return
     }
-    OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        label = { Text(stringResource(R.string.select_songs)) }, singleLine = true, visualTransformation = scriptInput())
-    val songs = remember(query) { model.library.tracks(TrackSelection(query = query)) }.collectAsLazyPagingItems()
-    LazyColumn(contentPadding = PaddingValues(bottom = bottom + 8.dp)) {
+    var sources by rememberSaveable { mutableStateOf(false) }
+    if (module == DiscoverModule.LYRICS) {
+        TextButton({ sources = !sources }) { Text(stringResource(R.string.lyrics_sources)) }
+        if (sources) Column { LyricSource.entries.forEach { item ->
+            SwitchRow(item.label, null, item.name !in LocalStyleSettings.current.hiddenLyricSources, true, "source-" + item.name) {
+                model.setLyricSource(item.name, it)
+            }
+        } }
+    }
+    if (module == DiscoverModule.AI) {
+        Text(stringResource(R.string.ai_toolbox_hint), Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.subtitle2)
+        androidx.compose.foundation.lazy.LazyRow(contentPadding = PaddingValues(horizontal = 10.dp)) {
+            items(LibraryTask.entries) { action -> ChoicePill(stringResource(action.label), action == task, { task = action }) }
+        }
+    }
+    val songs = remember { model.library.tracks(TrackSelection()) }.collectAsLazyPagingItems()
+    val numberWidth = rankWidth(songs.itemCount)
+    TrackedColumn(contentPadding = PaddingValues(bottom = bottom + 8.dp)) {
         now.song?.takeIf { module == DiscoverModule.LYRICS || !it.id.startsWith("plugin:") }?.let { song ->
             item { SettingRow(stringResource(R.string.now_playing), song.title, Glyph.Play, "discover-current") { chosen = song.id } }
         }
         items(songs.itemCount, key = songs.itemKey { it.id }) { index ->
-            songs[index]?.let { track -> SettingRow(track.title, track.artist, Glyph.Music, "tool-track:" + track.id) { chosen = track.id } }
+            songs[index]?.let { track ->
+                Row(Modifier.fillMaxWidth().clickable { chosen = track.id }.testTag("tool-track:" + track.id)
+                    .padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RankLabel(index + 1, numberWidth, "tool-rank:" + track.id)
+                    Artwork(track, model.covers, 44.dp)
+                    Column(Modifier.padding(start = 12.dp)) {
+                        Text(songTitle(track.id, track.title), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Text(track.artist, style = MaterialTheme.typography.caption, color = supportingColor())
+                    }
+                }
+            }
         }
         pageLoadState(songs.loadState.refresh, songs::retry)
     }
     chosen?.let { id ->
-        if (module == DiscoverModule.AI) AiBatchDialog(model, setOf(id)) { chosen = null }
-        else {
+        if (module == DiscoverModule.AI) {
+            val local by remember(id) { model.library.observeTrack(id) }.collectAsStateWithLifecycle(null)
+            local?.let { track -> when (task) {
+                LibraryTask.METADATA, LibraryTask.COVER -> AiBatchDialog(model, setOf(id),
+                    if (task == LibraryTask.COVER) app.semplice.player.ai.AiTask.COVER else app.semplice.player.ai.AiTask.METADATA,
+                    fixedTask = true) { chosen = null }
+                LibraryTask.LANGUAGE -> SongLanguageDialog(model, id, track.title) { chosen = null }
+                LibraryTask.TRANSCRIBE, LibraryTask.SEARCH -> ExploreLyricTool(model, track, task) { chosen = null }
+            } }
+        } else {
             val local by remember(id) { model.library.observeTrack(id) }.collectAsStateWithLifecycle(null)
             val playing = now.song?.takeIf { it.id == id }
             if (local != null || playing != null) key(id) {
@@ -127,7 +170,13 @@ internal fun DirectLyricsDialog(model: MainViewModel, id: String, title: String,
     }
     var name by rememberSaveable(id) { mutableStateOf(title) }
     var singer by rememberSaveable(id) { mutableStateOf(artist) }
-    var source by rememberSaveable { mutableStateOf(LyricSource.LRCLIB) }
+    val enabledSources = LyricSource.entries.filter { it.name !in LocalStyleSettings.current.hiddenLyricSources }
+    if (enabledSources.isEmpty()) {
+        GlassAlert(dismiss, title = { Text(stringResource(R.string.online_lyrics)) }, text = { Text(stringResource(R.string.enable_lyrics_source)) },
+            confirmButton = { TextButton(dismiss) { Text(stringResource(R.string.done)) } })
+        return
+    }
+    var source by rememberSaveable(enabledSources) { mutableStateOf(enabledSources.first()) }
     var selected by remember(id, source, name, singer) { mutableStateOf<LyricMatch?>(null) }
     var request by remember(id, source, name, singer) { mutableIntStateOf(0) }
     var results by remember(id, source, name, singer) { mutableStateOf(emptyList<LyricMatch>()) }
@@ -138,6 +187,7 @@ internal fun DirectLyricsDialog(model: MainViewModel, id: String, title: String,
     var error by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val text = lyrics?.let { if (synced) it.timed else it.plain }
+    val previewLines = remember(text) { text.orEmpty().lineSequence().take(5000).toList() }
     LaunchedEffect(id, source, name, singer, request, selected) {
         error = 0
         busy = request > 0
@@ -145,23 +195,23 @@ internal fun DirectLyricsDialog(model: MainViewModel, id: String, title: String,
         try {
             val match = selected
             if (match == null) results = model.lyricLookup.search(source, name, singer, duration)
-            else lyrics = model.lyricLookup.read(match)
+            else { lyrics = model.lyricLookup.read(match); synced = !lyrics?.timed.isNullOrBlank() }
         } catch (e: CancellationException) { throw e }
         catch (_: LyricsRateLimit) { error = R.string.lyrics_limit }
         catch (_: Exception) { error = R.string.lyrics_unavailable }
         finally { busy = false }
     }
     GlassAlert(dismiss, title = { Text(stringResource(R.string.online_lyrics)) }, text = {
-        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 440.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        TrackedColumn(Modifier.fillMaxWidth().heightIn(max = 440.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             item {
                 OutlinedTextField(name, { name = it.take(250) }, Modifier.fillMaxWidth(), singleLine = true,
                     label = { Text(stringResource(R.string.metadata_track_title)) }, visualTransformation = scriptInput())
                 OutlinedTextField(singer, { singer = it.take(250) }, Modifier.fillMaxWidth(), singleLine = true,
                     label = { Text(stringResource(R.string.metadata_artist)) }, visualTransformation = scriptInput())
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    LyricSource.entries.forEach { ChoicePill(if (it == LyricSource.KUGOU) stringResource(R.string.kugou) else it.label,
+                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) { item { Row {
+                    enabledSources.forEach { ChoicePill(if (it == LyricSource.KUGOU) stringResource(R.string.kugou) else it.label,
                         it == source, { source = it }) }
-                }
+                } } }
                 TextButton({ selected = null; request++ }, enabled = name.isNotBlank() && !busy) { Text(stringResource(R.string.nav_search)) }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (error != 0) Text(stringResource(error), color = MaterialTheme.colors.error)
@@ -171,10 +221,12 @@ internal fun DirectLyricsDialog(model: MainViewModel, id: String, title: String,
                 items(results, key = { it.id }) { match ->
                     SettingRow(match.title, match.artist, Glyph.Lyrics, "lyrics-result:" + match.id) { selected = match }
                 }
-            } else item {
+            } else { item {
                 Text(listOfNotNull(selected?.title, selected?.artist, source.label).joinToString(" · "), style = MaterialTheme.typography.subtitle2)
                 if (lyrics?.timed?.isNotBlank() == true) SwitchRow(stringResource(R.string.timed_lyrics), null, synced, true, "lyrics-timed") { synced = it }
-                text?.let { Text(it, Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.body2) }
+                TextButton({ selected = null }) { Text(stringResource(R.string.back)) }
+                }
+                items(previewLines.size) { i -> Text(previewLines[i], Modifier.fillMaxWidth().padding(vertical = 3.dp), style = MaterialTheme.typography.body2) }
             }
         }
     }, confirmButton = {

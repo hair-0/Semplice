@@ -228,7 +228,7 @@ class PlaybackClient(private val app: Context) {
 }
 
 private fun MediaItem.asQueueSong() = QueueSong(mediaId,
-    mediaMetadata.title?.toString().orEmpty(), mediaMetadata.artist?.toString().orEmpty(),
+    mediaMetadata.extras?.getString(ORIGINAL_QUEUE_TITLE) ?: mediaMetadata.title?.toString().orEmpty(), mediaMetadata.artist?.toString().orEmpty(),
     mediaMetadata.albumTitle?.toString().orEmpty(), mediaMetadata.artworkUri?.toString(), queueIdentity(),
     mediaMetadata.extras?.getInt("semplice.sourcePart")?.takeIf { it > 0 })
 

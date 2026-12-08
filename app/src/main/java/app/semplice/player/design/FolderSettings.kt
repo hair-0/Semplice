@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.Divider
 import androidx.compose.material.LinearProgressIndicator
@@ -50,7 +49,7 @@ internal fun FolderSettings(model: MainViewModel, bottom: Dp) {
         expected = null
         if (uri != null) model.addMusicFolder(uri, original)
     }
-    LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottom + 12.dp),
+    TrackedColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottom + 12.dp),
         modifier = Modifier.fillMaxWidth().testTag("folder-management")) {
         item {
             TextButton(onClick = { audio.launch(arrayOf("audio/*", "application/ogg")) },

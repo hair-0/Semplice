@@ -32,32 +32,116 @@ internal class GitHubReleases(
     // Check redirects before contacting each destination, rather than trusting arbitrary URLs.
     private val client = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
 
-    override suspend fun check(installed: StableVersion): ReleaseCheck = execute(
-        Request.Builder().url(latest)
-            .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2026-03-10")
-            .header("User-Agent", "Semplice-Android")
-            .build(),
-    ) { response ->
-        when (response.code) {
-            404 -> ReleaseCheck.NoRelease
-            429 -> throw UpdateFailure(UpdateIssue.RATE_LIMITED)
-            403 -> throw UpdateFailure(
-                if (response.header("X-RateLimit-Remaining") == "0" || response.header("Retry-After") != null) {
-                    UpdateIssue.RATE_LIMITED
-                } else UpdateIssue.NETWORK,
-            )
-            200 -> {
-                val body = response.body.source()
-                if (body.request(MAX_RELEASE_BYTES + 1)) throw UpdateFailure(UpdateIssue.BAD_RELEASE)
-                readRelease(body.readUtf8(), installed, assetAllowed)
-            }
-            else -> throw UpdateFailure(UpdateIssue.NETWORK)
+    override suspend fun check(installed: StableVersion): ReleaseCheck {
+        val abis = android.os.Build.SUPPORTED_ABIS.orEmpty().toList()
+        return try { checkApi(installed, abis) }
+        catch (cancel: CancellationException) { throw cancel }
+        catch (failure: IOException) {
+            if (latest.host != "api.github.com" || failure is UpdateFailure && failure.issue !in
+                setOf(UpdateIssue.RATE_LIMITED, UpdateIssue.NETWORK)) throw failure
+            try { checkWeb(installed, abis) }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (bad: UpdateFailure) { if (bad.issue == UpdateIssue.NETWORK) throw failure else throw bad }
         }
     }
 
+    private suspend fun checkApi(installed: StableVersion, abis: List<String>): ReleaseCheck {
+        val document = execute(
+            Request.Builder().url(latest)
+                .header("Accept", "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2026-03-10")
+                .header("User-Agent", "Semplice-Android")
+                .build(),
+        ) { response ->
+            when (response.code) {
+                404 -> null
+                429 -> throw UpdateFailure(UpdateIssue.RATE_LIMITED)
+                403 -> throw UpdateFailure(
+                    if (response.header("X-RateLimit-Remaining") == "0" || response.header("Retry-After") != null) {
+                        UpdateIssue.RATE_LIMITED
+                    } else UpdateIssue.NETWORK,
+                )
+                200 -> {
+                    val body = response.body.source()
+                    if (body.request(MAX_RELEASE_BYTES + 1)) throw UpdateFailure(UpdateIssue.BAD_RELEASE)
+                    body.readUtf8()
+                }
+                else -> throw UpdateFailure(UpdateIssue.NETWORK)
+            }
+        } ?: return ReleaseCheck.NoRelease
+        return try {
+            readRelease(document, installed, assetAllowed, abis)
+        } catch (missing: MissingDigest) {
+            val sums = checksums(missing.assetUrl, missing.listUrl)
+            readRelease(document, installed, assetAllowed, abis, sums)
+        }
+    }
+
+    private suspend fun checkWeb(installed: StableVersion, abis: List<String>): ReleaseCheck {
+        val root = "https://github.com/hair-0/Semplice/releases/".toHttpUrl()
+        val route = execute(Request.Builder().url(root.resolve("latest")!!).build()) { response ->
+            if (response.code == 404) return@execute null
+            response.header("Location")?.let(root::resolve)?.takeIf { url ->
+                url.isHttps && url.host == root.host && url.port == 443 && url.encodedUsername.isEmpty() && url.encodedPassword.isEmpty() &&
+                    url.pathSegments.size == 5 && url.pathSegments.take(4).map(String::lowercase) == listOf("hair-0", "semplice", "releases", "tag")
+            } ?: throw UpdateFailure(UpdateIssue.NETWORK)
+        } ?: return ReleaseCheck.NoRelease
+        val tag = route.pathSegments.last()
+        val stable = StableVersion.parse(tag.removePrefix("v"))
+        if (stable == null && tag != "apk") return ReleaseCheck.NoRelease
+        if (stable != null && stable <= installed) return ReleaseCheck.Current
+        val assetsPage = root.newBuilder().removePathSegment(root.pathSegments.lastIndex).addPathSegment("expanded_assets").addPathSegment(tag).build()
+        val files = execute(Request.Builder().url(assetsPage).build()) { response ->
+            if (!response.isSuccessful || response.body.source().request(MAX_RELEASE_BYTES + 1)) throw UpdateFailure(UpdateIssue.NETWORK)
+            webAssets(response.body.string(), root, tag)
+        }
+        val version = stable ?: files.keys.mapNotNull(StableVersion::fromAsset).distinct().singleOrNull() ?: return ReleaseCheck.NoRelease
+        if (version <= installed) return ReleaseCheck.Current
+        val names = abiAssets(version, abis)
+        val name = names.firstOrNull(files::containsKey) ?: throw UpdateFailure(UpdateIssue.INCOMPATIBLE)
+        val (address, hint) = files.getValue(name)
+        val digest = hint ?: files["SHA256SUMS"]?.let { checksums(address, it.first)[name] }
+            ?: throw UpdateFailure(UpdateIssue.BAD_RELEASE)
+        var current = address
+        repeat(6) {
+            var redirect: HttpUrl? = null
+            val size = execute(Request.Builder().url(current).head().build()) { response ->
+                if (response.isRedirect) { redirect = response.header("Location")?.let(current::resolve); null }
+                else if (response.isSuccessful) response.header("Content-Length")?.toLongOrNull() else null
+            }
+            if (size != null && size > 0) return ReleaseCheck.Available(UpdateOffer(version, address, size, digest.lowercase(), ""))
+            current = redirect?.takeIf(cdnAllowed) ?: throw UpdateFailure(UpdateIssue.BAD_RELEASE)
+        }
+        throw UpdateFailure(UpdateIssue.BAD_RELEASE)
+    }
+
+    private suspend fun checksums(apk: HttpUrl, list: HttpUrl): Map<String, String> {
+        if (!assetAllowed(list, "SHA256SUMS") || list.pathSegments.dropLast(1) != apk.pathSegments.dropLast(1))
+            throw UpdateFailure(UpdateIssue.BAD_RELEASE)
+        var url = list
+        repeat(6) {
+            var redirect: HttpUrl? = null
+            val data = execute(Request.Builder().url(url).build()) { response ->
+                if (response.isRedirect) {
+                    redirect = response.header("Location")?.let(url::resolve)
+                    null
+                } else {
+                    if (!response.isSuccessful || response.body.source().request(64 * 1024L + 1))
+                        throw UpdateFailure(UpdateIssue.BAD_RELEASE)
+                    response.body.string()
+                }
+            }
+            if (data != null) return data.lineSequence().mapNotNull { line ->
+                val parts = line.trim().split(Regex("\\s+"), limit = 2)
+                if (parts.size == 2 && sha256Hex.matches(parts[0])) parts[1].removePrefix("*") to parts[0] else null
+            }.toMap()
+            url = redirect?.takeIf(cdnAllowed) ?: throw UpdateFailure(UpdateIssue.BAD_RELEASE)
+        }
+        throw UpdateFailure(UpdateIssue.BAD_RELEASE)
+    }
+
     override suspend fun download(offer: UpdateOffer, destination: File, progress: (Long) -> Unit) {
-        val name = "Semplice-${offer.version}.apk"
+        val name = offer.download.pathSegments.last()
         if (!assetAllowed(offer.download, name)) throw UpdateFailure(UpdateIssue.BAD_RELEASE)
         var current = offer.download
         repeat(6) {
@@ -143,6 +227,7 @@ internal val sha256Hex = Regex("[a-fA-F0-9]{64}")
 
 @Serializable
 private data class ReleaseWire(
+    @SerialName("tag_name") val tag: String = "",
     val draft: Boolean,
     val prerelease: Boolean,
     val body: String? = null,
@@ -158,10 +243,32 @@ private data class AssetWire(
     @SerialName("browser_download_url") val download: String,
 )
 
+private class MissingDigest(val assetUrl: HttpUrl, val listUrl: HttpUrl) : IOException()
+
+private fun abiAssets(version: StableVersion, abis: List<String>) =
+    abis.map { "Semplice-$version-$it.apk" } + listOf("Semplice-$version.apk", "Semplice-$version-universal.apk")
+
+internal fun webAssets(html: String, base: HttpUrl, tag: String): Map<String, Pair<HttpUrl, String?>> {
+    val links = Regex("""href=["']([^"']+)["']""")
+    val digest = Regex("""sha256:([0-9a-fA-F]{64})""")
+    return buildMap {
+        for (block in html.split("</li>")) {
+            val url = links.findAll(block).mapNotNull { base.resolve(it.groupValues[1]) }.firstOrNull { href ->
+                officialReleaseAsset(href, href.pathSegments.last()) && href.pathSegments[4] == tag
+            } ?: continue
+            val name = url.pathSegments.last()
+            require(!containsKey(name))
+            put(name, url to digest.find(block)?.groupValues?.get(1))
+        }
+    }
+}
+
 internal fun readRelease(
     json: String,
     installed: StableVersion,
     assetAllowed: (HttpUrl, String) -> Boolean = ::officialReleaseAsset,
+    abis: List<String> = emptyList(),
+    checksums: Map<String, String>? = null,
 ): ReleaseCheck {
     val release = try {
         releaseJson.decodeFromString<ReleaseWire>(json)
@@ -169,14 +276,26 @@ internal fun readRelease(
         throw UpdateFailure(UpdateIssue.BAD_RELEASE, error)
     }
     if (release.draft || release.prerelease) return ReleaseCheck.NoRelease
-    val candidates = release.assets.mapNotNull { asset ->
-        StableVersion.fromAsset(asset.name)?.takeIf { asset.state == "uploaded" }?.let { it to asset }
+    val assets = release.assets.filter { it.state == "uploaded" }
+    val tagged = StableVersion.parse(release.tag.removePrefix("v"))
+    if (tagged == null && release.tag != "apk") return ReleaseCheck.NoRelease
+    val legacy = assets.mapNotNull { StableVersion.fromAsset(it.name) }.distinct()
+    val version = tagged ?: when (legacy.size) {
+        0 -> return ReleaseCheck.NoRelease
+        1 -> legacy.single()
+        else -> throw UpdateFailure(UpdateIssue.BAD_RELEASE)
     }
-    if (candidates.isEmpty()) return ReleaseCheck.NoRelease
-    val (version, asset) = candidates.singleOrNull() ?: throw UpdateFailure(UpdateIssue.BAD_RELEASE)
     if (version <= installed) return ReleaseCheck.Current
-    val url = asset.download.toHttpUrlOrNull()?.takeIf { assetAllowed(it, asset.name) }
-    val digest = asset.digest?.takeIf { it.startsWith("sha256:") }?.removePrefix("sha256:")
+    val names = abiAssets(version, abis)
+    val name = names.firstOrNull { n -> assets.any { it.name == n } } ?: throw UpdateFailure(UpdateIssue.INCOMPATIBLE)
+    val asset = assets.singleOrNull { it.name == name } ?: throw UpdateFailure(UpdateIssue.BAD_RELEASE)
+    val url = asset.download.toHttpUrlOrNull()?.takeIf { assetAllowed(it, name) }
+    val digest = if (asset.digest != null) asset.digest.takeIf { it.startsWith("sha256:") }?.removePrefix("sha256:")
+        else checksums?.get(name)
+    if (digest == null && asset.digest == null && checksums == null && url != null) {
+        val list = assets.singleOrNull { it.name == "SHA256SUMS" }?.download?.toHttpUrlOrNull()
+        if (list != null) throw MissingDigest(url, list)
+    }
     if (url == null || digest == null || !sha256Hex.matches(digest) || asset.size <= 0) {
         throw UpdateFailure(UpdateIssue.BAD_RELEASE)
     }

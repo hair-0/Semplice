@@ -18,3 +18,9 @@ Semplice 主体独立实现。0.2.0 的 `design/BottomChrome.kt` 和 `design/Liq
 Semplice includes the [Dancing Script](https://github.com/google/fonts/tree/main/ofl/dancingscript)
 font from Google Fonts for its wordmark. It is distributed under the SIL Open Font License 1.1.
 The original license is included in `app/src/main/assets/licenses/OFL-Dancing-Script.txt`.
+
+## 可选字体和在线资料
+
+扩展字体由用户在设置中按需下载。Roboto、Lora、Source Sans 3、霞鹜文楷和得意黑使用 SIL Open Font License 1.1，应用按固定版本及 SHA-256 校验下载文件。 [Google Fonts](https://github.com/google/fonts) · [霞鹜文楷](https://github.com/lxgw/LxgwWenKai) · [得意黑](https://github.com/atelier-anchor/smiley-sans)
+
+音乐目录与歌词从各服务查询。AMLL 的时间轴由社区贡献，具体权属与署名以对应作品和上游记录为准。 [AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db) · [MusicBrainz](https://musicbrainz.org/) · [LRCLIB](https://lrclib.net/)

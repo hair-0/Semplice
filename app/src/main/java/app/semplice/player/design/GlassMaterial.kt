@@ -23,6 +23,8 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.BackdropEffectScope
+import com.kyant.backdrop.effects.runtimeShaderEffect
 import com.kyant.backdrop.effects.vibrancy
 import dev.chrisbanes.haze.*
 
@@ -54,6 +56,26 @@ internal fun rememberWallpaperLayers(background: ThemeBackground?, modes: Set<Su
     return if (background == null) GlassLayers(null, null, uniformWallpaper = true) else rememberGlassLayers(modes)
 }
 
+// Sample the recorded scene, before surface tint and foreground controls are composited.
+private const val bloomShader = """
+    uniform shader scene;
+    uniform float radius;
+    uniform float strength;
+    half4 main(float2 p) {
+        half4 original = scene.eval(p);
+        half3 light = (scene.eval(p + float2(radius,0)).rgb + scene.eval(p - float2(radius,0)).rgb
+                    + scene.eval(p + float2(0,radius)).rgb + scene.eval(p - float2(0,radius)).rgb) * 0.25;
+        half energy = smoothstep(0.15, 0.85, max(light.r,max(light.g,light.b)));
+        return half4(min(half3(original.a), original.rgb + light * (1.0 - original.rgb) * energy * strength), original.a);
+    }
+"""
+internal fun BackdropEffectScope.sceneBloom(strength: Float = .4f) {
+    runtimeShaderEffect("semplice-scene-bloom", bloomShader, "scene") {
+        setFloatUniform("radius", 5.dp.toPx())
+        setFloatUniform("strength", strength)
+    }
+}
+
 @Composable
 internal fun Modifier.glassMaterial(shape: Shape, mode: SurfaceMaterial, opacity: Float, layers: GlassLayers): Modifier {
     val colors = MaterialTheme.colors
@@ -64,7 +86,7 @@ internal fun Modifier.glassMaterial(shape: Shape, mode: SurfaceMaterial, opacity
     val paint = when {
         mode == SurfaceMaterial.SOLID -> Modifier.background(surface.copy(alpha = amount), shape)
         mode == SurfaceMaterial.LIQUID && layers.liquid != null -> Modifier.drawBackdrop(layers.liquid, { shape },
-            effects = { vibrancy(); blur(9.dp.toPx()); lens(14.dp.toPx(), 18.dp.toPx()) },
+            effects = { sceneBloom(); vibrancy(); blur(9.dp.toPx()); lens(14.dp.toPx(), 18.dp.toPx()) },
             onDrawSurface = { drawRect(surface.copy(alpha = luminous * amount)) })
         layers.android12Blur != null -> Modifier.drawBackdrop(layers.android12Blur, { shape },
             effects = { padding = 20.dp.toPx(); blur(20.dp.toPx()) }, highlight = null, shadow = null,

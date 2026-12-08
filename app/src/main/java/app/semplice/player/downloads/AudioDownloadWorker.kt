@@ -63,11 +63,11 @@ class PluginAudioDownloadWorker internal constructor(
     override suspend fun doWork(): Result {
         val graph = applicationContext.sempliceGraph
         return transferAudio(applicationContext, inputData, plugin = true) { task, _, consume ->
-            val id = parseBiliTrackKey(task.trackId) ?: throw DownloadFailure(DownloadError.SOURCE_UNAVAILABLE)
-            val provider = testProvider ?: graph.bilibili
+            val id = app.semplice.player.plugins.onlineMediaId(task.sourceId + ":" + task.trackId) ?: throw DownloadFailure(DownloadError.SOURCE_UNAVAILABLE)
+            val provider = testProvider ?: graph.pluginSearch.providerFor(id.providerId) ?: throw DownloadFailure(DownloadError.SOURCE_UNAVAILABLE)
             val client = testClient ?: graph.pluginHttp
             for (refresh in 0..1) {
-                if (testProvider == null && !graph.settings.settings.first().bilibiliEnabled) {
+                if (testProvider == null && !graph.settings.settings.first().sourceEnabled(id.providerId)) {
                     throw PluginFailure(PluginIssue.DISABLED)
                 }
                 val audio = provider.resolveAudio(id)
@@ -107,7 +107,7 @@ private suspend fun transferAudio(
     val source = input.getString("source") ?: return@withContext Result.failure()
     val trackId = input.getString("track") ?: return@withContext Result.failure()
     val token = input.getString("token") ?: return@withContext Result.failure()
-    if (plugin != (source == BILI_DOWNLOAD_SOURCE)) return@withContext Result.failure()
+    if (plugin != (source in setOf(BILI_DOWNLOAD_SOURCE, "plugin:youtube"))) return@withContext Result.failure()
     val graph = context.sempliceGraph
     val dao = graph.db.downloads()
     val task = dao.get(source, trackId) ?: return@withContext Result.success()
@@ -149,11 +149,12 @@ private suspend fun transferAudio(
             if (expected > MAX_AUDIO_BYTES) throw DownloadFailure(DownloadError.FILE_LIMIT)
             val mime = response.header("Content-Type")
             val dashMp4 = plugin && mime?.substringBefore(';')?.trim().equals("video/mp4", ignoreCase = true)
-            if (!type.matchesResponse(mime) && !dashMp4) throw DownloadFailure(DownloadError.INVALID_AUDIO)
+            val actualType = if (source == "plugin:youtube") AudioType.resolve(mime.orEmpty().substringBefore(';')) ?: type else type
+            if (!actualType.matchesResponse(mime) && !dashMp4) throw DownloadFailure(DownloadError.INVALID_AUDIO)
             currentCoroutineContext().ensureActive()
             val uri = graph.downloads.serializePublication {
                 if (!dao.isTransferring(token)) throw DownloadSuperseded()
-                audio.reserve(task, type).also { reserved ->
+                audio.reserve(task, actualType).also { reserved ->
                     destination = reserved
                     if (dao.reserve(token, reserved.toString()) == 0) throw DownloadSuperseded()
                 }

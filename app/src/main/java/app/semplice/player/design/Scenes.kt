@@ -95,6 +95,13 @@ internal fun TopLine(
 }
 
 @Composable
+internal fun BackOnly(back: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp)) {
+        GlyphButton(Glyph.Back, stringResource(R.string.back), back)
+    }
+}
+
+@Composable
 internal fun SectionTitle(eyebrow: String, main: String, detail: String? = null) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
         Text(eyebrow, style = MaterialTheme.typography.overline, color = MaterialTheme.colors.primary)
@@ -127,13 +134,19 @@ internal fun EmptyScene(glyph: Glyph, title: String, detail: String? = null, act
 }
 
 @Composable
+internal fun artworkShape(): androidx.compose.ui.graphics.Shape {
+    val style = LocalStyleSettings.current.visual
+    return if (style.roundCover) androidx.compose.foundation.shape.CircleShape
+        else RoundedCornerShape(style.coverRadius.coerceIn(0, 40).dp)
+}
+
+@Composable
 internal fun Artwork(track: Track?, cache: CoverCache, size: Dp, modifier: Modifier = Modifier, large: Boolean = false,
     coverId: String? = track?.id) {
     val pixels = with(LocalDensity.current) { size.roundToPx() }.let { if (large) it.coerceAtMost(640) else 128 }
-    val corner = if (large) LocalCornerRadius.current else LocalCornerRadius.current / 2
     val ink = MaterialTheme.colors.onSurface
     Box(
-        modifier.size(size).clip(RoundedCornerShape(corner))
+        modifier.size(size).clip(artworkShape())
             .background(LocalDecorativeAccent.current.copy(alpha = if (large) .10f else .12f)),
         contentAlignment = Alignment.Center,
     ) {

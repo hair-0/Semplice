@@ -60,6 +60,9 @@ interface LibraryDao {
     @Query(TRACKS_SQL)
     suspend fun tracksForQueue(kind: String, key: String, pattern: String, sort: String, scope: String): List<Track>
 
+    @Query("SELECT id FROM (" + TRACKS_SQL + ")")
+    suspend fun orderedIds(kind: String, key: String, pattern: String, sort: String, scope: String): List<String>
+
     @Query(PLAYLIST_SQL)
     fun playlistTracks(playlistId: Long, sort: String, scope: String): PagingSource<Int, Track>
 

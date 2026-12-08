@@ -67,7 +67,19 @@ internal class FileTags(private val context: Context, private val afterWrite: ()
         return source != null && source == canonical(uri)
     }
 
-    suspend fun write(track: Track, target: Uri, tags: TrackTags, holdPlayback: suspend () -> Unit) =
+    suspend fun writeTarget(track: Track, tree: Uri?): Uri = withContext(Dispatchers.IO) {
+        val original = Uri.parse(track.uri)
+        val documents = listOfNotNull(tree, track.documentUri?.let(Uri::parse), original).distinct()
+        val media = documents.firstNotNullOfOrNull { uri ->
+            if (uri.authority == MediaStore.AUTHORITY) uri
+            else runCatching { MediaStore.getMediaUri(context, uri) }.getOrNull()
+        }
+        (documents + listOfNotNull(media)).distinct().firstOrNull { uri ->
+            sameFile(track, uri) && runCatching { probe(uri) }.isSuccess
+        } ?: media ?: original
+    }
+
+    suspend fun write(track: Track, target: Uri, tags: TrackTags, year: Int? = null, trackNumber: Int? = null, cover: ByteArray? = null, holdPlayback: suspend () -> Unit) =
         withContext(Dispatchers.IO) {
             lock.withLock {
                 if (!sameFile(track, target)) throw TagWriteException(TagWriteFailure.WRONG_FILE)
@@ -85,7 +97,7 @@ internal class FileTags(private val context: Context, private val afterWrite: ()
                 try {
                     val originalHash = copySource(target, original)
                     original.copyTo(candidate, overwrite = true)
-                    updateCandidate(candidate, tags)
+                    updateCandidate(candidate, tags, year, trackNumber, cover)
                     val candidateHash = candidate.inputStream().use { it.sha256() }
                     if (digest(target) != originalHash) throw TagWriteException(TagWriteFailure.FILE_CHANGED)
                     currentCoroutineContext().ensureActive()
@@ -167,17 +179,30 @@ internal class FileTags(private val context: Context, private val afterWrite: ()
         }
     }
 
-    private fun updateCandidate(file: File, tags: TrackTags) {
+    private fun updateCandidate(file: File, tags: TrackTags, year: Int?, trackNumber: Int?, cover: ByteArray?) {
         fun read() = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).let {
             TagLib.getMetadata(it.detachFd(), false)?.propertyMap
         } ?: throw TagWriteException(TagWriteFailure.UNSUPPORTED)
         val updated = HashMap(read())
-        val expected = mapOf("TITLE" to tags.title, "ARTIST" to tags.artist, "ALBUM" to tags.album)
+        val expected = mutableMapOf("TITLE" to tags.title, "ARTIST" to tags.artist, "ALBUM" to tags.album)
+        year?.let { expected["DATE"] = it.toString() }
+        trackNumber?.let { expected["TRACKNUMBER"] = it.toString() }
         for ((key, text) in expected) {
             if (text.isEmpty()) updated.remove(key) else updated[key] = arrayOf(text)
         }
         val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_WRITE)
         if (!TagLib.savePropertyMap(fd.detachFd(), updated)) throw TagWriteException(TagWriteFailure.UNSUPPORTED)
+        if (cover != null) {
+            fun pictures() = TagLib.getPictures(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).detachFd()).orEmpty()
+            if (pictures().isEmpty()) {
+                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeByteArray(cover, 0, cover.size, bounds)
+                val mime = bounds.outMimeType ?: throw TagWriteException(TagWriteFailure.UNSUPPORTED)
+                val picture = com.kyant.taglib.Picture(cover, "", "Front Cover", mime)
+                if (!TagLib.savePictures(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_WRITE).detachFd(), arrayOf(picture)) ||
+                    pictures().none { it.data.contentEquals(cover) }) throw TagWriteException(TagWriteFailure.WRITE_FAILED)
+            }
+        }
         val after = read()
         if (expected.any { (key, text) -> after[key]?.firstOrNull().orEmpty() != text }) {
             throw TagWriteException(TagWriteFailure.WRITE_FAILED)

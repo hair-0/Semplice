@@ -65,7 +65,7 @@ internal fun ApkIdentity.canUpdate(installed: ApkIdentity, expectedVersion: Stri
         signers.isNotEmpty() && signers == installed.signers
 
 internal enum class UpdateIssue {
-    NETWORK, RATE_LIMITED, BAD_RELEASE, STORAGE, BAD_APK, DOWNLOAD_CANCELED, INSTALL_PERMISSION,
+    NETWORK, RATE_LIMITED, INCOMPATIBLE, BAD_RELEASE, STORAGE, BAD_APK, DOWNLOAD_CANCELED, INSTALL_PERMISSION,
     INSTALL_BLOCKED, INSTALL_FAILED, INSTALL_CANCELED,
 }
 

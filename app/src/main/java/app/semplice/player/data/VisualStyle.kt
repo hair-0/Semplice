@@ -3,9 +3,13 @@ package app.semplice.player.data
 import kotlinx.serialization.Serializable
 
 @Serializable enum class SurfaceMaterial { LIQUID, FROSTED, SOLID }
+enum class StylePage { GLOBAL, SONGS, LIBRARY, EXPLORE, SETTINGS, PLAYER, LYRICS, QUEUE, TOOLS }
+enum class TextRole { ALL, TITLE, BODY, CONTROLS, LYRICS }
+@Serializable data class TextTuning(val english: String? = null, val chinese: String? = null,
+    val englishSize: Int = 100, val chineseSize: Int = 100, val weight: Int? = null)
 enum class FontSlot { ENGLISH, CHINESE, NUMBERS }
 enum class HomeCard { HISTORY, DOWNLOADS }
-enum class DiscoverModule { BILIBILI, LYRICS, AI, DOWNLOADS }
+enum class DiscoverModule { BILIBILI, LYRICS, AI, DOWNLOADS, YOUTUBE }
 
 @Serializable
 data class CardTuning(val radius: Int? = null, val opacity: Int? = null, val material: SurfaceMaterial? = null)
@@ -19,6 +23,22 @@ data class VisualStyle(
     val cards: CardTuning = CardTuning(),
     val history: CardTuning? = null,
     val downloads: CardTuning? = null,
+    val wallpapers: Map<String, ThemeBackground> = emptyMap(),
+    val typeOverrides: Map<String, TextTuning> = emptyMap(),
+    val queueOpacity: Int = 85,
+    val gridLibrary: Set<String> = emptySet(),
+    val pageMotion: Boolean = true,
+    val inlineShortcuts: Boolean = true,
+    val miniControls: Int = 52,
+    val coverRadius: Int = 20,
+    val roundCover: Boolean = false,
+    val artworkPalette: Boolean = false,
+    val iconOnly: Boolean = false,
+    val lyricsScale: Int = 100,
+    val scrollThumb: Int = 3,
+    val showScrollThumb: Boolean = true,
+    val seekStyle: Int = 0,
+    val pillColor: Int? = null,
     val miniHeight: Int = 60,
     val miniWidth: Int = 100,
 ) {

@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Slider
@@ -49,6 +48,7 @@ import app.semplice.player.R
 import app.semplice.player.data.AppSettings
 import app.semplice.player.data.ThemeBackground
 import app.semplice.player.data.ThemeImages
+import app.semplice.player.data.StylePage
 import app.semplice.player.data.ThemePack
 import app.semplice.player.data.WallpaperImage
 import kotlin.math.roundToInt
@@ -95,18 +95,21 @@ private fun readableWallpaperAlpha(art: WallpaperImage, base: Color, ink: Color,
 internal fun ThemeBackgroundScene(model: MainViewModel, settings: AppSettings, bottom: Dp) {
     val dark = !MaterialTheme.colors.isLight
     var pack by rememberSaveable { mutableStateOf(if (dark) ThemePack.DARK else ThemePack.LIGHT) }
+    var page by rememberSaveable { mutableStateOf(StylePage.GLOBAL) }
+    var pickingPage by rememberSaveable { mutableStateOf(StylePage.GLOBAL) }
     var picking by rememberSaveable { mutableStateOf<ThemePack?>(null) }
     val choose = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val target = picking
         picking = null
-        if (uri != null && target != null) model.replaceWallpaper(target, uri)
+        if (uri != null && target != null) model.replaceWallpaper(target, uri, pickingPage)
     }
-    val saved = settings.background(pack)
+    val saved = settings.background(pack, page)
     var visibility by remember(saved) { mutableFloatStateOf((saved?.visibility ?: 45).toFloat()) }
     var surface by remember(saved) { mutableFloatStateOf((saved?.surfaceOpacity ?: 80).toFloat()) }
     val palette = themePalette(pack == ThemePack.DARK)
-    LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottom + 12.dp),
+    TrackedColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottom + 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.testTag("theme-background-editor")) {
+        item { PageChoices(page) { page = it } }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ThemePack.entries.forEach { value ->
@@ -130,30 +133,30 @@ internal fun ThemeBackgroundScene(model: MainViewModel, settings: AppSettings, b
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { picking = pack; choose.launch(arrayOf("image/*")) },
+                TextButton(onClick = { picking = pack; pickingPage = page; choose.launch(arrayOf("image/*")) },
                     modifier = Modifier.testTag("wallpaper-choose")) {
                     Text(stringResource(if (saved == null) R.string.wallpaper_choose else R.string.wallpaper_replace))
                 }
-                if (saved != null) TextButton(onClick = { model.removeWallpaper(pack) }, modifier = Modifier.testTag("wallpaper-remove")) {
+                if (saved != null && (page == StylePage.GLOBAL || "$page/$pack" in settings.visual.wallpapers)) TextButton(onClick = { model.removeWallpaper(pack, page) }, modifier = Modifier.testTag("wallpaper-remove")) {
                     Text(stringResource(R.string.remove))
                 }
             }
         }
-        if (saved != null) {
+        if (saved != null && (page == StylePage.GLOBAL || "$page/$pack" in settings.visual.wallpapers)) {
             item {
                 var blur by remember(saved) { mutableFloatStateOf(saved.blur.toFloat()) }
                 WallpaperSlider(R.string.wallpaper_blur, "wallpaper-blur", blur, 60, false, { blur = it }) {
-                    model.tuneWallpaper(pack, saved.file, blur = blur.roundToInt())
+                    model.tuneWallpaper(pack, saved.file, page = page, blur = blur.roundToInt())
                 }
             }
             item {
                 WallpaperSlider(R.string.wallpaper_visibility, "wallpaper-visibility", visibility, 100, true, { visibility = it }) {
-                    model.tuneWallpaper(pack, saved.file, visibility = visibility.roundToInt())
+                    model.tuneWallpaper(pack, saved.file, page = page, visibility = visibility.roundToInt())
                 }
             }
             item {
                 WallpaperSlider(R.string.wallpaper_surface, "wallpaper-opacity", surface, 100, true, { surface = it }) {
-                    model.tuneWallpaper(pack, saved.file, opacity = surface.roundToInt())
+                    model.tuneWallpaper(pack, saved.file, page = page, opacity = surface.roundToInt())
                 }
             }
             item { Text(stringResource(R.string.wallpaper_contrast), style = MaterialTheme.typography.caption, color = supportingColor()) }

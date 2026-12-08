@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -109,7 +108,7 @@ internal fun SearchScene(model: MainViewModel, bottom: Dp, onDownloads: () -> Un
     }
     fallback?.let { BilibiliFallback(model, it) { fallback = null } }
     if (!preferences.bilibiliEnabled) {
-        LazyColumn(contentPadding = PaddingValues(top = 16.dp, bottom = bottom + 8.dp),
+        TrackedColumn(contentPadding = PaddingValues(top = 16.dp, bottom = bottom + 8.dp),
             modifier = Modifier.fillMaxWidth().testTag("search-placeholder")) {
             item {
                 EmptyScene(Glyph.Search, stringResource(R.string.bili_name), stringResource(R.string.bili_disabled)) {
@@ -136,7 +135,7 @@ internal fun SearchScene(model: MainViewModel, bottom: Dp, onDownloads: () -> Un
             }
         }, visualTransformation = scriptInput()
     )
-    LazyColumn(contentPadding = PaddingValues(top = 5.dp, bottom = bottom + 12.dp),
+    TrackedColumn(contentPadding = PaddingValues(top = 5.dp, bottom = bottom + 12.dp),
         modifier = Modifier.fillMaxWidth().testTag("bili-search-results")) {
         view.videoId?.let { id ->
             item {
@@ -222,7 +221,7 @@ internal fun SearchScene(model: MainViewModel, bottom: Dp, onDownloads: () -> Un
 }
 
 @Composable
-private fun SearchHistoryDialog(model: MainViewModel, provider: String, close: () -> Unit, canSearch: Boolean, run: (String) -> Unit) {
+internal fun SearchHistoryDialog(model: MainViewModel, provider: String, close: () -> Unit, canSearch: Boolean, run: (String) -> Unit) {
     val rows by remember(provider) { model.searchHistory(provider) }.collectAsStateWithLifecycle(emptyList())
     val total by model.searchHistoryCount.collectAsStateWithLifecycle(0)
     val scope = rememberCoroutineScope()
@@ -231,7 +230,7 @@ private fun SearchHistoryDialog(model: MainViewModel, provider: String, close: (
     var selected by rememberSaveable { mutableStateOf(emptyList<String>()) }
     GlassAlert(onDismissRequest = close, title = { Text(stringResource(R.string.search_history)) },
         text = {
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp).testTag("search-history-list")) {
+            TrackedColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp).testTag("search-history-list")) {
                 item {
                     TextButton(onClick = { clear = true }, enabled = total > 0,
                         modifier = Modifier.testTag("search-history-clear-all")) { Text(stringResource(R.string.clear_history)) }
@@ -300,7 +299,7 @@ internal fun SearchTrackText(title: String, artist: String, time: Long, modifier
     }
 }
 
-private val PluginIssue.label get() = when (this) {
+internal val PluginIssue.label get() = when (this) {
     PluginIssue.INVALID -> R.string.bili_invalid
     PluginIssue.RESTRICTED -> R.string.bili_restricted
     PluginIssue.VERIFY -> R.string.bili_verification

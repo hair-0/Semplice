@@ -28,7 +28,9 @@ enum class ThemeMode {
     }
 }
 
-enum class LauncherIconMode { LIGHT, DARK }
+enum class ShareMode { NAME, LINK, FILE }
+
+enum class LauncherIconMode { LIGHT, DARK, MIKU }
 @Serializable
 enum class ThemePack { LIGHT, DARK }
 @Serializable
@@ -66,7 +68,8 @@ data class ThemeAppearance(
     val visual: VisualStyle = VisualStyle(),
 ) {
     val files get() = setOfNotNull(lightBackground?.file, darkBackground?.file) +
-        listOf(visual.chinese, visual.english, visual.numbers).filter { it.endsWith(".font") }
+        (listOf(visual.chinese, visual.english, visual.numbers) + visual.typeOverrides.values.flatMap { listOfNotNull(it.english, it.chinese) })
+            .filter { it.endsWith(".font") } + visual.wallpapers.values.map { it.file }
 }
 
 @Serializable
@@ -84,7 +87,11 @@ data class AppSettings(
     val hiddenLibraryCategories: Set<LibraryCategory> = emptySet(),
     val alphabet: Boolean = true,
     val writeFileTags: Boolean = false,
+    val youtubeEnabled: Boolean = false,
     val bilibiliEnabled: Boolean = false,
+    val shareMode: ShareMode = ShareMode.NAME,
+    val recordHistory: Boolean = true,
+    val startupUpdates: Boolean = false,
     val showHistoryShortcut: Boolean = true,
     val showDownloadsShortcut: Boolean = true,
     val lightBackground: ThemeBackground? = null,
@@ -94,6 +101,7 @@ data class AppSettings(
     val corners: CornerChoice = CornerChoice.STANDARD,
     val visual: VisualStyle = VisualStyle(),
     val themePresets: List<ThemePreset> = emptyList(),
+    val hiddenLyricSources: Set<String> = setOf("QQ"),
     val lyricsEnabled: Boolean = false,
     val longPress: Boolean = true,
     val queueNumbers: Boolean = true,
@@ -101,11 +109,13 @@ data class AppSettings(
     val discoverOrder: List<DiscoverModule> = DiscoverModule.entries,
     val hiddenModules: Set<DiscoverModule> = emptySet(),
 ) {
+    fun sourceEnabled(id: String) = when (id) { "bilibili" -> bilibiliEnabled; "youtube" -> youtubeEnabled; else -> false }
     fun snapshot() = ThemeAppearance(glass, theme, dayTheme, nightTheme, accent, lightBackground, darkBackground,
         font, fontPercent, corners, visual)
     val material get() = visual.material ?: if (glass) SurfaceMaterial.LIQUID else SurfaceMaterial.SOLID
     val visibleLibraryCategories get() = libraryOrder.filterNot { it in hiddenLibraryCategories }.ifEmpty { libraryOrder.take(1) }
-    fun background(pack: ThemePack) = if (pack == ThemePack.LIGHT) lightBackground else darkBackground
+    fun background(pack: ThemePack, page: StylePage = StylePage.GLOBAL): ThemeBackground? =
+        visual.wallpapers["$page/$pack"] ?: if (pack == ThemePack.LIGHT) lightBackground else darkBackground
     fun effectiveTheme(systemDark: Boolean) = when (theme) {
         ThemeMode.LIGHT -> ThemePack.LIGHT
         ThemeMode.DARK -> ThemePack.DARK
@@ -133,6 +143,7 @@ class SettingsRepository(context: Context) {
     private val presetsKey = stringPreferencesKey("theme_presets")
     private val visualKey = stringPreferencesKey("visual_style")
     private val defaultKey = stringPreferencesKey("library_default")
+    private val hiddenLyricsKey = stringPreferencesKey("hidden_lyric_sources")
     private val lookupKey = booleanPreferencesKey("direct_lyrics")
     private val longPressKey = booleanPreferencesKey("row_long_press")
     private val queueNumbersKey = booleanPreferencesKey("queue_numbers")
@@ -143,7 +154,11 @@ class SettingsRepository(context: Context) {
     private val hiddenLibraryKey = stringPreferencesKey("library_hidden_categories")
     private val alphabetKey = booleanPreferencesKey("song_alphabet")
     private val writeTagsKey = booleanPreferencesKey("write_file_tags")
+    private val youtubeKey = booleanPreferencesKey("youtube_enabled")
     private val bilibiliKey = booleanPreferencesKey("bilibili_enabled")
+    private val shareKey = stringPreferencesKey("share_mode")
+    private val recordHistoryKey = booleanPreferencesKey("record_history")
+    private val startupUpdatesKey = booleanPreferencesKey("startup_updates")
     private val historyShortcutKey = booleanPreferencesKey("songs_history_shortcut")
     private val downloadsShortcutKey = booleanPreferencesKey("songs_downloads_shortcut")
     private val lightBackgroundKey = stringPreferencesKey("theme_background_light")
@@ -167,7 +182,11 @@ class SettingsRepository(context: Context) {
         }.toSet(),
         alphabet = values[alphabetKey] ?: true,
         writeFileTags = values[writeTagsKey] ?: false,
+        youtubeEnabled = values[youtubeKey] ?: false,
         bilibiliEnabled = values[bilibiliKey] ?: false,
+        shareMode = ShareMode.entries.firstOrNull { it.name == values[shareKey] } ?: ShareMode.NAME,
+        recordHistory = values[recordHistoryKey] ?: true,
+        startupUpdates = values[startupUpdatesKey] ?: false,
         showHistoryShortcut = values[historyShortcutKey] ?: true,
         showDownloadsShortcut = values[downloadsShortcutKey] ?: true,
         lightBackground = decodeBackground(values[lightBackgroundKey]),
@@ -177,6 +196,7 @@ class SettingsRepository(context: Context) {
         corners = CornerChoice.entries.firstOrNull { it.name == values[cornersKey] } ?: CornerChoice.STANDARD,
         themePresets = decodePresets(values[presetsKey]),
         visual = values[visualKey]?.let { runCatching { themeJson.decodeFromString<VisualStyle>(it) }.getOrNull() } ?: VisualStyle(),
+        hiddenLyricSources = (values[hiddenLyricsKey] ?: "QQ").split(',').filter(String::isNotEmpty).toSet(),
         lyricsEnabled = values[lookupKey] ?: false,
         longPress = values[longPressKey] ?: true,
         queueNumbers = values[queueNumbersKey] ?: true,
@@ -213,10 +233,19 @@ class SettingsRepository(context: Context) {
     suspend fun setAccent(value: AccentMode) { store.edit { it[accentKey] = value.name } }
     suspend fun setAlphabet(value: Boolean) { store.edit { it[alphabetKey] = value } }
     suspend fun setWriteFileTags(value: Boolean) { store.edit { it[writeTagsKey] = value } }
+    suspend fun setYoutubeEnabled(value: Boolean) { store.edit { it[youtubeKey] = value } }
     suspend fun setBilibiliEnabled(value: Boolean) { store.edit { it[bilibiliKey] = value } }
+    suspend fun setShareMode(value: ShareMode) { store.edit { it[shareKey] = value.name } }
+    suspend fun setRecordHistory(value: Boolean) { store.edit { it[recordHistoryKey] = value } }
+    suspend fun setStartupUpdates(value: Boolean) { store.edit { it[startupUpdatesKey] = value } }
     suspend fun setHistoryShortcut(value: Boolean) { store.edit { it[historyShortcutKey] = value } }
     suspend fun setDownloadsShortcut(value: Boolean) { store.edit { it[downloadsShortcutKey] = value } }
-    internal suspend fun setBackground(pack: ThemePack, value: ThemeBackground?) {
+    internal suspend fun setBackground(pack: ThemePack, value: ThemeBackground?, page: StylePage = StylePage.GLOBAL) {
+        if (page != StylePage.GLOBAL) {
+            editVisual { style -> style.copy(wallpapers = if (value == null) style.wallpapers - "$page/$pack"
+                else style.wallpapers + ("$page/$pack" to value)) }
+            return
+        }
         store.edit {
             val key = if (pack == ThemePack.LIGHT) lightBackgroundKey else darkBackgroundKey
             if (value == null) it.remove(key)
@@ -224,7 +253,17 @@ class SettingsRepository(context: Context) {
         }
     }
     internal suspend fun tuneBackground(pack: ThemePack, expectedFile: String, blur: Int? = null,
-        visibility: Int? = null, surfaceOpacity: Int? = null) {
+        visibility: Int? = null, surfaceOpacity: Int? = null, page: StylePage = StylePage.GLOBAL) {
+        if (page != StylePage.GLOBAL) {
+            editVisual { style ->
+                val key = "$page/$pack"
+                val old = style.wallpapers[key]
+                if (old == null || old.file != expectedFile) style else style.copy(wallpapers = style.wallpapers +
+                    (key to old.copy(blur = blur?.coerceIn(0, 60) ?: old.blur, visibility = visibility?.coerceIn(0, 100) ?: old.visibility,
+                        surfaceOpacity = surfaceOpacity?.coerceIn(0, 100) ?: old.surfaceOpacity)))
+            }
+            return
+        }
         store.edit {
             val key = if (pack == ThemePack.LIGHT) lightBackgroundKey else darkBackgroundKey
             val old = decodeBackground(it[key])?.takeIf { it.file == expectedFile } ?: return@edit
@@ -251,6 +290,12 @@ class SettingsRepository(context: Context) {
             val style = change(decode(it).visual)
             it[visualKey] = themeJson.encodeToString(style)
             style.material?.let { mode -> it[glassKey] = mode != SurfaceMaterial.SOLID }
+        }
+    }
+    suspend fun setLyricSource(source: String, enabled: Boolean) {
+        store.edit { values ->
+            val hidden = decode(values).hiddenLyricSources
+            values[hiddenLyricsKey] = (if (enabled) hidden - source else hidden + source).joinToString(",")
         }
     }
     suspend fun setLyricsEnabled(value: Boolean) { store.edit { it[lookupKey] = value } }

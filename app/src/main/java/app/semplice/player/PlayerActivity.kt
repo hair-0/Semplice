@@ -20,7 +20,10 @@ class PlayerActivity : AppCompatActivity() {
         val restored = savedInstanceState?.takeIf { it.getInt(UI_STATE_KEY) == UI_STATE_VERSION }
         super.onCreate(restored)
         enableEdgeToEdge()
-        if (restored == null) handleIntent(intent)
+        if (restored == null) {
+            handleIntent(intent)
+            model.checkStartupUpdate()
+        }
         setContent { SempliceApp(model, playerRequests) }
     }
 

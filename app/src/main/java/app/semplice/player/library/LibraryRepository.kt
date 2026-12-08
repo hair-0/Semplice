@@ -4,6 +4,8 @@ import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.MediaStore
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
@@ -143,17 +145,46 @@ class LibraryRepository(
         if (selection.filter == TrackFilter.PLAYLIST) dao.playlistTracksForQueue(selection.key.toLong(), selection.order.name, selection.scope)
         else dao.tracksForQueue(selection.filter.name, selection.key, searchPattern(selection.query), selection.order.name, selection.scope)
 
+    suspend fun rankOf(id: String, selection: TrackSelection): Int =
+        dao.orderedIds(selection.filter.name, selection.key, searchPattern(selection.query), selection.order.name, selection.scope).indexOf(id)
+
     suspend fun availableByIds(ids: List<String>): Map<String, Track> =
         ids.distinct().chunked(500).flatMap { dao.availableTracks(it) }.associateBy { it.id }
 
     fun observeTrack(id: String) = dao.observeTrack(id)
     internal suspend fun grantedTreeDocument(id: String): Uri? = withContext(Dispatchers.IO) {
         val active = treeReadGrants()
+        val granted = context.contentResolver.persistedUriPermissions.filter { it.isReadPermission && DocumentsContract.isTreeUri(it.uri) }
+            .sortedByDescending { it.isWritePermission }
+        val track = dao.track(id) ?: return@withContext null
+        val original = Uri.parse(track.documentUri ?: track.uri)
+        val doc = if (original.authority == MediaStore.AUTHORITY) runCatching { MediaStore.getDocumentUri(context, original) }.getOrNull() else original
+        if (doc != null) {
+            val key = runCatching { DocumentsContract.getDocumentId(doc) }.getOrNull()
+            if (key != null) for (grant in granted) {
+                if (grant.uri.authority != doc.authority) continue
+                val root = DocumentsContract.getTreeDocumentId(grant.uri)
+                val child = DocumentsContract.buildDocumentUriUsingTree(grant.uri, key)
+                val inside = if (doc.authority == "com.android.externalstorage.documents") {
+                    key.startsWith(if (root.endsWith(':')) root else "$root/")
+                } else runCatching { DocumentsContract.isChildDocument(context.contentResolver,
+                    DocumentsContract.buildDocumentUriUsingTree(grant.uri, root), child) }.getOrDefault(false)
+                if (inside) return@withContext child
+            }
+        }
         dao.folderDocuments(id).firstNotNullOfOrNull { value ->
-            val doc = Uri.parse(value)
-            doc.takeIf { treeKey(it) in active }
+            val child = Uri.parse(value)
+            child.takeIf { treeKey(it) in active }
         }
     }
+
+    internal suspend fun grantWriteFolder(id: String, tree: Uri): Uri? = withContext(Dispatchers.IO) {
+        require(DocumentsContract.isTreeUri(tree))
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        context.contentResolver.takePersistableUriPermission(tree, flags)
+        grantedTreeDocument(id)?.takeIf { treeKey(it) == treeKey(tree) }
+    }
+
     internal suspend fun track(id: String) = dao.track(id)
     internal suspend fun originalTags(id: String): TrackTags? =
         dao.overrideFor(id)?.originalTags() ?: dao.track(id)?.tags()
@@ -182,12 +213,28 @@ class LibraryRepository(
             }
         }.also { changed -> if (changed != null) mutableMetadataChanges.emit(changed) }
 
+    private fun persistAudioGrant(resolver: ContentResolver, uri: Uri) {
+        val readWrite = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        try {
+            resolver.takePersistableUriPermission(uri, readWrite)
+        } catch (_: SecurityException) {
+            resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    private fun releaseAudioGrant(resolver: ContentResolver, uri: Uri) {
+        val permission = resolver.persistedUriPermissions.firstOrNull { it.uri == uri } ?: return
+        val read = if (permission.isReadPermission) Intent.FLAG_GRANT_READ_URI_PERMISSION else 0
+        val write = if (permission.isWritePermission) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0
+        resolver.releasePersistableUriPermission(uri, read or write)
+    }
+
     suspend fun importDocument(uri: Uri) = withContext(Dispatchers.IO) {
         scanLock.withLock {
             require(uri.scheme == ContentResolver.SCHEME_CONTENT)
             val resolver = context.contentResolver
             val alreadyGranted = resolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
-            resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            persistAudioGrant(resolver, uri)
             try {
                 val rules = ScanRules(organization.exclusionRows(), context.contentResolver)
                 val ids = listOfNotNull(documentId(uri))
@@ -203,11 +250,11 @@ class LibraryRepository(
                 storeIncoming(track.copy(dateAdded = previous?.dateAdded ?: track.dateAdded))
                 val oldDocument = previous?.documentUri
                 if (oldDocument != null && oldDocument != uri.toString()) {
-                    runCatching { resolver.releasePersistableUriPermission(Uri.parse(oldDocument), Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                    runCatching { releaseAudioGrant(resolver, Uri.parse(oldDocument)) }
                 }
             } catch (e: Exception) {
                 if (!alreadyGranted) runCatching {
-                    resolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    releaseAudioGrant(resolver, uri)
                 }
                 throw e
             }
@@ -220,7 +267,7 @@ class LibraryRepository(
         val resolver = context.contentResolver
         scanLock.withLock {
             val oldGrant = treeReadGrants()[key]
-            resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            persistAudioGrant(resolver, uri)
             val old = dao.folderRows().firstOrNull { treeKey(Uri.parse(it.uri)) == key }
             val folder = (old ?: MusicFolder(uri.toString(), folderIndex.name(oldGrant ?: uri))).copy(hasAccess = true)
             dao.saveFolder(folder)
@@ -233,7 +280,7 @@ class LibraryRepository(
             dao.removeFolder(uri)
             val grant = treeReadGrants()[treeKey(Uri.parse(uri))]
             if (grant != null) runCatching {
-                context.contentResolver.releasePersistableUriPermission(grant, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                releaseAudioGrant(context.contentResolver, grant)
             }
             mutableFolderReports.update { it - uri }
         }

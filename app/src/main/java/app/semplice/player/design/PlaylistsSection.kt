@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -92,19 +91,22 @@ private fun PlaylistList(starred: Boolean, entries: List<PlaylistSummary>, model
     scope: String, ranks: Map<String, ListRank>, open: (Long, String) -> Unit) {
     val holder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     holder.SaveableStateProvider(if (starred) "starred" else "local") {
-        LazyColumn(contentPadding = PaddingValues(bottom = bottom + 8.dp), modifier = Modifier.testTag("playlist-overview")) {
-            if (entries.isEmpty()) item { EmptyScene(if (starred) Glyph.Star else Glyph.Queue,
+        LibraryItems(entries, bottom, { it.id }, Modifier.testTag("playlist-overview"), empty = { EmptyScene(if (starred) Glyph.Star else Glyph.Queue,
                 stringResource(if (starred) R.string.empty_starred_playlists else R.string.empty_playlists),
-                stringResource(if (starred) R.string.empty_starred_playlists_hint else R.string.empty_playlists_detail)) }
-            items(entries, key = { it.id }) { value ->
+                stringResource(if (starred) R.string.empty_starred_playlists_hint else R.string.empty_playlists_detail)) }) { value ->
                 val flow = remember(value.coverTrackId) { value.coverTrackId?.let(model.library::observeTrack) ?: flowOf<Track?>(null) }
                 val track by flow.collectAsStateWithLifecycle(initialValue = null)
                 var menu by remember(value.id) { mutableStateOf(false) }
                 var rename by rememberSaveable(value.id) { mutableStateOf(false) }
                 val cover = coverPicker(model, playlistCoverId(value.id))
+                val tile = LocalCollectionGrid.current
+                Column {
+                if (tile) Box(Modifier.fillMaxWidth().clickable { open(value.id, value.name) }.padding(horizontal = 12.dp)) {
+                    Artwork(track, model.covers, 76.dp, coverId = playlistCoverId(value.id))
+                }
                 Row(Modifier.fillMaxWidth().heightIn(min = 62.dp).rowActions(active = menu, open = { open(value.id, value.name) }) { menu = true }
                     .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Artwork(track, model.covers, 44.dp, coverId = playlistCoverId(value.id))
+                    if (!tile) Artwork(track, model.covers, 44.dp, coverId = playlistCoverId(value.id))
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                         Text(value.name, style = MaterialTheme.typography.subtitle1, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(pluralStringResource(R.plurals.library_count, value.count, value.count),
@@ -112,13 +114,16 @@ private fun PlaylistList(starred: Boolean, entries: List<PlaylistSummary>, model
                     }
                     val pinned = ranks[value.id.toString()]?.pinned == true
                     if (pinned) GlyphIcon(Glyph.StarOn, tint = LocalDecorativeAccent.current, size = 15.dp)
-                    GlyphButton(if (value.starred) Glyph.StarOn else Glyph.Star,
+                    if (!tile) GlyphButton(if (value.starred) Glyph.StarOn else Glyph.Star,
                         stringResource(if (value.starred) R.string.unstar_playlist else R.string.star_playlist),
                         { model.setPlaylistStar(value.id, !value.starred) }, Modifier.testTag("star-playlist-" + value.id),
                         tint = if (value.starred) LocalDecorativeAccent.current else supportingColor())
                     Box {
                         GlyphButton(Glyph.More, stringResource(R.string.more), { menu = true })
                         GlassMenu(menu, { menu = false }) {
+                            if (tile) DropdownMenuItem({ menu = false; model.setPlaylistStar(value.id, !value.starred) }) {
+                                Text(stringResource(if (value.starred) R.string.unstar_playlist else R.string.star_playlist))
+                            }
                             PinMenuItem(pinned) { menu = false; model.togglePin(scope, value.id.toString()) }
                             DropdownMenuItem({ menu = false; rename = true }) { Text(stringResource(R.string.rename_playlist)) }
                             DropdownMenuItem({ menu = false; cover() }) { Text(stringResource(R.string.cover_change)) }
@@ -129,7 +134,7 @@ private fun PlaylistList(starred: Boolean, entries: List<PlaylistSummary>, model
                         stringResource(R.string.save), initial = value.name, onClose = { rename = false },
                         onSubmit = { model.renamePlaylist(value.id, it); rename = false })
                 }
-                Divider(Modifier.padding(start = 72.dp), color = MaterialTheme.colors.onSurface.copy(alpha = .08f))
+                if (!tile) Divider(Modifier.padding(start = 72.dp), color = MaterialTheme.colors.onSurface.copy(alpha = .08f))
             }
         }
     }
@@ -157,7 +162,7 @@ private fun ManagePlaylists(entries: List<PlaylistSummary>, starred: Boolean, on
     val verb = stringResource(if (starred) R.string.unstar_playlist else R.string.delete_playlist)
     GlassAlert(onDismissRequest = onClose, title = { Text(stringResource(R.string.playlist_manage)) },
         text = {
-            LazyColumn(Modifier.heightIn(max = 320.dp)) {
+            TrackedColumn(Modifier.heightIn(max = 320.dp)) {
                 items(entries, key = { it.id }) { item ->
                     val checked = item.id in ids
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, role = Role.Checkbox) {

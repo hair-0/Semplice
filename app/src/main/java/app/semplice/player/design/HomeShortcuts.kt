@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Divider
@@ -39,17 +38,23 @@ import app.semplice.player.R
 @Composable
 internal fun HomeShortcuts(model: MainViewModel, showHistory: Boolean, showDownloads: Boolean,
     onHistory: () -> Unit, onDownloads: () -> Unit) {
-    Column(Modifier.padding(start = 16.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (showHistory) {
-            val history by model.history.collectAsStateWithLifecycle()
-            val recent = history.firstOrNull()
-            Shortcut(Glyph.Clock, stringResource(R.string.history_title),
-                recent?.let { listOf(it.title, it.artist).filter(String::isNotBlank).joinToString(" · ").ifBlank { null } }
-                    ?: stringResource(R.string.history_empty), "songs-history", onHistory)
+    val history by model.history.collectAsStateWithLifecycle()
+    val recent = history.firstOrNull()
+    val subtitle = recent?.let { listOf(it.title, it.artist).filter(String::isNotBlank).joinToString(" · ") }
+        ?: stringResource(R.string.history_empty)
+    val margin = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 8.dp)
+    if (LocalStyleSettings.current.visual.inlineShortcuts) {
+        Row(margin, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (showHistory) Box(Modifier.weight(1f)) {
+                Shortcut(Glyph.Clock, stringResource(R.string.history_title), subtitle, "songs-history", onHistory)
+            }
+            if (showDownloads) Box(Modifier.weight(1f)) {
+                Shortcut(Glyph.Download, stringResource(R.string.download_manager), null, "songs-downloads", onDownloads)
+            }
         }
-        if (showDownloads) Shortcut(Glyph.Download, stringResource(R.string.download_manager),
-            null, "songs-downloads", onDownloads)
+    } else Column(margin, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (showHistory) Shortcut(Glyph.Clock, stringResource(R.string.history_title), subtitle, "songs-history", onHistory)
+        if (showDownloads) Shortcut(Glyph.Download, stringResource(R.string.download_manager), null, "songs-downloads", onDownloads)
     }
 }
 
@@ -57,7 +62,7 @@ internal fun HomeShortcuts(model: MainViewModel, showHistory: Boolean, showDownl
 private fun Shortcut(icon: Glyph, title: String, subtitle: String?, tag: String, open: () -> Unit) {
     val card = if (tag == "songs-history") app.semplice.player.data.HomeCard.HISTORY else app.semplice.player.data.HomeCard.DOWNLOADS
     val accent = LocalDecorativeAccent.current
-    Row(Modifier.fillMaxWidth().heightIn(min = if (subtitle == null) 52.dp else 64.dp).glassCard(card).clickable(role = Role.Button, onClick = open).testTag(tag)
+    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).glassCard(card).clickable(role = Role.Button, onClick = open).testTag(tag)
         .padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)).background(accent.copy(alpha = .14f)),
             contentAlignment = Alignment.Center) { GlyphIcon(icon, tint = accent, size = 21.dp) }
@@ -78,7 +83,7 @@ internal fun HistoryScene(model: MainViewModel, bottom: Dp, onBack: () -> Unit) 
         GlyphButton(Glyph.Trash, stringResource(R.string.history_clear), { removingAll = true },
             enabled = history.isNotEmpty(), modifier = Modifier.testTag("clear-history"))
     }
-    LazyColumn(contentPadding = PaddingValues(bottom = bottom + 8.dp), modifier = Modifier.testTag("playback-history")) {
+    TrackedColumn(contentPadding = PaddingValues(bottom = bottom + 8.dp), modifier = Modifier.testTag("playback-history")) {
         if (history.isEmpty()) item { EmptyScene(Glyph.Clock, stringResource(R.string.history_empty)) }
         items(history, key = { it.mediaId }) { entry ->
             Row(Modifier.fillMaxWidth().heightIn(min = 62.dp).clickable { model.playHistory(entry) }

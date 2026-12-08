@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.DropdownMenuItem
 import androidx.compose.material.MaterialTheme
@@ -111,7 +110,7 @@ private fun EditListOrder(initial: List<OrderRow>, ranks: Map<String, ListRank>,
     }
     GlassAlert(onDismissRequest = close, title = { Text(stringResource(R.string.sort_edit_order)) },
         text = {
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp)) {
+            TrackedColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp)) {
                 items(draft, key = { it.id }) { row ->
                     Row(Modifier.height(52.dp), verticalAlignment = Alignment.CenterVertically) {
                         DragOrderHandle(row.id, 52.dp) { move(row, it) }

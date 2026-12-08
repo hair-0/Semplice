@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectableGroup
@@ -76,7 +75,7 @@ internal fun EditLibraryCategories(initial: List<LibraryCategory>, initialHidden
                 Text(stringResource(R.string.save))
             }
         }
-        LazyColumn(Modifier.fillMaxWidth().testTag("edit-library-order"),
+        TrackedColumn(Modifier.fillMaxWidth().testTag("edit-library-order"),
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = bottom + 8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             item { Text(stringResource(R.string.library_default_hint), Modifier.padding(8.dp)) }

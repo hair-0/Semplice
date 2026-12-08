@@ -32,9 +32,9 @@ internal class ThemeImages(private val context: Context, private val settings: S
         override fun sizeOf(key: String, value: WallpaperImage) = value.bitmap.allocationByteCount
     }
 
-    suspend fun replace(pack: ThemePack, uri: Uri) = withContext(Dispatchers.IO) {
+    suspend fun replace(pack: ThemePack, uri: Uri, page: StylePage = StylePage.GLOBAL) = withContext(Dispatchers.IO) {
         edits.withLock {
-            val old = settings.settings.first().background(pack)
+            val old = settings.settings.first().background(pack, page)
             val source = ImageDecoder.createSource(context.contentResolver, uri)
             val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
@@ -48,33 +48,48 @@ internal class ThemeImages(private val context: Context, private val settings: S
             try {
                 dest.outputStream().use { if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) throw IOException("Encoding failed") }
                 withContext(NonCancellable) {
-                    settings.setBackground(pack, old?.copy(file = name) ?: ThemeBackground(name))
+                    settings.setBackground(pack, old?.copy(file = name) ?: ThemeBackground(name), page)
                     old?.let { cleanInactive(setOf(it.file)) }
                 }
             } catch (e: Exception) {
                 // Cancellation after committing may arrive when returning to the original dispatcher.
                 withContext(NonCancellable) {
-                    if (settings.settings.first().background(pack)?.file != name) dest.delete()
+                    if (settings.settings.first().background(pack, page)?.file != name) dest.delete()
                 }
                 throw e
             }
         }
     }
 
-    suspend fun remove(pack: ThemePack) = withContext(Dispatchers.IO + NonCancellable) {
+    suspend fun remove(pack: ThemePack, page: StylePage = StylePage.GLOBAL) = withContext(Dispatchers.IO + NonCancellable) {
         edits.withLock {
-            val old = settings.settings.first().background(pack)
-            settings.setBackground(pack, null)
+            val old = settings.settings.first().background(pack, page)
+            settings.setBackground(pack, null, page)
             old?.let { cleanInactive(setOf(it.file)) }
         }
     }
 
     suspend fun importFont(slot: FontSlot, uri: Uri) = withContext(Dispatchers.IO) {
+        installFontFile(null, { read -> requireNotNull(context.contentResolver.openInputStream(uri)).use(read) }) { style, name ->
+            style.withFont(slot, name)
+        }
+    }
+
+    suspend fun installFont(font: CatalogFont, apply: (VisualStyle, String) -> VisualStyle) = withContext(Dispatchers.IO) {
+        val dest = requireNotNull(fontFile(context, font.digest + ".font"))
+        if (edits.withLock {
+            if (dest.isFile) { settings.editVisual { apply(it, dest.name) }; true } else false
+        }) return@withContext
+        installFontFile(font.digest, { copy -> font.download(copy) }, apply)
+    }
+
+    private suspend fun installFontFile(expected: String?, read: suspend ((java.io.InputStream) -> Unit) -> Unit,
+        apply: (VisualStyle, String) -> VisualStyle) {
         val directory = File(context.filesDir, "typefaces").apply { mkdirs() }
         val temp = File.createTempFile("import-", ".tmp", directory)
         try {
             val digest = java.security.MessageDigest.getInstance("SHA-256")
-            requireNotNull(context.contentResolver.openInputStream(uri)).use { input ->
+            read { input ->
                 java.security.DigestOutputStream(temp.outputStream(), digest).use { output ->
                     val buffer = ByteArray(65536)
                     var total = 0L
@@ -92,12 +107,13 @@ internal class ThemeImages(private val context: Context, private val settings: S
             }
             android.graphics.fonts.Font.Builder(temp).build()
             val name = digest.digest().joinToString("") { "%02x".format(it) } + ".font"
+            require(expected == null || name == expected + ".font")
             edits.withLock {
                 val dest = requireNotNull(fontFile(context, name))
                 if (!dest.exists()) check(temp.renameTo(dest))
                 withContext(NonCancellable) {
                     val before = references(settings.settings.first()) + name
-                    try { settings.editVisual { it.withFont(slot, name) } } finally { cleanInactive(before) }
+                    try { settings.editVisual { apply(it, name) } } finally { cleanInactive(before) }
                 }
             }
         } finally { temp.delete() }

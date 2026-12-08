@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.Checkbox
@@ -111,7 +110,7 @@ internal fun AiSettingsScene(model: MainViewModel, bottom: Dp) {
             } finally { working = false }
         }
     }
-    LazyColumn(Modifier.fillMaxWidth().testTag("ai-settings"),
+    TrackedColumn(Modifier.fillMaxWidth().testTag("ai-settings"),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = bottom + 12.dp),
         verticalArrangement = Arrangement.spacedBy(9.dp)) {
         item {
@@ -169,10 +168,10 @@ internal fun AiSettingsScene(model: MainViewModel, bottom: Dp) {
     }
 }
 
-private data class AiRow(val candidate: MusicCandidate? = null, val message: Int? = null, val applied: Boolean = false)
+private data class AiRow(val candidate: MusicCandidate? = null, val message: Int? = null, val applied: Boolean = false, val alternatives: List<MusicCandidate> = emptyList())
 
 @Composable
-internal fun AiBatchDialog(model: MainViewModel, ids: Set<String>, initialTask: AiTask = AiTask.METADATA,
+internal fun AiBatchDialog(model: MainViewModel, ids: Set<String>, initialTask: AiTask = AiTask.METADATA, fixedTask: Boolean = false,
     onClose: () -> Unit) {
     val tools = model.aiTools
     val scope = rememberCoroutineScope()
@@ -199,7 +198,7 @@ internal fun AiBatchDialog(model: MainViewModel, ids: Set<String>, initialTask: 
         generalError = null
         job = scope.launch {
             try {
-                val profile = if (applying) null else tools.profiles.active() ?: throw AiFailure(AiIssue.CONFIGURATION)
+                val profile = if (applying) null else tools.profiles.active()
                 for (track in targets) {
                     val outcome = try {
                         if (applying) {
@@ -213,8 +212,13 @@ internal fun AiBatchDialog(model: MainViewModel, ids: Set<String>, initialTask: 
                             }
                             AiRow(candidate, message, applied = true)
                         } else {
-                            val candidate = tools.suggest(track, task, requireNotNull(profile))
-                            AiRow(candidate, if (candidate == null) R.string.ai_no_match else null)
+                            val choices = tools.choices(track, task, profile)
+                            val exact = app.semplice.player.ai.reliableMatch(track, choices)
+                            if (exact != null && task == AiTask.METADATA && appSettings.writeFileTags) {
+                                val applied = model.applyAiChange(track, exact, true, authorize)
+                                AiRow(exact, if (applied == MainViewModel.AiApplied.FILE) R.string.ai_file_applied else R.string.ai_local_fallback, true)
+                            } else AiRow(exact ?: choices.firstOrNull(), if (choices.isEmpty()) R.string.ai_no_match else null,
+                                alternatives = choices)
                         }
                     } catch (e: CancellationException) {
                         throw e
@@ -244,9 +248,10 @@ internal fun AiBatchDialog(model: MainViewModel, ids: Set<String>, initialTask: 
         text = {
             Column {
                 Text(stringResource(R.string.ai_batch_privacy), style = MaterialTheme.typography.body2)
-                if (settings?.configured == false) Text(stringResource(R.string.ai_configure_first), color = supportingColor())
+                if (settings?.configured == false) Text(stringResource(R.string.catalog_fallback_hint), color = supportingColor())
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton({ menu = true }, enabled = !running) { Text(stringResource(task.label)) }
+                    if (fixedTask) Text(stringResource(task.label), style = MaterialTheme.typography.subtitle2)
+                    else TextButton({ menu = true }, enabled = !running) { Text(stringResource(task.label)) }
                     GlassMenu(menu, { menu = false }) {
                         AiTask.entries.forEach { kind ->
                             DropdownMenuItem({
@@ -256,14 +261,14 @@ internal fun AiBatchDialog(model: MainViewModel, ids: Set<String>, initialTask: 
                         }
                     }
                     TextButton({ execute(tracks.filter { it.id !in outcomes }.ifEmpty { tracks }, false) },
-                        enabled = settings?.configured == true && tracks.isNotEmpty() && !running,
+                        enabled = tracks.isNotEmpty() && !running,
                         modifier = Modifier.testTag("ai-run-batch")) { Text(stringResource(R.string.ai_find)) }
                 }
                 if (running) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (outcomes.isNotEmpty()) Text(stringResource(R.string.ai_progress, outcomes.size, tracks.size),
                     color = supportingColor(), style = MaterialTheme.typography.caption)
                 generalError?.let { Text(stringResource(it), color = MaterialTheme.colors.error) }
-                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 300.dp).testTag("ai-batch-results")) {
+                TrackedColumn(Modifier.fillMaxWidth().heightIn(max = 300.dp).testTag("ai-batch-results")) {
                     items(tracks, key = { it.id }) { track ->
                         val row = outcomes[track.id]
                         Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
@@ -272,6 +277,17 @@ internal fun AiBatchDialog(model: MainViewModel, ids: Set<String>, initialTask: 
                                     selected = if (checked) selected + track.id else selected - track.id
                                 }, enabled = !running && !row.applied, modifier = Modifier.testTag("ai-select:" + track.id))
                                 Text(track.title, Modifier.weight(1f), style = MaterialTheme.typography.subtitle1)
+                            }
+                            if (row != null && row.alternatives.size > 1 && !row.applied) {
+                                var choosing by remember { mutableStateOf(false) }
+                                TextButton({ choosing = true }) { Text(stringResource(R.string.choose_recording)) }
+                                GlassMenu(choosing, { choosing = false }) {
+                                    row.alternatives.forEach { candidate -> DropdownMenuItem({
+                                        outcomes = outcomes + (track.id to row.copy(candidate = candidate))
+                                        selected = selected + track.id
+                                        choosing = false
+                                    }) { Text(display(candidate.tags.title, candidate.tags.artist, candidate.tags.album)) } }
+                                }
                             }
                             row?.candidate?.let { AiPreview(model, track, it) }
                             row?.message?.let { message ->
@@ -287,7 +303,7 @@ internal fun AiBatchDialog(model: MainViewModel, ids: Set<String>, initialTask: 
             }
         },
         confirmButton = { TextButton({
-            if (task == AiTask.METADATA && appSettings.writeFileTags) writeOffer = true else execute(pending, true)
+            if (task != AiTask.LYRICS && appSettings.writeFileTags) writeOffer = true else execute(pending, true)
         },
             enabled = !running && canApply, modifier = Modifier.testTag("ai-apply-selected")) {
             Text(stringResource(R.string.ai_apply_selected))

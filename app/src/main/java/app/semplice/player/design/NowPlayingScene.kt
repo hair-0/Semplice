@@ -1,5 +1,6 @@
 package app.semplice.player.design
 
+import app.semplice.player.data.ShareMode
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Build
@@ -28,7 +29,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -135,14 +135,28 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
     val favoriteIds by model.favorites.collectAsStateWithLifecycle()
     val rev by model.lyricRevision.collectAsStateWithLifecycle()
     val cover = playerArtwork(model, song, track)
-    SideEffect { updateSystemBars(context, cover == null && light) }
+    val artBackdrop = cover != null && LocalStyleSettings.current.visual.artworkPalette
+    SideEffect { updateSystemBars(context, !artBackdrop && light) }
     val baseInk = MaterialTheme.colors.onBackground
-    val ink = if (cover != null) Color(0xFFF7F5F2) else baseInk
-    val palette = PlayerPalette(ink, ink.copy(alpha = .74f),
-        if (cover != null) Color(0xFFFF713F) else LocalDecorativeAccent.current,
-        if (cover != null) Color(0xFFED560D) else LocalDecorativeAccent.current)
+    val ink = if (artBackdrop) Color(0xFFF7F5F2) else baseInk
+    val fallbackAccent = LocalDecorativeAccent.current
+    val sampled = remember(cover, artBackdrop, fallbackAccent) {
+        if (!artBackdrop || cover == null) fallbackAccent else runCatching {
+            val sample = Bitmap.createScaledBitmap(cover, 8, 8, true)
+            val pixels = IntArray(64)
+            sample.getPixels(pixels, 0, 8, 0, 0, 8, 8)
+            val rgb = pixels.maxBy { value -> maxOf(android.graphics.Color.red(value), android.graphics.Color.green(value),
+                android.graphics.Color.blue(value)) - minOf(android.graphics.Color.red(value), android.graphics.Color.green(value),
+                    android.graphics.Color.blue(value)) }
+            val hsv = FloatArray(3); android.graphics.Color.colorToHSV(rgb, hsv)
+            hsv[1] = hsv[1].coerceIn(.25f, .72f); hsv[2] = hsv[2].coerceIn(.78f, 1f)
+            Color(android.graphics.Color.HSVToColor(hsv))
+        }.getOrDefault(fallbackAccent)
+    }
+    val palette = PlayerPalette(ink, ink.copy(alpha = .74f), sampled, sampled)
     val online = song.id.startsWith("plugin:bilibili:")
     val source = stringResource(when {
+        song.id.startsWith("plugin:youtube:") -> R.string.youtube_name
         online -> R.string.bili_name
         else -> R.string.player_local_source
     })
@@ -161,14 +175,39 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
     }
     val chooseCover = coverPicker(model, song.id)
     val shareLabel = stringResource(R.string.player_share)
-    val share: () -> Unit = {
-        val video = if (online) parseBiliTrackKey(song.id.removePrefix("plugin:bilibili:")) else null
-        val title = listOf(song.title, song.artist).filter(String::isNotBlank).joinToString(" · ")
-        val url = video?.let { bilibiliPage(it.sourceId).toString() }
-        val value = listOfNotNull(title.takeIf(String::isNotEmpty), url).joinToString("\n")
-        runCatching { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
-            .putExtra(Intent.EXTRA_TEXT, value), shareLabel)) }.onFailure { model.showMessage(R.string.action_failed) }
+    val mode = LocalStyleSettings.current.shareMode
+    var shareMenu by remember(song.id) { mutableStateOf(false) }
+    val media = app.semplice.player.plugins.onlineMediaId(song.id)
+    val url = when (media?.providerId) {
+        "bilibili" -> bilibiliPage(media.sourceId).toString()
+        "youtube" -> app.semplice.player.plugins.youtubePage(media.sourceId).toString()
+        else -> null
     }
+    val fileUri = track?.uri?.let(android.net.Uri::parse)?.takeIf { it.scheme == "content" }
+    fun shareAs(kind: ShareMode) {
+        val intent = Intent(Intent.ACTION_SEND)
+        when (kind) {
+            ShareMode.FILE -> {
+                val file = fileUri ?: return
+                intent.type = context.contentResolver.getType(file) ?: "audio/*"
+                intent.putExtra(Intent.EXTRA_STREAM, file)
+                intent.clipData = android.content.ClipData.newUri(context.contentResolver, "audio", file)
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            ShareMode.LINK -> intent.setType("text/plain").putExtra(Intent.EXTRA_TEXT, url ?: return)
+            ShareMode.NAME -> intent.setType("text/plain").putExtra(Intent.EXTRA_TEXT, listOf(model.languages.title(song.id, song.title), song.artist)
+                .filter(String::isNotBlank).joinToString(" · "))
+        }
+        runCatching { context.startActivity(Intent.createChooser(intent, shareLabel)) }.onFailure { model.showMessage(R.string.action_failed) }
+        shareMenu = false
+    }
+    val share: () -> Unit = {
+        if (mode == ShareMode.LINK && url == null || mode == ShareMode.FILE && fileUri == null) shareMenu = true else shareAs(mode)
+    }
+    if (shareMenu) GlassAlert({ shareMenu = false }, title = { Text(shareLabel) }, text = {
+        Column { ShareMode.entries.filter { it == ShareMode.NAME || it == ShareMode.LINK && url != null || it == ShareMode.FILE && fileUri != null }
+            .forEach { kind -> TextButton({ shareAs(kind) }) { Text(stringResource(kind.shareLabel)) } } }
+    }, confirmButton = { TextButton({ shareMenu = false }) { Text(stringResource(R.string.cancel)) } })
     var lyricTarget by rememberSaveable { mutableStateOf<String?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val id = lyricTarget
@@ -182,8 +221,15 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
         }
         loaded
     }
-    val lyrics = loadedLyrics ?: LyricSheet()
+    val originalLyrics = loadedLyrics ?: LyricSheet()
+    val languageRevision by model.languages.revision.collectAsStateWithLifecycle()
+    val lyrics by produceState(originalLyrics, originalLyrics, song.id, song.title, languageRevision) {
+        value = model.languages.sheet(song.id, song.title, originalLyrics)
+    }
+    var choosingLanguage by rememberSaveable(song.id) { mutableStateOf(false) }
+    if (choosingLanguage) SongLanguageDialog(model, song.id, song.title) { choosingLanguage = false }
     var editor by remember(song.entryId) { mutableStateOf<LyricAction?>(null) }
+    val locateSong = LocalLocateSong.current
     val aiEnabled by model.aiEnabled.collectAsStateWithLifecycle()
     val openEditor: (LyricAction) -> Unit = { editor = it }
     val pager = rememberPagerState { 2 }
@@ -196,13 +242,13 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
     val tools: @Composable (Boolean, Boolean) -> Unit = { compact, lyricPage ->
         PlayerTools(palette, compact, lyricPage, track != null, online, song.id in favoriteIds, lyrics.imported,
             favorite = { model.toggleFavorite(song.id) }, download = { model.downloadPlaying(song) },
-            showInfo = { onMetadata(song) }, share = share, pick = chooseLyrics, reset = { model.clearLyrics(song.id) },
+            locate = { locateSong(song.id) }, language = { choosingLanguage = true }, showInfo = { onMetadata(song) }, share = share, pick = chooseLyrics, reset = { model.clearLyrics(song.id) },
             effects = { showEffects = true }, comments = comments, changeCover = chooseCover,
             resetCover = { model.changeCover(song.id, null) }, lyricAction = openEditor,
             onlineLyrics = if (useLyrics) ({ lookup = true }) else null, lyricReady = loadedLyrics != null, aiEnabled = aiEnabled, canFormat = lyrics.lines.isNotEmpty())
     }
     BoxWithConstraints(Modifier.fillMaxSize().testTag("full-player")) {
-        if (cover != null) CoverBackdrop(cover, Modifier.matchParentSize())
+        if (artBackdrop) CoverBackdrop(cover, Modifier.matchParentSize())
         val availableWidth = maxWidth
         val availableHeight = maxHeight
         val wide = availableWidth > availableHeight && availableWidth >= 444.dp
@@ -222,11 +268,11 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
                     }
                     Column(Modifier.weight(1.15f).fillMaxHeight().testTag("player-controls")) {
                         PlayerIdentity(song, source, palette, compact = true)
-                        LyricsPane(lyrics, position, palette, chooseLyrics, { model.playback.seekTo(it) }, Modifier.weight(1f))
-                        if (useLyrics) TextButton({ lookup = true }) { Text(stringResource(R.string.online_lyrics), color = palette.ink) }
+                        LyricsPane(model, lyrics, position, palette, chooseLyrics, { model.playback.seekTo(it) }, Modifier.weight(1f))
+                        if (useLyrics) TextButton({ lookup = true }) { GlyphIcon(Glyph.Search, stringResource(R.string.online_lyrics), palette.ink) }
                         TextButton(onClick = { openEditor(LyricAction.EDIT) }, enabled = loadedLyrics != null,
                             modifier = Modifier.testTag("player-edit-lyrics")) {
-                            Text(stringResource(R.string.lyric_edit), color = palette.ink)
+                            GlyphIcon(Glyph.Edit, stringResource(R.string.lyric_edit), palette.ink)
                         }
                         installControls(if (availableHeight < 315.dp) 48.dp else 56.dp, availableWidth < 545.dp)
                         Spacer(Modifier.height(8.dp))
@@ -242,11 +288,11 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
                             PlayerIdentity(song, source, palette, compact)
                             if (!compact) tools(false, false)
                         } else {
-                            LyricsPane(lyrics, position, palette, chooseLyrics, { model.playback.seekTo(it) }, Modifier.weight(1f))
-                            if (compact && useLyrics) TextButton({ lookup = true }) { Text(stringResource(R.string.online_lyrics), color = palette.ink) }
+                            LyricsPane(model, lyrics, position, palette, chooseLyrics, { model.playback.seekTo(it) }, Modifier.weight(1f))
+                            if (compact && useLyrics) TextButton({ lookup = true }) { GlyphIcon(Glyph.Search, stringResource(R.string.online_lyrics), palette.ink) }
                             if (!compact) tools(false, true) else TextButton(onClick = { openEditor(LyricAction.EDIT) },
                                 enabled = loadedLyrics != null, modifier = Modifier.testTag("player-edit-lyrics")) {
-                                Text(stringResource(R.string.lyric_edit), color = palette.ink)
+                                GlyphIcon(Glyph.Edit, stringResource(R.string.lyric_edit), palette.ink)
                             }
                         }
                     }
@@ -264,7 +310,13 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
     }
     if (showEffects) AudioEffectsDialog(model.effects) { showEffects = false }
     editor?.let { action -> loadedLyrics?.let {
-        LyricsEditor(model, now, song, track, it, position, duration, action) { editor = null }
+        val localTrack = track
+        if (action == LyricAction.EDIT || localTrack == null) {
+            LyricsEditor(model, now, song, localTrack, it, position, duration, action) { editor = null }
+        } else {
+            ExploreLyricTool(model, localTrack, if (action == LyricAction.TRANSCRIBE) LibraryTask.TRANSCRIBE else LibraryTask.SEARCH,
+                formatOnly = action == LyricAction.FORMAT) { editor = null }
+        }
     } }
     fallback?.let { BilibiliFallback(model, it) { fallback = null } }
 }
@@ -305,7 +357,7 @@ private fun CoverBackdrop(cover: Bitmap, modifier: Modifier) {
 private fun CoverSquare(art: Bitmap?, colors: PlayerPalette, modifier: Modifier, wide: Boolean = false) {
     BoxWithConstraints(modifier.padding(vertical = 3.dp), contentAlignment = Alignment.Center) {
         val size = minOf(if (wide) maxWidth else maxWidth * .9f, maxHeight, 560.dp)
-        Box(Modifier.size(size).clip(RoundedCornerShape(20.dp)).background(colors.ink.copy(alpha = .09f))
+        Box(Modifier.size(size).clip(artworkShape()).background(colors.ink.copy(alpha = .09f))
             .testTag("player-cover"), contentAlignment = Alignment.Center) {
             if (art != null) Image(art.asImageBitmap(), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
             else Image(painterResource(R.drawable.aria_mark), null, Modifier.size(size * .50f),
@@ -317,7 +369,7 @@ private fun CoverSquare(art: Bitmap?, colors: PlayerPalette, modifier: Modifier,
 @Composable
 private fun PlayerIdentity(song: QueueSong, source: String, colors: PlayerPalette, compact: Boolean) {
     Column(Modifier.fillMaxWidth().heightIn(min = if (compact) 45.dp else 91.dp).padding(top = 4.dp)) {
-        Text(song.title.ifBlank { stringResource(R.string.unknown_title) }, color = colors.ink,
+        Text(songTitle(song.id, song.title).ifBlank { stringResource(R.string.unknown_title) }, color = colors.ink,
             style = if (compact) MaterialTheme.typography.h6 else MaterialTheme.typography.h5,
             fontWeight = FontWeight.Bold, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
         Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -370,7 +422,7 @@ private fun PlayerNav(colors: PlayerPalette, pager: PagerState?, compact: Boolea
 
 @Composable
 private fun PlayerTools(colors: PlayerPalette, compact: Boolean, lyric: Boolean, local: Boolean, online: Boolean,
-    starred: Boolean, imported: Boolean, favorite: () -> Unit, download: () -> Unit, showInfo: () -> Unit, share: () -> Unit,
+    starred: Boolean, imported: Boolean, favorite: () -> Unit, download: () -> Unit, language: () -> Unit, locate: () -> Unit, showInfo: () -> Unit, share: () -> Unit,
     pick: () -> Unit, reset: () -> Unit, effects: () -> Unit, comments: () -> Unit, changeCover: () -> Unit,
     resetCover: () -> Unit, lyricAction: (LyricAction) -> Unit, onlineLyrics: (() -> Unit)?, lyricReady: Boolean, aiEnabled: Boolean,
     canFormat: Boolean) {
@@ -380,15 +432,14 @@ private fun PlayerTools(colors: PlayerPalette, compact: Boolean, lyric: Boolean,
         horizontalArrangement = Arrangement.SpaceBetween) {
         if (!compact) {
             if (lyric) TextButton(onClick = { lyricAction(LyricAction.EDIT) }, enabled = lyricReady,
-                modifier = Modifier.testTag("player-edit-lyrics")) { Text(stringResource(R.string.lyric_edit), color = colors.ink) }
+                modifier = Modifier.testTag("player-edit-lyrics")) { GlyphIcon(Glyph.Edit, stringResource(R.string.lyric_edit), colors.ink) }
             if (!lyric && local) PlayerToolButton(if (starred) Glyph.HeartOn else Glyph.Heart,
                 stringResource(R.string.player_tool_favorite),
                 stringResource(if (starred) R.string.favorite_remove else R.string.favorite_add),
                 if (starred) Color(0xFFFF7286) else colors.ink, colors.secondary, favorite)
             if (!lyric && online) PlayerToolButton(Glyph.Download, stringResource(R.string.category_downloads),
                 stringResource(R.string.bili_track_download), colors.ink, colors.secondary, download)
-            if (lyric && onlineLyrics != null) PlayerToolButton(Glyph.Lyrics, stringResource(R.string.online_lyrics),
-                stringResource(R.string.online_lyrics), colors.ink, colors.secondary, onlineLyrics)
+            if (lyric && onlineLyrics != null) GlyphButton(Glyph.Search, stringResource(R.string.online_lyrics), onlineLyrics, tint = colors.ink)
             if (!lyric) PlayerToolButton(Glyph.Equalizer, stringResource(R.string.player_audio_effects_short),
                 stringResource(R.string.player_audio_effects), colors.ink, colors.secondary, effects, Modifier.testTag("player-audio-effects"))
             if (!lyric && online) PlayerToolButton(Glyph.Comment, stringResource(R.string.player_comments_short),
@@ -415,9 +466,11 @@ private fun PlayerTools(colors: PlayerPalette, compact: Boolean, lyric: Boolean,
                     }
                 }
                 if (local) {
+                    DropdownMenuItem({ menu = false; locate() }) { Text(stringResource(R.string.locate_song)) }
                     DropdownMenuItem({ menu = false; changeCover() }) { Text(stringResource(R.string.cover_change)) }
                     DropdownMenuItem({ menu = false; resetCover() }) { Text(stringResource(R.string.cover_reset)) }
                 }
+                DropdownMenuItem({ menu = false; language() }) { Text(stringResource(R.string.song_language)) }
                 DropdownMenuItem({ menu = false; showInfo() }, modifier = Modifier.testTag("show-metadata")) {
                     Text(stringResource(R.string.metadata_title))
                 }
@@ -448,13 +501,34 @@ private fun PlayerToolButton(glyph: Glyph, label: String, description: String, t
         .clickable(onClickLabel = description, role = Role.Button, onClick = click),
         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         GlyphIcon(glyph, tint = tint, size = 22.dp)
-        Text(label, Modifier.padding(top = 4.dp), color = caption, maxLines = 1,
+        if (!LocalStyleSettings.current.visual.iconOnly) Text(label, Modifier.padding(top = 4.dp), color = caption, maxLines = 1,
             overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.caption)
     }
 }
 
 @Composable
-private fun LyricsPane(lyrics: LyricSheet, position: State<Long>, palette: PlayerPalette,
+private fun LyricsPane(model: MainViewModel, lyrics: LyricSheet, position: State<Long>, palette: PlayerPalette,
+    pick: () -> Unit, seek: (Long) -> Unit, modifier: Modifier) {
+    val page = app.semplice.player.data.StylePage.LYRICS
+    val style = LocalStyleSettings.current
+    val dark = !MaterialTheme.colors.isLight
+    val pack = if (dark) app.semplice.player.data.ThemePack.DARK else app.semplice.player.data.ThemePack.LIGHT
+    androidx.compose.runtime.CompositionLocalProvider(LocalStylePage provides page) {
+        Box(modifier.fillMaxWidth()) {
+            style.visual.wallpapers["$page/$pack"]?.let { Wallpaper(model.themeImages, it, dark, Modifier.matchParentSize()) }
+            Column(Modifier.fillMaxSize()) {
+                Row(Modifier.align(Alignment.End)) {
+                    GlyphButton(Glyph.Minus, stringResource(R.string.zoom_out), { model.editVisual { it.copy(lyricsScale = (it.lyricsScale - 10).coerceAtLeast(70)) } })
+                    GlyphButton(Glyph.Plus, stringResource(R.string.zoom_in), { model.editVisual { it.copy(lyricsScale = (it.lyricsScale + 10).coerceAtMost(180)) } })
+                }
+                LyricLines(lyrics, position, palette, pick, seek, Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun LyricLines(lyrics: LyricSheet, position: State<Long>, palette: PlayerPalette,
     pick: () -> Unit, seek: (Long) -> Unit, modifier: Modifier) {
     if (lyrics.lines.isEmpty()) {
         Column(modifier.fillMaxWidth().testTag("player-lyrics-empty"), verticalArrangement = Arrangement.Center,
@@ -473,7 +547,7 @@ private fun LyricsPane(lyrics: LyricSheet, position: State<Long>, palette: Playe
             if (!list.isScrollInProgress) list.animateScrollToItem((active - offset).coerceAtLeast(0))
         }
     }
-    LazyColumn(modifier.fillMaxWidth().testTag("player-lyrics-lines"), state = list,
+    TrackedColumn(modifier.fillMaxWidth().testTag("player-lyrics-lines"), state = list,
         contentPadding = PaddingValues(top = 14.dp, bottom = 20.dp)) {
         itemsIndexed(lyrics.lines, key = { index, _ -> index }) { index, line ->
             val picked = index == active
@@ -481,7 +555,9 @@ private fun LyricsPane(lyrics: LyricSheet, position: State<Long>, palette: Playe
             Text(line.text, Modifier.fillMaxWidth().then(if (timestamp != null) Modifier.clickable { seek(timestamp) } else Modifier)
                 .padding(horizontal = 6.dp, vertical = 10.dp).testTag("lyric-line-$index"),
                 color = if (picked) palette.accent else palette.secondary,
-                fontWeight = if (picked) FontWeight.Bold else FontWeight.Medium, style = MaterialTheme.typography.h6,
+                fontWeight = if (picked) FontWeight.Bold else FontWeight.Medium, style = MaterialTheme.typography.h6.copy(
+                    fontSize = MaterialTheme.typography.h6.fontSize * (LocalStyleSettings.current.visual.lyricsScale / 100f) *
+                        if (picked) 1.09f else 1f),
                 textAlign = TextAlign.Center)
         }
     }
@@ -508,6 +584,7 @@ private fun PlayerSeek(playback: PlaybackClient, id: String, duration: Long, clo
     LaunchedEffect(clock.value) { localPosition = -1L }
     val position = if (dragging) target.toLong() else localPosition.takeIf { it >= 0 } ?: clock.value
     val displayed = if (duration > 0) position.coerceIn(0, duration) else position.coerceAtLeast(0)
+    val seekStyle = LocalStyleSettings.current.visual.seekStyle
     val label = stringResource(R.string.seek)
     Box(Modifier.fillMaxWidth()) {
         Canvas(Modifier.matchParentSize()) {
@@ -517,8 +594,19 @@ private fun PlayerSeek(playback: PlaybackClient, id: String, duration: Long, clo
             val start = Offset(cap, y)
             val end = Offset((size.width - cap).coerceAtLeast(cap), y)
             val cursor = Offset(start.x + (end.x - start.x) * fraction, y)
-            drawLine(colors.ink.copy(alpha = .42f), start, end, strokeWidth = 4.dp.toPx(), cap = StrokeCap.Round)
-            if (displayed > 0) drawLine(colors.accent, start, cursor, strokeWidth = 4.dp.toPx(), cap = StrokeCap.Round)
+            val stroke = if (seekStyle == 1) 9.dp.toPx() else 3.dp.toPx()
+            drawLine(colors.ink.copy(alpha = .34f), start, end, strokeWidth = stroke, cap = StrokeCap.Round)
+            if (displayed > 0 && seekStyle == 2) {
+                val path = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(start.x, y)
+                    var x = start.x
+                    while (x < cursor.x) {
+                        x = (x + 2.dp.toPx()).coerceAtMost(cursor.x)
+                        lineTo(x, y + kotlin.math.sin((x - start.x) / 3.dp.toPx()) * 2.5.dp.toPx())
+                    }
+                }
+                drawPath(path, colors.accent, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+            } else if (displayed > 0) drawLine(colors.accent, start, cursor, strokeWidth = stroke, cap = StrokeCap.Round)
             if (duration > 0) drawCircle(colors.ink, radius = 6.dp.toPx(),
                 center = Offset(cursor.x.coerceIn(6.dp.toPx().coerceAtMost(size.width / 2), (size.width - 6.dp.toPx()).coerceAtLeast(size.width / 2)), y))
         }
@@ -578,4 +666,10 @@ internal fun ModeButton(playback: PlaybackClient, now: NowPlaying, normal: Color
     }
     GlyphButton(glyph, stringResource(label), playback::switchMode, Modifier.testTag(tag),
         tint = if (now.repeat != Player.REPEAT_MODE_OFF || now.shuffle) accent else normal)
+}
+
+internal val ShareMode.shareLabel: Int get() = when (this) {
+    ShareMode.NAME -> R.string.share_name
+    ShareMode.LINK -> R.string.share_link
+    ShareMode.FILE -> R.string.share_file
 }
