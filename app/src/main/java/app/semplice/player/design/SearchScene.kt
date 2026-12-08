@@ -28,7 +28,7 @@ import androidx.compose.material.Divider
 import androidx.compose.material.LinearProgressIndicator
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedTextField
-import androidx.compose.material.Text
+import app.semplice.player.design.ScriptText as Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -56,7 +56,6 @@ import app.semplice.player.R
 import app.semplice.player.downloads.DownloadStage
 import app.semplice.player.plugins.BiliAction
 import app.semplice.player.plugins.BILI_ID
-import app.semplice.player.plugins.NETEASE_ID
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -69,7 +68,7 @@ import app.semplice.player.plugins.bilibiliSearchPage
 import app.semplice.player.plugins.downloadKey
 
 @Composable
-internal fun SearchScene(model: MainViewModel, bottom: Dp, onDownloads: () -> Unit, onManagePlugins: () -> Unit) {
+internal fun SearchScene(model: MainViewModel, bottom: Dp, onDownloads: () -> Unit, onBack: () -> Unit, onManagePlugins: () -> Unit) {
     val preferences by model.settings.collectAsStateWithLifecycle()
     val browser = model.biliBrowser
     val view by browser.view.collectAsStateWithLifecycle()
@@ -86,7 +85,6 @@ internal fun SearchScene(model: MainViewModel, bottom: Dp, onDownloads: () -> Un
     val completed = downloads.filter { it.state == DownloadStage.COMPLETE }.mapTo(hashSetOf()) { it.trackId }
     val focus = LocalFocusManager.current
     val context = LocalContext.current
-    var netease by rememberSaveable { mutableStateOf(false) }
     var history by rememberSaveable { mutableStateOf(false) }
     var fallback by rememberSaveable { mutableStateOf<String?>(null) }
     var input by rememberSaveable { mutableStateOf(view.keyword) }
@@ -98,41 +96,23 @@ internal fun SearchScene(model: MainViewModel, bottom: Dp, onDownloads: () -> Un
     fun openOfficial(url: String) {
         if (!openOfficialBilibili(context, Uri.parse(url))) fallback = url
     }
-    TopLine(stringResource(R.string.nav_search)) {
+    TopLine(stringResource(R.string.bili_name), onBack) {
         GlyphButton(Glyph.Clock, stringResource(R.string.search_history), { history = true },
             Modifier.testTag("search-history"))
         GlyphButton(Glyph.Download, stringResource(R.string.download_manager), onDownloads, Modifier.testTag("search-downloads"))
         GlyphButton(Glyph.Puzzle, stringResource(R.string.plugin_management), onManagePlugins, Modifier.testTag("search-plugins"))
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        ChoicePill(stringResource(R.string.bili_name), !netease, { netease = false }, Modifier.testTag("search-source-bili"))
-        ChoicePill(stringResource(R.string.netease_search), netease, {
-            netease = true
-            focus.clearFocus()
-        }, Modifier.testTag("search-source-netease"))
-    }
-    if (history) SearchHistoryDialog(model, if (netease) NETEASE_ID else BILI_ID,
-        { history = false }, if (netease) preferences.neteaseEnabled else preferences.bilibiliEnabled) {
-        if (netease) model.searchNetease(it)
-        else { input = it; model.searchBilibili(it) }
+    if (history) SearchHistoryDialog(model, BILI_ID, { history = false }, preferences.bilibiliEnabled) {
+        input = it
+        model.searchBilibili(it)
         history = false
     }
     fallback?.let { BilibiliFallback(model, it) { fallback = null } }
-    if (netease && preferences.neteaseEnabled) {
-        NeteaseSearchContent(model, bottom)
-        return
-    }
-    if (netease || !preferences.bilibiliEnabled) {
+    if (!preferences.bilibiliEnabled) {
         LazyColumn(contentPadding = PaddingValues(top = 16.dp, bottom = bottom + 8.dp),
             modifier = Modifier.fillMaxWidth().testTag("search-placeholder")) {
             item {
-                if (netease) EmptyScene(Glyph.Search, stringResource(R.string.netease_search),
-                    stringResource(R.string.netease_disabled)) {
-                    TextButton(onClick = onManagePlugins, modifier = Modifier.testTag("netease-manage-plugins")) {
-                        Text(stringResource(R.string.plugin_management))
-                    }
-                }
-                else EmptyScene(Glyph.Search, stringResource(R.string.bili_name), stringResource(R.string.bili_disabled)) {
+                EmptyScene(Glyph.Search, stringResource(R.string.bili_name), stringResource(R.string.bili_disabled)) {
                     TextButton(onClick = onManagePlugins, modifier = Modifier.testTag("search-manage-plugins")) {
                         Text(stringResource(R.string.plugin_management))
                     }
@@ -154,7 +134,7 @@ internal fun SearchScene(model: MainViewModel, bottom: Dp, onDownloads: () -> Un
                 GlyphButton(Glyph.Search, stringResource(R.string.nav_search), search,
                     modifier = Modifier.testTag("bili-search-submit"), enabled = input.isNotBlank() && !cooldownBlocksInput)
             }
-        },
+        }, visualTransformation = scriptInput()
     )
     LazyColumn(contentPadding = PaddingValues(top = 5.dp, bottom = bottom + 12.dp),
         modifier = Modifier.fillMaxWidth().testTag("bili-search-results")) {

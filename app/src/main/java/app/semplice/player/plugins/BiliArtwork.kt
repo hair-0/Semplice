@@ -17,7 +17,7 @@ internal class BiliArtwork {
     }
 
     suspend fun load(raw: String): Bitmap? {
-        val uri = biliArtwork(raw) ?: neteaseMedia(raw) ?: return null
+        val uri = biliArtwork(raw) ?: return null
         val key = uri.toString()
         images.get(key)?.let { return it }
         return try {

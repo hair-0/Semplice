@@ -27,7 +27,7 @@ import androidx.compose.material.RadioButton
 import androidx.compose.material.Switch
 import androidx.compose.material.SwitchDefaults
 import androidx.compose.material.RadioButtonDefaults
-import androidx.compose.material.Text
+import app.semplice.player.design.ScriptText as Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -150,12 +150,14 @@ internal fun SettingsScene(
                     Glyph.Import, "setting-import", onClick = onImport)
                 SettingRow(stringResource(R.string.folder_settings), stringResource(R.string.folder_settings_hint),
                     Glyph.Import, "settings-open-FOLDERS") { onOpen(SettingsPage.FOLDERS) }
+                SwitchRow(stringResource(R.string.row_long_press), stringResource(R.string.row_long_press_hint),
+                    settings.longPress, true, "setting-long-press", model::setLongPress)
                 SwitchRow(stringResource(R.string.write_file_tags), stringResource(R.string.write_file_tags_hint),
                     settings.writeFileTags, true, "setting-write-file-tags", model::setWriteFileTags)
             }
             SettingsPage.THEME -> {
                 item {
-                    ThemeCards(settings) { pack, dark -> model.chooseTheme(pack, dark) }
+                    ThemeCards(model, settings) { pack, dark -> model.chooseTheme(pack, dark) }
                 }
                 item {
                     val systemDark = isSystemInDarkTheme()
@@ -184,10 +186,10 @@ internal fun SettingsScene(
                         Glyph.Brightness, "settings-open-BACKGROUND") { onOpen(SettingsPage.BACKGROUND) }
                     SettingRow(stringResource(R.string.launcher_icon_title), stringResource(settings.launcherIcon.label),
                         Glyph.Brightness, "setting-launcher-icon") { choosingIcon = true }
-                    val supportsGlass = Build.VERSION.SDK_INT >= 31
-                    SwitchRow(stringResource(R.string.glass),
-                        stringResource(if (supportsGlass) R.string.glass_description else R.string.glass_unsupported),
-                        supportsGlass && settings.glass, supportsGlass, "setting-glass", model::setGlass)
+                    AppearanceHeading(stringResource(R.string.glass))
+                    MaterialChoices(settings.material) { mode -> model.editVisual { it.copy(material = mode) } }
+                    SwitchRow(stringResource(R.string.queue_numbers), null, settings.queueNumbers, true,
+                        "setting-queue-numbers", model::setQueueNumbers)
                     SwitchRow(stringResource(R.string.alphabet_title), stringResource(R.string.alphabet_hint),
                         settings.alphabet, true, "setting-alphabet", model::setAlphabet)
                     AppearanceHeading(stringResource(R.string.songs_home_shortcuts))
@@ -200,8 +202,8 @@ internal fun SettingsScene(
             SettingsPage.PLUGINS -> item {
                 SwitchRow(stringResource(R.string.bili_name), stringResource(R.string.bili_description),
                     settings.bilibiliEnabled, true, "setting-bilibili", model::setBilibiliEnabled)
-                SwitchRow(stringResource(R.string.netease_search), stringResource(R.string.netease_description),
-                    settings.neteaseEnabled, true, "setting-netease", model::setNeteaseEnabled)
+                SwitchRow(stringResource(R.string.online_lyrics), stringResource(R.string.online_lyrics_hint),
+                    settings.lyricsEnabled, true, "setting-online-lyrics", model::setLyricsEnabled)
                 SwitchRow(stringResource(R.string.ai_enabled), null, aiEnabled, true, "setting-ai-tools", model::setAiEnabled)
                 SettingRow(stringResource(R.string.ai_tools), stringResource(R.string.ai_entry_hint),
                     Glyph.Lightbulb, "settings-open-AI") { onOpen(SettingsPage.AI) }
@@ -291,7 +293,7 @@ internal fun SettingRow(
     title: String, detail: String?, icon: Glyph, tag: String, enabled: Boolean = true, onClick: (() -> Unit)?,
 ) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = if (detail == null) 56.dp else 68.dp)
+        Modifier.fillMaxWidth().then(secondaryRow()).heightIn(min = if (detail == null) 56.dp else 68.dp)
             .then(if (onClick == null) Modifier else Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick))
             .testTag(tag).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -309,7 +311,7 @@ internal fun SettingRow(
 @Composable
 internal fun SwitchRow(title: String, detail: String?, checked: Boolean, enabled: Boolean, tag: String, change: (Boolean) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 68.dp)
+        Modifier.fillMaxWidth().then(secondaryRow()).heightIn(min = 68.dp)
             .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = change)
             .testTag(tag).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -367,7 +369,8 @@ private fun LicensesScene(bottom: Dp) {
     val contents by produceState<List<String>?>(null, assets) {
         value = withContext(Dispatchers.IO) {
             listOf("licenses/NOTICE.txt", "licenses/Apache-2.0.txt", "licenses/TagLib.txt",
-                "licenses/OFL-Dancing-Script.txt").flatMap { file ->
+                "licenses/OFL-Dancing-Script.txt", "licenses/OFL-Noto-CJK.txt", "licenses/OFL-inter.txt",
+                "licenses/OFL-crimsontext.txt", "licenses/Lucide.txt").flatMap { file ->
                 runCatching { assets.open(file).bufferedReader().use { it.readLines() } }.getOrDefault(emptyList())
                     .chunked(10).map { it.joinToString("\n") }
             }

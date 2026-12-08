@@ -21,7 +21,7 @@ import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedTextField
 import androidx.compose.material.Slider
 import androidx.compose.material.Surface
-import androidx.compose.material.Text
+import app.semplice.player.design.ScriptText as Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -212,7 +212,7 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
                             alpha = if (activeKey == row.key) .085f else .042f), shape).padding(8.dp)) {
                             OutlinedTextField(row.line.text, { if (it.length <= 4_000) update(index, row.line.copy(text = it)) },
                                 modifier = Modifier.fillMaxWidth().testTag("lyric-text-$index"), enabled = !locked,
-                                label = { Text(stringResource(R.string.lyric_line, number)) }, maxLines = 5, shape = shape)
+                                label = { Text(stringResource(R.string.lyric_line, number)) }, maxLines = 5, shape = shape, visualTransformation = scriptInput())
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Text(cue?.let(::lyricTimestamp) ?: stringResource(R.string.lyric_untimed),
                                     Modifier.weight(1f).padding(start = 5.dp), style = MaterialTheme.typography.caption,

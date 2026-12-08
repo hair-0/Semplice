@@ -46,7 +46,7 @@ import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Slider
 import androidx.compose.material.SliderDefaults
 import androidx.compose.material.Surface
-import androidx.compose.material.Text
+import app.semplice.player.design.ScriptText as Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -107,8 +107,6 @@ import app.semplice.player.playback.QueueSong
 import app.semplice.player.plugins.bilibiliPage
 import app.semplice.player.plugins.parseBiliTrackKey
 import app.semplice.player.plugins.onlineMediaId
-import app.semplice.player.plugins.NETEASE_ID
-import app.semplice.player.plugins.neteasePage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
@@ -144,12 +142,13 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
         if (cover != null) Color(0xFFFF713F) else LocalDecorativeAccent.current,
         if (cover != null) Color(0xFFED560D) else LocalDecorativeAccent.current)
     val online = song.id.startsWith("plugin:bilibili:")
-    val plugin = onlineMediaId(song.id)
     val source = stringResource(when {
         online -> R.string.bili_name
-        plugin?.providerId == NETEASE_ID -> R.string.netease_search
         else -> R.string.player_local_source
     })
+    var lookup by rememberSaveable(song.id) { mutableStateOf(false) }
+    val useLyrics = LocalStyleSettings.current.lyricsEnabled
+    if (lookup && useLyrics) DirectLyricsDialog(model, song.id, song.title, song.artist, now.durationMs) { lookup = false }
     var showEffects by rememberSaveable { mutableStateOf(false) }
     var fallback by rememberSaveable { mutableStateOf<String?>(null) }
     val comments: () -> Unit = {
@@ -166,7 +165,6 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
         val video = if (online) parseBiliTrackKey(song.id.removePrefix("plugin:bilibili:")) else null
         val title = listOf(song.title, song.artist).filter(String::isNotBlank).joinToString(" · ")
         val url = video?.let { bilibiliPage(it.sourceId).toString() }
-            ?: plugin?.takeIf { it.providerId == NETEASE_ID }?.let { neteasePage(it.sourceId).toString() }
         val value = listOfNotNull(title.takeIf(String::isNotEmpty), url).joinToString("\n")
         runCatching { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
             .putExtra(Intent.EXTRA_TEXT, value), shareLabel)) }.onFailure { model.showMessage(R.string.action_failed) }
@@ -201,7 +199,7 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
             showInfo = { onMetadata(song) }, share = share, pick = chooseLyrics, reset = { model.clearLyrics(song.id) },
             effects = { showEffects = true }, comments = comments, changeCover = chooseCover,
             resetCover = { model.changeCover(song.id, null) }, lyricAction = openEditor,
-            lyricReady = loadedLyrics != null, aiEnabled = aiEnabled, canFormat = lyrics.lines.isNotEmpty())
+            onlineLyrics = if (useLyrics) ({ lookup = true }) else null, lyricReady = loadedLyrics != null, aiEnabled = aiEnabled, canFormat = lyrics.lines.isNotEmpty())
     }
     BoxWithConstraints(Modifier.fillMaxSize().testTag("full-player")) {
         if (cover != null) CoverBackdrop(cover, Modifier.matchParentSize())
@@ -225,6 +223,7 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
                     Column(Modifier.weight(1.15f).fillMaxHeight().testTag("player-controls")) {
                         PlayerIdentity(song, source, palette, compact = true)
                         LyricsPane(lyrics, position, palette, chooseLyrics, { model.playback.seekTo(it) }, Modifier.weight(1f))
+                        if (useLyrics) TextButton({ lookup = true }) { Text(stringResource(R.string.online_lyrics), color = palette.ink) }
                         TextButton(onClick = { openEditor(LyricAction.EDIT) }, enabled = loadedLyrics != null,
                             modifier = Modifier.testTag("player-edit-lyrics")) {
                             Text(stringResource(R.string.lyric_edit), color = palette.ink)
@@ -244,6 +243,7 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
                             if (!compact) tools(false, false)
                         } else {
                             LyricsPane(lyrics, position, palette, chooseLyrics, { model.playback.seekTo(it) }, Modifier.weight(1f))
+                            if (compact && useLyrics) TextButton({ lookup = true }) { Text(stringResource(R.string.online_lyrics), color = palette.ink) }
                             if (!compact) tools(false, true) else TextButton(onClick = { openEditor(LyricAction.EDIT) },
                                 enabled = loadedLyrics != null, modifier = Modifier.testTag("player-edit-lyrics")) {
                                 Text(stringResource(R.string.lyric_edit), color = palette.ink)
@@ -372,7 +372,7 @@ private fun PlayerNav(colors: PlayerPalette, pager: PagerState?, compact: Boolea
 private fun PlayerTools(colors: PlayerPalette, compact: Boolean, lyric: Boolean, local: Boolean, online: Boolean,
     starred: Boolean, imported: Boolean, favorite: () -> Unit, download: () -> Unit, showInfo: () -> Unit, share: () -> Unit,
     pick: () -> Unit, reset: () -> Unit, effects: () -> Unit, comments: () -> Unit, changeCover: () -> Unit,
-    resetCover: () -> Unit, lyricAction: (LyricAction) -> Unit, lyricReady: Boolean, aiEnabled: Boolean,
+    resetCover: () -> Unit, lyricAction: (LyricAction) -> Unit, onlineLyrics: (() -> Unit)?, lyricReady: Boolean, aiEnabled: Boolean,
     canFormat: Boolean) {
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.then(if (compact) Modifier else Modifier.fillMaxWidth().heightIn(min = 62.dp)),
@@ -387,6 +387,8 @@ private fun PlayerTools(colors: PlayerPalette, compact: Boolean, lyric: Boolean,
                 if (starred) Color(0xFFFF7286) else colors.ink, colors.secondary, favorite)
             if (!lyric && online) PlayerToolButton(Glyph.Download, stringResource(R.string.category_downloads),
                 stringResource(R.string.bili_track_download), colors.ink, colors.secondary, download)
+            if (lyric && onlineLyrics != null) PlayerToolButton(Glyph.Lyrics, stringResource(R.string.online_lyrics),
+                stringResource(R.string.online_lyrics), colors.ink, colors.secondary, onlineLyrics)
             if (!lyric) PlayerToolButton(Glyph.Equalizer, stringResource(R.string.player_audio_effects_short),
                 stringResource(R.string.player_audio_effects), colors.ink, colors.secondary, effects, Modifier.testTag("player-audio-effects"))
             if (!lyric && online) PlayerToolButton(Glyph.Comment, stringResource(R.string.player_comments_short),
@@ -419,6 +421,7 @@ private fun PlayerTools(colors: PlayerPalette, compact: Boolean, lyric: Boolean,
                 DropdownMenuItem({ menu = false; showInfo() }, modifier = Modifier.testTag("show-metadata")) {
                     Text(stringResource(R.string.metadata_title))
                 }
+                if (onlineLyrics != null) DropdownMenuItem({ menu = false; onlineLyrics() }) { Text(stringResource(R.string.online_lyrics)) }
                 DropdownMenuItem({ menu = false; pick() }) { Text(stringResource(R.string.player_pick_lyrics)) }
                 DropdownMenuItem({ menu = false; lyricAction(LyricAction.EDIT) }, enabled = lyricReady,
                     modifier = Modifier.testTag("player-edit-lyrics-menu")) { Text(stringResource(R.string.lyric_edit)) }
@@ -564,7 +567,8 @@ internal fun ModeButton(playback: PlaybackClient, now: NowPlaying, normal: Color
     val glyph = when {
         now.shuffle -> Glyph.Shuffle
         now.repeat == Player.REPEAT_MODE_ONE -> Glyph.RepeatOne
-        else -> Glyph.Repeat
+        now.repeat == Player.REPEAT_MODE_ALL -> Glyph.Repeat
+        else -> Glyph.Sequential
     }
     val label = when {
         now.shuffle -> R.string.player_shuffle_mode

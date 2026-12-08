@@ -37,3 +37,8 @@ notices are included by those dependencies in the APK's META-INF directory.
 The optional example catalog links to Emotional Piano by triangelx (CC0).
 https://commons.wikimedia.org/wiki/File:Emotional_piano.wav
 The example audio is not bundled in this APK.
+
+Haze 1.6.10 by Chris Banes, Apache License 2.0
+https://github.com/chrisbanes/haze
+Lucide 0.468.0 icons, ISC and MIT. See Lucide.txt.
+Noto Sans SC, Noto Serif SC, Inter and Crimson Text, SIL Open Font License 1.1.

@@ -6,13 +6,7 @@ import androidx.room.Room
 import app.semplice.player.ai.AiPlaylistAdvisor
 import app.semplice.player.ai.AiProfiles
 import app.semplice.player.ai.PublicMusicLookup
-import app.semplice.player.ai.AiChange
-import app.semplice.player.ai.MusicCandidate
 import app.semplice.player.ai.deleteInterruptedTranscriptions
-import app.semplice.player.library.TrackTags
-import app.semplice.player.plugins.NeteaseProvider
-import app.semplice.player.plugins.neteaseMediaClient
-import app.semplice.player.plugins.neteasePage
 import app.semplice.player.ai.AiLibraryTools
 import app.semplice.player.ai.UnavailableAiPlaylistAdvisor
 import app.semplice.player.data.SempliceDatabase
@@ -33,6 +27,7 @@ import app.semplice.player.playback.PlaybackHistory
 import app.semplice.player.playback.LyricsStore
 import app.semplice.player.plugins.PluginSearchRegistry
 import app.semplice.player.plugins.BilibiliProvider
+import app.semplice.player.plugins.DirectLyrics
 import app.semplice.player.plugins.BiliArtwork
 import app.semplice.player.plugins.BiliSearchPacer
 import app.semplice.player.plugins.biliMediaClient
@@ -98,18 +93,8 @@ class AppGraph(app: Application) {
     internal val bilibili = BilibiliProvider(isEnabled = { settings.settings.first().bilibiliEnabled })
     internal val biliArtwork by lazy { BiliArtwork() }
     internal val pluginHttp by lazy { biliMediaClient() }
-    internal val netease = NeteaseProvider(isEnabled = { settings.settings.first().neteaseEnabled })
-    internal val neteaseHttp by lazy { neteaseMediaClient() }
-    val pluginSearch = PluginSearchRegistry(listOf(bilibili, netease))
-    internal val aiTools by lazy {
-        AiLibraryTools(AiProfiles(app), PublicMusicLookup(secondaryMetadata = { track ->
-            if (!settings.settings.first().neteaseEnabled) emptyList()
-            else netease.search(track.title, 1).results.map {
-                val tags = TrackTags(it.title, it.artist, it.album)
-                MusicCandidate(tags, it.durationMs, neteasePage(it.sourceId).toString(),
-                    AiChange.Metadata(tags, it.releaseYear, it.trackNumber), it.album)
-            }
-        }))
-    }
+    val pluginSearch = PluginSearchRegistry(listOf(bilibili))
+    internal val lyricLookup by lazy { DirectLyrics() }
+    internal val aiTools by lazy { AiLibraryTools(AiProfiles(app), PublicMusicLookup()) }
     val ai: AiPlaylistAdvisor = UnavailableAiPlaylistAdvisor
 }

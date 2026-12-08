@@ -27,7 +27,7 @@ import androidx.compose.material.DropdownMenuItem
 import androidx.compose.material.LinearProgressIndicator
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedTextField
-import androidx.compose.material.Text
+import app.semplice.player.design.ScriptText as Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -129,11 +129,11 @@ internal fun AiSettingsScene(model: MainViewModel, bottom: Dp) {
         item {
             OutlinedTextField(base, { base = it.take(512) }, Modifier.fillMaxWidth().testTag("ai-base"),
                 label = { Text(stringResource(R.string.ai_base)) }, singleLine = true, enabled = !working,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), visualTransformation = scriptInput())
         }
         item {
             OutlinedTextField(modelName, { modelName = it.take(200) }, Modifier.fillMaxWidth().testTag("ai-model"),
-                label = { Text(stringResource(R.string.ai_model)) }, singleLine = true, enabled = !working)
+                label = { Text(stringResource(R.string.ai_model)) }, singleLine = true, enabled = !working, visualTransformation = scriptInput())
         }
         item {
             OutlinedTextField(secret, { secret = it.take(4096) }, Modifier.fillMaxWidth().testTag("ai-key"),

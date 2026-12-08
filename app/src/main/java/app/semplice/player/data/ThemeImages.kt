@@ -19,6 +19,10 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
+private val fontKey = Regex("[0-9a-f]{64}\\.font")
+internal fun fontFile(context: Context, name: String): File? =
+    name.takeIf(fontKey::matches)?.let { File(File(context.filesDir, "typefaces"), it) }
+
 internal data class WallpaperImage(val bitmap: Bitmap, val darkest: Int, val lightest: Int)
 
 internal class ThemeImages(private val context: Context, private val settings: SettingsRepository) {
@@ -65,9 +69,46 @@ internal class ThemeImages(private val context: Context, private val settings: S
         }
     }
 
+    suspend fun importFont(slot: FontSlot, uri: Uri) = withContext(Dispatchers.IO) {
+        val directory = File(context.filesDir, "typefaces").apply { mkdirs() }
+        val temp = File.createTempFile("import-", ".tmp", directory)
+        try {
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            requireNotNull(context.contentResolver.openInputStream(uri)).use { input ->
+                java.security.DigestOutputStream(temp.outputStream(), digest).use { output ->
+                    val buffer = ByteArray(65536)
+                    var total = 0L
+                    while (true) {
+                        val size = input.read(buffer)
+                        if (size < 0) break
+                        total += size
+                        require(total <= 48L * 1024 * 1024)
+                        output.write(buffer, 0, size)
+                    }
+                }
+            }
+            java.io.DataInputStream(temp.inputStream()).use { input ->
+                require(input.readInt() in setOf(0x00010000, 0x4f54544f, 0x74727565))
+            }
+            android.graphics.fonts.Font.Builder(temp).build()
+            val name = digest.digest().joinToString("") { "%02x".format(it) } + ".font"
+            edits.withLock {
+                val dest = requireNotNull(fontFile(context, name))
+                if (!dest.exists()) check(temp.renameTo(dest))
+                withContext(NonCancellable) {
+                    val before = references(settings.settings.first()) + name
+                    try { settings.editVisual { it.withFont(slot, name) } } finally { cleanInactive(before) }
+                }
+            }
+        } finally { temp.delete() }
+    }
+
+    suspend fun editVisual(change: (VisualStyle) -> VisualStyle) = changePreset { settings.editVisual(change) }
+
     private fun references(value: AppSettings) = value.snapshot().files + value.themePresets.flatMap { it.style.files }
     private suspend fun cleanInactive(old: Set<String>) {
         val removed = old - references(settings.settings.first())
+        removed.forEach { fontFile(context, it)?.delete() }
         for (name in removed) if (name.matches(Regex("[0-9a-f]{32}\\.png"))) {
             File(folder, name).delete()
             images.snapshot().keys.filter { it.startsWith("$name:") }.forEach { images.remove(it) }

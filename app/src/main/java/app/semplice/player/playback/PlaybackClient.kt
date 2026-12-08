@@ -215,7 +215,8 @@ class PlaybackClient(private val app: Context) {
                 player.repeatMode = Player.REPEAT_MODE_OFF
                 player.shuffleModeEnabled = true
             }
-            else -> player.repeatMode = Player.REPEAT_MODE_ONE
+            player.repeatMode == Player.REPEAT_MODE_ALL -> player.repeatMode = Player.REPEAT_MODE_ONE
+            else -> player.repeatMode = Player.REPEAT_MODE_ALL
         }
     }
     fun move(from: Int, to: Int) {

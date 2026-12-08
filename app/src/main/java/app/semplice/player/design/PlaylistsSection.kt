@@ -22,7 +22,7 @@ import androidx.compose.material.Checkbox
 import androidx.compose.material.Divider
 import androidx.compose.material.DropdownMenuItem
 import androidx.compose.material.MaterialTheme
-import androidx.compose.material.Text
+import app.semplice.player.design.ScriptText as Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -99,7 +99,10 @@ private fun PlaylistList(starred: Boolean, entries: List<PlaylistSummary>, model
             items(entries, key = { it.id }) { value ->
                 val flow = remember(value.coverTrackId) { value.coverTrackId?.let(model.library::observeTrack) ?: flowOf<Track?>(null) }
                 val track by flow.collectAsStateWithLifecycle(initialValue = null)
-                Row(Modifier.fillMaxWidth().heightIn(min = 62.dp).clickable(role = Role.Button) { open(value.id, value.name) }
+                var menu by remember(value.id) { mutableStateOf(false) }
+                var rename by rememberSaveable(value.id) { mutableStateOf(false) }
+                val cover = coverPicker(model, playlistCoverId(value.id))
+                Row(Modifier.fillMaxWidth().heightIn(min = 62.dp).rowActions(active = menu, open = { open(value.id, value.name) }) { menu = true }
                     .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Artwork(track, model.covers, 44.dp, coverId = playlistCoverId(value.id))
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
@@ -113,7 +116,18 @@ private fun PlaylistList(starred: Boolean, entries: List<PlaylistSummary>, model
                         stringResource(if (value.starred) R.string.unstar_playlist else R.string.star_playlist),
                         { model.setPlaylistStar(value.id, !value.starred) }, Modifier.testTag("star-playlist-" + value.id),
                         tint = if (value.starred) LocalDecorativeAccent.current else supportingColor())
-                    PinOnlyMenu(pinned) { model.togglePin(scope, value.id.toString()) }
+                    Box {
+                        GlyphButton(Glyph.More, stringResource(R.string.more), { menu = true })
+                        GlassMenu(menu, { menu = false }) {
+                            PinMenuItem(pinned) { menu = false; model.togglePin(scope, value.id.toString()) }
+                            DropdownMenuItem({ menu = false; rename = true }) { Text(stringResource(R.string.rename_playlist)) }
+                            DropdownMenuItem({ menu = false; cover() }) { Text(stringResource(R.string.cover_change)) }
+                            DropdownMenuItem({ menu = false; model.changeCover(playlistCoverId(value.id), null) }) { Text(stringResource(R.string.cover_reset)) }
+                        }
+                    }
+                    if (rename) InputDialog(stringResource(R.string.rename_playlist), stringResource(R.string.playlist_name),
+                        stringResource(R.string.save), initial = value.name, onClose = { rename = false },
+                        onSubmit = { model.renamePlaylist(value.id, it); rename = false })
                 }
                 Divider(Modifier.padding(start = 72.dp), color = MaterialTheme.colors.onSurface.copy(alpha = .08f))
             }

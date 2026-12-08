@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -38,7 +39,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.MaterialTheme
-import androidx.compose.material.Text
+import app.semplice.player.design.ScriptText as Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
@@ -49,7 +50,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -75,6 +75,7 @@ import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.colorControls
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
@@ -87,7 +88,7 @@ import top.yukonga.miuix.kmp.basic.Surface as MiuixSurface
 internal enum class Tab(@StringRes val title: Int, val glyph: Glyph) {
     Songs(R.string.category_songs, Glyph.Music),
     Library(R.string.nav_library, Glyph.Library),
-    Search(R.string.nav_search, Glyph.Search),
+    Search(R.string.discover, Glyph.Discover),
     Settings(R.string.settings, Glyph.Settings),
 }
 
@@ -105,44 +106,54 @@ internal fun BottomChrome(
     Column(
         modifier.navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 12.dp)
             .widthIn(max = 544.dp).fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         val song = now.song
         if (song != null) {
             val track by remember(song.id) { model.library.observeTrack(song.id) }.collectAsStateWithLifecycle(initialValue = null)
-            MiniPlayerFrame(backdrop, Modifier.fillMaxWidth().testTag("mini-player")) {
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 8.dp, end = 2.dp, top = 5.dp, bottom = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+            val visual = LocalStyleSettings.current.visual
+            val height = visual.miniHeight.coerceIn(56, 88).dp
+            val type = MaterialTheme.typography
+            val showArtist = with(androidx.compose.ui.platform.LocalDensity.current) {
+                type.subtitle1.lineHeight.toDp() + type.caption.lineHeight.toDp() + 8.dp <= height
+            }
+            BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                val miniWidth = (maxWidth * (visual.miniWidth.coerceIn(70, 100) / 100f)).coerceIn(minOf(maxWidth, 292.dp), maxWidth)
+                MiniPlayerFrame(backdrop, Modifier.width(miniWidth).testTag("mini-player")) {
                     Row(
-                        Modifier.weight(1f).heightIn(min = 48.dp)
-                            .clickable(onClickLabel = stringResource(R.string.open_player), onClick = onOpenPlayer)
-                            .testTag("open-full-player").padding(start = 8.dp),
+                        Modifier.fillMaxWidth().height(height).padding(start = 8.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Artwork(track, model.covers, 40.dp)
-                        Column(Modifier.weight(1f).padding(start = 6.dp, end = 2.dp, top = 3.dp, bottom = 3.dp)) {
-                            val moving = miniMarqueeEnabled()
-                            key(song.entryId) {
-                                Text(song.title.ifBlank { stringResource(R.string.unknown_title) },
-                                    modifier = if (moving) Modifier.fillMaxWidth().basicMarquee(
-                                        iterations = Int.MAX_VALUE, initialDelayMillis = 2600, repeatDelayMillis = 4300,
-                                        velocity = 30.dp) else Modifier.fillMaxWidth(),
-                                    style = MaterialTheme.typography.subtitle1, maxLines = 1,
-                                    overflow = if (moving) TextOverflow.Clip else TextOverflow.Ellipsis)
+                        Row(
+                            Modifier.weight(1f).heightIn(min = 48.dp)
+                                .clickable(onClickLabel = stringResource(R.string.open_player), onClick = onOpenPlayer)
+                                .testTag("open-full-player").padding(start = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Artwork(track, model.covers, 40.dp)
+                            Column(Modifier.weight(1f).padding(start = 6.dp, end = 2.dp, top = 3.dp, bottom = 3.dp)) {
+                                val moving = miniMarqueeEnabled()
+                                key(song.entryId) {
+                                    Text(song.title.ifBlank { stringResource(R.string.unknown_title) },
+                                        modifier = if (moving) Modifier.fillMaxWidth().basicMarquee(
+                                            iterations = Int.MAX_VALUE, initialDelayMillis = 2600, repeatDelayMillis = 4300,
+                                            velocity = 30.dp) else Modifier.fillMaxWidth(),
+                                        style = MaterialTheme.typography.subtitle1, maxLines = 1,
+                                        overflow = if (moving) TextOverflow.Clip else TextOverflow.Ellipsis)
+                                }
+                                if (showArtist) Text(song.artist.ifBlank { stringResource(R.string.unknown_artist) },
+                                    style = MaterialTheme.typography.caption, color = MaterialTheme.colors.onSurface,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            Text(song.artist.ifBlank { stringResource(R.string.unknown_artist) },
-                                style = MaterialTheme.typography.caption, color = MaterialTheme.colors.onSurface,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
+                        GlyphButton(Glyph.Previous, stringResource(R.string.previous), model.playback::previous,
+                            Modifier.testTag("mini-previous"))
+                        GlyphButton(if (now.showPause) Glyph.Pause else Glyph.Play,
+                            stringResource(if (now.showPause) R.string.pause else R.string.play), model.playback::toggle)
+                        GlyphButton(Glyph.Next, stringResource(R.string.next), model.playback::next, enabled = now.hasNext)
+                        GlyphButton(Glyph.Queue, stringResource(R.string.queue), onOpenQueue, Modifier.testTag("mini-queue"))
                     }
-                    GlyphButton(Glyph.Previous, stringResource(R.string.previous), model.playback::previous,
-                        Modifier.testTag("mini-previous"))
-                    GlyphButton(if (now.showPause) Glyph.Pause else Glyph.Play,
-                        stringResource(if (now.showPause) R.string.pause else R.string.play), model.playback::toggle)
-                    GlyphButton(Glyph.Next, stringResource(R.string.next), model.playback::next, enabled = now.hasNext)
-                    GlyphButton(Glyph.Queue, stringResource(R.string.queue), onOpenQueue, Modifier.testTag("mini-queue"))
                 }
             }
         }
@@ -161,7 +172,7 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, onTab: (Tab) ->
 
     val glass = pageBackdrop != null
     val colors = MaterialTheme.colors
-    val neutral = colors.surface
+    val neutral = androidx.compose.ui.graphics.lerp(colors.surface, LocalDecorativeAccent.current, if (colors.isLight) .075f else .035f)
     val dark = !colors.isLight
     val shape = RoundedCornerShape(percent = 50)
     val decorative = LocalDecorativeAccent.current
@@ -174,14 +185,14 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, onTab: (Tab) ->
         shape = { shape },
         effects = {
             padding = 40.dp.toPx()
-            vibrancy()
-            blur(4.dp.toPx())
-            lens(24.dp.toPx(), 24.dp.toPx())
+            colorControls(saturation = if (dark) 1.925f else 2.1f)
+            blur(15.6.dp.toPx())
+            lens(19.dp.toPx(), 25.dp.toPx(), depthEffect = true, chromaticAberration = true)
         },
         highlight = { Highlight.Default.copy(alpha = .75f) },
         exportedBackdrop = exportedBar,
         onDrawSurface = {
-            drawRect(neutral.copy(alpha = .4f))
+            drawRect(neutral.copy(alpha = if (dark) .35f else .23f))
             val pressure = motion.pressProgress
             val point = motion.contactPoint
             if (point != null && pressure > .001f) {
@@ -193,9 +204,9 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, onTab: (Tab) ->
                     center = center, radius = size.minDimension * 1.2f), blendMode = BlendMode.Plus)
             }
         },
-    ) else Modifier.background(neutral, shape).border(1.dp, colors.onSurface.copy(alpha = .14f), shape)
+    ) else Modifier.glassMaterial(shape, LocalStyleSettings.current.material, 1f, LocalPageLayers.current)
 
-    Box(Modifier.fillMaxWidth().testTag(if (glass) "glass-bottom" else "solid-bottom")) {
+    Box(Modifier.fillMaxWidth().testTag(if (glass) "glass-bottom" else if (LocalPageLayers.current.hasFrost) "frosted-bottom" else "solid-bottom")) {
         Box(Modifier.matchParentSize()
             .graphicsLayer { translationX = motion.panelOffset * 4.dp.toPx() }.then(body))
         BoxWithConstraints(
@@ -210,7 +221,7 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, onTab: (Tab) ->
                     shape = { shape },
                     effects = {
                         val pressure = motion.pressProgress
-                        lens(10.dp.toPx() * pressure, 14.dp.toPx() * pressure,
+                        lens((5.dp + 8.dp * pressure).toPx(), (6.dp + 12.dp * pressure).toPx(),
                             depthEffect = true, chromaticAberration = true)
                     },
                     highlight = { Highlight.Default.copy(alpha = .32f + .68f * motion.pressProgress) },
@@ -223,13 +234,13 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, onTab: (Tab) ->
                     layerBlock = { scaleX = motion.stretchX; scaleY = motion.stretchY },
                     onDrawSurface = {
                         val pressure = motion.pressProgress
-                        drawRect(if (dark) Color.White else Color.Black, alpha = .1f * (1f - pressure))
+                        drawRect(if (dark) Color.White else Color.Black, alpha = .105f + .04f * pressure)
                         drawRect(Color.Black, alpha = .03f * pressure)
                     },
                 ) else Modifier.graphicsLayer {
                     scaleX = motion.stretchX
                     scaleY = motion.stretchY
-                }.background(decorative.copy(alpha = if (dark) .26f else .2f), shape)
+                }.background(colors.onSurface.copy(alpha = if (dark) .18f else .1f), shape)
                 Box(
                     Modifier.offset {
                         val band = motion.panelOffset * 4.dp.toPx() * if (direction == LayoutDirection.Ltr) 1f else -1f
@@ -245,7 +256,7 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, onTab: (Tab) ->
                         Modifier.weight(1f).heightIn(min = 56.dp).clip(shape)
                             .selectable(selected = isSelected, onClick = { onTab(tab) }, role = Role.Tab)
                             .testTag("tab-" + tab.name)
-                            .then(if (glass) contrastVeil(colors.background, dark, isSelected) else Modifier)
+
                             .padding(horizontal = 4.dp, vertical = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
@@ -269,22 +280,6 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, onTab: (Tab) ->
     }
 }
 
-// The local veil keeps black/white ink readable against cover art without opacifying the bar.
-private fun contrastVeil(neutral: Color, dark: Boolean, selected: Boolean): Modifier = Modifier.drawWithCache {
-    val center = Offset(size.width / 2f, size.height * .52f)
-    val radius = (size.width * .48f).coerceAtLeast(1f)
-    val veil = neutral.copy(alpha = if (selected) .72f else if (dark) .46f else .23f)
-    val brush = Brush.radialGradient(
-        0f to veil, .62f to veil, 1f to neutral.copy(alpha = 0f),
-        center = center, radius = radius,
-    )
-    onDrawBehind {
-        scale(scaleX = 1f, scaleY = size.height * .48f / radius, pivot = center) {
-            drawCircle(brush, radius = radius, center = center)
-        }
-    }
-}
-
 @Composable
 private fun MiniPlayerFrame(backdrop: Backdrop?, modifier: Modifier, content: @Composable () -> Unit) {
     val shape = RoundedCornerShape(34.dp)
@@ -292,7 +287,7 @@ private fun MiniPlayerFrame(backdrop: Backdrop?, modifier: Modifier, content: @C
     val base = colors.surface
     val tint = base.copy(alpha = if (colors.isLight) .56f else .66f)
     val edge = if (colors.isLight) Color.Black.copy(alpha = .12f) else Color.White.copy(alpha = .16f)
-    val material = if (backdrop == null) Modifier else Modifier.drawBackdrop(
+    val material = if (backdrop == null) Modifier.glassMaterial(shape, LocalStyleSettings.current.material, 1f, LocalPageLayers.current) else Modifier.drawBackdrop(
         backdrop = backdrop, shape = { shape },
         effects = { vibrancy(); blur(4.dp.toPx()); lens(20.dp.toPx(), 24.dp.toPx()) },
         onDrawSurface = { drawRect(tint) },
@@ -300,7 +295,7 @@ private fun MiniPlayerFrame(backdrop: Backdrop?, modifier: Modifier, content: @C
     MiuixSurface(
         modifier = modifier.then(material),
         shape = shape,
-        color = if (backdrop != null) Color.Transparent else base,
+        color = Color.Transparent,
         contentColor = colors.onSurface,
         border = BorderStroke(1.dp, edge),
         shadowElevation = if (backdrop != null) 0.dp else 3.dp,

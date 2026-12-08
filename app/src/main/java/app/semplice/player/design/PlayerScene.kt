@@ -26,7 +26,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.Divider
 import androidx.compose.material.DropdownMenuItem
 import androidx.compose.material.MaterialTheme
-import androidx.compose.material.Text
+import app.semplice.player.design.ScriptText as Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,6 +66,8 @@ internal fun QueueSheet(model: MainViewModel, now: NowPlaying, close: () -> Unit
 private fun QueueScene(model: MainViewModel, now: NowPlaying, onBack: () -> Unit) {
     val playback = model.playback
     val queue by playback.queue.collectAsStateWithLifecycle()
+    val showRanks = LocalStyleSettings.current.queueNumbers
+    val numberWidth = rankWidth(queue.size)
     val keys = remember(queue) { queue.map { it.entryId } }
     var editing by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable { mutableStateOf(emptyList<String>()) }
@@ -104,7 +106,7 @@ private fun QueueScene(model: MainViewModel, now: NowPlaying, onBack: () -> Unit
         itemsIndexed(queue, key = { _, song -> song.entryId }) { index, song ->
             val id = song.entryId
             val check = { selected = if (id in chosen) selected - id else selected + id }
-            QueueRow(model, song, id == now.song?.entryId, editing, id in chosen,
+            QueueRow(model, song, if (showRanks) index + 1 else null, numberWidth, id == now.song?.entryId, editing, id in chosen,
                 onPlay = { if (editing) check() else playback.playQueued(id) },
                 drag = { move(song, it, chosen) },
                 moveUp = if (index > 0) ({ move(song, -1, emptySet()) }) else null,
@@ -117,16 +119,17 @@ private fun QueueScene(model: MainViewModel, now: NowPlaying, onBack: () -> Unit
 }
 
 @Composable
-private fun QueueRow(model: MainViewModel, song: QueueSong, playing: Boolean, editing: Boolean, selected: Boolean,
+private fun QueueRow(model: MainViewModel, song: QueueSong, rank: Int?, numberWidth: androidx.compose.ui.unit.Dp, playing: Boolean, editing: Boolean, selected: Boolean,
     onPlay: () -> Unit, drag: (Int) -> Unit, moveUp: (() -> Unit)?, moveDown: (() -> Unit)?, remove: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colors
     val track by remember(song.id) { model.library.observeTrack(song.id) }.collectAsStateWithLifecycle(null)
     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp)
         .background(if (selected || playing) LocalDecorativeAccent.current.copy(alpha = .14f) else androidx.compose.ui.graphics.Color.Transparent)
-        .clickable(onClickLabel = stringResource(if (editing) R.string.select_songs else R.string.play), onClick = onPlay)
-        .padding(start = if (editing) 8.dp else 20.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
+        .rowActions(!editing, menu, onPlay) { menu = true }
+        .padding(start = if (rank != null) 4.dp else 16.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically) {
+        if (rank != null) RankLabel(rank, numberWidth, "queue-number:" + song.entryId)
         if (editing) Checkbox(selected, { onPlay() }, Modifier.testTag("queue-select:" + song.entryId))
         else Box(contentAlignment = Alignment.Center) {
             Artwork(track, model.covers, 34.dp)
@@ -145,6 +148,7 @@ private fun QueueRow(model: MainViewModel, song: QueueSong, playing: Boolean, ed
         else Box {
             GlyphButton(Glyph.More, stringResource(R.string.more), { menu = true })
             GlassMenu(menu, { menu = false }) {
+                DropdownMenuItem({ menu = false; model.favoriteQueue(listOf(song)) }) { Text(stringResource(R.string.favorite_add)) }
                 if (moveUp != null) DropdownMenuItem({ menu = false; moveUp() }) { Text(stringResource(R.string.move_up)) }
                 if (moveDown != null) DropdownMenuItem({ menu = false; moveDown() }) { Text(stringResource(R.string.move_down)) }
                 DropdownMenuItem({ menu = false; remove() }) { Text(stringResource(R.string.remove_from_queue)) }

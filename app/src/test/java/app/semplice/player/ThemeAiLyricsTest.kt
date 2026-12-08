@@ -17,22 +17,8 @@ import app.semplice.player.playback.LyricSheet
 import app.semplice.player.playback.decodeLyricDraft
 import app.semplice.player.playback.encodeLyricDraft
 import app.semplice.player.playback.validLyricDraft
-import app.semplice.player.plugins.PluginFailure
-import app.semplice.player.plugins.PluginIssue
-import app.semplice.player.plugins.NeteaseProvider
-import app.semplice.player.plugins.PreviewClip
-import app.semplice.player.plugins.neteaseAudio
-import app.semplice.player.plugins.neteaseMedia
-import app.semplice.player.plugins.neteaseResult
 import java.io.IOException
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -78,64 +64,6 @@ class ThemeAiLyricsTest {
             transcriptionLyrics("""{"text":"[00:13]first\n又一句"}"""))
         assertThrows(AiFailure::class.java) { transcriptionLyrics("""{"text":" "}""") }
         assertThrows(AiFailure::class.java) { transcriptionLyrics("""{"text":42}""") }
-    }
-
-    @Test fun neteaseOnlyAcceptsPublicOrExplicitlyBoundedPlayback() {
-        fun row(raw: String) = Json.parseToJsonElement(raw).jsonObject
-        val media = "http://m801.music.126.net/song.mp3"
-        val full = neteaseAudio(row("""{"code":200,"fee":0,"url":"$media","type":"mp3","freeTrialInfo":null}"""), "12")
-        assertEquals("https://m801.music.126.net/song.mp3", full.urls.single().toString())
-        assertNull(full.preview)
-        val clip = neteaseAudio(row("""{"code":200,"fee":1,"url":"$media","type":"mp3",
-            "freeTrialInfo":{"start":5.40,"end":30.75}}"""), "12")
-        assertEquals(PreviewClip(5_400L, 30_750L), clip.preview)
-        fun restricted(json: String) {
-            assertEquals(PluginIssue.RESTRICTED, assertThrows(PluginFailure::class.java) { neteaseAudio(row(json), "12") }.issue)
-        }
-        restricted("""{"code":200,"fee":1,"url":"$media","type":"mp3","freeTrialInfo":null}""")
-        restricted("""{"code":200,"fee":0,"url":"$media","type":"mp3","freeTrialPrivilege":{"cannotListenReason":1}}""")
-        restricted("""{"code":200,"fee":0,"url":"$media","type":"mp3","freeTrialInfo":{"start":2,"end":1}}""")
-        restricted("""{"code":200,"fee":0,"url":"https://evil-music.126.net.example/song.mp3","type":"mp3"}""")
-        assertNull(neteaseMedia("https://user:pw@m801.music.126.net/file"))
-        val result = neteaseResult(row("""{"id":12,"name":"Title","dt":123000,"no":4,
-            "ar":[{"name":"Artist"}],"al":{"name":"Album","publishTime":978307200000}}"""))!!
-        assertEquals("Artist", result.artist)
-        assertEquals("Album", result.album)
-        assertEquals(4, result.trackNumber)
-        assertEquals(2001, result.releaseYear)
-        assertEquals(123_000L, result.durationMs)
-    }
-
-    @Test fun neteaseSearchAndPlaybackUseSeparateRequestsAndStopWhenDisabled() = runTest {
-        var enabled = true
-        val seen = java.util.concurrent.CopyOnWriteArrayList<okhttp3.HttpUrl>()
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
-            val request = chain.request()
-            seen += request.url
-            val body = when (request.url.encodedPath) {
-                "/api/cloudsearch/pc" -> """{"code":200,"result":{"songCount":60,
-                    "songs":[{"id":21,"name":"Song","ar":[{"name":"Artist"}],"dt":23456}]}}"""
-                "/api/song/detail/" -> """{"code":200,"songs":[{"id":21,"name":"Song","artists":[{"name":"Artist"}]}]}"""
-                "/api/song/enhance/player/url" -> """{"code":200,"data":[{"id":21,"code":200,"fee":0,
-                    "type":"mp3","url":"https://m2.music.126.net/sample.mp3"}]}"""
-                else -> error("Unexpected endpoint")
-            }
-            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
-                .body(body.toResponseBody("application/json".toMediaType())).build()
-        }.build()
-        val source = NeteaseProvider(client, isEnabled = { enabled })
-        val second = source.search("  测试歌  ", 2)
-        assertEquals("Song", second.results.single().title)
-        assertEquals("测试歌", seen.single().queryParameter("s"))
-        assertEquals("20", seen.single().queryParameter("offset"))
-        assertEquals(3, second.nextPage)
-        val item = source.tracks("21").single()
-        assertEquals("Artist", item.artist)
-        assertEquals("m2.music.126.net", source.resolveAudio(item.id).urls.single().host)
-        assertEquals(3, seen.size)
-        enabled = false
-        assertEquals(PluginIssue.DISABLED, (runCatching { source.resolveAudio(item.id) }.exceptionOrNull() as PluginFailure).issue)
-        assertEquals(3, seen.size)
     }
 
     @Test fun metadataSkillChoosesKnownEvidenceAndRetainsFieldsTheCatalogDidNotFind() = runTest {

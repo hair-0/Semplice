@@ -2,14 +2,12 @@ package app.semplice.player.design
 
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
@@ -45,10 +43,10 @@ import androidx.core.app.ActivityCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.semplice.player.MainViewModel
 import app.semplice.player.R
+import app.semplice.player.data.DiscoverModule
+import androidx.compose.runtime.CompositionLocalProvider
 import app.semplice.player.data.ThemePack
 import app.semplice.player.library.TrackFilter
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlinx.coroutines.flow.StateFlow
 
 @Composable
@@ -67,7 +65,9 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
         val snackbar = remember { SnackbarHostState() }
         var tab by rememberSaveable { mutableStateOf(Tab.Songs) }
         var searchDownloads by rememberSaveable { mutableStateOf(false) }
+        var discoverPage by rememberSaveable { mutableStateOf<DiscoverModule?>(null) }
         var songsPage by rememberSaveable { mutableStateOf<SongsPage?>(null) }
+        var libraryCategory by rememberSaveable { mutableStateOf<app.semplice.player.library.LibraryCategory?>(null) }
         var libraryPage by rememberSaveable { mutableStateOf<LibraryPage?>(null) }
         var settingsPage by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
         var pluginsOpenedFromSearch by rememberSaveable { mutableStateOf(false) }
@@ -79,9 +79,18 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
         val playerRequest by playerRequests.collectAsStateWithLifecycle()
         val keyboard = WindowInsets.ime.getBottom(density) > 0
         var chromePx by remember { mutableIntStateOf(0) }
-        val showChrome = !expandedPlayer && !keyboard
+        val showChrome = !expandedPlayer && metadataId == null && !keyboard
         val bottomSpace = if (showChrome) with(density) { chromePx.toDp() }.coerceAtLeast(82.dp) else 0.dp
-        val backdrop = if (showChrome && preferences.glass && Build.VERSION.SDK_INT >= 33) rememberLayerBackdrop() else null
+        val pageLayers = rememberGlassLayers(if (showChrome) setOf(preferences.material) else emptySet())
+        val dark = !MaterialTheme.colors.isLight
+        val wallpaper = preferences.background(if (dark) ThemePack.DARK else ThemePack.LIGHT)
+        val wallpaperLayers = rememberWallpaperLayers(wallpaper, setOfNotNull(preferences.material, preferences.visual.cards.material,
+            preferences.visual.history?.material, preferences.visual.downloads?.material))
+        val managePlugins = {
+            pluginsOpenedFromSearch = true
+            settingsPage = SettingsPage.PLUGINS
+            tab = Tab.Settings
+        }
 
         val chooseAudio = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
             if (uris.isNotEmpty()) model.importAudio(uris)
@@ -116,11 +125,12 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                 }
                 tab == Tab.Library && libraryPage != null -> libraryPage = null
                 tab == Tab.Search && searchDownloads -> searchDownloads = false
-                tab == Tab.Search && model.biliBrowser.back() -> Unit
+                tab == Tab.Search && discoverPage == DiscoverModule.BILIBILI && model.biliBrowser.back() -> Unit
+                tab == Tab.Search && discoverPage != null -> discoverPage = null
                 else -> tab = Tab.Songs
             }
         }
-        BackHandler(expandedQueue || expandedPlayer || tab != Tab.Songs || songsPage != null, onBack)
+        BackHandler(metadataId != null || expandedQueue || expandedPlayer || tab != Tab.Songs || songsPage != null, onBack)
 
         LaunchedEffect(playerRequest) {
             if (playerRequest > 0) { expandedQueue = false; metadataId = null; expandedPlayer = true }
@@ -129,98 +139,107 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
 
         LaunchedEffect(model) { model.textMessages.collect { snackbar.showSnackbar(it) } }
 
-        val capturedLayer = if (backdrop == null) Modifier else Modifier.layerBackdrop(backdrop)
+        val capturedLayer = pageLayers.source()
         val nestedPage = if (expandedPlayer) metadataId != null else when (tab) {
             Tab.Library -> libraryPage != null
             Tab.Settings -> settingsPage != null
-            Tab.Search -> searchDownloads
+            Tab.Search -> searchDownloads || discoverPage != null
             Tab.Songs -> songsPage != null
         }
-        Box(Modifier.fillMaxSize().imePadding().windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))) {
-            val dark = !MaterialTheme.colors.isLight
-            Box(Modifier.fillMaxSize().then(capturedLayer)) {
-                Wallpaper(model.themeImages, preferences.background(if (dark) ThemePack.DARK else ThemePack.LIGHT),
-                    dark, Modifier.matchParentSize())
-                if (nestedPage && LocalGlassEnabled.current) {
-                    Box(Modifier.matchParentSize().background(MaterialTheme.colors.surface.copy(alpha = .17f)))
-                }
-                Column(Modifier.fillMaxSize().then(if (immersivePlayer) Modifier else Modifier.statusBarsPadding())) {
-                    if (expandedPlayer) {
-                        val focused = metadataId
-                        if (focused == null) FullPlayer(model, now, { expandedQueue = true }, onBack) { metadataId = it.id }
-                        else TrackMetadataScene(model, focused, now.song?.takeIf { it.id == focused }, onBack)
-                    } else {
-                        val screenKey = when (tab) {
-                            Tab.Library -> if (libraryPage == null) "Library" else "Library:$libraryPage:$group:$detailKey"
-                            Tab.Settings -> "Settings:$settingsPage"
-                            Tab.Songs -> "Songs:$songsPage"
-                            Tab.Search -> if (searchDownloads) "Search:Downloads" else "Search"
-                        }
-                        states.SaveableStateProvider(screenKey) {
-                            when (tab) {
-                                Tab.Songs -> when (songsPage) {
-                                    SongsPage.HISTORY -> HistoryScene(model, bottomSpace, onBack)
-                                    SongsPage.DOWNLOADS -> {
+        CompositionLocalProvider(LocalPageLayers provides pageLayers, LocalWallpaperLayers provides wallpaperLayers,
+            LocalEditTrack provides { id -> metadataId = id; expandedQueue = false }) {
+            Box(Modifier.fillMaxSize().imePadding().windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))) {
+                Box(Modifier.fillMaxSize().then(capturedLayer)) {
+                    Wallpaper(model.themeImages, wallpaper, dark, Modifier.matchParentSize().then(wallpaperLayers.source()))
+                    if (nestedPage && LocalGlassEnabled.current) {
+                        Box(Modifier.matchParentSize().background(MaterialTheme.colors.surface.copy(alpha = .17f)))
+                    }
+                    PageColumn(nestedPage || metadataId != null, Modifier.fillMaxSize().then(if (immersivePlayer) Modifier else Modifier.statusBarsPadding()), metadataId ?: settingsPage ?: libraryPage ?: discoverPage ?: songsPage) {
+                        if (expandedPlayer || metadataId != null) {
+                            val focused = metadataId
+                            if (focused == null) FullPlayer(model, now, { expandedQueue = true }, onBack) { metadataId = it.id }
+                            else TrackMetadataScene(model, focused, now.song?.takeIf { it.id == focused }, onBack)
+                        } else {
+                            val screenKey = when (tab) {
+                                Tab.Library -> if (libraryPage == null) "Library" else "Library:$libraryPage:$group:$detailKey"
+                                Tab.Settings -> "Settings:$settingsPage"
+                                Tab.Songs -> "Songs:$songsPage"
+                                Tab.Search -> if (searchDownloads) "Search:Downloads" else "Discover:$discoverPage"
+                            }
+                            states.SaveableStateProvider(screenKey) {
+                                when (tab) {
+                                    Tab.Songs -> when (songsPage) {
+                                        SongsPage.HISTORY -> HistoryScene(model, bottomSpace, onBack)
+                                        SongsPage.DOWNLOADS -> {
+                                            TopLine(stringResource(R.string.download_manager), onBack)
+                                            DownloadsScene(model, bottomSpace)
+                                        }
+                                        null -> SongsScene(model, now.song?.id, bottomSpace,
+                                            onHistory = { songsPage = SongsPage.HISTORY },
+                                            onDownloads = { songsPage = SongsPage.DOWNLOADS })
+                                    }
+                                    Tab.Settings -> SettingsScene(
+                                        settingsPage, model, preferences, bottomSpace,
+                                        onOpen = { settingsPage = it }, onBack = onBack, onPermissions = askPermission,
+                                        onImport = { chooseAudio.launch(arrayOf("audio/*", "application/ogg", "application/x-flac")) },
+                                    )
+                                    Tab.Library -> when (libraryPage) {
+                                        LibraryPage.GROUP -> GroupDetailScene(model, group, detailKey, detailTitle, now.song?.id, bottomSpace, onBack)
+                                        LibraryPage.PLAYLIST -> PlaylistDetailScene(model, detailKey.toLong(), detailTitle, now.song?.id, bottomSpace, onBack)
+                                        null -> LibraryScene(
+                                            model, now.song?.id, bottomSpace, libraryCategory, { libraryCategory = it },
+                                            onGroup = { filter, key, title ->
+                                                group = filter; detailKey = key; detailTitle = title; libraryPage = LibraryPage.GROUP
+                                            },
+                                            onPlaylist = { id, name ->
+                                                detailKey = id.toString(); detailTitle = name; libraryPage = LibraryPage.PLAYLIST
+                                            },
+                                        )
+                                    }
+                                    Tab.Search -> if (searchDownloads) {
                                         TopLine(stringResource(R.string.download_manager), onBack)
                                         DownloadsScene(model, bottomSpace)
+                                    } else when (val module = discoverPage) {
+                                        null -> DiscoverScene(model, bottomSpace, { discoverPage = it }, managePlugins)
+                                        DiscoverModule.BILIBILI -> SearchScene(model, bottomSpace, { searchDownloads = true }, onBack, managePlugins)
+                                        DiscoverModule.DOWNLOADS -> {
+                                            TopLine(stringResource(R.string.download_manager), onBack)
+                                            DownloadsScene(model, bottomSpace)
+                                        }
+                                        DiscoverModule.LYRICS, DiscoverModule.AI -> TrackToolScene(module, model, now, bottomSpace, onBack, managePlugins)
                                     }
-                                    null -> SongsScene(model, now.song?.id, bottomSpace,
-                                        onHistory = { songsPage = SongsPage.HISTORY },
-                                        onDownloads = { songsPage = SongsPage.DOWNLOADS })
-                                }
-                                Tab.Settings -> SettingsScene(
-                                    settingsPage, model, preferences, bottomSpace,
-                                    onOpen = { settingsPage = it }, onBack = onBack, onPermissions = askPermission,
-                                    onImport = { chooseAudio.launch(arrayOf("audio/*", "application/ogg", "application/x-flac")) },
-                                )
-                                Tab.Library -> when (libraryPage) {
-                                    LibraryPage.GROUP -> GroupDetailScene(model, group, detailKey, detailTitle, now.song?.id, bottomSpace, onBack)
-                                    LibraryPage.PLAYLIST -> PlaylistDetailScene(model, detailKey.toLong(), detailTitle, now.song?.id, bottomSpace, onBack)
-                                    null -> LibraryScene(
-                                        model, now.song?.id, bottomSpace,
-                                        onGroup = { filter, key, title ->
-                                            group = filter; detailKey = key; detailTitle = title; libraryPage = LibraryPage.GROUP
-                                        },
-                                        onPlaylist = { id, name ->
-                                            detailKey = id.toString(); detailTitle = name; libraryPage = LibraryPage.PLAYLIST
-                                        },
-                                    )
-                                }
-                                Tab.Search -> if (searchDownloads) {
-                                    TopLine(stringResource(R.string.download_manager), onBack)
-                                    DownloadsScene(model, bottomSpace)
-                                } else SearchScene(model, bottomSpace, onDownloads = { searchDownloads = true }) {
-                                    pluginsOpenedFromSearch = true
-                                    settingsPage = SettingsPage.PLUGINS
-                                    tab = Tab.Settings
                                 }
                             }
                         }
                     }
                 }
-            }
-            if (showChrome) {
-                BottomChrome(
-                    tab, now, backdrop, model,
-                    onTab = { next ->
-                        if (next == Tab.Songs) songsPage = null
-                        if (next == Tab.Library) libraryPage = null
-                        if (next == Tab.Settings || tab == Tab.Settings) {
-                            settingsPage = null
-                            pluginsOpenedFromSearch = false
-                        }
-                        tab = next
-                    },
-                    onOpenPlayer = { expandedQueue = false; metadataId = null; expandedPlayer = true },
-                    onOpenQueue = { expandedQueue = true },
-                    modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { chromePx = it.height },
+                if (showChrome) {
+                    BottomChrome(
+                        tab, now, pageLayers.liquid, model,
+                        onTab = { next ->
+                            if (next == Tab.Songs) songsPage = null
+                            if (next == Tab.Search && tab == Tab.Search) { discoverPage = null; searchDownloads = false }
+                            if (next == Tab.Library) {
+                                libraryPage = null
+                                if (tab != Tab.Library) libraryCategory = null
+                            }
+                            if (next == Tab.Settings || tab == Tab.Settings) {
+                                settingsPage = null
+                                pluginsOpenedFromSearch = false
+                            }
+                            tab = next
+                        },
+                        onOpenPlayer = { expandedQueue = false; metadataId = null; expandedPlayer = true },
+                        onOpenQueue = { expandedQueue = true },
+                        modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { chromePx = it.height },
+                    )
+                }
+                if (expandedQueue) QueueSheet(model, now) { expandedQueue = false }
+                SnackbarHost(
+                    snackbar, Modifier.align(Alignment.BottomCenter)
+                        .padding(bottom = bottomSpace + if (showChrome) 4.dp else 32.dp),
                 )
             }
-            if (expandedQueue) QueueSheet(model, now) { expandedQueue = false }
-            SnackbarHost(
-                snackbar, Modifier.align(Alignment.BottomCenter)
-                    .padding(bottom = bottomSpace + if (showChrome) 4.dp else 32.dp),
-            )
         }
     }
 }

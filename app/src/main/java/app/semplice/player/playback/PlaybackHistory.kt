@@ -25,14 +25,14 @@ data class HistoryEntry(
 
 @Dao
 interface HistoryDao {
-    @Query("SELECT * FROM playback_history ORDER BY playedAt DESC, mediaId")
+    @Query("SELECT * FROM playback_history WHERE (mediaId NOT LIKE 'plugin:%' OR mediaId LIKE 'plugin:bilibili:%') ORDER BY playedAt DESC, mediaId")
     fun recent(): Flow<List<HistoryEntry>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun save(value: HistoryEntry)
 
-    @Query("""DELETE FROM playback_history WHERE mediaId NOT IN
-        (SELECT mediaId FROM playback_history ORDER BY playedAt DESC, mediaId LIMIT 50)""")
+    @Query("""DELETE FROM playback_history WHERE (mediaId NOT LIKE 'plugin:%' OR mediaId LIKE 'plugin:bilibili:%') AND mediaId NOT IN
+        (SELECT mediaId FROM playback_history WHERE (mediaId NOT LIKE 'plugin:%' OR mediaId LIKE 'plugin:bilibili:%') ORDER BY playedAt DESC, mediaId LIMIT 50)""")
     suspend fun trim()
 
     @Transaction

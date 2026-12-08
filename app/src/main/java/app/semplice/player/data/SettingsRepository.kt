@@ -63,8 +63,10 @@ data class ThemeAppearance(
     val font: FontChoice = FontChoice.SYSTEM,
     val fontPercent: Int = 100,
     val corners: CornerChoice = CornerChoice.STANDARD,
+    val visual: VisualStyle = VisualStyle(),
 ) {
-    val files get() = setOfNotNull(lightBackground?.file, darkBackground?.file)
+    val files get() = setOfNotNull(lightBackground?.file, darkBackground?.file) +
+        listOf(visual.chinese, visual.english, visual.numbers).filter { it.endsWith(".font") }
 }
 
 @Serializable
@@ -90,11 +92,18 @@ data class AppSettings(
     val font: FontChoice = FontChoice.SYSTEM,
     val fontPercent: Int = 100,
     val corners: CornerChoice = CornerChoice.STANDARD,
+    val visual: VisualStyle = VisualStyle(),
     val themePresets: List<ThemePreset> = emptyList(),
-    val neteaseEnabled: Boolean = false,
+    val lyricsEnabled: Boolean = false,
+    val longPress: Boolean = true,
+    val queueNumbers: Boolean = true,
+    val defaultLibrary: LibraryCategory = LibraryCategory.PLAYLISTS,
+    val discoverOrder: List<DiscoverModule> = DiscoverModule.entries,
+    val hiddenModules: Set<DiscoverModule> = emptySet(),
 ) {
     fun snapshot() = ThemeAppearance(glass, theme, dayTheme, nightTheme, accent, lightBackground, darkBackground,
-        font, fontPercent, corners)
+        font, fontPercent, corners, visual)
+    val material get() = visual.material ?: if (glass) SurfaceMaterial.LIQUID else SurfaceMaterial.SOLID
     val visibleLibraryCategories get() = libraryOrder.filterNot { it in hiddenLibraryCategories }.ifEmpty { libraryOrder.take(1) }
     fun background(pack: ThemePack) = if (pack == ThemePack.LIGHT) lightBackground else darkBackground
     fun effectiveTheme(systemDark: Boolean) = when (theme) {
@@ -122,7 +131,13 @@ class SettingsRepository(context: Context) {
     private val scaleKey = intPreferencesKey("app_font_percent")
     private val cornersKey = stringPreferencesKey("app_corners")
     private val presetsKey = stringPreferencesKey("theme_presets")
-    private val neteaseKey = booleanPreferencesKey("netease_enabled")
+    private val visualKey = stringPreferencesKey("visual_style")
+    private val defaultKey = stringPreferencesKey("library_default")
+    private val lookupKey = booleanPreferencesKey("direct_lyrics")
+    private val longPressKey = booleanPreferencesKey("row_long_press")
+    private val queueNumbersKey = booleanPreferencesKey("queue_numbers")
+    private val modulesKey = stringPreferencesKey("discover_modules")
+    private val hiddenModulesKey = stringPreferencesKey("discover_hidden")
     private val themeJson = Json { ignoreUnknownKeys = true }
     private val orderKey = stringPreferencesKey("library_category_order")
     private val hiddenLibraryKey = stringPreferencesKey("library_hidden_categories")
@@ -158,13 +173,21 @@ class SettingsRepository(context: Context) {
         lightBackground = decodeBackground(values[lightBackgroundKey]),
         darkBackground = decodeBackground(values[darkBackgroundKey]),
         font = FontChoice.entries.firstOrNull { it.name == values[fontKey] } ?: FontChoice.SYSTEM,
-        fontPercent = (values[scaleKey] ?: 100).coerceIn(85, 130),
+        fontPercent = (values[scaleKey] ?: 100).coerceIn(80, 150),
         corners = CornerChoice.entries.firstOrNull { it.name == values[cornersKey] } ?: CornerChoice.STANDARD,
         themePresets = decodePresets(values[presetsKey]),
-        neteaseEnabled = values[neteaseKey] ?: false,
+        visual = values[visualKey]?.let { runCatching { themeJson.decodeFromString<VisualStyle>(it) }.getOrNull() } ?: VisualStyle(),
+        lyricsEnabled = values[lookupKey] ?: false,
+        longPress = values[longPressKey] ?: true,
+        queueNumbers = values[queueNumbersKey] ?: true,
+        defaultLibrary = LibraryCategory.entries.find { it.name == values[defaultKey] } ?: LibraryCategory.PLAYLISTS,
+        discoverOrder = restoredOrder(values[modulesKey], DiscoverModule.entries),
+        hiddenModules = DiscoverModule.entries.filter { it.name in values[hiddenModulesKey].orEmpty().split(',') }.toSet(),
     )
 
-    suspend fun setGlass(enabled: Boolean) { store.edit { it[glassKey] = enabled } }
+    suspend fun setGlass(enabled: Boolean) = editVisual {
+        it.copy(material = if (enabled) SurfaceMaterial.LIQUID else SurfaceMaterial.SOLID)
+    }
     suspend fun setTheme(mode: ThemeMode) { store.edit { it[themeKey] = mode.name } }
     suspend fun setFollowSystem(follow: Boolean, systemDark: Boolean) {
         store.edit { values ->
@@ -216,14 +239,30 @@ class SettingsRepository(context: Context) {
         row.copy(style = style.copy(
             lightBackground = style.lightBackground?.let { decodeBackground(it.encoded()) },
             darkBackground = style.darkBackground?.let { decodeBackground(it.encoded()) },
-            fontPercent = style.fontPercent.coerceIn(85, 130)))
+            fontPercent = style.fontPercent.coerceIn(80, 150)))
     }
     private fun ThemeBackground.encoded() = listOf(file, blur, visibility, surfaceOpacity).joinToString(",")
 
     internal suspend fun setFont(value: FontChoice) { store.edit { it[fontKey] = value.name } }
-    internal suspend fun setFontPercent(value: Int) { store.edit { it[scaleKey] = value.coerceIn(85, 130) } }
+    internal suspend fun setFontPercent(value: Int) { store.edit { it[scaleKey] = value.coerceIn(80, 150) } }
     internal suspend fun setCorners(value: CornerChoice) { store.edit { it[cornersKey] = value.name } }
-    internal suspend fun setNeteaseEnabled(value: Boolean) { store.edit { it[neteaseKey] = value } }
+    internal suspend fun editVisual(change: (VisualStyle) -> VisualStyle) {
+        store.edit {
+            val style = change(decode(it).visual)
+            it[visualKey] = themeJson.encodeToString(style)
+            style.material?.let { mode -> it[glassKey] = mode != SurfaceMaterial.SOLID }
+        }
+    }
+    suspend fun setLyricsEnabled(value: Boolean) { store.edit { it[lookupKey] = value } }
+    suspend fun setLongPress(value: Boolean) { store.edit { it[longPressKey] = value } }
+    suspend fun setQueueNumbers(value: Boolean) { store.edit { it[queueNumbersKey] = value } }
+    suspend fun setModules(order: List<DiscoverModule>, hidden: Set<DiscoverModule>) {
+        require(order.toSet() == DiscoverModule.entries.toSet())
+        store.edit {
+            it[modulesKey] = order.distinct().joinToString(",") { row -> row.name }
+            it[hiddenModulesKey] = hidden.joinToString(",") { row -> row.name }
+        }
+    }
 
     internal suspend fun createPreset(name: String) {
         val title = name.trim().also { require(it.isNotBlank() && it.length <= 80) }
@@ -257,14 +296,18 @@ class SettingsRepository(context: Context) {
             it[fontKey] = appearance.font.name
             it[scaleKey] = appearance.fontPercent
             it[cornersKey] = appearance.corners.name
+            it[visualKey] = themeJson.encodeToString(appearance.visual)
             appearance.lightBackground?.let { v -> it[lightBackgroundKey] = v.encoded() } ?: it.remove(lightBackgroundKey)
             appearance.darkBackground?.let { v -> it[darkBackgroundKey] = v.encoded() } ?: it.remove(darkBackgroundKey)
         }
     }
 
-    suspend fun setLibraryOrder(value: List<LibraryCategory>, hidden: Set<LibraryCategory> = emptySet()) {
+    suspend fun setLibraryOrder(value: List<LibraryCategory>, hidden: Set<LibraryCategory> = emptySet(),
+        default: LibraryCategory? = null) {
         require(value.any { it !in hidden })
         store.edit {
+            val preferred = default ?: decode(it).defaultLibrary
+            it[defaultKey] = (preferred.takeIf { key -> key in value && key !in hidden } ?: value.first { key -> key !in hidden }).name
             it[orderKey] = value.distinct().joinToString(",") { item -> item.name }
             it[hiddenLibraryKey] = hidden.joinToString(",") { item -> item.name }
         }

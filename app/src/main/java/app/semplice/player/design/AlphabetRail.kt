@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.MaterialTheme
-import androidx.compose.material.Text
+import app.semplice.player.design.ScriptText as Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,7 +37,7 @@ import app.semplice.player.R
 private val alphabetLabels = listOf("0") + ('A'..'Z').map(Char::toString) + "#"
 
 @Composable
-internal fun AlphabetRail(positions: Map<String, Int>, jump: (Int) -> Unit, modifier: Modifier = Modifier) {
+internal fun AlphabetRail(positions: Map<String, Int>, jump: (Int) -> Unit, modifier: Modifier = Modifier, current: String? = null) {
     var active by remember { mutableStateOf<String?>(null) }
     val index by rememberUpdatedState(positions)
     val onJump by rememberUpdatedState(jump)
@@ -88,14 +88,19 @@ internal fun AlphabetRail(positions: Map<String, Int>, jump: (Int) -> Unit, modi
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 repeat(slots) { slot ->
                     val section = ((slot + .5f) / slots * alphabetLabels.size).toInt().coerceIn(alphabetLabels.indices)
+                    val highlight = active ?: current
+                    val activeSection = alphabetLabels.indexOf(highlight)
+                    val activeSlot = if (activeSection < 0) -1 else (activeSection * slots / alphabetLabels.size).coerceIn(0, slots - 1)
                     val label = when (slot) {
+                        activeSlot -> highlight ?: alphabetLabels[section]
                         0 -> "0"
                         slots - 1 -> "#"
                         else -> alphabetLabels[section]
                     }
-                    Text(label, Modifier.testTag("alphabet-letter-$label"), fontSize = 10.sp, lineHeight = 11.sp, maxLines = 1,
+                    Text(label, Modifier.testTag("alphabet-letter-$label"), fontWeight = if (label == highlight) androidx.compose.ui.text.font.FontWeight.Bold else null,
+                        fontSize = if (label == highlight) 14.sp else 10.sp, lineHeight = if (label == highlight) 15.sp else 11.sp, maxLines = 1,
                         color = when {
-                            label == active -> accent
+                            label == highlight -> accent
                             label in positions -> MaterialTheme.colors.onSurface
                             else -> MaterialTheme.colors.onSurface.copy(alpha = .44f)
                         })

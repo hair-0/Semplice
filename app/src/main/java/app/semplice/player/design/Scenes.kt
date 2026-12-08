@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedTextField
-import androidx.compose.material.Text
+import app.semplice.player.design.ScriptText as Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -54,6 +54,23 @@ internal fun TopLine(
     wordmark: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
+    val expansion = LocalPageExpansion.current
+    if (onBack != null && expansion != null) {
+        val shape = RoundedCornerShape(26.dp)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+            .glassMaterial(shape, LocalStyleSettings.current.material, .85f, LocalWallpaperLayers.current)
+            .heightIn(min = 48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            GlyphButton(Glyph.Back, stringResource(R.string.back), onBack)
+            Box(Modifier.weight(1f)) {
+                if (expansion < .45f) Text(title, style = MaterialTheme.typography.subtitle1,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            actions()
+        }
+        if (expansion >= .45f) Text(title, Modifier.padding(start = 20.dp, top = 8.dp * expansion, bottom = 8.dp * expansion),
+            style = MaterialTheme.typography.h5, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        return
+    }
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -156,7 +173,7 @@ internal fun InputDialog(
         title = { Text(title) },
         text = { OutlinedTextField(
             value = input, onValueChange = { input = it.take(maxLength) }, label = { Text(label) },
-            modifier = Modifier.fillMaxWidth(), singleLine = true,
+            modifier = Modifier.fillMaxWidth(), singleLine = true, visualTransformation = scriptInput()
         ) },
         confirmButton = { TextButton(enabled = input.isNotBlank(), onClick = { onSubmit(input.trim()) }) { Text(submitLabel) } },
         dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.cancel)) } },

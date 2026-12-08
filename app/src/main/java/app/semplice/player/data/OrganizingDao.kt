@@ -52,7 +52,7 @@ interface OrganizingDao {
     @Upsert suspend fun saveMode(mode: ListMode)
     @Upsert suspend fun saveRanks(ranks: List<ListRank>)
 
-    @Query("SELECT * FROM online_favorites")
+    @Query("SELECT * FROM online_favorites WHERE provider = 'bilibili'")
     fun onlineFavorites(): Flow<List<OnlineFavorite>>
     @Upsert suspend fun saveOnlineFavorites(rows: List<OnlineFavorite>)
     @Query("DELETE FROM online_favorites WHERE provider = :provider AND video = :video AND part = :part")
@@ -64,7 +64,7 @@ interface OrganizingDao {
     @Query("DELETE FROM search_history WHERE provider = :provider AND `key` IN (:keys)")
     suspend fun deleteSearches(provider: String, keys: List<String>)
     @Query("DELETE FROM search_history") suspend fun clearSearchHistory()
-    @Query("SELECT COUNT(*) FROM search_history") fun searchHistoryCount(): Flow<Int>
+    @Query("SELECT COUNT(*) FROM search_history WHERE provider = 'bilibili'") fun searchHistoryCount(): Flow<Int>
     @Query("""DELETE FROM search_history WHERE provider = :provider AND `key` NOT IN
         (SELECT `key` FROM search_history WHERE provider = :provider ORDER BY searchedAt DESC, `key` LIMIT 200)""")
     suspend fun pruneSearches(provider: String)

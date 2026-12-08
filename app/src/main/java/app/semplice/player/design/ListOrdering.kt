@@ -15,7 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.DropdownMenuItem
 import androidx.compose.material.MaterialTheme
-import androidx.compose.material.Text
+import app.semplice.player.design.ScriptText as Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -157,4 +157,13 @@ internal fun coverPicker(model: MainViewModel, id: String): () -> Unit {
         if (uri != null) model.changeCover(latest, uri)
     }
     return { picker.launch(arrayOf("image/*")) }
+}
+
+@Composable
+internal fun PinOnlyMenu(pinned: Boolean, onPin: () -> Unit) {
+    var show by remember { mutableStateOf(false) }
+    Box {
+        GlyphButton(Glyph.More, stringResource(R.string.more), { show = true })
+        GlassMenu(show, { show = false }) { PinMenuItem(pinned) { show = false; onPin() } }
+    }
 }

@@ -13,6 +13,9 @@ import android.provider.MediaStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.cachedIn
+import app.semplice.player.data.DiscoverModule
+import app.semplice.player.data.FontSlot
+import app.semplice.player.data.VisualStyle
 import app.semplice.player.data.AppSettings
 import app.semplice.player.data.OnlineFavorite
 import app.semplice.player.data.SearchRecord
@@ -49,13 +52,9 @@ import app.semplice.player.plugins.biliTrackId
 import app.semplice.player.plugins.downloadKey
 import app.semplice.player.plugins.parseBiliTrackKey
 import app.semplice.player.plugins.BILI_ID
-import app.semplice.player.plugins.NETEASE_ID
-import app.semplice.player.plugins.NeteaseBrowser
 import app.semplice.player.plugins.PluginSearchResult
-import app.semplice.player.plugins.asNeteaseTrack
 import app.semplice.player.plugins.PluginFailure
 import app.semplice.player.plugins.PluginIssue
-import app.semplice.player.plugins.neteaseTrackId
 import app.semplice.player.plugins.onlineMediaId
 import app.semplice.player.plugins.sourceTrackId
 import app.semplice.player.plugins.sourceKey
@@ -140,31 +139,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val history = graph.history.recent.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val pluginDownloads = graph.downloads.pluginTasks.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     internal val biliBrowser = BiliBrowser(graph.bilibili, viewModelScope, graph.biliPacer, ::biliAction)
-    internal val neteaseBrowser = NeteaseBrowser(graph.netease, viewModelScope)
     internal val searchHistoryCount = graph.db.organizing().searchHistoryCount()
     internal val downloadHistoryCount = graph.db.downloads().historyCount()
     internal fun searchHistory(source: String) = graph.db.organizing().searchHistory(source)
     internal suspend fun clearSearchHistory() = graph.db.organizing().clearSearchHistory()
     internal fun clearDownloadHistory() = runAction { graph.downloads.clearHistory() }
-    internal fun searchNetease(input: String) {
-        val query = input.trim()
-        neteaseBrowser.search(query)
-        if (query.length in 1..200) storeSearch(NETEASE_ID, "query:" + historyKeyword(query), query)
-    }
-    internal fun setNeteaseEnabled(value: Boolean) = runAction {
-        graph.settings.setNeteaseEnabled(value)
-        if (!value) neteaseBrowser.clear()
-    }
-
-    internal suspend fun playNetease(sourceId: String, result: PluginSearchResult? = null): Boolean {
-        if (!graph.settings.settings.first().neteaseEnabled) throw PluginFailure(PluginIssue.DISABLED)
-        val track = result?.takeIf { it.sourceId == sourceId }?.asNeteaseTrack()
-            ?: graph.netease.tracks(sourceId).single()
-        val audio = graph.netease.resolveAudio(track.id)
-        return playback.play(listOf(track.asMediaItem(audio.preview)), 0).also {
-            if (!it) showMessage(R.string.player_connecting)
-        }
-    }
     internal fun searchBilibili(input: String) {
         biliBrowser.search(input)
         val parsed = runCatching { parseBiliQuery(input) }.getOrNull() ?: return
@@ -268,10 +247,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         startPlayback = runAction(R.string.failed_playback) {
             val online = onlineMediaId(entry.mediaId)
                 ?: entry.videoId?.let { video -> entry.cid?.let { biliTrackId(video, it) } }
-            if (online?.providerId == NETEASE_ID) {
-                playNetease(online.sourceId)
-                return@runAction
-            }
             val localId = if (online == null) entry.mediaId else
                 withContext(Dispatchers.IO) { graph.downloads.published(online.sourceKey, online.downloadKey()) }
             val localItem = localId?.let { library.availableByIds(listOf(it))[it] }
@@ -430,10 +405,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         startPlayback?.cancel()
         startPlayback = runAction(R.string.failed_playback) {
             val id = sourceTrackId(favorite.provider, favorite.video, favorite.part) ?: return@runAction
-            if (id.providerId == NETEASE_ID) {
-                playNetease(id.sourceId)
-                return@runAction
-            }
             if (!graph.settings.settings.first().bilibiliEnabled) {
                 showMessage(R.string.bili_disabled)
                 return@runAction
@@ -460,19 +431,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun removeFromPlaylist(id: Long, track: Track) = runAction { library.removeFromPlaylist(id, track.id) }
 
-    internal fun setFont(value: app.semplice.player.data.FontChoice) = runAction { graph.settings.setFont(value) }
     internal fun setFontPercent(value: Int) = runAction { graph.settings.setFontPercent(value) }
-    internal fun setCorners(value: app.semplice.player.data.CornerChoice) = runAction { graph.settings.setCorners(value) }
     internal fun saveThemePreset(value: String) = runAction { themeImages.savePreset(value) }
     internal fun renameThemePreset(id: String, value: String) = runAction { themeImages.renamePreset(id, value) }
     internal fun updateThemePreset(id: String) = runAction { themeImages.updatePreset(id) }
     internal fun deleteThemePreset(id: String) = runAction { themeImages.deletePreset(id) }
     internal fun applyThemePreset(id: String) = runAction { themeImages.applyPreset(id) }
-    fun setGlass(value: Boolean) = runAction { graph.settings.setGlass(value) }
     fun setFollowSystem(value: Boolean, systemDark: Boolean) = runAction { graph.settings.setFollowSystem(value, systemDark) }
     fun chooseTheme(value: ThemePack, systemDark: Boolean) = runAction { graph.settings.chooseTheme(value, systemDark) }
     fun bindTheme(slot: SystemThemeSlot, value: ThemePack) = runAction { graph.settings.bindTheme(slot, value) }
     fun setAccent(value: AccentMode) = runAction { graph.settings.setAccent(value) }
+    internal val lyricLookup = graph.lyricLookup
+    internal suspend fun applyDirectLyrics(id: String, text: String) {
+        check(graph.settings.settings.first().lyricsEnabled)
+        check(library.track(id)?.available == true || playback.now.value.song?.id == id)
+        lyrics.saveText(id, text)
+        lyricChanges.value++
+    }
+    internal fun editVisual(change: (VisualStyle) -> VisualStyle) = runAction { themeImages.editVisual(change) }
+    internal fun importFont(slot: FontSlot, uri: Uri) = runAction(R.string.font_failed) { themeImages.importFont(slot, uri) }
+    internal fun setLyricsEnabled(value: Boolean) = runAction { graph.settings.setLyricsEnabled(value) }
+    internal fun setQueueNumbers(value: Boolean) = runAction { graph.settings.setQueueNumbers(value) }
+    internal fun setLongPress(value: Boolean) = runAction { graph.settings.setLongPress(value) }
+    internal fun setModules(order: List<DiscoverModule>, hidden: Set<DiscoverModule>) = runAction {
+        graph.settings.setModules(order, hidden)
+    }
     fun setAlphabet(value: Boolean) = runAction { graph.settings.setAlphabet(value) }
     fun setHistoryShortcut(value: Boolean) = runAction { graph.settings.setHistoryShortcut(value) }
     fun setDownloadsShortcut(value: Boolean) = runAction { graph.settings.setDownloadsShortcut(value) }
@@ -488,8 +471,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             graph.downloads.stopPluginTasks()
         }
     }
-    fun setLibraryOrder(value: List<LibraryCategory>, hidden: Set<LibraryCategory> = emptySet()) =
-        runAction { graph.settings.setLibraryOrder(value, hidden) }
+    fun setLibraryOrder(value: List<LibraryCategory>, hidden: Set<LibraryCategory> = emptySet(), default: LibraryCategory? = null) =
+        runAction { graph.settings.setLibraryOrder(value, hidden, default) }
     internal fun setListOrder(scope: String, order: TrackOrder) = runAction { library.setOrder(scope, order) }
     internal fun togglePin(scope: String, item: String) = runAction { library.togglePin(scope, item) }
     internal fun reorderList(scope: String, ids: List<String>) = runAction { library.reorder(scope, ids) }

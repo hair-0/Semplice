@@ -17,7 +17,7 @@ import androidx.compose.material.LinearProgressIndicator
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedButton
 import androidx.compose.material.OutlinedTextField
-import androidx.compose.material.Text
+import app.semplice.player.design.ScriptText as Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -136,15 +136,15 @@ private fun EditableTags(model: MainViewModel, track: Track) {
     ) {
         item {
             OutlinedTextField(title, { title = it.take(250) }, Modifier.fillMaxWidth().testTag("metadata-track-title"),
-                label = { Text(stringResource(R.string.metadata_track_title)) }, singleLine = true, enabled = !busy)
+                label = { Text(stringResource(R.string.metadata_track_title)) }, singleLine = true, enabled = !busy, visualTransformation = scriptInput())
         }
         item {
             OutlinedTextField(artist, { artist = it.take(250) }, Modifier.fillMaxWidth().testTag("metadata-artist"),
-                label = { Text(stringResource(R.string.metadata_artist)) }, singleLine = true, enabled = !busy)
+                label = { Text(stringResource(R.string.metadata_artist)) }, singleLine = true, enabled = !busy, visualTransformation = scriptInput())
         }
         item {
             OutlinedTextField(album, { album = it.take(250) }, Modifier.fillMaxWidth().testTag("metadata-album"),
-                label = { Text(stringResource(R.string.metadata_album)) }, singleLine = true, enabled = !busy)
+                label = { Text(stringResource(R.string.metadata_album)) }, singleLine = true, enabled = !busy, visualTransformation = scriptInput())
         }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

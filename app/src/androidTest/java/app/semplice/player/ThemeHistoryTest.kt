@@ -79,6 +79,38 @@ class ThemeHistoryTest {
         }
     }
 
+    @Test fun importedTypefaceLivesAsLongAsItsSavedPreset() = runBlocking(Dispatchers.IO) {
+        val settings = context.sempliceGraph.settings
+        val images = context.sempliceGraph.themeImages
+        val token = UUID.randomUUID().toString()
+        val label = "Font " + token
+        val asset = File.createTempFile("qa-font-", ".ttf", context.cacheDir)
+        context.resources.openRawResource(R.font.crimsontext).use { input -> asset.outputStream().use { input.copyTo(it) } }
+        images.savePreset(token)
+        val restore = settings.settings.first().themePresets.single { it.name == token }.id
+        try {
+            images.importFont(app.semplice.player.data.FontSlot.NUMBERS, Uri.fromFile(asset))
+            val key = settings.settings.first().visual.numbers
+            val font = requireNotNull(app.semplice.player.data.fontFile(context, key))
+            assertTrue(font.isFile)
+            images.savePreset(label)
+            val id = settings.settings.first().themePresets.single { it.name == label }.id
+            images.applyPreset(restore)
+            assertTrue(font.isFile)
+            images.applyPreset(id)
+            assertEquals(key, settings.settings.first().visual.numbers)
+            images.applyPreset(restore)
+            images.deletePreset(id)
+            assertTrue(!font.exists())
+        } finally {
+            images.applyPreset(restore)
+            settings.settings.first().themePresets.firstOrNull { it.name == label }?.let { images.deletePreset(it.id) }
+            images.deletePreset(restore)
+            asset.delete()
+        }
+        Unit
+    }
+
     @Test fun clearingDownloadHistoryIsCrossSourceAndNeverDeletesActiveTransfersOrPublication() = runBlocking(Dispatchers.IO) {
         val db = Room.inMemoryDatabaseBuilder(context, SempliceDatabase::class.java).build()
         try {

@@ -1,7 +1,6 @@
 package app.semplice.player.playback
 
 import app.semplice.player.plugins.BILI_ID
-import app.semplice.player.plugins.NETEASE_ID
 import app.semplice.player.plugins.mimeType
 import app.semplice.player.plugins.onlineMediaId
 import android.app.PendingIntent
@@ -57,16 +56,8 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         val graph = sempliceGraph
         val http = OkHttpDataSource.Factory(graph.pluginHttp).setUserAgent("Mozilla/5.0")
-        val neteaseHttp = OkHttpDataSource.Factory(graph.neteaseHttp).setUserAgent("Semplice")
         val source = DefaultDataSource.Factory(this) {
-            PluginAudioSource(http.createDataSource(), { provider ->
-                val settings = graph.settings.settings.first()
-                when (provider) {
-                    BILI_ID -> settings.bilibiliEnabled
-                    NETEASE_ID -> settings.neteaseEnabled
-                    else -> false
-                }
-            }, neteaseHttp.createDataSource()) { id ->
+            PluginAudioSource(http.createDataSource(), { graph.settings.settings.first().bilibiliEnabled }) { id ->
                 checkNotNull(graph.pluginSearch.providerFor(id.providerId)).resolveAudio(id)
             }
         }
@@ -133,7 +124,7 @@ class PlaybackService : MediaSessionService() {
         }
         scope.launch {
             graph.settings.settings.map {
-                buildSet { if (it.bilibiliEnabled) add(BILI_ID); if (it.neteaseEnabled) add(NETEASE_ID) }
+                buildSet { if (it.bilibiliEnabled) add(BILI_ID) }
             }.distinctUntilChanged().collect { enabled ->
                 enabledPlugins = enabled
                 fun disabled(id: String) = onlineMediaId(id)?.providerId?.let { it !in enabled } == true
@@ -230,8 +221,6 @@ class PlaybackService : MediaSessionService() {
                 else {
                     val resolved = if (item.localConfiguration != null) item else item.buildUpon().setUri(uri).apply {
                         if (provider != null) setMimeType(provider.mimeType)
-                        if (provider?.providerId == NETEASE_ID) setCustomCacheKey(neteaseGrantKey(
-                            item.clippingConfiguration.startPositionMs, item.clippingConfiguration.endPositionMs))
                     }.build()
                     if (resolved.queueIdentity() != resolved.mediaId && entries.add(resolved.queueIdentity())) resolved
                     else resolved.withQueueIdentity().also { entries.add(it.queueIdentity()) }

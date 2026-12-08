@@ -74,10 +74,21 @@ internal fun SempliceTheme(settings: AppSettings, normalSystemBars: Boolean, con
         if (normalSystemBars) updateSystemBars(context, !dark)
     }
     val wallpaper = settings.background(if (dark) ThemePack.DARK else ThemePack.LIGHT)
-    val type = remember(settings.font, settings.fontPercent) { themedTypography(settings.font, settings.fontPercent) }
-    val radius = settings.corners.radius.dp
-    CompositionLocalProvider(LocalDecorativeAccent provides accent, LocalGlassEnabled provides settings.glass,
-        LocalCornerRadius provides radius, LocalCardOpacity provides (wallpaper?.surfaceOpacity?.div(100f) ?: 1f)) {
+    val fallback = when (settings.font) {
+        FontChoice.SYSTEM -> FontFamily.Default
+        FontChoice.SANS -> FontFamily.SansSerif
+        FontChoice.SERIF -> FontFamily.Serif
+    }
+    val english = typeface(settings.visual.english, fallback)
+    val chinese = typeface(settings.visual.chinese, fallback)
+    val numbers = typeface(settings.visual.numbers, fallback)
+    val type = remember(english, settings.fontPercent) { themedTypography(english, settings.fontPercent) }
+    val card = settings.visual.card(null, settings.corners.radius, wallpaper?.surfaceOpacity ?: 100)
+    val radius = requireNotNull(card.radius).dp
+    CompositionLocalProvider(LocalDecorativeAccent provides accent, LocalGlassEnabled provides (settings.material != app.semplice.player.data.SurfaceMaterial.SOLID),
+        LocalStyleSettings provides settings, LocalNumberFont provides numbers,
+        LocalChineseFont provides chinese.takeIf { settings.visual.chinese != "system" || settings.visual.english != "system" },
+        LocalCornerRadius provides radius, LocalCardOpacity provides (requireNotNull(card.opacity) / 100f)) {
         MaterialTheme(
             colors = base,
             shapes = Shapes(RoundedCornerShape(radius / 4), RoundedCornerShape(radius / 2), RoundedCornerShape(radius)),
@@ -94,12 +105,7 @@ internal fun fixedAccent(mode: AccentMode, dark: Boolean): Color = when (mode) {
     else -> if (dark) Color(0xFFA4C5FF) else Color(0xFF174FAD)
 }
 
-private fun themedTypography(choice: FontChoice, percent: Int): Typography {
-    val family = when (choice) {
-        FontChoice.SYSTEM -> FontFamily.Default
-        FontChoice.SANS -> FontFamily.SansSerif
-        FontChoice.SERIF -> FontFamily.Serif
-    }
+private fun themedTypography(family: FontFamily, percent: Int): Typography {
     val scale = percent / 100f
     fun TextStyle.custom() = copy(fontFamily = family, fontSize = if (fontSize.isSpecified) fontSize * scale else fontSize,
         lineHeight = if (lineHeight.isSpecified) lineHeight * scale else lineHeight)
@@ -110,6 +116,7 @@ private fun themedTypography(choice: FontChoice, percent: Int): Typography {
     }
 }
 
+internal val LocalStyleSettings = staticCompositionLocalOf { AppSettings() }
 internal val LocalGlassEnabled = staticCompositionLocalOf { true }
 internal val LocalCornerRadius = staticCompositionLocalOf<Dp> { 16.dp }
 @Composable internal fun favoriteInk() = if (MaterialTheme.colors.isLight) Color(0xFFC62845) else Color(0xFFFF647C)

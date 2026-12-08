@@ -25,7 +25,7 @@ import androidx.compose.material.DropdownMenuItem
 import androidx.compose.material.LinearProgressIndicator
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedTextField
-import androidx.compose.material.Text
+import app.semplice.player.design.ScriptText as Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -40,8 +40,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.unit.LayoutDirection
@@ -127,21 +125,29 @@ internal fun SongsScene(model: MainViewModel, playingId: String?, bottom: Dp, on
 @Composable
 internal fun LibraryScene(
     model: MainViewModel, playingId: String?, bottom: Dp,
+    category: LibraryCategory?, onCategory: (LibraryCategory) -> Unit,
     onGroup: (TrackFilter, String, String) -> Unit, onPlaylist: (Long, String) -> Unit,
 ) {
-    var category by rememberSaveable { mutableStateOf(LibraryCategory.ALBUMS) }
     var editingCategories by rememberSaveable { mutableStateOf(false) }
     var starredPlaylists by rememberSaveable { mutableStateOf(false) }
     var onlineFavorites by rememberSaveable { mutableStateOf(false) }
     val preferences by model.settings.collectAsStateWithLifecycle()
     val visible = preferences.visibleLibraryCategories
-    val current = category.takeIf { it in visible } ?: visible.first()
-    LaunchedEffect(current) { if (category != current) category = current }
+    val current = (category ?: preferences.defaultLibrary).takeIf { it in visible } ?: visible.first()
+    if (editingCategories) {
+        EditLibraryCategories(preferences.libraryOrder, preferences.hiddenLibraryCategories, preferences.defaultLibrary, bottom,
+            { editingCategories = false }) { order, hidden, preferred ->
+            model.setLibraryOrder(order, hidden, preferred)
+            onCategory(preferred)
+            editingCategories = false
+        }
+        return
+    }
     TopLine(stringResource(R.string.nav_library)) {
         GlyphButton(Glyph.Edit, stringResource(R.string.edit_library_tabs), { editingCategories = true },
             Modifier.testTag("library-edit-tabs"))
     }
-    LibraryCategories(visible, current) { category = it }
+    LibraryCategories(visible, current, onCategory)
     when (current) {
         LibraryCategory.FAVORITES -> {
             val scope = if (onlineFavorites) "favorites:online" else TrackSelection(TrackFilter.FAVORITES).scope
@@ -168,15 +174,7 @@ internal fun LibraryScene(
         else -> GroupList(model, current.group, bottom, onGroup)
     }
 
-    if (editingCategories) EditLibraryCategories(preferences.libraryOrder, preferences.hiddenLibraryCategories,
-        { editingCategories = false }) { order, hidden ->
-        if (category in hidden) {
-            val index = order.indexOf(category).coerceAtLeast(0)
-            category = (order.drop(index + 1) + order.take(index)).first { it !in hidden }
-        }
-        model.setLibraryOrder(order, hidden)
-        editingCategories = false
-    }
+
 }
 
 @Composable
@@ -209,8 +207,9 @@ private fun SortMenu(order: TrackOrder, onSort: (TrackOrder) -> Unit) {
 
 @Composable
 private fun CollectionRow(glyph: Glyph, name: String, count: Int, pinned: Boolean, pin: () -> Unit, onClick: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(onClick = onClick)
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).rowActions(active = menu, open = onClick) { menu = true }
             .padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.clip(RoundedCornerShape(8.dp)).background(LocalDecorativeAccent.current.copy(alpha = .15f))
@@ -223,7 +222,10 @@ private fun CollectionRow(glyph: Glyph, name: String, count: Int, pinned: Boolea
                 style = MaterialTheme.typography.caption, color = supportingColor())
         }
         if (pinned) GlyphIcon(Glyph.StarOn, tint = LocalDecorativeAccent.current, size = 15.dp)
-        PinOnlyMenu(pinned, pin)
+        Box {
+            GlyphButton(Glyph.More, stringResource(R.string.more), { menu = true })
+            GlassMenu(menu, { menu = false }) { PinMenuItem(pinned) { menu = false; pin() } }
+        }
     }
     Divider(Modifier.padding(start = 72.dp), color = MaterialTheme.colors.onSurface.copy(alpha = .08f))
 }
@@ -254,15 +256,6 @@ private fun GroupList(
 }
 
 @Composable
-internal fun PinOnlyMenu(pinned: Boolean, onPin: () -> Unit) {
-    var show by remember { mutableStateOf(false) }
-    Box {
-        GlyphButton(Glyph.More, stringResource(R.string.more), { show = true })
-        GlassMenu(show, { show = false }) { PinMenuItem(pinned) { show = false; onPin() } }
-    }
-}
-
-@Composable
 private fun OnlineFavoritesList(model: MainViewModel, entries: List<OnlineFavorite>, ranks: Map<String, ListRank>,
     scope: String, bottom: Dp) {
     LazyColumn(contentPadding = PaddingValues(bottom = bottom + 8.dp)) {
@@ -273,7 +266,7 @@ private fun OnlineFavoritesList(model: MainViewModel, entries: List<OnlineFavori
                 .padding(start = 20.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(row.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(row.artist.ifBlank { stringResource(if (row.provider == "netease") R.string.netease_search else R.string.bili_name) },
+                    Text(row.artist.ifBlank { stringResource(R.string.bili_name) },
                         color = supportingColor(), style = MaterialTheme.typography.caption)
                 }
                 if (ranks[row.key]?.pinned == true) GlyphIcon(Glyph.StarOn, size = 15.dp)
@@ -370,7 +363,7 @@ private fun PlaylistSongPicker(model: MainViewModel, playlistId: Long, onClose: 
         text = {
             Column {
                 OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(),
-                    label = { Text(stringResource(R.string.playlist_filter_songs)) }, singleLine = true)
+                    label = { Text(stringResource(R.string.playlist_filter_songs)) }, singleLine = true, visualTransformation = scriptInput())
                 LazyColumn(Modifier.heightIn(max = 280.dp).testTag("playlist-song-picker")) {
                     items(songs.itemCount, key = songs.itemKey { it.id }) { index ->
                         val track = songs[index] ?: return@items
@@ -439,13 +432,7 @@ internal fun SongList(
     }
     val favorites by model.favorites.collectAsStateWithLifecycle()
     val ranks = if (selection.scope.isNotBlank()) listRanks(model, selection.scope) else emptyMap()
-    val measurer = rememberTextMeasurer()
-    val numberStyle = MaterialTheme.typography.caption.copy(fontFeatureSettings = "tnum")
-    val density = LocalDensity.current
-    val digits = (numberCount ?: 1).toString().length.coerceAtLeast(1)
-    val numberWidth = remember(measurer, numberStyle, density, digits) {
-        with(density) { measurer.measure("8".repeat(digits), numberStyle).size.width.toDp() + 6.dp }
-    }
+    val numberWidth = rankWidth(numberCount ?: 1)
     Box(Modifier.fillMaxSize()) {
         val awaitingJump = jumpPending && songs.itemCount == 0 && songs.loadState.refresh is LoadState.Loading
         if (awaitingJump) {
@@ -474,13 +461,18 @@ internal fun SongList(
             }
         }
         if (alphabet.isNotEmpty()) {
+            val sorted = remember(alphabet) { alphabet.entries.sortedBy { it.value } }
+            val currentLetter by remember(list, sorted, headerCount) { androidx.compose.runtime.derivedStateOf {
+                val rank = (list.firstVisibleItemIndex - headerCount).coerceAtLeast(0)
+                sorted.lastOrNull { it.value <= rank }?.key
+            } }
             AlphabetRail(alphabet, { target ->
                 // The Room alphabet can reflect a new track before the currently
                 // displayed paging snapshot does. Let the new pager resolve its rank.
                 requestedRank = target
                 jumpPending = true
                 jumpGeneration++
-            }, Modifier.align(Alignment.CenterEnd).padding(top = 4.dp, bottom = bottom + 8.dp))
+            }, Modifier.align(Alignment.CenterEnd).padding(top = 4.dp, bottom = bottom + 8.dp), currentLetter)
         }
     }
 }
@@ -491,7 +483,8 @@ private fun TrackRow(
     allowPlaylistActions: Boolean, scope: String, pinned: Boolean, checked: Boolean, selecting: Boolean,
     number: Int?, numberWidth: Dp, onPlay: () -> Unit,
 ) {
-    var menu by remember { mutableStateOf(false) }
+    var menu by remember(track.id) { mutableStateOf(false) }
+    val edit = LocalEditTrack.current
     var playlistPicker by rememberSaveable { mutableStateOf(false) }
     var createPlaylist by rememberSaveable { mutableStateOf(false) }
     val color = MaterialTheme.colors
@@ -499,14 +492,11 @@ private fun TrackRow(
     Row(
         Modifier.fillMaxWidth().heightIn(min = 65.dp)
             .background(if (playing || checked) LocalDecorativeAccent.current.copy(alpha = .18f) else color.background.copy(alpha = 0f))
-            .clickable(onClickLabel = stringResource(if (selecting) R.string.select_songs else R.string.play), onClick = onPlay)
-            .testTag("track:" + track.id).padding(start = 20.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
+            .rowActions(!selecting, menu, onPlay) { menu = true }
+            .testTag("track:" + track.id).padding(start = if (number != null) 4.dp else 16.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (number != null) Text(number.toString(),
-            Modifier.width(numberWidth).padding(end = 5.dp).testTag("song-number:" + track.id),
-            color = supportingColor(), style = MaterialTheme.typography.caption.copy(fontFeatureSettings = "tnum"),
-            textAlign = TextAlign.End, maxLines = 1)
+        if (number != null) RankLabel(number, numberWidth, "song-number:" + track.id)
         Artwork(track, model.covers, if (number == null) 46.dp else 38.dp)
         Column(Modifier.weight(1f).padding(start = 10.dp, end = 4.dp)) {
             Text(track.title.ifBlank { stringResource(R.string.unknown_title) }, style = MaterialTheme.typography.subtitle1,
@@ -522,6 +512,7 @@ private fun TrackRow(
             GlyphButton(Glyph.More, stringResource(R.string.more), { menu = true },
                 modifier = Modifier.testTag("track-menu:" + track.id))
             GlassMenu(menu, { menu = false }) {
+                DropdownMenuItem({ menu = false; edit(track.id) }) { Text(stringResource(R.string.metadata_title)) }
                 if (scope.isNotBlank()) PinMenuItem(pinned) { menu = false; model.togglePin(scope, track.id) }
                 DropdownMenuItem({ menu = false; chooseCover() }) { Text(stringResource(R.string.cover_change)) }
                 DropdownMenuItem({ menu = false; model.changeCover(track.id, null) }) { Text(stringResource(R.string.cover_reset)) }

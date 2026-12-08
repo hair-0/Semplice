@@ -5,6 +5,21 @@ import android.os.Build
 import android.view.View
 import android.view.WindowManager
 import androidx.annotation.RequiresApi
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material.AlertDialog
@@ -53,10 +68,27 @@ internal fun GlassAlert(onDismissRequest: () -> Unit, confirmButton: @Composable
 @Composable
 internal fun GlassMenu(expanded: Boolean, onDismissRequest: () -> Unit, modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit) {
-    val shape = androidx.compose.foundation.shape.RoundedCornerShape(LocalCornerRadius.current)
-    MaterialTheme(colors = MaterialTheme.colors.copy(surface = frostedSurface()),
-        shapes = MaterialTheme.shapes.copy(medium = shape)) {
-        DropdownMenu(expanded, onDismissRequest, modifier, content = content)
+    if (!expanded) return
+    val margin = with(LocalDensity.current) { 8.dp.roundToPx() }
+    val anchor = remember(margin) {
+        object : PopupPositionProvider {
+            override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection,
+                popupContentSize: IntSize): IntOffset {
+                val x = if (layoutDirection == LayoutDirection.Ltr) anchorBounds.right - popupContentSize.width else anchorBounds.left
+                val below = anchorBounds.bottom + margin
+                val y = if (below + popupContentSize.height <= windowSize.height - margin) below
+                    else anchorBounds.top - margin - popupContentSize.height
+                return IntOffset(x.coerceIn(margin, maxOf(margin, windowSize.width - popupContentSize.width - margin)),
+                    y.coerceIn(margin, maxOf(margin, windowSize.height - popupContentSize.height - margin)))
+            }
+        }
+    }
+    val shape = RoundedCornerShape(LocalCornerRadius.current.coerceIn(8.dp, 32.dp))
+    Popup(anchor, onDismissRequest, properties = PopupProperties(focusable = true)) {
+        val maxHeight = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp - 64.dp).coerceAtLeast(72.dp)
+        Column(modifier.widthIn(min = 176.dp, max = 300.dp).heightIn(max = maxHeight)
+            .shadow(9.dp, shape).glassMaterial(shape, LocalStyleSettings.current.material, 1f, LocalPageLayers.current)
+            .verticalScroll(rememberScrollState()).padding(vertical = 6.dp), content = content)
     }
 }
 

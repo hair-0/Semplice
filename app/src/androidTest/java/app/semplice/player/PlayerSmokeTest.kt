@@ -100,7 +100,7 @@ class PlayerSmokeTest {
     }
 
     @Test fun nativeBottomBarUsesTheCorrectRenderingPath() {
-        val preferred = if (Build.VERSION.SDK_INT >= 33) "glass-bottom" else "solid-bottom"
+        val preferred = if (Build.VERSION.SDK_INT >= 33) "glass-bottom" else if (Build.VERSION.SDK_INT >= 31) "frosted-bottom" else "solid-bottom"
         waitForTag(preferred)
         compose.onNodeWithTag("tab-Songs").assertIsSelected()
         compose.onNodeWithTag("tab-Library").assertIsDisplayed()
@@ -109,7 +109,11 @@ class PlayerSmokeTest {
             try {
                 compose.onNodeWithTag("tab-Settings").performClick()
                 compose.onNodeWithTag("settings-open-THEME").performClick()
-                compose.onNodeWithTag("setting-glass").performClick()
+                compose.onNodeWithTag("settings-THEME").performScrollToIndex(2)
+                compose.onNodeWithTag("material-SOLID").assertIsDisplayed().performClick()
+                compose.waitUntil(10_000) {
+                    runBlocking { graph.settings.settings.first().material == app.semplice.player.data.SurfaceMaterial.SOLID }
+                }
                 waitForTag("solid-bottom")
                 compose.onNodeWithTag("tab-Songs").performClick()
                 dragFromSongsToSearch()
@@ -141,7 +145,7 @@ class PlayerSmokeTest {
         compose.onNodeWithTag("tab-Songs").assertIsSelected()
         strip.performTouchInput { up() }
         compose.onNodeWithTag("tab-Search").assertIsSelected()
-        compose.onNodeWithTag("search-placeholder").assertIsDisplayed()
+        compose.onNodeWithTag("discover-BILIBILI").assertIsDisplayed()
     }
 
     @Test fun playsFourFormatsAndRemovesDeletedTracksWithoutWholeLibraryPermission() {
@@ -231,10 +235,11 @@ class PlayerSmokeTest {
     }
 
     @Test fun libraryChipsOnlyReorderInEditorAndPreserveCurrentCategory() {
-        runBlocking { graph.settings.setLibraryOrder(LibraryCategory.entries) }
+        runBlocking { graph.settings.setLibraryOrder(LibraryCategory.entries, default = LibraryCategory.PLAYLISTS) }
         try {
             compose.onNodeWithTag("tab-Library").performClick()
             val strip = compose.onNodeWithTag("library-category-strip")
+            strip.performScrollToIndex(0)
             val bounds = strip.fetchSemanticsNode().boundsInRoot
             val album = compose.onNodeWithTag("library-ALBUMS").fetchSemanticsNode().boundsInRoot.center - bounds.topLeft
             val artist = compose.onNodeWithTag("library-ARTISTS").fetchSemanticsNode().boundsInRoot.center - bounds.topLeft
@@ -258,14 +263,16 @@ class PlayerSmokeTest {
             }
             compose.onNodeWithTag("save-library-order").performClick()
             compose.waitUntil(10_000) { runBlocking { graph.settings.settings.first().libraryOrder.first() } == LibraryCategory.ARTISTS }
-            compose.onNodeWithTag("library-ALBUMS").assertIsSelected()
+            compose.onNodeWithTag("library-PLAYLISTS").assertIsSelected()
             compose.onNodeWithTag("library-edit-tabs").performClick()
+            compose.onNodeWithTag("category-default-ARTISTS").performClick()
             compose.onNodeWithTag("category-show-ALBUMS").performClick()
             compose.onNodeWithTag("save-library-order").performClick()
             compose.waitUntil(10_000) { LibraryCategory.ALBUMS in runBlocking { graph.settings.settings.first().hiddenLibraryCategories } }
             compose.onNodeWithTag("library-ALBUMS").assertDoesNotExist()
+            compose.onNodeWithTag("library-ARTISTS").assertIsSelected()
         } finally {
-            runBlocking { graph.settings.setLibraryOrder(LibraryCategory.entries) }
+            runBlocking { graph.settings.setLibraryOrder(LibraryCategory.entries, default = LibraryCategory.PLAYLISTS) }
         }
     }
 
@@ -434,6 +441,7 @@ class PlayerSmokeTest {
     @Test fun searchUsesOnlyThePluginEntryAndBackReturnsToSearch() {
         runBlocking { graph.settings.setBilibiliEnabled(false) }
         compose.onNodeWithTag("tab-Search").performClick()
+        compose.onNodeWithTag("discover-BILIBILI").performClick()
         compose.onNodeWithTag("search-field").assertDoesNotExist()
         compose.onNodeWithTag("search-manage-plugins").performClick()
         compose.onNodeWithTag("tab-Settings").assertIsSelected()
@@ -442,7 +450,7 @@ class PlayerSmokeTest {
         compose.onNodeWithContentDescription(context.getString(R.string.back)).performClick()
         compose.onNodeWithTag("tab-Search").assertIsSelected()
         waitForTag("search-placeholder")
-        assertEquals(setOf("bilibili", "netease"), graph.pluginSearch.providerIds)
+        assertEquals(setOf("bilibili"), graph.pluginSearch.providerIds)
         assertTrue(!runBlocking { graph.settings.settings.first().bilibiliEnabled })
     }
 
@@ -459,6 +467,7 @@ class PlayerSmokeTest {
                 dao.saveSearch(app.semplice.player.data.SearchRecord("netease", other, "QA NetEase", 300L))
             }
             compose.onNodeWithTag("tab-Search").performClick()
+            compose.onNodeWithTag("discover-BILIBILI").performClick()
             waitForTag("bili-search-input")
             compose.onNodeWithTag("bili-search-input").performTextReplacement("A draft")
             compose.onNodeWithTag("bili-search-clear").performClick()
@@ -473,8 +482,7 @@ class PlayerSmokeTest {
             compose.onNodeWithText(context.getString(R.string.remove)).performClick()
             compose.waitUntil(10_000) { runBlocking { dao.searchHistoryCount().first() } == 0 }
             compose.onNodeWithText(context.getString(R.string.done)).performClick()
-            compose.onNodeWithTag("search-source-netease").performClick()
-            compose.onNodeWithTag("bili-search-submit").assertDoesNotExist()
+            compose.onNodeWithTag("search-source-netease").assertDoesNotExist()
             compose.onNodeWithTag("search-downloads").performClick()
             compose.onNodeWithTag("plugin-downloads").assertIsDisplayed()
         } finally {

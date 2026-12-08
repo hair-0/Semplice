@@ -15,7 +15,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.MaterialTheme
-import androidx.compose.material.Text
+import app.semplice.player.design.ScriptText as Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,7 +48,7 @@ internal fun AppearanceHeading(text: String) {
 }
 
 @Composable
-internal fun ThemeCards(settings: AppSettings, onChoose: (ThemePack, Boolean) -> Unit) {
+internal fun ThemeCards(model: app.semplice.player.MainViewModel, settings: AppSettings, onChoose: (ThemePack, Boolean) -> Unit) {
     val systemDark = isSystemInDarkTheme()
     val follow = settings.theme == ThemeMode.SYSTEM
     AppearanceHeading(stringResource(R.string.theme_cards))
@@ -69,7 +69,6 @@ internal fun ThemeCards(settings: AppSettings, onChoose: (ThemePack, Boolean) ->
             })
             val edge = if (selected) LocalDecorativeAccent.current else MaterialTheme.colors.onSurface.copy(alpha = .18f)
             val fill = if (dark) Color(0xFF191B20) else Color(0xFFFAFAF8)
-            val chip = if (dark) Color(0xFF31343E) else Color.White
             val ink = if (dark) Color.White else Color.Black
             val shape = RoundedCornerShape(12.dp)
             Column(
@@ -78,14 +77,8 @@ internal fun ThemeCards(settings: AppSettings, onChoose: (ThemePack, Boolean) ->
                     .testTag("theme-" + pack.name).semantics { stateDescription = state }
                     .padding(8.dp),
             ) {
-                Box(Modifier.fillMaxWidth().height(74.dp).clip(RoundedCornerShape(6.dp)).background(fill)) {
-                    Column(Modifier.align(Alignment.CenterStart).padding(start = 9.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(Modifier.fillMaxWidth(.42f).height(4.dp).background(ink.copy(alpha = .55f)))
-                        Box(Modifier.fillMaxWidth(.82f).height(20.dp).clip(RoundedCornerShape(7.dp)).background(chip))
-                        Box(Modifier.fillMaxWidth(.66f).height(12.dp).clip(RoundedCornerShape(8.dp))
-                            .background(fixedAccent(settings.accent, dark).copy(alpha = .3f)))
-                    }
+                Box(Modifier.fillMaxWidth()) {
+                    PresetSample(model, settings.snapshot(), dark, Modifier.fillMaxWidth(), small = true)
                     if (selected) {
                         Row(Modifier.align(Alignment.TopEnd).padding(4.dp).clip(RoundedCornerShape(12.dp))
                             .background(fill).padding(horizontal = 4.dp, vertical = 3.dp),

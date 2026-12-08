@@ -16,7 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Divider
 import androidx.compose.material.MaterialTheme
-import androidx.compose.material.Text
+import app.semplice.player.design.ScriptText as Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -55,10 +55,9 @@ internal fun HomeShortcuts(model: MainViewModel, showHistory: Boolean, showDownl
 
 @Composable
 private fun Shortcut(icon: Glyph, title: String, subtitle: String?, tag: String, open: () -> Unit) {
-    val shape = RoundedCornerShape(12.dp)
+    val card = if (tag == "songs-history") app.semplice.player.data.HomeCard.HISTORY else app.semplice.player.data.HomeCard.DOWNLOADS
     val accent = LocalDecorativeAccent.current
-    Row(Modifier.fillMaxWidth().heightIn(min = if (subtitle == null) 52.dp else 64.dp).clip(shape)
-        .background(themeCardColor()).clickable(role = Role.Button, onClick = open).testTag(tag)
+    Row(Modifier.fillMaxWidth().heightIn(min = if (subtitle == null) 52.dp else 64.dp).glassCard(card).clickable(role = Role.Button, onClick = open).testTag(tag)
         .padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)).background(accent.copy(alpha = .14f)),
             contentAlignment = Alignment.Center) { GlyphIcon(icon, tint = accent, size = 21.dp) }

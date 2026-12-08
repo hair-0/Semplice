@@ -36,12 +36,10 @@ data class PluginTrack(
     val artwork: HttpUrl? = null,
 )
 
-data class PreviewClip(val startMs: Long, val endMs: Long)
-data class PluginAudio(val urls: List<HttpUrl>, val referer: String, val preview: PreviewClip? = null)
+data class PluginAudio(val urls: List<HttpUrl>, val referer: String)
 
 internal fun sourceTrackId(provider: String, source: String, track: String): PluginTrackId? = when (provider) {
     BILI_ID -> biliTrackId(source, track)
-    NETEASE_ID -> if (source == track) neteaseTrackId(source) else null
     else -> null
 }
 
