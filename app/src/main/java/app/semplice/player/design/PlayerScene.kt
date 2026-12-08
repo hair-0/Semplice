@@ -21,6 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.Divider
 import androidx.compose.material.DropdownMenuItem
@@ -32,6 +33,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -143,9 +145,9 @@ private fun QueueRow(model: MainViewModel, song: QueueSong, rank: Int?, numberWi
         if (rank != null) RankLabel(rank, numberWidth, "queue-number:" + song.entryId)
         if (editing) Checkbox(selected, { onPlay() }, Modifier.testTag("queue-select:" + song.entryId))
         else Box(contentAlignment = Alignment.Center) {
-            Artwork(track, model.covers, 34.dp)
+            CoverImage(playerArtwork(model, song, track, 128), Modifier.size(34.dp).clip(artworkShape()))
             if (playing) Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .50f),
-                RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
+                artworkShape()), contentAlignment = Alignment.Center) {
                 GlyphIcon(Glyph.Play, tint = androidx.compose.ui.graphics.Color.White, size = 17.dp)
             }
         }

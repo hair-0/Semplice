@@ -189,7 +189,7 @@ class LibraryRepository(
     internal suspend fun originalTags(id: String): TrackTags? =
         dao.overrideFor(id)?.originalTags() ?: dao.track(id)?.tags()
 
-    internal suspend fun saveMetadata(id: String, tags: TrackTags?, written: Boolean = false): Track? =
+    internal suspend fun saveMetadata(id: String, tags: TrackTags?, written: Boolean = false, writtenFields: Set<String>? = null): Track? =
         withContext(Dispatchers.IO) {
             scanLock.withLock {
                 db.withTransaction {
@@ -203,10 +203,16 @@ class LibraryRepository(
                     }
                     val next = if (tags == null) original else tags.normalized().also { edit ->
                         require(edit.title.isNotBlank())
-                        val base = if (written) edit else original
-                        dao.saveOverrides(listOf(MetadataOverride(id,
-                            edit.title.takeUnless { written }, edit.artist.takeUnless { written }, edit.album.takeUnless { written },
-                            base.title, base.artist, base.album, written || saved?.fileBacked == true)))
+                        fun wrote(field: String) = written && (writtenFields == null || field in writtenFields)
+                        fun localOverride(field: String, value: String, previous: String?) =
+                            if (!written) value else if (wrote(field)) null else previous
+                        if (!written || writtenFields == null || writtenFields.isNotEmpty()) {
+                            dao.saveOverrides(listOf(MetadataOverride(id,
+                                localOverride("TITLE", edit.title, saved?.title), localOverride("ARTIST", edit.artist, saved?.artist),
+                                localOverride("ALBUM", edit.album, saved?.album), if (wrote("TITLE")) edit.title else original.title,
+                                if (wrote("ARTIST")) edit.artist else original.artist, if (wrote("ALBUM")) edit.album else original.album,
+                                written || saved?.fileBacked == true)))
+                        }
                     }
                     old.withTags(next).also { dao.upsertTracks(listOf(it)) }
                 }

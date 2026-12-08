@@ -1,5 +1,7 @@
 package app.semplice.player.design
 
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
@@ -54,21 +56,11 @@ internal fun DiscoverScene(model: MainViewModel, bottom: Dp, open: (DiscoverModu
         TopLine(stringResource(R.string.discover_edit), { editing = false }) {
             GlyphButton(Glyph.Check, stringResource(R.string.save), { model.setModules(order, hidden); editing = false })
         }
-        TrackedColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = bottom + 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(order, key = { it.name }) { module ->
-                val index = order.indexOf(module)
-                Row(Modifier.fillMaxWidth().glassMaterial(androidx.compose.foundation.shape.RoundedCornerShape(LocalCornerRadius.current),
-                    app.semplice.player.data.SurfaceMaterial.LIQUID, .64f, LocalWallpaperLayers.current)
-                    .padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    GlyphIcon(module.icon, size = 18.dp)
-                    Text(stringResource(module.label), Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.body2)
-                    Switch(module !in hidden, { hidden = if (it) hidden - module else hidden + module })
-                    val move: (Int) -> Unit = { by -> order = order.toMutableList().apply { removeAt(index); add(index + by, module) } }
-                    IconButton({ move(-1) }, enabled = index > 0) { GlyphIcon(Glyph.Up, stringResource(R.string.move_earlier), size = 16.dp) }
-                    IconButton({ move(1) }, enabled = index < order.lastIndex) { GlyphIcon(Glyph.ArrowDown, stringResource(R.string.move_later), size = 16.dp) }
-                }
-            }
+        ReorderRows(order, { order = it }, padding = PaddingValues(start = 12.dp, end = 12.dp, bottom = bottom + 12.dp),
+            label = { stringResource(it.label) }) { module ->
+            GlyphIcon(module.icon, size = 18.dp)
+            Text(stringResource(module.label), Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.body2)
+            Switch(module !in hidden, { hidden = if (it) hidden - module else hidden + module })
         }
         return
     }
@@ -76,15 +68,9 @@ internal fun DiscoverScene(model: MainViewModel, bottom: Dp, open: (DiscoverModu
         GlyphButton(Glyph.Edit, stringResource(R.string.discover_edit), { editing = true })
         GlyphButton(Glyph.Puzzle, stringResource(R.string.plugin_management), plugins, Modifier.testTag("discover-plugins"))
     }
-    TrackedColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottom + 8.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    TrackedColumn(contentPadding = PaddingValues(bottom = bottom + 8.dp)) {
         items(prefs.discoverOrder.filterNot { it in prefs.hiddenModules }, key = { it.name }) { module ->
-            Row(Modifier.fillMaxWidth().glassCard().clickable { open(module) }.heightIn(min = 64.dp)
-                .padding(horizontal = 16.dp).testTag("discover-" + module.name), verticalAlignment = Alignment.CenterVertically) {
-                GlyphIcon(module.icon, tint = LocalDecorativeAccent.current)
-                Text(stringResource(module.label), Modifier.weight(1f).padding(horizontal = 14.dp))
-                GlyphIcon(Glyph.Forward, size = 18.dp)
-            }
+            SettingRow(stringResource(module.label), null, module.icon, "discover-" + module.name) { open(module) }
         }
     }
 
@@ -95,9 +81,19 @@ internal fun TrackToolScene(module: DiscoverModule, model: MainViewModel, now: N
     back: () -> Unit, plugins: () -> Unit) {
     val ai by model.aiEnabled.collectAsStateWithLifecycle()
     val enabled = if (module == DiscoverModule.LYRICS) LocalStyleSettings.current.lyricsEnabled else ai
-    var task by rememberSaveable { mutableStateOf(LibraryTask.METADATA) }
+    val workflowPrefs by model.workflow.preferences.collectAsStateWithLifecycle(app.semplice.player.ai.WorkflowPreferences())
+    val task = LibraryTask.entries.find { it.name == workflowPrefs.mode } ?: LibraryTask.METADATA
+    var batch by rememberSaveable { mutableStateOf(false) }
+    if (module == DiscoverModule.AI && enabled && batch) {
+        WorkflowScene(model, bottom) { batch = false }
+        return
+    }
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }
-    BackOnly(back)
+    if (module == DiscoverModule.AI && enabled) {
+        TopLine(stringResource(R.string.ai_tools), back) {
+            GlyphButton(Glyph.MultiSelect, stringResource(R.string.workflow_batch), { batch = true }, Modifier.testTag("workflow-open"))
+        }
+    } else BackOnly(back)
     if (!enabled) {
         EmptyScene(module.icon, stringResource(module.label), stringResource(R.string.enable_module)) {
             TextButton(plugins) { Text(stringResource(R.string.plugin_management)) }
@@ -114,10 +110,38 @@ internal fun TrackToolScene(module: DiscoverModule, model: MainViewModel, now: N
         } }
     }
     if (module == DiscoverModule.AI) {
-        Text(stringResource(R.string.ai_toolbox_hint), Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.subtitle2)
-        androidx.compose.foundation.lazy.LazyRow(contentPadding = PaddingValues(horizontal = 10.dp)) {
-            items(LibraryTask.entries) { action -> ChoicePill(stringResource(action.label), action == task, { task = action }) }
+        var expanded by remember { mutableStateOf(false) }
+        var edit by remember { mutableStateOf(false) }
+        val ordered = remember(workflowPrefs.modeOrder) {
+            (workflowPrefs.modeOrder.mapNotNull { name -> LibraryTask.entries.find { it.name == name } } + LibraryTask.entries).distinct()
         }
+        Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { expanded = !expanded }.testTag("workflow-mode")
+            .heightIn(min = 48.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(task.label), Modifier.weight(1f))
+            GlyphIcon(if (expanded) Glyph.Up else Glyph.Down, stringResource(R.string.ai_tools))
+        }
+        if (expanded) TrackedColumn(Modifier.fillMaxWidth().heightIn(max = 250.dp)) {
+            items(ordered, key = { it.name }) { action ->
+                Row(Modifier.fillMaxWidth().selectable(selected = task == action, role = Role.RadioButton, onClick = {
+                    model.workflow.preferences { it.copy(mode = action.name) }; expanded = false
+                }).heightIn(min = 48.dp).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(action.label), Modifier.weight(1f))
+                    if (task == action) GlyphIcon(Glyph.Check)
+                }
+            }
+            item { TextButton({ edit = true }) { Text(stringResource(R.string.workflow_mode_order)) } }
+        }
+        if (edit) {
+            var draft by remember { mutableStateOf(ordered) }
+            GlassAlert({ edit = false }, title = { Text(stringResource(R.string.workflow_mode_order)) }, text = {
+                ReorderRows(draft, { draft = it }, Modifier.heightIn(max = 340.dp), label = { stringResource(it.label) }) { action ->
+                    Text(stringResource(action.label), Modifier.weight(1f))
+                }
+            }, confirmButton = { TextButton({
+                model.workflow.preferences { it.copy(modeOrder = draft.map(LibraryTask::name)) }; edit = false; expanded = false
+            }) { Text(stringResource(R.string.save)) } }, dismissButton = { TextButton({ edit = false }) { Text(stringResource(R.string.cancel)) } })
+        }
+        Spacer(Modifier.height(16.dp))
     }
     val songs = remember { model.library.tracks(TrackSelection()) }.collectAsLazyPagingItems()
     val numberWidth = rankWidth(songs.itemCount)

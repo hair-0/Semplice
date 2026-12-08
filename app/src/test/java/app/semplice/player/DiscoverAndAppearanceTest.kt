@@ -21,8 +21,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DiscoverAndAppearanceTest {
+    @Test fun newAndOlderSettingsDefaultToListsAndRetainExplicitGridChoices() {
+        for (style in listOf(AppSettings().visual,
+            Json.decodeFromString<VisualStyle>("""{"coverRadius":8}"""))) {
+            assertFalse(style.inlineShortcuts)
+            assertTrue(style.gridLibrary.isEmpty())
+        }
+        val chosen = Json.decodeFromString<VisualStyle>("""{"inlineShortcuts":true,"gridLibrary":["ALBUMS"]}""")
+        assertTrue(chosen.inlineShortcuts)
+        assertEquals(setOf("ALBUMS"), chosen.gridLibrary)
+        assertEquals(chosen, Json.decodeFromString<VisualStyle>(Json.encodeToString(chosen)))
+    }
+
     @Test fun oldPresetsAndIndividualCardsKeepTheirInheritedValues() {
         val legacy = Json.decodeFromString<ThemeAppearance>("""{"glass":false,"theme":"SYSTEM","dayTheme":"LIGHT","nightTheme":"DARK","accent":"BLUE","corners":"SMALL"}""")
+        assertFalse(legacy.visual.inlineShortcuts)
+        assertTrue(legacy.visual.gridLibrary.isEmpty())
         assertEquals("script", legacy.visual.numbers)
         assertEquals(8, legacy.visual.card(null, legacy.corners.radius, 70).radius)
         assertEquals(LibraryCategory.PLAYLISTS, AppSettings().defaultLibrary)
@@ -58,6 +72,14 @@ class DiscoverAndAppearanceTest {
         val versions = client.read(result)
         assertEquals(listOf(null, null), parseLyrics(versions.plain).map { it.timeMs })
         assertEquals(listOf(1000L, 2000L), parseLyrics(versions.timed).map { it.timeMs })
+    }
+
+    @Test fun sameTitleByAnotherArtistAlwaysRequiresReviewInAWorkflow() = runTest {
+        val client = lookup { _, response ->
+            response.body("""[{"id":9,"trackName":"Orbit","artistName":"Different artist","syncedLyrics":"[00:01]one"}]""".toResponseBody())
+        }
+        assertFalse(requireNotNull(client.bestMatch("Orbit", "Artist", 4000, listOf(LyricSource.LRCLIB))).verified)
+        assertTrue(requireNotNull(client.bestMatch("Orbit", "Different artist", 4000, listOf(LyricSource.LRCLIB))).verified)
     }
 
     @Test fun kugouDownloadsOnlyTheChosenMatchAndRespectsRetryAfter() = runTest {

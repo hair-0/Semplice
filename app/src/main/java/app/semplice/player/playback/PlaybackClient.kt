@@ -42,10 +42,15 @@ class PlaybackClient(private val app: Context) {
     private var future: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
 
+    private val clockRevision = MutableStateFlow(0L)
+    internal val positionChanges = clockRevision.asStateFlow()
+    internal val isAdvancing get() = controller?.isPlaying == true
+
     private val events = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             if (events.contains(Player.EVENT_TIMELINE_CHANGED)) readQueue(player)
             readNow(player)
+            clockRevision.value++
         }
     }
 
@@ -72,6 +77,7 @@ class PlaybackClient(private val app: Context) {
                 active.addListener(events)
                 readQueue(active)
                 readNow(active)
+                clockRevision.value++
             }
         }, ContextCompat.getMainExecutor(app))
     }

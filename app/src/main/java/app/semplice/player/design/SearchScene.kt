@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -39,8 +38,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -277,15 +274,10 @@ internal fun SearchHistoryDialog(model: MainViewModel, provider: String, close: 
 }
 
 @Composable
-internal fun SearchArtwork(model: MainViewModel, url: String?) {
+internal fun SearchArtwork(model: MainViewModel, url: String?, modifier: Modifier = Modifier.size(88.dp, 50.dp)) {
     key(url) {
         val bitmap by produceState<Bitmap?>(null) { value = url?.let { model.biliArtwork.load(it) } }
-        Box(Modifier.size(width = 88.dp, height = 50.dp).clip(RoundedCornerShape(6.dp))
-            .background(MaterialTheme.colors.onSurface.copy(alpha = .08f)), contentAlignment = Alignment.Center) {
-            val artwork = bitmap
-            if (artwork == null) GlyphIcon(Glyph.Music, size = 20.dp)
-            else Image(artwork.asImageBitmap(), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
-        }
+        CoverImage(bitmap, modifier.clip(RoundedCornerShape(6.dp)))
     }
 }
 

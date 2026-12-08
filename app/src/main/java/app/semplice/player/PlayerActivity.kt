@@ -1,6 +1,8 @@
 package app.semplice.player
 
+import android.app.ActivityManager.TaskDescription
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -19,6 +21,9 @@ class PlayerActivity : AppCompatActivity() {
         // that transient state over v2 navigation. Room and DataStore are unchanged.
         val restored = savedInstanceState?.takeIf { it.getInt(UI_STATE_KEY) == UI_STATE_VERSION }
         super.onCreate(restored)
+        val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        @Suppress("DEPRECATION")
+        setTaskDescription(TaskDescription(getString(R.string.app_name), if (night) R.mipmap.ic_launcher_dark else R.mipmap.ic_launcher))
         enableEdgeToEdge()
         if (restored == null) {
             handleIntent(intent)
@@ -34,6 +39,16 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onRestoreInstanceState(savedInstanceState: Bundle) {
         if (savedInstanceState.getInt(UI_STATE_KEY) == UI_STATE_VERSION) super.onRestoreInstanceState(savedInstanceState)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        model.workflow.visible(true)
+    }
+
+    override fun onStop() {
+        model.workflow.visible(false)
+        super.onStop()
     }
 
     override fun onResume() {

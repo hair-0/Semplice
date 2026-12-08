@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
@@ -50,6 +51,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
@@ -99,7 +101,8 @@ internal fun BottomChrome(
     now: NowPlaying,
     backdrop: Backdrop?,
     model: MainViewModel,
-    onTab: (Tab) -> Unit,
+    pagePosition: () -> Float, animate: Boolean,
+    onTab: (Tab, Boolean) -> Unit,
     onOpenPlayer: () -> Unit,
     onOpenQueue: () -> Unit,
     modifier: Modifier = Modifier,
@@ -120,9 +123,10 @@ internal fun BottomChrome(
             val showArtist = with(androidx.compose.ui.platform.LocalDensity.current) {
                 type.subtitle1.lineHeight.toDp() + type.caption.lineHeight.toDp() + 8.dp <= height
             }
+            val position = playerClock(model.playback, now)
             BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 val miniWidth = (maxWidth * (visual.miniWidth.coerceIn(70, 100) / 100f)).coerceIn(minOf(maxWidth, 292.dp), maxWidth)
-                MiniPlayerFrame(backdrop, Modifier.width(miniWidth).testTag("mini-player")) {
+                MiniPlayerFrame(backdrop, { playbackFraction(position.value, now.durationMs) }, Modifier.width(miniWidth).testTag("mini-player")) {
                     Row(
                         Modifier.fillMaxWidth().height(height).padding(start = 8.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -135,7 +139,7 @@ internal fun BottomChrome(
                                 .testTag("open-full-player").padding(start = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Artwork(track, model.covers, 40.dp)
+                            CoverImage(playerArtwork(model, song, track, 128), Modifier.size(40.dp).clip(artworkShape()))
                             Column(Modifier.weight(1f).padding(start = 6.dp, end = 2.dp, top = 3.dp, bottom = 3.dp)) {
                                 val moving = miniMarqueeEnabled()
                                 key(song.entryId) {
@@ -165,18 +169,18 @@ internal fun BottomChrome(
                 }
             }
         }
-        LiquidTabBar(activeTab, backdrop, onTab)
+        LiquidTabBar(activeTab, backdrop, pagePosition, animate, onTab)
     }
 }
 
 @Composable
-private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, onTab: (Tab) -> Unit) {
+private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, pagePosition: () -> Float, animate: Boolean, onTab: (Tab, Boolean) -> Unit) {
     val direction = LocalLayoutDirection.current
     val scope = rememberCoroutineScope()
-    val motion = remember(scope) { DampedNavPill(scope, selected) }
+    val latestPosition = rememberUpdatedState(pagePosition)
+    val motion = remember(scope, animate) { DampedNavPill(scope, { latestPosition.value() }, animate) }
     val latestSelection = rememberUpdatedState(selected)
-    val latestCallback = rememberUpdatedState(onTab)
-    LaunchedEffect(selected, motion) { motion.switchTo(selected) }
+    val latestCallback = rememberUpdatedState<(Tab) -> Unit> { onTab(it, false) }
 
     val glass = pageBackdrop != null
     val colors = MaterialTheme.colors
@@ -256,7 +260,7 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, onTab: (Tab) ->
                     Modifier.offset {
                         val band = motion.panelOffset * 4.dp.toPx() * if (direction == LayoutDirection.Ltr) 1f else -1f
                         IntOffset((segment.toPx() * motion.value + band).roundToInt(), 0)
-                    }.width(segment).fillMaxHeight().then(lensMaterial),
+                    }.width(segment).fillMaxHeight().testTag("navigation-pill").then(lensMaterial),
                 )
             }
             Row(Modifier.fillMaxWidth().selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
@@ -265,7 +269,7 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, onTab: (Tab) ->
                     val tabInk = if (isSelected) decorative else colors.onSurface
                     Column(
                         Modifier.weight(1f).heightIn(min = 56.dp).clip(shape)
-                            .selectable(selected = isSelected, onClick = { onTab(tab) }, role = Role.Tab)
+                            .selectable(selected = isSelected, onClick = { motion.followPage(); onTab(tab, true) }, role = Role.Tab)
                             .testTag("tab-" + tab.name)
 
                             .padding(horizontal = 4.dp, vertical = 4.dp),
@@ -291,8 +295,11 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, onTab: (Tab) ->
     }
 }
 
+internal fun playbackFraction(position: Long, duration: Long): Float =
+    if (duration > 0) (position.toDouble() / duration).toFloat().coerceIn(0f, 1f) else 0f
+
 @Composable
-private fun MiniPlayerFrame(backdrop: Backdrop?, modifier: Modifier, content: @Composable () -> Unit) {
+private fun MiniPlayerFrame(backdrop: Backdrop?, progress: () -> Float, modifier: Modifier, content: @Composable () -> Unit) {
     val shape = RoundedCornerShape(34.dp)
     val colors = MaterialTheme.colors
     val base = colors.surface
@@ -303,6 +310,7 @@ private fun MiniPlayerFrame(backdrop: Backdrop?, modifier: Modifier, content: @C
         effects = { sceneBloom(); vibrancy(); blur(4.dp.toPx()); lens(20.dp.toPx(), 24.dp.toPx()) },
         onDrawSurface = { drawRect(tint) },
     )
+    val fill = LocalDecorativeAccent.current.copy(alpha = if (colors.isLight) .24f else .30f)
     MiuixSurface(
         modifier = modifier.then(material),
         shape = shape,
@@ -310,8 +318,11 @@ private fun MiniPlayerFrame(backdrop: Backdrop?, modifier: Modifier, content: @C
         contentColor = colors.onSurface,
         border = BorderStroke(1.dp, edge),
         shadowElevation = if (backdrop != null) 0.dp else 3.dp,
-        content = content,
-    )
+    ) {
+        Box(Modifier.fillMaxWidth().clip(shape).graphicsLayer().drawBehind {
+            drawRect(fill, size = androidx.compose.ui.geometry.Size(size.width * progress(), size.height))
+        }) { content() }
+    }
 }
 
 @Composable

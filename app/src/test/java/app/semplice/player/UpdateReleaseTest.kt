@@ -1,6 +1,7 @@
 package app.semplice.player
 
 import app.semplice.player.updates.ApkIdentity
+import app.semplice.player.updates.InstalledVersion
 import app.semplice.player.updates.ReleaseCheck
 import app.semplice.player.updates.StableVersion
 import app.semplice.player.updates.UpdateFailure
@@ -18,14 +19,14 @@ import org.junit.Test
 
 class UpdateReleaseTest {
     private val digest = "ab".repeat(32)
-    private val installed = StableVersion(0, 9, 1)
+    private val installed = checkNotNull(InstalledVersion.parse("0.9.1"))
 
-    private fun asset(name: String = "Semplice-0.10.0.apk", host: String = "github.com", hash: String = digest) =
+    private fun asset(name: String = "Semplice-0.10.0.apk", host: String = "github.com", hash: String = digest, tag: String = "apk") =
         """{"name":"$name","state":"uploaded","size":35795041,"digest":"sha256:$hash",
-          "browser_download_url":"https://$host/hair-0/Semplice/releases/download/apk/$name"}"""
+          "browser_download_url":"https://$host/hair-0/Semplice/releases/download/$tag/$name"}"""
 
-    private fun release(vararg assets: String, draft: Boolean = false, preview: Boolean = false) =
-        """{"tag_name":"apk","draft":$draft,"prerelease":$preview,"body":"Release notes",
+    private fun release(vararg assets: String, draft: Boolean = false, preview: Boolean = false, tag: String = "apk") =
+        """{"tag_name":"$tag","draft":$draft,"prerelease":$preview,"body":"Release notes",
           "assets":[${assets.joinToString(",")}]}"""
 
     @Test fun selectsByNumericAssetVersionNotTheLegacyTag() {
@@ -43,10 +44,23 @@ class UpdateReleaseTest {
         assertEquals(ReleaseCheck.Current, readRelease(release(asset("Semplice-0.9.1.apk")), installed))
     }
 
+    @Test fun installedBetaCanMoveToItsStableReleaseOrLater() {
+        val beta = checkNotNull(InstalledVersion.parse("0.1.6-beta"))
+        fun tagged(version: String, preview: Boolean = false) =
+            release(asset("Semplice-$version.apk", tag = "v$version"), preview = preview, tag = "v$version")
+
+        assertEquals(ReleaseCheck.Current, readRelease(tagged("0.1.5"), beta))
+        assertTrue(readRelease(tagged("0.1.6"), beta) is ReleaseCheck.Available)
+        assertTrue(readRelease(tagged("0.1.7"), beta) is ReleaseCheck.Available)
+        assertEquals(ReleaseCheck.NoRelease, readRelease(tagged("0.1.7-beta", preview = true), beta))
+        assertEquals(ReleaseCheck.NoRelease, readRelease(tagged("0.1.7-beta"), beta))
+        assertNull(InstalledVersion.parse("0.1.6-beta-extra"))
+    }
+
     @Test fun onlyTheUniversalApkIsOfferedWhenAReleaseIncludesAbiBuilds() {
         val universal = "Semplice-0.1.1.apk"
         val variants = listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64").map { asset("Semplice-0.1.1-$it.apk") }
-        val restarted = StableVersion(0, 1, 0)
+        val restarted = checkNotNull(InstalledVersion.parse("0.1.0"))
         assertEquals(ReleaseCheck.NoRelease, readRelease(release(*variants.toTypedArray()), restarted))
         val offer = readRelease(release(asset(universal), *variants.toTypedArray()), restarted) as ReleaseCheck.Available
         assertEquals(universal, offer.offer.download.pathSegments.last())

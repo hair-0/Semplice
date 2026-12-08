@@ -24,6 +24,7 @@ internal enum class LyricSource(val label: String) { LRCLIB("LRCLIB"), KUGOU("Ku
 internal data class LyricMatch(val id: String, val title: String, val artist: String, val source: LyricSource,
     val key: String = "", val plain: String = "", val timed: String = "")
 internal data class LyricVersions(val plain: String, val timed: String)
+internal data class MatchedLyricVersions(val versions: LyricVersions, val verified: Boolean)
 internal class LyricsRateLimit : IOException()
 
 internal class DirectLyrics(client: OkHttpClient = OkHttpClient()) {
@@ -104,25 +105,33 @@ internal class DirectLyrics(client: OkHttpClient = OkHttpClient()) {
         }.distinctBy { it.id }
     }
 
-    suspend fun best(title: String, artist: String, duration: Long, allowed: List<LyricSource>): LyricVersions? =
+    suspend fun bestMatch(title: String, artist: String, duration: Long, allowed: List<LyricSource>): MatchedLyricVersions? =
         kotlinx.coroutines.supervisorScope {
             val pending = allowed.map { source -> async {
                 try {
-                    val matches = search(source, title, artist, duration)
-                    val match = matches.firstOrNull { it.title.equals(title, true) && (artist.isBlank() || it.artist.contains(artist, true)) }
-                        ?: matches.firstOrNull { it.title.equals(title, true) }
-                    match?.let { read(it) }
+                    val matches = search(source, title, artist, duration).filter { it.title.trim().equals(title.trim(), true) }
+                    val exact = matches.firstOrNull { artist.isNotBlank() && it.artist.trim().equals(artist.trim(), true) }
+                    val candidate = exact ?: matches.firstOrNull()
+                    Result.success(candidate?.let { MatchedLyricVersions(read(it), exact != null) })
                 } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-                catch (_: Exception) { null }
+                catch (error: Exception) { Result.failure(error) }
             } }
-            var plain: LyricVersions? = null
+            var best: MatchedLyricVersions? = null
+            var bestRank = 0
+            var limited = false
             try {
-                for (result in pending) {
-                    val version = result.await() ?: continue
-                    if (version.timed.isNotBlank()) return@supervisorScope version
-                    if (plain == null) plain = version
+                for (request in pending) {
+                    val result = request.await()
+                    if (result.exceptionOrNull() is LyricsRateLimit) limited = true
+                    val match = result.getOrNull() ?: continue
+                    val timed = match.versions.timed.isNotBlank()
+                    if (!timed && match.versions.plain.isBlank()) continue
+                    if (match.verified && timed) return@supervisorScope match
+                    val rank = if (match.verified) 3 else if (timed) 2 else 1
+                    if (rank > bestRank) { best = match; bestRank = rank }
                 }
-                plain
+                if (best == null && limited) throw LyricsRateLimit()
+                best
             } finally { pending.forEach { it.cancel() } }
         }
 

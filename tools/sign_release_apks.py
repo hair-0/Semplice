@@ -39,7 +39,7 @@ def sign_release(args):
     if set(inputs) != {"universal", *ABIS} or len(versions) != 1:
         raise ValueError("Expected one universal APK and all four ABI APKs of the same version")
     version, version_code = versions.pop()
-    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-beta)?", version):
         raise ValueError(f"Unexpected release version {version}")
 
     destination = args.output or Path("build/deliverables") / f"v{version}"

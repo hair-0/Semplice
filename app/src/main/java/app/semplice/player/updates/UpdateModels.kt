@@ -23,6 +23,15 @@ internal data class StableVersion(val major: Int, val minor: Int, val patch: Int
     }
 }
 
+internal data class InstalledVersion(val number: StableVersion, val beta: Boolean = false) {
+    fun precedes(release: StableVersion) = number < release || (beta && number == release)
+
+    companion object {
+        fun parse(value: String): InstalledVersion? =
+            StableVersion.parse(value.removeSuffix("-beta"))?.let { InstalledVersion(it, value.endsWith("-beta")) }
+    }
+}
+
 internal data class UpdateOffer(
     val version: StableVersion,
     val download: HttpUrl,
@@ -38,7 +47,7 @@ internal sealed interface ReleaseCheck {
 }
 
 internal interface UpdateSource {
-    suspend fun check(installed: StableVersion): ReleaseCheck
+    suspend fun check(installed: InstalledVersion): ReleaseCheck
     suspend fun download(offer: UpdateOffer, destination: File, progress: (Long) -> Unit)
 }
 

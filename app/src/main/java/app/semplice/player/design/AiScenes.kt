@@ -214,10 +214,7 @@ internal fun AiBatchDialog(model: MainViewModel, ids: Set<String>, initialTask: 
                         } else {
                             val choices = tools.choices(track, task, profile)
                             val exact = app.semplice.player.ai.reliableMatch(track, choices)
-                            if (exact != null && task == AiTask.METADATA && appSettings.writeFileTags) {
-                                val applied = model.applyAiChange(track, exact, true, authorize)
-                                AiRow(exact, if (applied == MainViewModel.AiApplied.FILE) R.string.ai_file_applied else R.string.ai_local_fallback, true)
-                            } else AiRow(exact ?: choices.firstOrNull(), if (choices.isEmpty()) R.string.ai_no_match else null,
+                            AiRow(exact ?: choices.firstOrNull(), if (choices.isEmpty()) R.string.ai_no_match else null,
                                 alternatives = choices)
                         }
                     } catch (e: CancellationException) {
@@ -314,7 +311,7 @@ internal fun AiBatchDialog(model: MainViewModel, ids: Set<String>, initialTask: 
 }
 
 @Composable
-private fun AiPreview(model: MainViewModel, track: Track, candidate: MusicCandidate) {
+internal fun AiPreview(model: MainViewModel, track: Track, candidate: MusicCandidate) {
     val handler = LocalUriHandler.current
     when (val change = candidate.change) {
         is AiChange.Metadata -> {

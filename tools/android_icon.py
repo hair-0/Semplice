@@ -1,10 +1,10 @@
-"""Regenerate the adaptive launcher foreground and UI mark from the approved Aria SVG."""
+"""Regenerate the system icon foreground and UI mark from the original Aria SVG."""
 import sys
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
 root = Path(__file__).resolve().parents[1]
-default = root / "Semplice-Aria-Five-Line-Complete-Icon-Pack/Semplice-Aria-Five-Line/masters/semplice-aria-symbol-black.svg"
+default = root / "Semplice-Aria-Five-Line-Complete-Icon-Pack/Semplice-Aria-Five-Line-old/masters/semplice-aria-symbol-black.svg"
 svg = ET.parse(Path(sys.argv[1]) if len(sys.argv) > 1 else default).getroot()
 paths = svg.findall(".//{http://www.w3.org/2000/svg}path")
 size = 1254

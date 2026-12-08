@@ -110,6 +110,7 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         session = MediaSession.Builder(this, player)
+            .setBitmapLoader(sessionCoverLoader(this))
             .setSessionActivity(launch)
             .setCallback(SessionCallback())
             .build()

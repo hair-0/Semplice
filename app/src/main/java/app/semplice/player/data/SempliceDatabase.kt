@@ -30,9 +30,9 @@ import app.semplice.player.sources.MusicSource
         MusicSource::class, CatalogTrack::class, DownloadTask::class, MusicFolder::class, FolderAudio::class,
         MetadataOverride::class, StarredPlaylist::class, HistoryEntry::class,
         ScanExclusion::class, ListRank::class, ListMode::class, OnlineFavorite::class, SearchRecord::class,
-        PublishedDownload::class, RecordingDetails::class,
+        PublishedDownload::class, RecordingDetails::class, WorkflowBatch::class, WorkflowItem::class, WorkflowPart::class,
     ],
-    version = 5,
+    version = 6,
 )
 abstract class SempliceDatabase : RoomDatabase() {
     abstract fun library(): LibraryDao
@@ -40,6 +40,7 @@ abstract class SempliceDatabase : RoomDatabase() {
     abstract fun catalog(): CatalogDao
     abstract fun downloads(): DownloadDao
     abstract fun history(): HistoryDao
+    internal abstract fun workflows(): WorkflowDao
     abstract fun organizing(): OrganizingDao
 }
 
@@ -115,5 +116,14 @@ internal val RecordingDetailsMigration = object : Migration(4, 5) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("""CREATE TABLE recording_details (trackId TEXT NOT NULL PRIMARY KEY,
             releaseYear INTEGER, trackNumber INTEGER, source TEXT NOT NULL)""")
+    }
+}
+
+internal val WorkflowMigration = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE workflow_batch (id INTEGER NOT NULL PRIMARY KEY, recipe TEXT NOT NULL, audioConsent INTEGER NOT NULL)")
+        db.execSQL("""CREATE TABLE workflow_items (trackId TEXT NOT NULL PRIMARY KEY, position INTEGER NOT NULL,
+            title TEXT NOT NULL, stage TEXT NOT NULL, step INTEGER NOT NULL, inFlight TEXT, message TEXT NOT NULL, applied TEXT NOT NULL)""")
+        db.execSQL("""CREATE TABLE workflow_drafts (trackId TEXT NOT NULL, part INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(trackId, part))""")
     }
 }

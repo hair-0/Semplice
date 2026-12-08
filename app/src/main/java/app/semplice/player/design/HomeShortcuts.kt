@@ -20,6 +20,7 @@ import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -52,9 +53,9 @@ internal fun HomeShortcuts(model: MainViewModel, showHistory: Boolean, showDownl
                 Shortcut(Glyph.Download, stringResource(R.string.download_manager), null, "songs-downloads", onDownloads)
             }
         }
-    } else Column(margin, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (showHistory) Shortcut(Glyph.Clock, stringResource(R.string.history_title), subtitle, "songs-history", onHistory)
-        if (showDownloads) Shortcut(Glyph.Download, stringResource(R.string.download_manager), null, "songs-downloads", onDownloads)
+    } else Column(Modifier.fillMaxWidth()) {
+        if (showHistory) SettingRow(stringResource(R.string.history_title), subtitle, Glyph.Clock, "songs-history", onClick = onHistory)
+        if (showDownloads) SettingRow(stringResource(R.string.download_manager), null, Glyph.Download, "songs-downloads", onClick = onDownloads)
     }
 }
 
@@ -88,7 +89,8 @@ internal fun HistoryScene(model: MainViewModel, bottom: Dp, onBack: () -> Unit) 
         items(history, key = { it.mediaId }) { entry ->
             Row(Modifier.fillMaxWidth().heightIn(min = 62.dp).clickable { model.playHistory(entry) }
                 .padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                GlyphIcon(Glyph.Music, size = 20.dp)
+                val track by remember(entry.mediaId) { model.library.observeTrack(entry.mediaId) }.collectAsStateWithLifecycle(null)
+                Artwork(track, model.covers, 40.dp)
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(entry.title.ifBlank { stringResource(R.string.unknown_title) },
                         style = MaterialTheme.typography.subtitle1, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -98,7 +100,7 @@ internal fun HistoryScene(model: MainViewModel, bottom: Dp, onBack: () -> Unit) 
                 }
                 GlyphButton(Glyph.Close, stringResource(R.string.history_remove), { model.removeHistory(entry.mediaId) })
             }
-            Divider(Modifier.padding(start = 52.dp), color = MaterialTheme.colors.onSurface.copy(alpha = .08f))
+            Divider(Modifier.padding(start = 72.dp), color = MaterialTheme.colors.onSurface.copy(alpha = .08f))
         }
     }
     if (removingAll) GlassAlert(onDismissRequest = { removingAll = false },

@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semplice.player.updates.AppUpdateCoordinator
 import app.semplice.player.updates.GitHubReleases
+import app.semplice.player.updates.InstalledVersion
 import app.semplice.player.updates.UpdateArchiveVerifier
 import app.semplice.player.updates.UpdateFailure
 import app.semplice.player.updates.UpdateFiles
@@ -42,8 +43,8 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class UpdatePipelineTest {
     private val context: Context get() = InstrumentationRegistry.getInstrumentation().targetContext
-    private val next = BuildConfig.VERSION_NAME.substringBeforeLast('.') + "." +
-        (BuildConfig.VERSION_NAME.substringAfterLast('.').toInt() + 1)
+    private val currentVersion = checkNotNull(InstalledVersion.parse(BuildConfig.VERSION_NAME)).number
+    private val next = currentVersion.copy(patch = currentVersion.patch + 1).toString()
     private val asset = "Semplice-$next.apk"
 
     @Test fun waitsForManualCheckAndRejectsAnIncorrectHash() = runBlocking {

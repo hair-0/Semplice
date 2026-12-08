@@ -5,6 +5,8 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
@@ -13,6 +15,7 @@ import android.provider.MediaStore.Audio.Media as Audio
 import android.util.Log
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.assertIsSelected
@@ -27,6 +30,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToKey
@@ -48,13 +53,17 @@ import app.semplice.player.data.ThemeMode
 import app.semplice.player.data.LauncherIconMode
 import app.semplice.player.data.SystemThemeSlot
 import app.semplice.player.data.ThemePack
+import app.semplice.player.data.VisualStyle
 import app.semplice.player.library.LibraryCategory
 import app.semplice.player.playback.PlaybackService
 import app.semplice.player.playback.asMediaItem
+import app.semplice.player.playback.sessionCoverLoader
 import app.semplice.player.plugins.PluginTrack
 import app.semplice.player.plugins.bilibiliPage
 import app.semplice.player.plugins.biliTrackId
 import com.google.common.util.concurrent.ListenableFuture
+import java.io.ByteArrayOutputStream
+import kotlin.math.abs
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -133,6 +142,145 @@ class PlayerSmokeTest {
         compose.onNodeWithTag("settings-open-THEME").assertIsDisplayed()
         compose.onNodeWithTag("tab-Songs").performTouchInput { click() }
         compose.onNodeWithTag("song-list").assertIsDisplayed()
+    }
+
+    @Test fun localSearchUsesTitleArtistAlbumAndRestoresRowsAfterClosing() {
+        synthetic = true
+        val source = Track("qa-synthetic-query", "content://test/query", title = "Paper Moon", artist = "Quartet", album = "100%_Live")
+        val other = source.copy(id = "qa-synthetic-other", title = "Other song", artist = "Other", album = "100abLive")
+        runBlocking { graph.db.library().upsertTracks(listOf(source, other)) }
+        compose.onNodeWithTag("songs-search").performClick()
+        for (query in listOf("Paper Moon", "Quartet", "%_Live")) {
+            compose.onNodeWithTag("songs-search-input").performTextReplacement(query)
+            waitForTag("track:" + source.id)
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("track:" + other.id).fetchSemanticsNodes().isEmpty() }
+        }
+        compose.onNodeWithTag("songs-search-input").performTextReplacement("definitely-missing-recording")
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(context.getString(R.string.local_search_empty)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription(context.getString(R.string.clear_search)).performClick()
+        waitForTag("track:" + other.id)
+        compose.onNodeWithTag("songs-search-input").assertDoesNotExist()
+    }
+
+    @Test fun exploreDragIsCommittedOnlyOnSaveAndToolsRememberASingleCollapsedMode() {
+        val original = runBlocking { graph.settings.settings.first() }
+        val prefs = runBlocking { graph.settings.workflowPreferences.first() }
+        val enabled = graph.aiTools.profiles.enabled.value
+        val order = app.semplice.player.data.DiscoverModule.entries.toList()
+        try {
+            runBlocking { graph.settings.setModules(order, emptySet()); graph.aiTools.profiles.setEnabled(true) }
+            compose.onNodeWithTag("tab-Search").performClick()
+            val edit = context.getString(R.string.discover_edit)
+            compose.onNodeWithContentDescription(edit).performClick()
+            val handle = compose.onNodeWithTag("reorder-" + order.first().name)
+            fun move() = handle.performTouchInput {
+                down(center)
+                moveTo(Offset(center.x, center.y + height * .4f), 24)
+                moveTo(Offset(center.x, center.y + height * 1.4f), 64)
+                up()
+            }
+            move()
+            compose.onNodeWithContentDescription(context.getString(R.string.back)).performClick()
+            assertEquals(order, runBlocking { graph.settings.settings.first().discoverOrder })
+            compose.onNodeWithContentDescription(edit).performClick()
+            move()
+            compose.onNodeWithContentDescription(context.getString(R.string.save)).performClick()
+            compose.waitUntil(10_000) { runBlocking { graph.settings.settings.first().discoverOrder[1] == order.first() } }
+            compose.onNodeWithTag("discover-AI").performClick()
+            waitForTag("workflow-mode")
+            compose.onNodeWithText(context.getString(R.string.workflow_mode_order)).assertDoesNotExist()
+            compose.onNodeWithTag("workflow-mode").performClick()
+            compose.onNodeWithText(context.getString(R.string.ai_find_covers)).performClick()
+            compose.onNodeWithText(context.getString(R.string.workflow_mode_order)).assertDoesNotExist()
+            compose.waitUntil(8000) { runBlocking { graph.settings.workflowPreferences.first().mode == "COVER" } }
+            compose.onNodeWithTag("workflow-open").performClick()
+            compose.onNodeWithContentDescription(context.getString(R.string.workflow_recipe_edit)).performClick()
+            compose.onNodeWithTag("reorder-METADATA").assertIsDisplayed()
+            compose.onNodeWithText(context.getString(R.string.save)).performClick()
+            compose.waitUntil(8000) { runBlocking { graph.settings.workflowPreferences.first().recipes.isNotEmpty() } }
+        } finally {
+            runBlocking {
+                graph.settings.setModules(original.discoverOrder, original.hiddenModules)
+                graph.settings.editWorkflow { prefs }
+                graph.aiTools.profiles.setEnabled(enabled)
+            }
+        }
+    }
+
+    @Test fun miniPlayerFillsToThePausedPositionAndFullPlayerSeeksByAccessibility() {
+        val uri = fixture("qa.mp3", "audio/mpeg")
+        val id = trackId(uri)
+        val player = connect()
+        waitForTag("track:$id")
+        compose.onNodeWithTag("track:$id").performClick()
+        waitPlaying(player, id)
+        val duration = compose.runOnIdle { player.pause(); player.seekTo(0L); player.duration }
+        assertTrue(duration > 0)
+        val mini = compose.onNodeWithTag("mini-player")
+        val empty = mini.captureToImage().toPixelMap()
+        compose.runOnIdle { player.seekTo(duration * 3 / 4) }
+        fun colorAt(image: androidx.compose.ui.graphics.PixelMap) = image[image.width / 3, image.height / 7]
+        compose.waitUntil(8_000) { colorAt(mini.captureToImage().toPixelMap()) != colorAt(empty) }
+        compose.onNodeWithTag("open-full-player").performClick()
+        waitForTag("seek")
+        compose.onNodeWithTag("seek").performSemanticsAction(SemanticsActions.SetProgress) { it(duration / 2f) }
+        compose.waitUntil(8_000) { compose.runOnIdle { abs(player.currentPosition - duration / 2) < 120L } }
+    }
+
+    @Test fun seekThumbHasNoSecondShadowInAllThreeStylesAndBothThemes() {
+        val uri = fixture("qa.mp3", "audio/mpeg")
+        val id = trackId(uri)
+        val player = connect()
+        waitForTag("track:$id")
+        compose.onNodeWithTag("track:$id").performClick()
+        waitPlaying(player, id)
+        val duration = compose.runOnIdle { player.pause(); player.duration }
+        compose.onNodeWithTag("open-full-player").performClick()
+        waitForTag("seek")
+        val previous = runBlocking { graph.settings.settings.first() }
+        val seek = compose.onNodeWithTag("seek")
+        fun seekTo(fraction: Float) {
+            val target = (duration * fraction).toLong()
+            seek.performSemanticsAction(SemanticsActions.SetProgress) { it(target.toFloat()) }
+            compose.waitUntil(8000) { compose.runOnIdle { abs(player.currentPosition - target) < 120L } }
+            compose.waitForIdle()
+        }
+        try {
+            for (theme in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
+                runBlocking { graph.settings.setTheme(theme) }
+                for (style in 0..2) {
+                    runBlocking { graph.settings.editVisual { it.copy(seekStyle = style) } }
+                    seekTo(0f)
+                    val start = seek.captureToImage().toPixelMap()
+                    seekTo(.5f)
+                    val middle = seek.captureToImage().toPixelMap()
+                    val x = middle.width / 2
+                    val y = middle.height / 2
+                    assertTrue("Visible thumb $theme/$style", abs(start[x, y].luminance() - middle[x, y].luminance()) > .08f)
+                    for (row in listOf(y - middle.height / 5, y + middle.height / 5)) {
+                        assertTrue("Unexpected paint outside thumb $theme/$style",
+                            abs(middle[x, row].luminance() - start[x, row].luminance()) < .05f)
+                    }
+                    seekTo(1f)
+                }
+            }
+        } finally {
+            runBlocking { graph.settings.setTheme(previous.theme); graph.settings.editVisual { it.copy(seekStyle = previous.visual.seekStyle) } }
+        }
+    }
+
+    @Test fun navigationPillStartsBeforeThePageFinishesSwitching() {
+        waitForTag("navigation-pill")
+        val pill = compose.onNodeWithTag("navigation-pill", useUnmergedTree = true)
+        val start = pill.fetchSemanticsNode().boundsInRoot.left
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.onNodeWithTag("tab-Library").performClick()
+            compose.mainClock.advanceTimeBy(32)
+            assertTrue("Pill should move within two animation frames", pill.fetchSemanticsNode().boundsInRoot.left > start)
+            compose.mainClock.advanceTimeBy(240)
+            compose.onNodeWithTag("tab-Library").assertIsSelected()
+        } finally { compose.mainClock.autoAdvance = true }
     }
 
     private fun dragFromSongsToSearch() {
@@ -582,9 +730,12 @@ class PlayerSmokeTest {
     }
 
     @Test fun historyAndDownloadShortcutsOpenAndCanBeHiddenIndependently() {
-        runBlocking {
+        val previousLayout = runBlocking {
+            val previous = graph.settings.settings.first().visual.inlineShortcuts
+            graph.settings.editVisual { it.copy(inlineShortcuts = VisualStyle().inlineShortcuts) }
             graph.settings.setHistoryShortcut(true)
             graph.settings.setDownloadsShortcut(true)
+            previous
         }
         val player = connect()
         val uri = fixture("qa.wav", "audio/wav")
@@ -604,6 +755,17 @@ class PlayerSmokeTest {
             compose.onNodeWithTag("close-full-player").performClick()
 
             compose.onNodeWithTag("song-list").performScrollToIndex(0)
+            val history = compose.onNodeWithTag("songs-history")
+            val downloads = compose.onNodeWithTag("songs-downloads")
+            val first = history.fetchSemanticsNode().boundsInRoot
+            val second = downloads.fetchSemanticsNode().boundsInRoot
+            assertTrue(first.left == second.left && first.bottom <= second.top + 1f)
+            runBlocking { graph.settings.editVisual { it.copy(inlineShortcuts = true) } }
+            compose.waitUntil(5_000) {
+                val a = history.fetchSemanticsNode().boundsInRoot
+                val b = downloads.fetchSemanticsNode().boundsInRoot
+                a.top == b.top && a.right <= b.left + 1f
+            }
             compose.onNodeWithTag("songs-history").performClick()
             waitForTag("playback-history")
             compose.onNodeWithContentDescription(context.getString(R.string.back)).performClick()
@@ -619,9 +781,66 @@ class PlayerSmokeTest {
             runBlocking {
                 graph.settings.setHistoryShortcut(true)
                 graph.settings.setDownloadsShortcut(true)
+                graph.settings.editVisual { it.copy(inlineShortcuts = previousLayout) }
                 graph.db.history().remove(id)
             }
         }
+    }
+
+    @Test fun missingCoverFollowsTheAppThemeAndYieldsToCustomArtwork() {
+        val player = connect()
+        val originalTheme = runBlocking { graph.settings.settings.first().theme }
+        val id = trackId(fixture("qa.wav", "audio/wav"))
+        val custom = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.MAGENTA) }
+        val bytes = ByteArrayOutputStream().use { out -> custom.compress(Bitmap.CompressFormat.PNG, 100, out); out.toByteArray() }
+        try {
+            waitForTag("track:$id")
+            compose.onNodeWithTag("track:$id").performClick()
+            waitPlaying(player, id)
+            compose.runOnIdle { player.pause() }
+            waitForTag("open-full-player")
+            compose.onNodeWithTag("open-full-player").performClick()
+            waitForTag("player-cover")
+            for ((mode, image) in listOf(ThemeMode.LIGHT to R.drawable.aria_cover_light, ThemeMode.DARK to R.drawable.aria_cover_dark)) {
+                runBlocking { graph.settings.setTheme(mode) }
+                checkPlayerCover(BitmapFactory.decodeResource(context.resources, image))
+            }
+            runBlocking { graph.covers.setOverride(id, bytes) }
+            checkPlayerCover(custom)
+            runBlocking { graph.covers.clearOverride(id) }
+            checkPlayerCover(BitmapFactory.decodeResource(context.resources, R.drawable.aria_cover_dark))
+        } finally {
+            runBlocking { graph.covers.clearOverride(id); graph.settings.setTheme(originalTheme) }
+        }
+    }
+
+    private fun checkPlayerCover(reference: Bitmap) {
+        val expected = reference.asImageBitmap().toPixelMap()
+        compose.waitUntil(10_000) {
+            val actual = compose.onNodeWithTag("player-cover").captureToImage().toPixelMap()
+            var difference = 0f
+            for (y in 3..13) for (x in 3..13) {
+                val a = actual[x * actual.width / 16, y * actual.height / 16]
+                val b = expected[x * expected.width / 16, y * expected.height / 16]
+                difference += abs(a.red - b.red) + abs(a.green - b.green) + abs(a.blue - b.blue)
+            }
+            difference / (121 * 3) < .07f
+        }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    @Test fun systemMediaControlsCanLoadTheOldCoverAndEmbeddedArt() {
+        val loader = sessionCoverLoader(context)
+        val art = checkNotNull(loader.loadBitmapFromMetadata(androidx.media3.common.MediaMetadata.EMPTY)).get(5, TimeUnit.SECONDS)
+        val dark = context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val expected = BitmapFactory.decodeResource(context.resources, if (dark) R.drawable.aria_cover_dark else R.drawable.aria_cover_light)
+        assertTrue(expected.sameAs(art))
+        val embeddedId = if (dark) R.drawable.aria_cover_light else R.drawable.aria_cover_dark
+        val bytes = context.resources.openRawResource(embeddedId).use { it.readBytes() }
+        val metadata = androidx.media3.common.MediaMetadata.Builder().setArtworkData(bytes, androidx.media3.common.MediaMetadata.PICTURE_TYPE_FRONT_COVER).build()
+        val embedded = checkNotNull(loader.loadBitmapFromMetadata(metadata)).get(5, TimeUnit.SECONDS)
+        assertTrue(BitmapFactory.decodeResource(context.resources, embeddedId).sameAs(embedded))
     }
 
     @Test fun appUpdatesAreAnExplicitActionUnderAbout() {
@@ -691,6 +910,7 @@ class PlayerSmokeTest {
         val entry = launcherEntries().single()
         assertEquals(context.packageName + alias, entry.activityInfo.name)
         assertEquals(icon, entry.activityInfo.icon)
+        assertEquals(R.mipmap.ic_launcher, entry.activityInfo.applicationInfo.icon)
     }
 
     private fun chooseTheme(value: String) {

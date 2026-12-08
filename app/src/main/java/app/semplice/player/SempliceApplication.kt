@@ -13,6 +13,7 @@ import app.semplice.player.data.SempliceDatabase
 import app.semplice.player.data.LibraryMigration
 import app.semplice.player.data.HistoryAndFavoritesMigration
 import app.semplice.player.data.ManualLibraryMigration
+import app.semplice.player.data.WorkflowMigration
 import app.semplice.player.data.RecordingDetailsMigration
 import app.semplice.player.data.LocalLog
 import app.semplice.player.data.SettingsRepository
@@ -61,7 +62,7 @@ class AppGraph(app: Application) {
         scope.launch { deleteInterruptedTranscriptions(app, processStartMs) }
     }
     val db = Room.databaseBuilder(app, SempliceDatabase::class.java, "semplice.db")
-        .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration, RecordingDetailsMigration).build()
+        .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration, RecordingDetailsMigration, WorkflowMigration).build()
     internal val diagnostics = LocalLog(app)
     val settings = SettingsRepository(app)
     internal val themeImages = ThemeImages(app, settings)

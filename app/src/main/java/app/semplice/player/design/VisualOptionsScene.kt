@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.DropdownMenuItem
@@ -304,7 +305,8 @@ internal fun PresetSample(model: MainViewModel, style: ThemeAppearance, dark: Bo
                 Column(Modifier.fillMaxSize().padding(if (small) 7.dp else 14.dp),
                     verticalArrangement = Arrangement.SpaceBetween) {
                     Text("Semplice", style = if (small) MaterialTheme.typography.subtitle1 else MaterialTheme.typography.h5)
-                    Row(Modifier.fillMaxWidth().glassCard(HomeCard.HISTORY).padding(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val shortcut = if (style.visual.inlineShortcuts) Modifier.glassCard(HomeCard.HISTORY) else Modifier
+                    Row(Modifier.fillMaxWidth().then(shortcut).padding(5.dp), verticalAlignment = Alignment.CenterVertically) {
                         GlyphIcon(Glyph.Clock, tint = LocalDecorativeAccent.current, size = 14.dp)
                         Text(stringResource(R.string.history_title), Modifier.padding(start = 4.dp), maxLines = 1,
                             style = MaterialTheme.typography.caption)
@@ -314,7 +316,7 @@ internal fun PresetSample(model: MainViewModel, style: ThemeAppearance, dark: Bo
                         .height((style.visual.miniHeight.coerceIn(56, 88) * if (small) .44f else .70f).dp)
                         .glassMaterial(RoundedCornerShape(50), sample.material, 1f, layers).padding(horizontal = 7.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        GlyphIcon(Glyph.Music, size = 15.dp)
+                        CoverImage(null, Modifier.size(15.dp).clip(artworkShape()))
                         Text("Aria", Modifier.weight(1f).padding(start = 4.dp), style = MaterialTheme.typography.caption)
                         GlyphIcon(Glyph.Play, size = 13.dp, tint = LocalDecorativeAccent.current)
                     }

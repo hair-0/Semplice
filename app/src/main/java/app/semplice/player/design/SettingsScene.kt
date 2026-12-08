@@ -3,8 +3,6 @@ package app.semplice.player.design
 import android.os.Build
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatDelegate
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Column
@@ -13,13 +11,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Divider
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.RadioButton
@@ -36,12 +32,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.colorResource
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
@@ -277,7 +270,6 @@ private fun LauncherIconDialog(selected: LauncherIconMode, onClose: () -> Unit, 
         text = {
             Column(Modifier.selectableGroup()) {
                 LauncherIconMode.entries.forEach { option ->
-                    val dark = option == LauncherIconMode.DARK
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 60.dp)
                             .selectable(option == selected, role = Role.RadioButton) { onChoose(option) }
@@ -285,16 +277,6 @@ private fun LauncherIconDialog(selected: LauncherIconMode, onClose: () -> Unit, 
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RadioButton(option == selected, onClick = null, modifier = Modifier.width(34.dp))
-                        Image(
-                            painterResource(when (option) {
-                                LauncherIconMode.MIKU -> R.drawable.miku_preview
-                                LauncherIconMode.DARK -> R.drawable.gram_dark_preview
-                                LauncherIconMode.LIGHT -> R.drawable.gram_light_preview
-                            }),
-                            contentDescription = null,
-                            modifier = Modifier.padding(start = 8.dp).size(44.dp).clip(RoundedCornerShape(10.dp))
-                                .background(colorResource(if (dark) R.color.aria_icon_background_dark else R.color.aria_icon_background)),
-                        )
                         Text(stringResource(option.label), Modifier.padding(start = 12.dp))
                     }
                 }

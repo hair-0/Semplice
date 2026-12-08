@@ -112,6 +112,9 @@ internal fun portableLyrics(lines: List<LyricLine>): ByteArray = lines.joinToStr
     line.text.lines().joinToString("\n") { prefix + it }
 }.encodeToByteArray()
 
+internal data class LyricBaseline(val lines: List<LyricLine>, val sidecar: String?)
+internal class LyricsChanged : IOException("Lyrics changed since preview")
+
 internal class LyricsStore(private val app: Context, private val documentFor: suspend (String) -> Uri? = { null }) {
     private val writes = kotlinx.coroutines.sync.Mutex()
     private val resolver get() = app.contentResolver
@@ -130,6 +133,13 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
         }
     }
 
+    suspend fun sidecarStamp(document: Uri?): String? = withContext(Dispatchers.IO) {
+        val uri = document?.let(::siblingLyrics) ?: return@withContext null
+        resolver.openInputStream(uri)?.use { input ->
+            MessageDigest.getInstance("SHA-256").digest(readBounded(input)).toHexString()
+        }
+    }
+
     suspend fun import(id: String, source: Uri) = withContext(Dispatchers.IO) {
         val bytes = resolver.openInputStream(source)?.use(::readBounded) ?: throw IOException("Cannot open LRC")
         save(id, bytes)
@@ -139,8 +149,8 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
         save(id, text.encodeToByteArray())
     }
 
-    suspend fun saveDraft(id: String, lines: List<LyricLine>) = withContext(Dispatchers.IO) {
-        store(id, encodeLyricDraft(lines), lines)
+    suspend fun saveDraft(id: String, lines: List<LyricLine>, baseline: LyricBaseline? = null) = withContext(Dispatchers.IO) {
+        store(id, encodeLyricDraft(lines), lines, baseline)
     }
 
     private suspend fun save(id: String, bytes: ByteArray): Boolean {
@@ -149,24 +159,32 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
         return store(id, bytes, lines)
     }
 
-    private suspend fun store(id: String, original: ByteArray, lines: List<LyricLine>): Boolean = writes.withLock {
+    private suspend fun store(id: String, original: ByteArray, lines: List<LyricLine>, baseline: LyricBaseline? = null): Boolean = writes.withLock {
+        val doc = documentFor(id)
+        if (baseline != null && (load(id, doc).lines != baseline.lines || sidecarStamp(doc) != baseline.sidecar)) throw LyricsChanged()
+        val portable = portableLyrics(lines)
+        val sibling = if (doc == null || portable.size > MAX_LRC) null else try {
+            val destination = siblingLyrics(doc, create = true)
+            destination?.let { uri -> resolver.openInputStream(uri)?.use(::readBounded)?.let { bytes -> uri to bytes } }
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { null }
+        if (baseline != null && sibling != null) {
+            val previous = sibling.second
+            val digest = MessageDigest.getInstance("SHA-256").digest(previous).toHexString()
+            if (baseline.sidecar != digest && !(baseline.sidecar == null && previous.isEmpty())) throw LyricsChanged()
+        }
+
         write(id, original)
-        val doc = documentFor(id) ?: return@withLock false
+        val (destination, previous) = sibling ?: return@withLock false
+        if (previous.contentEquals(portable)) return@withLock true
         try {
-            val portable = portableLyrics(lines)
-            if (portable.size > MAX_LRC) return@withLock false
-            val destination = siblingLyrics(doc, create = true) ?: return@withLock false
-            val before = resolver.openInputStream(destination)?.use(::readBounded) ?: return@withLock false
-            if (!before.contentEquals(portable)) {
-                // Retain the previous sidecar until the new version has been reread successfully.
-                write("$id:previous-sidecar", before)
-                try {
-                    writeSibling(destination, portable)
-                    check(resolver.openInputStream(destination)?.use(::readBounded)?.contentEquals(portable) == true)
-                } catch (failure: Exception) {
-                    runCatching { writeSibling(destination, before) }
-                    throw failure
-                }
+            write("$id:previous-sidecar", previous)
+            try {
+                writeSibling(destination, portable)
+                check(resolver.openInputStream(destination)?.use(::readBounded)?.contentEquals(portable) == true)
+            } catch (failure: Exception) {
+                runCatching { writeSibling(destination, previous) }
+                throw failure
             }
             true
         } catch (cancel: CancellationException) { throw cancel }

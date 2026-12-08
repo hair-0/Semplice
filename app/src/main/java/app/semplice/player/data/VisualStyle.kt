@@ -28,7 +28,7 @@ data class VisualStyle(
     val queueOpacity: Int = 85,
     val gridLibrary: Set<String> = emptySet(),
     val pageMotion: Boolean = true,
-    val inlineShortcuts: Boolean = true,
+    val inlineShortcuts: Boolean = false,
     val miniControls: Int = 52,
     val coverRadius: Int = 20,
     val roundCover: Boolean = false,

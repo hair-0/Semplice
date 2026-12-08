@@ -141,6 +141,14 @@ class SettingsRepository(context: Context) {
     private val scaleKey = intPreferencesKey("app_font_percent")
     private val cornersKey = stringPreferencesKey("app_corners")
     private val presetsKey = stringPreferencesKey("theme_presets")
+    private val workflowKey = stringPreferencesKey("ai_workflow_preferences")
+    private fun workflowPrefs(raw: String?) = raw?.let {
+        runCatching { themeJson.decodeFromString<app.semplice.player.ai.WorkflowPreferences>(it) }.getOrNull()
+    } ?: app.semplice.player.ai.WorkflowPreferences()
+    internal val workflowPreferences get() = store.data.map { workflowPrefs(it[workflowKey]) }
+    internal suspend fun editWorkflow(change: (app.semplice.player.ai.WorkflowPreferences) -> app.semplice.player.ai.WorkflowPreferences) {
+        store.edit { it[workflowKey] = themeJson.encodeToString(change(workflowPrefs(it[workflowKey]))) }
+    }
     private val visualKey = stringPreferencesKey("visual_style")
     private val defaultKey = stringPreferencesKey("library_default")
     private val hiddenLyricsKey = stringPreferencesKey("hidden_lyric_sources")

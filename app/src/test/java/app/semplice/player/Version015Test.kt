@@ -17,10 +17,10 @@ class Version015Test {
         val document = """{"tag_name":"v0.1.5","draft":false,"prerelease":false,"assets":[{"state":"uploaded","name":"$name","size":100,
             "browser_download_url":"https://github.com/hair-0/Semplice/releases/download/v0.1.5/$name"}]}"""
         val sums = mapOf(name to "af".repeat(32))
-        val old = StableVersion(0, 1, 4)
+        val old = checkNotNull(InstalledVersion.parse("0.1.4"))
         val offer = (readRelease(document, old, abis = listOf("arm64-v8a"), checksums = sums) as ReleaseCheck.Available).offer
         assertEquals(name, offer.download.pathSegments.last())
-        assertEquals(ReleaseCheck.Current, readRelease(document, StableVersion(0, 1, 5)))
+        assertEquals(ReleaseCheck.Current, readRelease(document, checkNotNull(InstalledVersion.parse("0.1.5"))))
         assertEquals(UpdateIssue.INCOMPATIBLE, assertThrows(UpdateFailure::class.java) {
             readRelease(document, old, abis = listOf("x86"))
         }.issue)

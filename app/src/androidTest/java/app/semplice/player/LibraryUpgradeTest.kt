@@ -9,6 +9,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.semplice.player.data.LibraryMigration
 import app.semplice.player.data.HistoryAndFavoritesMigration
 import app.semplice.player.data.ManualLibraryMigration
+import app.semplice.player.data.WorkflowMigration
 import app.semplice.player.data.RecordingDetailsMigration
 import app.semplice.player.data.SempliceDatabase
 import app.semplice.player.downloads.DownloadTask
@@ -48,6 +49,8 @@ class LibraryUpgradeTest {
     @Test fun migratesVersionThreeAndHidesOnlyAutomaticallyDiscoveredTracks() = checkUpgrade(3)
 
     @Test fun migratesVersionFourAndKeepsExistingLibraryAndRecordingDetails() = checkUpgrade(4)
+
+    @Test fun migratesVersionFiveAndAddsEmptyWorkflowTables() = checkUpgrade(5)
 
     private fun checkUpgrade(version: Int) = runBlocking(Dispatchers.IO) {
         val name = "semplice-qa-${UUID.randomUUID()}.db"
@@ -98,12 +101,17 @@ class LibraryUpgradeTest {
                 legacy.execSQL("""INSERT INTO published_downloads (sourceId,trackId,trackKey)
                     VALUES ('legacy','file','media:external_primary:9')""")
             }
+            if (version >= 5) legacy.execSQL("""INSERT INTO recording_details(trackId,releaseYear,trackNumber,source)
+                VALUES ('media:external_primary:9',1999,2,'legacy')""")
             legacy.version = version
         }
         val upgraded = Room.databaseBuilder(context, SempliceDatabase::class.java, name)
-            .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration, RecordingDetailsMigration).build()
+            .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration, RecordingDetailsMigration, WorkflowMigration).build()
         try {
             val key = "media:external_primary:9"
+            assertTrue(upgraded.workflows().items().first().isEmpty())
+            assertTrue(upgraded.workflows().current() == null)
+            if (version >= 5) assertEquals(1999, upgraded.organizing().recordingDetailsNow(key)?.releaseYear)
             val track = requireNotNull(upgraded.library().track(key))
             assertEquals('Q', track.titleSort.first())
             assertEquals('Z', track.artistSort.first())

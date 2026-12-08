@@ -61,7 +61,7 @@ internal class AppUpdateCoordinator(
         mutableState.value = UpdateState.Checking
         scope.launch {
             try {
-                val installed = StableVersion.parse(BuildConfig.VERSION_NAME) ?: throw UpdateFailure(UpdateIssue.BAD_RELEASE)
+                val installed = InstalledVersion.parse(BuildConfig.VERSION_NAME) ?: throw UpdateFailure(UpdateIssue.BAD_RELEASE)
                 val result = source.check(installed)
                 log.event("updates", when (result) { ReleaseCheck.Current -> "current"; ReleaseCheck.NoRelease -> "no_release"; is ReleaseCheck.Available -> "available" })
                 mutableState.value = when (result) {

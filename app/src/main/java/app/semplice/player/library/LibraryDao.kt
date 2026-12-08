@@ -76,7 +76,7 @@ interface LibraryDao {
         SELECT
             CASE :kind WHEN 'ALBUM' THEN albumKey WHEN 'ARTIST' THEN artist ELSE folderKey END AS id,
             MIN(CASE :kind WHEN 'ALBUM' THEN album WHEN 'ARTIST' THEN artist ELSE folder END) AS name,
-            COUNT(*) AS count
+            COUNT(*) AS count, MIN(tracks.id) AS sampleTrackId
         FROM tracks WHERE available = 1
         GROUP BY CASE :kind WHEN 'ALBUM' THEN albumKey WHEN 'ARTIST' THEN artist ELSE folderKey END
         ORDER BY name COLLATE NOCASE, id

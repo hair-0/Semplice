@@ -2,7 +2,7 @@
 
 Semplice 主体独立实现。0.2.0 的 `design/BottomChrome.kt` 和 `design/LiquidPill.kt` 改编自 Melox 中单独标注 Apache-2.0 的 `LiquidGlassNavigationBar.kt`、`InteractiveHighlight.kt` 和 `DampedDragAnimation.kt`。保留了 compose-miuix-ui 贡献者的版权声明及 Kyant0/AndroidLiquidGlass 的来源说明。改编更换为公开 Backdrop API，调整了手势仲裁、四栏导航、文字对比度和实体回退。未引入 Melox 的 GPL 文件、私有依赖或构建补丁。MusicFree 和 PixelPlayer 只作为设置分组与本地播放行为的参考。 [Melox](https://github.com/Inefy-03/Melox)、[MusicFree](https://github.com/maotoumao/MusicFree)、[PixelPlayer](https://github.com/PixelPlayerHQ/PixelPlayer)
 
-- 启动器和界面标识来自用户提供的 Semplice Aria 五线谱图标包。使用 SVG 的原有路径生成 Android 资源。 [生成工具](tools/android_icon.py)
+- 空白封面使用用户提供的旧版 Semplice Aria 五线谱浅色和深色原图，桌面可选亮色、暗色或 Miku 图标。
 - 底部组件使用 Miuix，折射用 Kyant 的 Backdrop，均使用公开的 Apache-2.0 发行版。 [Miuix](https://github.com/compose-miuix-ui/miuix)、[Backdrop](https://github.com/Kyant0/AndroidLiquidGlass)
 - 元数据写回使用 Kyant0 的 Android TagLib 1.0.6（Apache-2.0 封装）。原生 TagLib 源码有 LGPL 2.1 或 MPL 1.1 两种许可可选。 [Android TagLib](https://github.com/Kyant0/taglib)、[TagLib](https://github.com/taglib/taglib)
 - 播放详情、主题背景、首页入口和歌单布局参考 MusicFree v1.0.0，B 站插件参考 MusicFreePlugins 的搜索与解析分工。均用 Semplice 的原生 Kotlin 和 Compose 独立实现，未使用参考项目的源码、插图或图标。 [MusicFree v1.0.0](https://github.com/maotoumao/MusicFree/releases/tag/v1.0.0)、[B 站插件参考](https://github.com/maotoumao/MusicFreePlugins/tree/master/plugins/bilibili)

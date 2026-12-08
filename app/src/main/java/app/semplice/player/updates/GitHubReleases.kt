@@ -32,7 +32,7 @@ internal class GitHubReleases(
     // Check redirects before contacting each destination, rather than trusting arbitrary URLs.
     private val client = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
 
-    override suspend fun check(installed: StableVersion): ReleaseCheck {
+    override suspend fun check(installed: InstalledVersion): ReleaseCheck {
         val abis = android.os.Build.SUPPORTED_ABIS.orEmpty().toList()
         return try { checkApi(installed, abis) }
         catch (cancel: CancellationException) { throw cancel }
@@ -45,7 +45,7 @@ internal class GitHubReleases(
         }
     }
 
-    private suspend fun checkApi(installed: StableVersion, abis: List<String>): ReleaseCheck {
+    private suspend fun checkApi(installed: InstalledVersion, abis: List<String>): ReleaseCheck {
         val document = execute(
             Request.Builder().url(latest)
                 .header("Accept", "application/vnd.github+json")
@@ -77,7 +77,7 @@ internal class GitHubReleases(
         }
     }
 
-    private suspend fun checkWeb(installed: StableVersion, abis: List<String>): ReleaseCheck {
+    private suspend fun checkWeb(installed: InstalledVersion, abis: List<String>): ReleaseCheck {
         val root = "https://github.com/hair-0/Semplice/releases/".toHttpUrl()
         val route = execute(Request.Builder().url(root.resolve("latest")!!).build()) { response ->
             if (response.code == 404) return@execute null
@@ -89,14 +89,14 @@ internal class GitHubReleases(
         val tag = route.pathSegments.last()
         val stable = StableVersion.parse(tag.removePrefix("v"))
         if (stable == null && tag != "apk") return ReleaseCheck.NoRelease
-        if (stable != null && stable <= installed) return ReleaseCheck.Current
+        if (stable != null && !installed.precedes(stable)) return ReleaseCheck.Current
         val assetsPage = root.newBuilder().removePathSegment(root.pathSegments.lastIndex).addPathSegment("expanded_assets").addPathSegment(tag).build()
         val files = execute(Request.Builder().url(assetsPage).build()) { response ->
             if (!response.isSuccessful || response.body.source().request(MAX_RELEASE_BYTES + 1)) throw UpdateFailure(UpdateIssue.NETWORK)
             webAssets(response.body.string(), root, tag)
         }
         val version = stable ?: files.keys.mapNotNull(StableVersion::fromAsset).distinct().singleOrNull() ?: return ReleaseCheck.NoRelease
-        if (version <= installed) return ReleaseCheck.Current
+        if (!installed.precedes(version)) return ReleaseCheck.Current
         val names = abiAssets(version, abis)
         val name = names.firstOrNull(files::containsKey) ?: throw UpdateFailure(UpdateIssue.INCOMPATIBLE)
         val (address, hint) = files.getValue(name)
@@ -265,7 +265,7 @@ internal fun webAssets(html: String, base: HttpUrl, tag: String): Map<String, Pa
 
 internal fun readRelease(
     json: String,
-    installed: StableVersion,
+    installed: InstalledVersion,
     assetAllowed: (HttpUrl, String) -> Boolean = ::officialReleaseAsset,
     abis: List<String> = emptyList(),
     checksums: Map<String, String>? = null,
@@ -285,7 +285,7 @@ internal fun readRelease(
         1 -> legacy.single()
         else -> throw UpdateFailure(UpdateIssue.BAD_RELEASE)
     }
-    if (version <= installed) return ReleaseCheck.Current
+    if (!installed.precedes(version)) return ReleaseCheck.Current
     val names = abiAssets(version, abis)
     val name = names.firstOrNull { n -> assets.any { it.name == n } } ?: throw UpdateFailure(UpdateIssue.INCOMPATIBLE)
     val asset = assets.singleOrNull { it.name == name } ?: throw UpdateFailure(UpdateIssue.BAD_RELEASE)

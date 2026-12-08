@@ -44,6 +44,7 @@ data class MetadataOverride(
     val fileBacked: Boolean,
 )
 
+@kotlinx.serialization.Serializable
 data class TrackTags(val title: String, val artist: String, val album: String) {
     internal fun normalized() = TrackTags(title.trim().take(250), artist.trim().take(250), album.trim().take(250))
 }
@@ -98,7 +99,7 @@ data class StarredPlaylist(@PrimaryKey val playlistId: Long)
 )
 data class PlaylistEntry(val playlistId: Long, val trackId: String, val position: Int)
 
-data class LibraryGroup(val id: String, val name: String, val count: Int)
+data class LibraryGroup(val id: String, val name: String, val count: Int, val sampleTrackId: String)
 data class PlaylistSummary(val id: Long, val name: String, val count: Int, val starred: Boolean, val coverTrackId: String?)
 
 enum class TrackOrder { TITLE, ARTIST, RECENT, CUSTOM }

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -36,6 +37,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.draw.clip
@@ -97,6 +100,12 @@ internal fun SongsScene(model: MainViewModel, playingId: String?, bottom: Dp, on
         { clearForLocate = false; onLocated() }, { clearForLocate = false; favoritesOnly = false; query = "" }, R.string.locate_song)
     val entryIds = remember(selected) { selected.toSet() }
     val closeSelection = { selecting = false; selected = emptyList<String>() }
+    val listStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    val closeSearch = {
+        filtering = false; query = ""; favoritesOnly = false
+        listStates.removeState("search")
+    }
+    BackHandler(filtering && !selecting, onBack = closeSearch)
     BackHandler(selecting, onBack = closeSelection)
     TopLine(if (selecting) stringResource(R.string.selected_count, selected.size) else stringResource(R.string.app_name),
         onBack = closeSelection.takeIf { selecting }, wordmark = !selecting) {
@@ -110,38 +119,46 @@ internal fun SongsScene(model: MainViewModel, playingId: String?, bottom: Dp, on
                 Modifier.testTag("songs-multiselect"), enabled = count > 0)
         }
     }
+    if (filtering) {
+        val focus = remember { FocusRequester() }
+        OutlinedTextField(query, { query = it.take(250) },
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp).focusRequester(focus).testTag("songs-search-input"),
+            singleLine = true, label = { Text(stringResource(R.string.local_search_hint)) },
+            leadingIcon = { GlyphIcon(Glyph.Search) },
+            trailingIcon = { GlyphButton(Glyph.Close, stringResource(R.string.clear_search), closeSearch) })
+        SwitchRow(stringResource(R.string.filter_favorites), null, favoritesOnly, true, "songs-favorites-filter") { favoritesOnly = it }
+        LaunchedEffect(Unit) { focus.requestFocus() }
+    }
     val alphabetFlow = remember(order) { model.library.alphabet(order) }
     val positions by alphabetFlow.collectAsStateWithLifecycle(emptyMap())
     val shortcuts = preferences.showHistoryShortcut || preferences.showDownloadsShortcut
-    SongList(model, selection, playingId, bottom, R.string.empty_library, R.string.empty_songs_detail,
-        alphabet = positions.takeIf { preferences.alphabet && order != TrackOrder.RECENT && !selecting && !favoritesOnly && query.isBlank() }.orEmpty(),
-        locateRank = pendingRank, finishLocate = { pendingRank = -1 }, headerCount = if (shortcuts) 2 else 1, selected = entryIds, numberCount = count,
-        selectTrack = if (selecting) ({ id -> selected = if (id in entryIds) selected - id else selected + id }) else null) {
-        if (shortcuts) item(key = "songs-shortcuts") {
-            HomeShortcuts(model, preferences.showHistoryShortcut, preferences.showDownloadsShortcut, onHistory, onDownloads)
-        }
-        item(key = "song-list-heading") {
-            Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.song_list_heading), Modifier.weight(1f), style = MaterialTheme.typography.subtitle2)
-                    Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onFolders)
-                        .testTag("songs-folders"), contentAlignment = Alignment.Center) {
-                        Text(pluralStringResource(R.plurals.library_count, count, count),
-                            style = MaterialTheme.typography.caption, color = supportingColor())
+    listStates.SaveableStateProvider(if (filtering) "search" else "library") {
+        SongList(model, selection, playingId, bottom, if (filtering) R.string.local_search_empty else R.string.empty_library,
+            if (filtering) null else R.string.empty_songs_detail,
+            alphabet = positions.takeIf { preferences.alphabet && order != TrackOrder.RECENT && !selecting && !filtering }.orEmpty(),
+            locateRank = pendingRank, finishLocate = { pendingRank = -1 }, headerCount = if (shortcuts) 2 else 1, selected = entryIds, numberCount = count,
+            selectTrack = if (selecting) ({ id -> selected = if (id in entryIds) selected - id else selected + id }) else null) {
+            if (shortcuts) item(key = "songs-shortcuts") {
+                HomeShortcuts(model, preferences.showHistoryShortcut, preferences.showDownloadsShortcut, onHistory, onDownloads)
+            }
+            item(key = "song-list-heading") {
+                Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.song_list_heading), Modifier.weight(1f), style = MaterialTheme.typography.subtitle2)
+                        Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onFolders)
+                            .testTag("songs-folders"), contentAlignment = Alignment.Center) {
+                            Text(pluralStringResource(R.plurals.library_count, count, count),
+                                style = MaterialTheme.typography.caption, color = supportingColor())
+                        }
+                        GlyphButton(Glyph.Search, stringResource(R.string.nav_search), { if (filtering) closeSearch() else filtering = true },
+                            Modifier.testTag("songs-search"))
+                        SortMenu(order) { order = it }
                     }
-                    SortMenu(order) { order = it }
-                    GlyphButton(Glyph.Equalizer, stringResource(R.string.filter_songs), { filtering = true })
+                    Divider()
                 }
-                Divider()
             }
         }
     }
-    if (filtering) GlassAlert({ filtering = false }, title = { Text(stringResource(R.string.filter_songs)) },
-        text = { Column {
-            OutlinedTextField(query, { query = it.take(250) }, singleLine = true, label = { Text(stringResource(R.string.nav_search)) })
-            SwitchRow(stringResource(R.string.filter_favorites), null, favoritesOnly, true, "songs-favorites-filter") { favoritesOnly = it }
-        } }, confirmButton = { TextButton({ filtering = false }) { Text(stringResource(R.string.done)) } },
-        dismissButton = { TextButton({ query = ""; favoritesOnly = false; filtering = false }) { Text(stringResource(R.string.clear_filter)) } })
     val playlists by model.playlists.collectAsStateWithLifecycle()
     if (batchPlaylist) PlaylistPicker(playlists, { batchPlaylist = false }, { batchPlaylist = false; newPlaylist = true }) { id ->
         batchPlaylist = false
@@ -244,12 +261,13 @@ private fun SortMenu(order: TrackOrder, onSort: (TrackOrder) -> Unit) {
 }
 
 @Composable
-private fun CollectionRow(glyph: Glyph, name: String, count: Int, pinned: Boolean, pin: () -> Unit, onClick: () -> Unit) {
+private fun CollectionRow(name: String, count: Int, pinned: Boolean, thumbnail: @Composable () -> Unit,
+    pin: () -> Unit, onClick: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     if (LocalCollectionGrid.current) {
         Column(Modifier.fillMaxWidth().rowActions(active = menu, open = onClick) { menu = true }.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                GlyphIcon(glyph, tint = LocalDecorativeAccent.current)
+                thumbnail()
                 Box(Modifier.weight(1f))
                 if (pinned) GlyphIcon(Glyph.StarOn, size = 15.dp)
                 Box {
@@ -266,10 +284,7 @@ private fun CollectionRow(glyph: Glyph, name: String, count: Int, pinned: Boolea
         Modifier.fillMaxWidth().heightIn(min = 64.dp).rowActions(active = menu, open = onClick) { menu = true }
             .padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.clip(RoundedCornerShape(8.dp)).background(LocalDecorativeAccent.current.copy(alpha = .15f))
-            .padding(10.dp), contentAlignment = Alignment.Center) {
-            GlyphIcon(glyph, tint = MaterialTheme.colors.primary, size = 20.dp)
-        }
+        thumbnail()
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(name, style = MaterialTheme.typography.subtitle1, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(pluralStringResource(R.plurals.track_count, count, count),
@@ -299,10 +314,17 @@ private fun GroupList(
         ListOrderButton(model, scope, order) { sorted.map { OrderRow(it.id, names.getValue(it.id)) } }
     }
     LibraryItems(sorted, bottom, { it.id }, empty = { EmptyScene(Glyph.Library, stringResource(R.string.empty_library)) }) { item ->
-            CollectionRow(if (group == TrackFilter.FOLDER) Glyph.Import else Glyph.Music, names.getValue(item.id),
-                item.count, ranks[item.id]?.pinned == true, { model.togglePin(scope, item.id) }) {
-                onGroup(group, item.id, item.name)
+        CollectionRow(names.getValue(item.id), item.count, ranks[item.id]?.pinned == true, thumbnail = {
+            if (group == TrackFilter.ALBUM) {
+                val track by remember(item.sampleTrackId) { model.library.observeTrack(item.sampleTrackId) }
+                    .collectAsStateWithLifecycle(null)
+                Artwork(track, model.covers, 40.dp)
+            } else {
+                Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                    GlyphIcon(if (group == TrackFilter.FOLDER) Glyph.Import else Glyph.Music, tint = LocalDecorativeAccent.current)
+                }
             }
+        }, pin = { model.togglePin(scope, item.id) }) { onGroup(group, item.id, item.name) }
     }
 }
 
@@ -313,7 +335,8 @@ private fun OnlineFavoritesList(model: MainViewModel, entries: List<OnlineFavori
             var menu by remember { mutableStateOf(false) }
             Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).clickable { model.playOnlineFavorite(row) }
                 .padding(start = 20.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
+                SearchArtwork(model, row.artwork, Modifier.size(40.dp))
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
                     Text(row.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(row.artist.ifBlank { stringResource(R.string.bili_name) },
                         color = supportingColor(), style = MaterialTheme.typography.caption)
@@ -461,7 +484,7 @@ internal fun SongList(
     LaunchedEffect(locateRank) { if (locateRank >= 0) {
         requestedRank = locateRank; jumpPending = true; jumpGeneration++; finishLocate()
     } }
-    val list = rememberSaveable(selection.order, jumpGeneration, saver = LazyListState.Saver) {
+    val list = rememberSaveable(selection, jumpGeneration, saver = LazyListState.Saver) {
         LazyListState(firstVisibleItemIndex = if (requestedRank < 0) 0 else requestedRank + headerCount)
     }
     // Starting a page at the exact target avoids briefly measuring placeholders

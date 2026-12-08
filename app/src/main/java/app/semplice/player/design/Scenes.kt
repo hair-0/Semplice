@@ -33,7 +33,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -141,32 +140,28 @@ internal fun artworkShape(): androidx.compose.ui.graphics.Shape {
 }
 
 @Composable
-internal fun Artwork(track: Track?, cache: CoverCache, size: Dp, modifier: Modifier = Modifier, large: Boolean = false,
+internal fun CoverImage(bitmap: Bitmap?, modifier: Modifier) {
+    if (bitmap != null) {
+        Image(bitmap.asImageBitmap(), null, modifier, contentScale = ContentScale.Crop)
+    } else {
+        val resource = if (MaterialTheme.colors.isLight) R.drawable.aria_cover_light else R.drawable.aria_cover_dark
+        Image(painterResource(resource), null, modifier, contentScale = ContentScale.Fit)
+    }
+}
+
+@Composable
+internal fun Artwork(track: Track?, cache: CoverCache, size: Dp, modifier: Modifier = Modifier,
     coverId: String? = track?.id) {
-    val pixels = with(LocalDensity.current) { size.roundToPx() }.let { if (large) it.coerceAtMost(640) else 128 }
-    val ink = MaterialTheme.colors.onSurface
-    Box(
-        modifier.size(size).clip(artworkShape())
-            .background(LocalDecorativeAccent.current.copy(alpha = if (large) .10f else .12f)),
-        contentAlignment = Alignment.Center,
-    ) {
+    key(coverId, track?.id) {
         val revision by remember(cache, coverId) { coverId?.let(cache::revision) ?: flowOf(0L) }
             .collectAsStateWithLifecycle(0L)
         val trackRevision by remember(cache, track?.id) { track?.id?.let(cache::revision) ?: flowOf(0L) }
             .collectAsStateWithLifecycle(0L)
-        val image by produceState<Bitmap?>(null, coverId, revision, Triple(track, trackRevision, pixels)) {
-            value = coverId?.takeIf { it != track?.id }?.let { cache.loadOverride(it, pixels) }
-                ?: track?.let { cache.load(it, pixels) }
+        val image by produceState<Bitmap?>(null, track, revision, trackRevision) {
+            value = coverId?.takeIf { it != track?.id }?.let { cache.loadOverride(it, 128) }
+                ?: track?.let { cache.load(it, 128) }
         }
-        run {
-            val actual = image
-            if (actual != null) Image(actual.asImageBitmap(), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
-            else if (large) Image(
-                painterResource(R.drawable.aria_mark), null, Modifier.size(size * .58f),
-                colorFilter = ColorFilter.tint(ink),
-            )
-            else GlyphIcon(Glyph.Music, tint = ink, size = 20.dp)
-        }
+        CoverImage(image, modifier.size(size).clip(artworkShape()))
     }
 }
 

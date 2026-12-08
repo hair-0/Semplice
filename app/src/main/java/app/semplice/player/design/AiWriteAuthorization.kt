@@ -16,6 +16,9 @@ private class PendingWrite { var awaiting: CompletableDeferred<MainViewModel.Wri
 @Composable
 internal fun rememberAiWriteAuthorization(): suspend (MetadataResult) -> MainViewModel.WriteGrant? {
     val pending = remember { PendingWrite() }
+    androidx.compose.runtime.DisposableEffect(pending) {
+        onDispose { pending.awaiting?.complete(null) }
+    }
     val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         pending.awaiting?.complete(if (it.resultCode == Activity.RESULT_OK) MainViewModel.WriteGrant() else null)
     }

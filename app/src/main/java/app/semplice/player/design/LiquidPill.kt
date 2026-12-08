@@ -8,120 +8,81 @@ package app.semplice.player.design
 // keeps preview separate from the selected route, and supports an opaque fallback.
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.EaseOut
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.unit.LayoutDirection
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlin.math.sign
-import kotlin.time.TimeSource
 
 @Stable
 internal class DampedNavPill(
     private val scope: CoroutineScope,
-    initialTab: Tab,
+    private val pagePosition: () -> Float,
+    private val animate: Boolean,
 ) {
-    private val positionSpec = spring(1f, 1000f, 0.001f)
-    private val rubberBandSpec = spring(1f, 300f, 0.001f)
-    private val pressSpec = spring(1f, 1000f, 0.001f)
-    private val scaleXSpec = spring(0.6f, 250f, 0.001f)
-    private val scaleYSpec = spring(0.7f, 250f, 0.001f)
-    private val position = Animatable(initialTab.ordinal.toFloat(), 0.001f)
-    private val rubberBand = Animatable(0f, 0.001f)
-    private val progress = Animatable(0f, 0.001f)
-    private val scaleX = Animatable(1f, 0.001f)
-    private val scaleY = Animatable(1f, 0.001f)
-    private val velocityTracker = VelocityTracker()
-    private val stretchVelocity = mutableFloatStateOf(0f)
-    private val contact = mutableStateOf<Offset?>(null)
-    private val startMark = TimeSource.Monotonic.markNow()
-
-    private var positionJob: Job? = null
-    private var bandJob: Job? = null
-    private var pressJob: Job? = null
+    private val pressure = Animatable(0f)
+    private val settleSpec = androidx.compose.animation.core.tween<Float>(105)
+    private var previewPosition by androidx.compose.runtime.mutableStateOf<Float?>(null)
+    private var band by mutableFloatStateOf(0f)
+    private var contact by mutableStateOf<Offset?>(null)
     private var releaseJob: Job? = null
-    private var lastTarget = initialTab.ordinal.toFloat()
+    private var pressJob: Job? = null
 
-    val value: Float get() = position.value
-    val pressProgress: Float get() = progress.value.coerceIn(0f, 1f)
-    val contactPoint: Offset? get() = contact.value
-    val panelOffset: Float get() = rubberBand.value
-    val stretchX: Float get() = scaleX.value / (1f - (abs(stretchVelocity.floatValue) * 0.075f).coerceAtMost(.2f))
-    val stretchY: Float get() = scaleY.value * (1f - (abs(stretchVelocity.floatValue) * .025f).coerceAtMost(.2f))
+    val value get() = previewPosition ?: pagePosition()
+    val pressProgress get() = pressure.value
+    val contactPoint get() = contact
+    val panelOffset get() = band
+    val stretchX get() = 1f + .14f * pressProgress
+    val stretchY get() = 1f + .09f * pressProgress
 
-    fun press(point: Offset? = null) {
+    fun followPage() {
         releaseJob?.cancel()
+        previewPosition = null
+        band = 0f
+    }
+
+    fun press(point: Offset) {
+        followPage()
+        contact = point
         pressJob?.cancel()
-        velocityTracker.resetTracking()
-        stretchVelocity.floatValue = 0f
-        contact.value = point
-        pressJob = scope.launch {
-            launch { progress.animateTo(1f, pressSpec) }
-            launch { scaleX.animateTo(78f / 56f, scaleXSpec) }
-            launch { scaleY.animateTo(78f / 56f, scaleYSpec) }
-        }
+        if (animate) pressJob = scope.launch { pressure.animateTo(1f, settleSpec) }
     }
 
     fun preview(value: Float, dragFraction: Float, point: Offset) {
-        contact.value = point
-        moveTo(value)
-        bandJob?.cancel()
-        bandJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            rubberBand.snapTo(dragFraction.sign * EaseOut.transform(abs(dragFraction).coerceIn(0f, 1f)))
-        }
+        contact = point
+        previewPosition = value
+        band = if (animate) dragFraction.coerceIn(-1f, 1f) else 0f
     }
 
     fun settle(tab: Tab) {
-        moveTo(tab.ordinal.toFloat())
-        bandJob?.cancel()
-        bandJob = scope.launch { rubberBand.animateTo(0f, rubberBandSpec) }
+        val from = previewPosition
+        val originalBand = band
+        pressJob?.cancel()
         releaseJob?.cancel()
         releaseJob = scope.launch {
-            withFrameMillis { }
-            val threshold = Tab.entries.lastIndex * 0.025f
-            snapshotFlow { abs(value - lastTarget) }.first { it < threshold }
-            pressJob?.cancel()
-            stretchVelocity.floatValue = 0f
-            launch { progress.animateTo(0f, pressSpec) }
-            launch { scaleX.animateTo(1f, scaleXSpec) }
-            launch { scaleY.animateTo(1f, scaleYSpec) }
-        }
-    }
-
-    fun switchTo(tab: Tab) {
-        if (lastTarget == tab.ordinal.toFloat()) return
-        press()
-        settle(tab)
-    }
-
-    private fun moveTo(target: Float) {
-        if (lastTarget == target) return
-        lastTarget = target
-        positionJob?.cancel()
-        positionJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            position.animateTo(target, positionSpec) {
-                velocityTracker.addPosition(startMark.elapsedNow().inWholeMilliseconds, Offset(value, 0f))
-                stretchVelocity.floatValue = velocityTracker.calculateVelocity().x / Tab.entries.lastIndex
+            launch { if (animate) pressure.animateTo(0f, settleSpec) }
+            if (animate && from != null) {
+                androidx.compose.animation.core.animate(0f, 1f, animationSpec = settleSpec) { fraction, _ ->
+                    previewPosition = from + (tab.ordinal - from) * fraction
+                    band = originalBand * (1f - fraction)
+                }
             }
-            stretchVelocity.floatValue = 0f
+            previewPosition = null
+            band = 0f
+            contact = null
         }
     }
 }

@@ -60,6 +60,11 @@ import kotlinx.coroutines.launch
 @Composable
 fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
     val preferences by model.settings.collectAsStateWithLifecycle()
+    val authorizeWorkflowWrite = rememberAiWriteAuthorization()
+    androidx.compose.runtime.DisposableEffect(model, authorizeWorkflowWrite) {
+        model.workflow.authorize = authorizeWorkflowWrite
+        onDispose { model.workflow.authorize = null }
+    }
     var expandedPlayer by rememberSaveable { mutableStateOf(false) }
     var metadataId by rememberSaveable { mutableStateOf<String?>(null) }
     val immersivePlayer = expandedPlayer && metadataId == null
@@ -75,9 +80,9 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
         val scope = rememberCoroutineScope()
         val motion = preferences.visual.pageMotion && miniMarqueeEnabled()
         val tab = Tab.entries[pager.settledPage]
-        fun selectTab(next: Tab) {
+        fun selectTab(next: Tab, animate: Boolean = true) {
             scope.launch {
-                if (motion) pager.animateScrollToPage(next.ordinal, animationSpec = tween(210))
+                if (motion && animate) pager.animateScrollToPage(next.ordinal, animationSpec = tween(165))
                 else pager.scrollToPage(next.ordinal)
             }
         }
@@ -207,8 +212,9 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                                 if (motion && previous != screenKey) {
                                     direction = if (nestedPage) 1 else -1
                                     entrance.snapTo(0f)
-                                    entrance.animateTo(1f, tween(170))
+                                    entrance.animateTo(1f, tween(130))
                                 }
+                                if (!motion) entrance.snapTo(1f)
                                 previous = screenKey
                             }
                             Column(Modifier.fillMaxSize().graphicsLayer {
@@ -269,7 +275,8 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                 if (showChrome) {
                     BottomChrome(
                         tab, now, pageLayers.liquid, model,
-                        onTab = { next ->
+                        pagePosition = { pager.currentPage + pager.currentPageOffsetFraction }, animate = motion,
+                        onTab = { next, animatePage ->
                             if (next == Tab.Songs) songsPage = null
                             if (next == Tab.Search && tab == Tab.Search) { discoverPage = null; searchDownloads = false }
                             if (next == Tab.Library) {
@@ -280,7 +287,7 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                                 settingsPage = null
                                 pluginsOpenedFromSearch = false
                             }
-                            selectTab(next)
+                            selectTab(next, animatePage)
                         },
                         onOpenPlayer = { expandedQueue = false; metadataId = null; expandedPlayer = true },
                         onOpenQueue = { expandedQueue = true },

@@ -1,6 +1,8 @@
 package app.semplice.player
 
 import android.app.Application
+import app.semplice.player.ai.WorkflowRunner
+import app.semplice.player.ai.MatchedLyrics
 import app.semplice.player.ai.AiChange
 import app.semplice.player.ai.AiFailure
 import app.semplice.player.ai.AiIssue
@@ -89,13 +91,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     internal val effects = graph.effects
     internal val aiTools = graph.aiTools
     internal val aiEnabled = aiTools.profiles.enabled
+    internal val workflow by lazy { WorkflowRunner(this, graph.db, graph.settings, viewModelScope) }
     internal fun setAiEnabled(enabled: Boolean) = runAction { aiTools.profiles.setEnabled(enabled) }
     internal fun recordingDetails(id: String) = graph.db.organizing().recordingDetails(id)
 
     internal data class WriteGrant(val uri: Uri? = null)
     internal enum class AiApplied { LOCAL, FILE, LOCAL_ONLY }
     internal suspend fun applyAiChange(original: Track, candidate: MusicCandidate, writeBack: Boolean = false,
-        authorize: suspend (MetadataResult) -> WriteGrant? = { null }): AiApplied {
+        authorize: suspend (MetadataResult) -> WriteGrant? = { null },
+        coverBytes: suspend (String) -> ByteArray = aiTools::cover, textFields: Set<String>? = null,
+        validate: suspend () -> Unit = {}): AiApplied {
         if (!aiEnabled.value) throw AiFailure(AiIssue.DISABLED)
         val current = library.availableByIds(listOf(original.id))[original.id] ?: throw AiFailure(AiIssue.CHANGED)
         if (original.title != current.title || original.artist != current.artist ||
@@ -109,15 +114,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             is AiChange.Cover -> {
                 if (covers.hasOverride(current.id) || covers.load(current, 128) != null) throw AiFailure(AiIssue.CHANGED)
-                val image = aiTools.cover(change.release)
+                val image = coverBytes(change.release)
+                validate()
+                if (covers.hasOverride(current.id) || covers.load(current, 128) != null) throw AiFailure(AiIssue.CHANGED)
                 val tags = TrackTags(current.title, current.artist, current.album)
                 var saved = false
                 if (writeBack && graph.settings.settings.first().writeFileTags) {
-                    val initial = writeMetadata(current.id, tags, null, true, false, cover = image)
-                    saved = initial == MetadataResult.Saved
+                    val initial = writeMetadata(current.id, tags, null, true, false, cover = image, textFields = emptySet())
+                    saved = initial.aiSaved()
                     if (initial is MetadataResult.Consent || initial == MetadataResult.ChooseDocument) {
                         val grant = authorize(initial)
-                        if (grant != null) saved = writeMetadata(current.id, tags, grant.uri, false, false, cover = image) == MetadataResult.Saved
+                        validate()
+                        if (grant != null) saved = writeMetadata(current.id, tags, grant.uri, false, false, cover = image, textFields = emptySet()).aiSaved()
                     }
                 }
                 covers.setOverride(current.id, image)
@@ -125,24 +133,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             is AiChange.Metadata -> {
                 var written = false
-                if (writeBack && settings.value.writeFileTags && fileTags.info(current).canWriteFormat) {
-                    val attempt = writeMetadata(current.id, change.tags, null, true, false, change.releaseYear, change.trackNumber)
-                    written = attempt == MetadataResult.Saved
+                if (writeBack && graph.settings.settings.first().writeFileTags && fileTags.info(current).canWriteFormat) {
+                    val attempt = writeMetadata(current.id, change.tags, null, true, false, change.releaseYear, change.trackNumber, textFields = textFields)
+                    written = attempt.aiSaved()
                     if (attempt is MetadataResult.Consent || attempt == MetadataResult.ChooseDocument) {
                         val grant = try { authorize(attempt) } catch (e: CancellationException) { throw e }
+                            catch (changed: AiFailure) { throw changed }
                             catch (_: Exception) { null }
+                        validate()
                         val stillMatches = library.track(current.id)?.let { it.title == current.title &&
                             it.artist == current.artist && it.album == current.album && it.uri == current.uri } == true
                         if (!stillMatches) throw AiFailure(AiIssue.CHANGED)
                         if (grant != null && aiEnabled.value) {
-                            written = writeMetadata(current.id, change.tags, grant.uri, false, false, change.releaseYear, change.trackNumber) == MetadataResult.Saved
+                            written = writeMetadata(current.id, change.tags, grant.uri, false, false, change.releaseYear, change.trackNumber, textFields = textFields).aiSaved()
                         }
                     }
                 }
                 if (!aiEnabled.value && !written) throw AiFailure(AiIssue.DISABLED)
-                if (!written) library.saveMetadata(current.id, change.tags)
+                if (!written && change.tags != TrackTags(current.title, current.artist, current.album)) library.saveMetadata(current.id, change.tags)
                 val dao = graph.db.organizing()
-                val previous = dao.recordingDetailsNow(current.id)?.takeIf { it.source == candidate.source }
+                val previous = dao.recordingDetailsNow(current.id)
                 dao.saveRecordingDetails(app.semplice.player.data.RecordingDetails(
                     current.id, change.releaseYear ?: previous?.releaseYear,
                     change.trackNumber ?: previous?.trackNumber, candidate.source))
@@ -309,26 +319,35 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         lyricChanges.value++
     }
 
-    internal suspend fun findTrackLyrics(track: Track): List<LyricLine>? = aiTools.enabledCall {
+    internal suspend fun findTrackLyrics(track: Track): List<LyricLine>? = findTrackLyricMatch(track)?.lines
+
+    internal suspend fun findTrackLyricMatch(track: Track): MatchedLyrics? = aiTools.enabledCall {
         val prefs = graph.settings.settings.first()
         val sources = app.semplice.player.plugins.LyricSource.entries.filter { it.name !in prefs.hiddenLyricSources }
         if (!prefs.lyricsEnabled || sources.isEmpty()) return@enabledCall null
-        var found = lyricLookup.best(app.semplice.player.ai.lookupTitle(track), app.semplice.player.ai.lookupArtist(track),
+        var found = lyricLookup.bestMatch(app.semplice.player.ai.lookupTitle(track), app.semplice.player.ai.lookupArtist(track),
             track.durationMs, sources)
+        var verifiedIdentity = true
         if (found == null) {
-            val hint = aiTools.choices(track, app.semplice.player.ai.AiTask.METADATA, aiTools.profiles.active()).firstOrNull()?.tags
+            val choices = aiTools.choices(track, app.semplice.player.ai.AiTask.METADATA, aiTools.profiles.active())
+            val reliable = app.semplice.player.ai.reliableMatch(track, choices)
+            val hint = (reliable ?: choices.firstOrNull())?.tags
             if (hint != null && (hint.title != track.title || hint.artist != track.artist)) {
-                found = lyricLookup.best(hint.title, hint.artist, track.durationMs, sources)
+                found = lyricLookup.bestMatch(hint.title, hint.artist, track.durationMs, sources)
+                verifiedIdentity = reliable != null
             }
         }
         val result = found ?: return@enabledCall null
-        app.semplice.player.playback.parseLyrics(result.timed.ifBlank { result.plain }).takeIf { it.isNotEmpty() }
+        val lines = app.semplice.player.playback.parseLyrics(result.versions.timed.ifBlank { result.versions.plain })
+        lines.takeIf { it.isNotEmpty() }?.let { MatchedLyrics(it, verifiedIdentity && result.verified) }
     }
 
-    internal suspend fun saveTrackDraft(id: String, lines: List<LyricLine>) {
+    internal suspend fun saveTrackDraft(id: String, lines: List<LyricLine>, baseline: app.semplice.player.playback.LyricBaseline? = null): Boolean {
         check(library.track(id)?.available == true)
-        if (!lyrics.saveDraft(id, lines)) showMessage(R.string.lyrics_app_only)
+        val portable = lyrics.saveDraft(id, lines, baseline)
+        if (!portable) showMessage(R.string.lyrics_app_only)
         lyricChanges.value++
+        return portable
     }
 
     internal suspend fun transcribeTrack(track: Track) = aiTools.transcribe(getApplication<Application>(), track)
@@ -398,7 +417,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     internal suspend fun writeMetadata(
         id: String, tags: TrackTags, permissionUri: Uri?, mayAsk: Boolean, restoring: Boolean,
-        year: Int? = null, trackNumber: Int? = null, cover: ByteArray? = null,
+        year: Int? = null, trackNumber: Int? = null, cover: ByteArray? = null, textFields: Set<String>? = null,
     ): MetadataResult {
         val track = library.track(id)?.takeIf { it.available } ?: return MetadataResult.Error(R.string.metadata_no_track)
         if (!restoring && !graph.settings.settings.first().writeFileTags) {
@@ -415,8 +434,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (restoring) {
                 fileTags.restore(track, uri, pause)
             } else {
-                fileTags.write(track, uri, value, year, trackNumber, cover, pause)
-                withContext(NonCancellable) { library.saveMetadata(id, value, written = true) }
+                fileTags.write(track, uri, value, year, trackNumber, cover, textFields, pause)
+                withContext(NonCancellable) { library.saveMetadata(id, value, written = true, writtenFields = textFields) }
             }
             diagnostics.event("tags", if (restoring) "restored" else "written")
             MetadataResult.Saved
@@ -600,4 +619,10 @@ internal sealed interface MetadataResult {
     data object ChooseDocument : MetadataResult
     data class Consent(val sender: IntentSender) : MetadataResult
     data class Error(val message: Int) : MetadataResult
+}
+
+private fun MetadataResult.aiSaved(): Boolean {
+    if (this is MetadataResult.Error && message in setOf(R.string.metadata_file_changed, R.string.metadata_choose_original, R.string.metadata_recovery_needed))
+        throw AiFailure(AiIssue.CHANGED)
+    return this == MetadataResult.Saved
 }

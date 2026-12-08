@@ -44,12 +44,12 @@ import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.DropdownMenuItem
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Slider
-import androidx.compose.material.SliderDefaults
 import androidx.compose.material.Surface
 import app.semplice.player.design.ScriptText as Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.runtime.State
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -66,10 +66,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
@@ -78,7 +78,6 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -235,6 +234,7 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
     val pager = rememberPagerState { 2 }
     val scope = rememberCoroutineScope()
     val position = playerClock(model.playback, now)
+    val animatePages = LocalStyleSettings.current.visual.pageMotion && miniMarqueeEnabled()
     val duration = now.durationMs.takeIf { it > 0 } ?: track?.durationMs ?: 0L
     val installControls: @Composable (Dp, Boolean) -> Unit = { size, hideMode ->
         PlayerTransport(model.playback, now, palette, size, hideMode) { onQueue() }
@@ -257,14 +257,17 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
             horizontalAlignment = Alignment.CenterHorizontally) {
             PlayerNav(palette, if (wide) null else pager, compact, onClose, share,
-                switchPage = { scope.launch { pager.animateScrollToPage(it) } },
+                switchPage = { page -> scope.launch {
+                    if (animatePages) pager.animateScrollToPage(page, animationSpec = androidx.compose.animation.core.tween(150))
+                    else pager.scrollToPage(page)
+                } },
                 compactTools = { tools(true, wide || pager.currentPage == 1) })
             if (wide) {
                 Row(Modifier.weight(1f).widthIn(max = 1100.dp).fillMaxWidth().padding(horizontal = gutter),
                     horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     Column(Modifier.weight(1f).fillMaxHeight()) {
-                        CoverSquare(cover, palette, Modifier.fillMaxWidth().weight(1f), wide = true)
-                        PlayerSeek(model.playback, song.id, duration, position, palette)
+                        CoverSquare(cover, Modifier.fillMaxWidth().weight(1f), wide = true)
+                        PlayerSeek(model.playback, song.entryId, duration, position, palette)
                     }
                     Column(Modifier.weight(1.15f).fillMaxHeight().testTag("player-controls")) {
                         PlayerIdentity(song, source, palette, compact = true)
@@ -284,7 +287,7 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
                     verticalAlignment = Alignment.Top) { page ->
                     Column(Modifier.fillMaxSize()) {
                         if (page == 0) {
-                            CoverSquare(cover, palette, Modifier.fillMaxWidth().weight(1f))
+                            CoverSquare(cover, Modifier.fillMaxWidth().weight(1f))
                             PlayerIdentity(song, source, palette, compact)
                             if (!compact) tools(false, false)
                         } else {
@@ -301,7 +304,7 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
                     .padding(start = gutter, end = gutter, bottom = if (compact) 8.dp else 24.dp)) {
                     if (now.error) Text(stringResource(R.string.failed_playback), color = MaterialTheme.colors.error,
                         style = MaterialTheme.typography.caption)
-                    PlayerSeek(model.playback, song.id, duration, position, palette)
+                    PlayerSeek(model.playback, song.entryId, duration, position, palette)
                     Spacer(Modifier.height(if (compact) 4.dp else 12.dp))
                     installControls(if (compact) 56.dp else 64.dp, availableWidth < 284.dp)
                 }
@@ -322,11 +325,12 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
 }
 
 @Composable
-internal fun playerArtwork(model: MainViewModel, song: QueueSong, track: Track?): Bitmap? {
+internal fun playerArtwork(model: MainViewModel, song: QueueSong, track: Track?, pixels: Int = 640): Bitmap? {
+    val local = track?.takeIf { it.id == song.id }
     val revision by remember(song.id) { model.covers.revision(song.id) }.collectAsStateWithLifecycle(0L)
-    return key(song.id, song.artwork, track?.uri, track?.dateModified, track?.size, revision) {
+    return key(song.id, song.artwork, local?.uri, local?.dateModified, local?.size, revision, pixels) {
         val cover by produceState<Bitmap?>(null) {
-            value = if (track != null) model.covers.load(track, 640) else song.artwork?.let { model.biliArtwork.load(it) }
+            value = local?.let { model.covers.load(it, pixels) } ?: song.artwork?.let { model.biliArtwork.load(it) }
         }
         cover
     }
@@ -354,15 +358,10 @@ private fun CoverBackdrop(cover: Bitmap, modifier: Modifier) {
 }
 
 @Composable
-private fun CoverSquare(art: Bitmap?, colors: PlayerPalette, modifier: Modifier, wide: Boolean = false) {
+private fun CoverSquare(art: Bitmap?, modifier: Modifier, wide: Boolean = false) {
     BoxWithConstraints(modifier.padding(vertical = 3.dp), contentAlignment = Alignment.Center) {
         val size = minOf(if (wide) maxWidth else maxWidth * .9f, maxHeight, 560.dp)
-        Box(Modifier.size(size).clip(artworkShape()).background(colors.ink.copy(alpha = .09f))
-            .testTag("player-cover"), contentAlignment = Alignment.Center) {
-            if (art != null) Image(art.asImageBitmap(), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
-            else Image(painterResource(R.drawable.aria_mark), null, Modifier.size(size * .50f),
-                colorFilter = ColorFilter.tint(colors.ink))
-        }
+        CoverImage(art, Modifier.size(size).clip(artworkShape()).testTag("player-cover"))
     }
 }
 
@@ -547,7 +546,7 @@ private fun LyricLines(lyrics: LyricSheet, position: State<Long>, palette: Playe
             if (!list.isScrollInProgress) list.animateScrollToItem((active - offset).coerceAtLeast(0))
         }
     }
-    TrackedColumn(modifier.fillMaxWidth().testTag("player-lyrics-lines"), state = list,
+    androidx.compose.foundation.lazy.LazyColumn(modifier.fillMaxWidth().testTag("player-lyrics-lines"), state = list,
         contentPadding = PaddingValues(top = 14.dp, bottom = 20.dp)) {
         itemsIndexed(lyrics.lines, key = { index, _ -> index }) { index, line ->
             val picked = index == active
@@ -564,13 +563,16 @@ private fun LyricLines(lyrics: LyricSheet, position: State<Long>, palette: Playe
 }
 
 @Composable
-private fun playerClock(playback: PlaybackClient, now: NowPlaying): State<Long> {
+internal fun playerClock(playback: PlaybackClient, now: NowPlaying): State<Long> {
     val owner = LocalLifecycleOwner.current
-    return produceState(playback.positionMs(), playback, now.song?.id, now.showPause, owner) {
+    return produceState(playback.positionMs(), playback, now.song?.entryId, owner) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (isActive) {
+            playback.positionChanges.collectLatest {
                 value = playback.positionMs()
-                delay(if (now.showPause) 180L else 350L)
+                while (playback.isAdvancing) {
+                    delay(100L)
+                    value = playback.positionMs()
+                }
             }
         }
     }
@@ -590,7 +592,7 @@ private fun PlayerSeek(playback: PlaybackClient, id: String, duration: Long, clo
         Canvas(Modifier.matchParentSize()) {
             val fraction = if (duration > 0) displayed.toFloat() / duration else 0f
             val y = size.height / 2
-            val cap = 2.dp.toPx()
+            val cap = 6.dp.toPx().coerceAtMost(size.width / 2)
             val start = Offset(cap, y)
             val end = Offset((size.width - cap).coerceAtLeast(cap), y)
             val cursor = Offset(start.x + (end.x - start.x) * fraction, y)
@@ -608,7 +610,7 @@ private fun PlayerSeek(playback: PlaybackClient, id: String, duration: Long, clo
                 drawPath(path, colors.accent, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
             } else if (displayed > 0) drawLine(colors.accent, start, cursor, strokeWidth = stroke, cap = StrokeCap.Round)
             if (duration > 0) drawCircle(colors.ink, radius = 6.dp.toPx(),
-                center = Offset(cursor.x.coerceIn(6.dp.toPx().coerceAtMost(size.width / 2), (size.width - 6.dp.toPx()).coerceAtLeast(size.width / 2)), y))
+                center = cursor)
         }
         Slider(displayed.toFloat().coerceIn(0f, duration.coerceAtLeast(1L).toFloat()),
         onValueChange = { dragging = true; target = it },
@@ -619,15 +621,14 @@ private fun PlayerSeek(playback: PlaybackClient, id: String, duration: Long, clo
                 dragging = false
             }
         }, valueRange = 0f..duration.coerceAtLeast(1L).toFloat(), enabled = duration > 0,
-            colors = SliderDefaults.colors(thumbColor = Color.Transparent, activeTrackColor = Color.Transparent,
-                inactiveTrackColor = Color.Transparent, disabledThumbColor = Color.Transparent,
-                disabledActiveTrackColor = Color.Transparent, disabledInactiveTrackColor = Color.Transparent),
-            modifier = Modifier.fillMaxWidth().testTag("seek").semantics { contentDescription = label })
+            // The canvas owns all pixels. Slider supplies touch, keyboard and accessibility actions.
+            modifier = Modifier.fillMaxWidth().height(48.dp).drawWithContent { }.testTag("seek").semantics { contentDescription = label })
     }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    val timeStyle = MaterialTheme.typography.caption.let { it.copy(fontSize = it.fontSize * (14f / 12f)) }
+    Row(Modifier.fillMaxWidth().offset(y = (-4).dp), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(formatTime(displayed).padStart(5, '0'), Modifier.testTag("elapsed-time"), color = colors.secondary,
-            style = MaterialTheme.typography.caption)
-        Text(formatTime(duration).padStart(5, '0'), color = colors.secondary, style = MaterialTheme.typography.caption)
+            style = timeStyle)
+        Text(formatTime(duration).padStart(5, '0'), color = colors.secondary, style = timeStyle)
     }
 }
 

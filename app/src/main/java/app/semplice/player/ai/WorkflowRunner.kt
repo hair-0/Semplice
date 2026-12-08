@@ -1,0 +1,298 @@
+package app.semplice.player.ai
+
+import android.app.Application
+import android.net.Uri
+import android.system.Os
+import app.semplice.player.MainViewModel
+import app.semplice.player.MetadataResult
+import app.semplice.player.R
+import app.semplice.player.data.*
+import app.semplice.player.library.*
+import app.semplice.player.playback.*
+import app.semplice.player.plugins.LyricsRateLimit
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import kotlinx.serialization.json.Json
+
+internal typealias WorkflowAuthorization = suspend (MetadataResult) -> MainViewModel.WriteGrant?
+
+/** The activity owns permission prompts. Work itself belongs to the ViewModel and survives navigation. */
+internal class WorkflowRunner(
+    private val model: MainViewModel, private val db: SempliceDatabase, private val settings: SettingsRepository,
+    private val scope: CoroutineScope,
+    private val tools: AiLibraryTools = model.aiTools,
+    private val searchLyrics: suspend (Track) -> MatchedLyrics? = model::findTrackLyricMatch,
+    private val transcribe: suspend (Track) -> List<LyricLine> = model::transcribeTrack,
+) {
+    private val dao = db.workflows()
+    val batch = dao.batch()
+    val items = dao.items()
+    val preferences = settings.workflowPreferences
+    private val active = MutableStateFlow(false)
+    val running = active.asStateFlow()
+    private var proceed = false
+    private var foreground = false
+    var authorize: WorkflowAuthorization? = null
+
+    fun visible(value: Boolean) { foreground = value; if (!value) pause() }
+    fun pause() { proceed = false }
+    fun preferences(change: (WorkflowPreferences) -> WorkflowPreferences) {
+        scope.launch { settings.editWorkflow(change) }
+    }
+    suspend fun draft(id: String) = dao.draft(id)
+
+    private fun command(task: suspend () -> Unit) {
+        if (active.value) return
+        active.value = true
+        scope.launch {
+            try { task() } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { model.showMessage(R.string.action_failed) }
+            finally { active.value = false }
+        }
+    }
+
+    fun start(recipe: WorkflowRecipe, ids: List<String>, consent: Boolean) = command {
+        require(model.aiEnabled.value && recipe.steps.isNotEmpty() && (!recipe.needsAudio || consent))
+        val tracks = ids.distinct().chunked(500).flatMap { chunk ->
+            val found = model.library.availableByIds(chunk)
+            chunk.mapNotNull(found::get)
+        }
+        dao.start(WorkflowBatch(recipe = Json.encodeToString(recipe), audioConsent = consent),
+            tracks.mapIndexed { i, track -> WorkflowItem(track.id, i, track.title) })
+        proceed = true
+        work()
+    }
+    fun resume() = command { proceed = true; work() }
+    fun discard() = command { dao.clear() }
+    fun skip(id: String) = command {
+        val item = dao.item(id) ?: return@command
+        if (item.stage in setOf("REVIEW", "PROBLEM")) dao.finish(item.copy(stage = "SKIPPED", inFlight = null))
+        proceed = true
+        work()
+    }
+    fun retry(id: String) = command {
+        val row = dao.item(id) ?: return@command
+        if (row.stage != "PROBLEM") return@command
+        val saved = dao.draft(id)
+        if (saved != null && (row.message == "CHANGED" || row.inFlight?.startsWith("SAVE/") == true)) {
+            // Keep completed model results. Reconcile only outstanding proposals against the file as it is now.
+            val live = snapshot(track(id))
+            val allowed = (saved.approved ?: saved.fields()) - appliedFields(row)
+            val proposed = saved.acceptedTags(allowed)
+            val rebased = saved.copy(before = live, expected = null, approved = null, needsReview = true,
+                tags = TrackTags(if (DraftField.TITLE in allowed) proposed.title else live.tags.title,
+                    if (DraftField.ARTIST in allowed) proposed.artist else live.tags.artist,
+                    if (DraftField.ALBUM in allowed) proposed.album else live.tags.album),
+                year = if (DraftField.YEAR in allowed) saved.year else live.year,
+                number = if (DraftField.NUMBER in allowed) saved.number else live.number,
+                lines = if (DraftField.LYRICS in allowed) saved.lines else live.lines,
+                cover = saved.cover.takeIf { DraftField.COVER in allowed && !live.cover },
+                language = saved.language.takeIf { DraftField.LANGUAGE in allowed })
+            val clean = row.copy(stage = "REVIEW", inFlight = null, message = "", applied = "")
+            if (rebased.fields().isEmpty()) dao.finish(clean.copy(stage = "DONE"))
+            else dao.checkpoint(clean, rebased)
+        } else dao.update(row.copy(stage = "PENDING", inFlight = null, message = ""))
+        proceed = true
+        work()
+    }
+    fun approve(id: String, fields: Set<DraftField>) = command {
+        val row = dao.item(id) ?: return@command
+        if (row.stage != "REVIEW") return@command
+        val draft = dao.draft(id) ?: return@command
+        proceed = true
+        guarded(row) { commit(row, draft, fields) }
+        work()
+    }
+
+    private suspend fun work() {
+        val batch = dao.current() ?: return
+        val recipe = Json.decodeFromString<WorkflowRecipe>(batch.recipe)
+        while (proceed && foreground && model.aiEnabled.value) {
+            val row = (if (recipe.manual) dao.nextManual() else dao.next()) ?: return
+            if (row.stage == "REVIEW" || row.stage == "PROBLEM") return
+            if (row.inFlight != null) {
+                dao.update(row.copy(stage = "PROBLEM", message = "INTERRUPTED"))
+                if (recipe.manual) return
+                continue
+            }
+            guarded(row) {
+                if (row.stage == "COMMITTING") {
+                    val draft = requireNotNull(dao.draft(row.trackId))
+                    commit(row, draft, requireNotNull(draft.approved))
+                } else prepare(row, recipe, batch.audioConsent)
+            }
+        }
+    }
+
+    private suspend fun guarded(row: WorkflowItem, action: suspend () -> Unit) {
+        try { action() }
+        catch (cancel: CancellationException) { throw cancel }
+        catch (error: Exception) {
+            val current = dao.item(row.trackId) ?: return
+            val message = when (error) {
+                is AiFailure -> error.issue.name
+                is LyricsChanged -> AiIssue.CHANGED.name
+                is LyricsRateLimit -> AiIssue.RATE_LIMIT.name
+                else -> AiIssue.NETWORK.name
+            }
+            dao.update(current.copy(stage = "PROBLEM", message = message))
+            if (message in setOf("RATE_LIMIT", "AUTHENTICATION", "CONFIGURATION", "AUDIO_CONFIGURATION")) pause()
+        }
+    }
+
+    private suspend fun track(id: String) = model.library.track(id)?.takeIf { it.available } ?: throw AiFailure(AiIssue.CHANGED)
+
+    private suspend fun snapshot(track: Track): WorkflowSnapshot {
+        val app = model.getApplication<Application>()
+        val stamp = withContext(Dispatchers.IO) {
+            try {
+                app.contentResolver.openFileDescriptor(Uri.parse(track.uri), "r")?.use {
+                    val st = Os.fstat(it.fileDescriptor)
+                    "${st.st_size}/${st.st_mtim.tv_sec}/${st.st_mtim.tv_nsec}/${st.st_ino}"
+                }
+            } catch (_: Exception) { null }
+        } ?: "${track.size}/${track.dateModified}"
+        val details = db.organizing().recordingDetailsNow(track.id)
+        val document = model.library.grantedTreeDocument(track.id)
+        return WorkflowSnapshot(track.tags(), track.uri, track.durationMs, stamp,
+            model.lyrics.load(track.id, document).lines,
+            model.covers.hasOverride(track.id) || model.covers.load(track, 96) != null, details?.releaseYear, details?.trackNumber,
+            db.library().overrideFor(track.id) != null, model.languages.own(track.id), model.lyrics.sidecarStamp(document))
+    }
+
+    private suspend fun prepare(row: WorkflowItem, recipe: WorkflowRecipe, consent: Boolean) {
+        val original = track(row.trackId)
+        val draft = dao.draft(row.trackId) ?: SongDraft(snapshot(original)).also { dao.checkpoint(row, it) }
+        if (row.step < recipe.steps.size) {
+            val step = recipe.steps[row.step]
+            val next = row.copy(inFlight = step.name)
+            dao.update(next)
+            val updated = runStep(step, recipe, consent, original.withTags(draft.tags), draft)
+            dao.checkpoint(row.copy(step = row.step + 1, message = ""), updated)
+            return
+        }
+        val fields = draft.fields()
+        if (fields.isEmpty()) {
+            dao.finish(row.copy(stage = "DONE", message = if (draft.notes.isEmpty()) "UNCHANGED" else "MISSING/" + draft.notes.joinToString(",") { it.name }))
+        } else if (recipe.manual || draft.needsReview || draft.compatible(fields) != fields) {
+            dao.update(row.copy(stage = "REVIEW"))
+        } else commit(row, draft, fields)
+    }
+
+    private suspend fun runStep(step: WorkflowStep, recipe: WorkflowRecipe, consent: Boolean, track: Track, d: SongDraft): SongDraft {
+        fun missing() = d.copy(notes = d.notes + step)
+        suspend fun transcript(): List<LyricLine> {
+            require(consent && recipe.needsAudio)
+            return d.heard ?: transcribe(track)
+        }
+        return when (step) {
+            WorkflowStep.METADATA, WorkflowStep.COVER -> {
+                if (step == WorkflowStep.COVER && d.before.cover) return d
+                val task = if (step == WorkflowStep.METADATA) AiTask.METADATA else AiTask.COVER
+                val choices = tools.choices(track, task, tools.profiles.active())
+                val exact = reliableMatch(track, choices)
+                val candidate = exact ?: choices.firstOrNull { recordingScore(track, it) > 0 } ?: return missing()
+                val review = d.needsReview || exact == null
+                when (val candidateChange = candidate.change) {
+                    is AiChange.Metadata -> d.copy(tags = candidateChange.tags, year = candidateChange.releaseYear ?: d.year,
+                        number = candidateChange.trackNumber ?: d.number, source = candidate.source,
+                        needsReview = review || d.before.protectedTags)
+                    is AiChange.Cover -> d.copy(cover = candidateChange.release, coverSource = candidate.source, coverIdentity = d.tags, needsReview = review)
+                    else -> missing()
+                }
+            }
+            WorkflowStep.SEARCH -> if (d.lines.isNotEmpty()) d else searchLyrics(track)?.let {
+                d.copy(lines = it.lines, lyricIdentity = d.tags, needsReview = d.needsReview || !it.verified)
+            } ?: missing()
+            WorkflowStep.TRANSCRIBE -> if (d.lines.isNotEmpty()) d else {
+                val heard = transcript()
+                if (heard.isEmpty()) missing() else d.copy(lines = heard, heard = heard)
+            }
+            WorkflowStep.FORMAT -> if (d.lines.isEmpty()) missing() else d.copy(lines = tools.format(d.lines),
+                needsReview = d.needsReview || d.before.lines.isNotEmpty())
+            WorkflowStep.ALIGN -> if (d.lines.isEmpty()) missing() else if (d.lines.none { it.timeMs == null }) d else {
+                val heard = transcript()
+                val aligned = alignToRecording(d.lines, heard)
+                d.copy(lines = aligned, heard = heard, needsReview = d.needsReview || d.before.lines.isNotEmpty(),
+                    notes = if (aligned == d.lines) d.notes + step else d.notes)
+            }
+            WorkflowStep.LANGUAGE -> {
+                val target = recipe.language
+                val translated = if (target.mode.language == TextLanguage.ORIGINAL) null else
+                    tools.translate(d.tags.title, d.lines, if (target == WorkflowLanguage.JAPANESE) "Japanese" else "Chinese")
+                d.copy(language = target, translated = translated, translationTitle = d.tags.title, translationLines = d.lines,
+                    needsReview = d.needsReview || d.before.languageMode != null ||
+                        (translated != null && model.languages.available(track.id, d.tags.title, target.mode.language)))
+            }
+        }
+    }
+
+    private fun appliedFields(row: WorkflowItem) = row.applied.split(',').mapNotNull { name ->
+        DraftField.entries.find { it.name == name.trim() }
+    }.toSet()
+
+    private suspend fun commit(row: WorkflowItem, draft: SongDraft, requested: Set<DraftField>) {
+        val allowed = draft.compatible(requested.intersect(draft.fields()))
+        if (allowed.isEmpty()) { dao.finish(row.copy(stage = "SKIPPED")); return }
+        var expected = draft.expected ?: draft.before
+        var current = row.copy(stage = "COMMITTING", inFlight = null)
+        var localOnly = draft.localOnly
+        dao.checkpoint(current, draft.copy(approved = allowed, expected = expected))
+        val granted: WorkflowAuthorization = { request ->
+            if (!foreground) throw AiFailure(AiIssue.CHANGED)
+            authorize?.invoke(request)
+        }
+        val tags = draft.acceptedTags(allowed)
+        val metaFields = setOf(DraftField.TITLE, DraftField.ARTIST, DraftField.ALBUM, DraftField.YEAR, DraftField.NUMBER)
+        val groups = listOf(metaFields, setOf(DraftField.LYRICS), setOf(DraftField.COVER), setOf(DraftField.LANGUAGE))
+        for (group in groups) {
+            val fields = group.intersect(allowed) - appliedFields(current)
+            if (fields.isEmpty()) continue
+            if (!proceed || !foreground) return
+            if (!model.aiEnabled.value) throw AiFailure(AiIssue.DISABLED)
+            val track = track(row.trackId)
+            val validate: suspend () -> Unit = {
+                if (snapshot(track(row.trackId)) != expected) throw AiFailure(AiIssue.CHANGED)
+            }
+            validate()
+            current = current.copy(inFlight = "SAVE/" + fields.joinToString { it.name })
+            dao.update(current)
+            val write = settings.settings.first().writeFileTags
+            when {
+                group == metaFields -> {
+                    val change = AiChange.Metadata(tags, if (DraftField.YEAR in fields) draft.year else null,
+                        if (DraftField.NUMBER in fields) draft.number else null)
+                    val candidate = MusicCandidate(tags, track.durationMs, draft.source, change)
+                    val textFields = fields.intersect(setOf(DraftField.TITLE, DraftField.ARTIST, DraftField.ALBUM)).map { it.name }.toSet()
+                    if (model.applyAiChange(track, candidate, write, granted, tools::cover, textFields, validate) == MainViewModel.AiApplied.LOCAL_ONLY) localOnly = true
+                }
+                DraftField.COVER in fields -> {
+                    val candidate = MusicCandidate(tags, track.durationMs, draft.cover.orEmpty(), AiChange.Cover(requireNotNull(draft.cover)))
+                    if (model.applyAiChange(track, candidate, write, granted, tools::cover, validate = validate) == MainViewModel.AiApplied.LOCAL_ONLY) localOnly = true
+                }
+                DraftField.LYRICS in fields -> if (!model.saveTrackDraft(row.trackId, draft.lines, LyricBaseline(expected.lines, expected.sidecarStamp))) localOnly = true
+                DraftField.LANGUAGE in fields -> {
+                    val mode = requireNotNull(draft.language).mode
+                    draft.translated?.let { model.languages.save(track.id, tags.title, expected.lines, mode.language, it) }
+                    model.languages.choose(track.id, mode)
+                }
+            }
+            val after = snapshot(track(row.trackId))
+            expected = when {
+                group == metaFields -> expected.copy(tags = tags, year = after.year, number = after.number,
+                    fileStamp = after.fileStamp, protectedTags = after.protectedTags)
+                DraftField.LYRICS in fields -> expected.copy(lines = draft.lines, sidecarStamp = after.sidecarStamp)
+                DraftField.COVER in fields -> expected.copy(cover = true, fileStamp = after.fileStamp, protectedTags = after.protectedTags)
+                else -> expected.copy(languageMode = draft.language?.mode)
+            }
+            val applied = appliedFields(current) + fields
+            current = current.copy(applied = applied.joinToString(",") { it.name }, inFlight = null)
+            dao.checkpoint(current, draft.copy(approved = allowed, expected = expected, localOnly = localOnly))
+        }
+        dao.finish(current.copy(stage = "DONE", inFlight = null, message = when {
+            localOnly -> "LOCAL_ONLY"
+            draft.notes.isNotEmpty() -> "MISSING/" + draft.notes.joinToString(",") { it.name }
+            else -> ""
+        }))
+    }
+}

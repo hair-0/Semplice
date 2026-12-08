@@ -79,7 +79,8 @@ internal class FileTags(private val context: Context, private val afterWrite: ()
         } ?: media ?: original
     }
 
-    suspend fun write(track: Track, target: Uri, tags: TrackTags, year: Int? = null, trackNumber: Int? = null, cover: ByteArray? = null, holdPlayback: suspend () -> Unit) =
+    suspend fun write(track: Track, target: Uri, tags: TrackTags, year: Int? = null, trackNumber: Int? = null, cover: ByteArray? = null,
+        textFields: Set<String>? = null, holdPlayback: suspend () -> Unit) =
         withContext(Dispatchers.IO) {
             lock.withLock {
                 if (!sameFile(track, target)) throw TagWriteException(TagWriteFailure.WRONG_FILE)
@@ -97,7 +98,7 @@ internal class FileTags(private val context: Context, private val afterWrite: ()
                 try {
                     val originalHash = copySource(target, original)
                     original.copyTo(candidate, overwrite = true)
-                    updateCandidate(candidate, tags, year, trackNumber, cover)
+                    updateCandidate(candidate, tags, year, trackNumber, cover, textFields)
                     val candidateHash = candidate.inputStream().use { it.sha256() }
                     if (digest(target) != originalHash) throw TagWriteException(TagWriteFailure.FILE_CHANGED)
                     currentCoroutineContext().ensureActive()
@@ -179,19 +180,22 @@ internal class FileTags(private val context: Context, private val afterWrite: ()
         }
     }
 
-    private fun updateCandidate(file: File, tags: TrackTags, year: Int?, trackNumber: Int?, cover: ByteArray?) {
+    private fun updateCandidate(file: File, tags: TrackTags, year: Int?, trackNumber: Int?, cover: ByteArray?, textFields: Set<String>?) {
         fun read() = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).let {
             TagLib.getMetadata(it.detachFd(), false)?.propertyMap
         } ?: throw TagWriteException(TagWriteFailure.UNSUPPORTED)
         val updated = HashMap(read())
-        val expected = mutableMapOf("TITLE" to tags.title, "ARTIST" to tags.artist, "ALBUM" to tags.album)
+        val expected = mapOf("TITLE" to tags.title, "ARTIST" to tags.artist, "ALBUM" to tags.album)
+            .filterKeys { textFields == null || it in textFields }.toMutableMap()
         year?.let { expected["DATE"] = it.toString() }
         trackNumber?.let { expected["TRACKNUMBER"] = it.toString() }
         for ((key, text) in expected) {
             if (text.isEmpty()) updated.remove(key) else updated[key] = arrayOf(text)
         }
-        val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_WRITE)
-        if (!TagLib.savePropertyMap(fd.detachFd(), updated)) throw TagWriteException(TagWriteFailure.UNSUPPORTED)
+        if (expected.isNotEmpty()) {
+            val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_WRITE)
+            if (!TagLib.savePropertyMap(fd.detachFd(), updated)) throw TagWriteException(TagWriteFailure.UNSUPPORTED)
+        }
         if (cover != null) {
             fun pictures() = TagLib.getPictures(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).detachFd()).orEmpty()
             if (pictures().isEmpty()) {
