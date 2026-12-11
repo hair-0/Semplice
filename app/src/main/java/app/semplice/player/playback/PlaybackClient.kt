@@ -16,6 +16,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+@kotlinx.serialization.Serializable
 data class QueueSong(val id: String, val title: String, val artist: String, val album: String, val artwork: String? = null,
     val entryId: String = id, val sourcePart: Int? = null)
 
@@ -233,7 +234,7 @@ class PlaybackClient(private val app: Context) {
     }
 }
 
-private fun MediaItem.asQueueSong() = QueueSong(mediaId,
+internal fun MediaItem.asQueueSong() = QueueSong(mediaId,
     mediaMetadata.extras?.getString(ORIGINAL_QUEUE_TITLE) ?: mediaMetadata.title?.toString().orEmpty(), mediaMetadata.artist?.toString().orEmpty(),
     mediaMetadata.albumTitle?.toString().orEmpty(), mediaMetadata.artworkUri?.toString(), queueIdentity(),
     mediaMetadata.extras?.getInt("semplice.sourcePart")?.takeIf { it > 0 })
@@ -241,7 +242,7 @@ private fun MediaItem.asQueueSong() = QueueSong(mediaId,
 private const val ENTRY_KEY = "semplice.queueEntry"
 internal fun MediaItem.queueIdentity(): String = mediaMetadata.extras?.getString(ENTRY_KEY) ?: mediaId
 
-internal fun MediaItem.withQueueIdentity(): MediaItem =
+internal fun MediaItem.withQueueIdentity(entryId: String = UUID.randomUUID().toString()): MediaItem =
     buildUpon().setMediaMetadata(mediaMetadata.buildUpon().setExtras(Bundle(mediaMetadata.extras ?: Bundle.EMPTY).apply {
-        putString(ENTRY_KEY, UUID.randomUUID().toString())
+        putString(ENTRY_KEY, entryId)
     }).build()).build()

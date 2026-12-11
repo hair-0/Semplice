@@ -82,8 +82,8 @@ class LibraryRepository(
         scanLock.withLock {
             val permission = index.hasAudioPermission()
             mutablePermission.value = permission
-            val known = dao.indexRows()
-            val readable = index.readableDocuments(known)
+            val hidden = dao.hiddenSongs().mapTo(hashSetOf()) { it.id }
+            val directGrants = context.contentResolver.persistedUriPermissions.filter { it.isReadPermission }.mapTo(hashSetOf()) { it.uri.toString() }
             val published = dao.publishedIds().toHashSet()
             val grants = treeReadGrants()
             val rules = ScanRules(organization.exclusionRows(), context.contentResolver)
@@ -94,32 +94,40 @@ class LibraryRepository(
                     null
                 } else folder.uri.takeIf { folder.hasAccess }
             }.toHashSet()
-            val refs = dao.folderAudio().filter { it.folderUri in activeFolders }.groupBy { it.trackId }
-            val readableMedia = hashMapOf<Uri, Boolean>()
-            fun readableAlias(uri: Uri) = readableMedia.getOrPut(uri) { index.isDocumentReadable(uri) }
-            val changes = known.mapNotNull { track ->
-                val original = Uri.parse(track.uri)
-                val direct = track.documentUri?.takeIf { it in readable }?.let(Uri::parse)?.takeUnless {
-                    rules.blocks(track.folder, it.authority, listOfNotNull(documentId(it)), it)
+            var after = ""
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val known = dao.indexPage(after)
+                if (known.isEmpty()) break
+                val refs = dao.refsFor(known.map(Track::id)).filter { it.folderUri in activeFolders }.groupBy { it.trackId }
+                val readableMedia = hashMapOf<Uri, Boolean>()
+                fun readableAlias(uri: Uri) = readableMedia.getOrPut(uri) { index.isDocumentReadable(uri) }
+                val changes = known.mapNotNull { track ->
+                    val original = Uri.parse(track.uri)
+                    val direct = track.documentUri?.takeIf { it in directGrants && readableAlias(Uri.parse(it)) }?.let(Uri::parse)?.takeUnless {
+                        rules.blocks(track.folder, it.authority, listOfNotNull(documentId(it)), it)
+                    }
+                    val folderDocument = refs[track.id].orEmpty().firstNotNullOfOrNull { ref ->
+                        val uri = Uri.parse(ref.documentUri)
+                        val ids = ancestorIds(ref.ancestorIds).ifEmpty { listOfNotNull(documentId(uri), treeKey(Uri.parse(ref.folderUri))?.second) }
+                        ref.documentUri.takeUnless { rules.blocks(track.folder, uri.authority, ids, uri) }?.let(Uri::parse)
+                    }
+                    val location = when {
+                        track.id in hidden || track.id.startsWith("plugin:") -> null
+                        (track.ownedByApp || track.id in published) && original.authority == android.provider.MediaStore.AUTHORITY &&
+                            readableAlias(original) -> original
+                        direct != null -> direct
+                        folderDocument != null -> folderDocument
+                        else -> null
+                    }
+                    // Keep a known writable MediaStore alias only while explicitly admitted and accessible.
+                    val usable = if (location != null && permission && original.authority == android.provider.MediaStore.AUTHORITY &&
+                        location != original && readableAlias(original)) original else location
+                    track.copy(uri = usable?.toString() ?: track.uri, available = usable != null).takeUnless { it == track }
                 }
-                val folderDocument = refs[track.id].orEmpty().firstNotNullOfOrNull { ref ->
-                    val uri = Uri.parse(ref.documentUri)
-                    val ids = ancestorIds(ref.ancestorIds).ifEmpty { listOfNotNull(documentId(uri), treeKey(Uri.parse(ref.folderUri))?.second) }
-                    ref.documentUri.takeUnless { rules.blocks(track.folder, uri.authority, ids, uri) }?.let(Uri::parse)
-                }
-                val location = when {
-                    (track.ownedByApp || track.id in published) && original.authority == android.provider.MediaStore.AUTHORITY &&
-                        readableAlias(original) -> original
-                    direct != null -> direct
-                    folderDocument != null -> folderDocument
-                    else -> null
-                }
-                // Keep a known writable MediaStore alias only while explicitly admitted and accessible.
-                val usable = if (location != null && permission && original.authority == android.provider.MediaStore.AUTHORITY &&
-                    location != original && readableAlias(original)) original else location
-                track.copy(uri = usable?.toString() ?: track.uri, available = usable != null).takeUnless { it == track }
+                if (changes.isNotEmpty()) db.withTransaction { dao.upsertTracks(changes) }
+                after = known.last().id
             }
-            db.withTransaction { changes.chunked(256).forEach { dao.upsertTracks(it) } }
         }
     }
 
@@ -152,9 +160,10 @@ class LibraryRepository(
         ids.distinct().chunked(500).flatMap { dao.availableTracks(it) }.associateBy { it.id }
 
     fun observeTrack(id: String) = dao.observeTrack(id)
-    internal suspend fun grantedTreeDocument(id: String): Uri? = withContext(Dispatchers.IO) {
+    internal suspend fun grantedTreeDocument(id: String): Uri? = grantedTreeDocument(id, null)
+    private suspend fun grantedTreeDocument(id: String, only: Uri?): Uri? = withContext(Dispatchers.IO) {
         val active = treeReadGrants()
-        val granted = context.contentResolver.persistedUriPermissions.filter { it.isReadPermission && DocumentsContract.isTreeUri(it.uri) }
+        val granted = context.contentResolver.persistedUriPermissions.filter { it.isReadPermission && DocumentsContract.isTreeUri(it.uri) && (only == null || treeKey(only) == treeKey(it.uri)) }
             .sortedByDescending { it.isWritePermission }
         val track = dao.track(id) ?: return@withContext null
         val original = Uri.parse(track.documentUri ?: track.uri)
@@ -174,15 +183,24 @@ class LibraryRepository(
         }
         dao.folderDocuments(id).firstNotNullOfOrNull { value ->
             val child = Uri.parse(value)
-            child.takeIf { treeKey(it) in active }
+            child.takeIf { treeKey(it) in active && (only == null || treeKey(it) == treeKey(only)) }
         }
     }
 
     internal suspend fun grantWriteFolder(id: String, tree: Uri): Uri? = withContext(Dispatchers.IO) {
         require(DocumentsContract.isTreeUri(tree))
         val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-        context.contentResolver.takePersistableUriPermission(tree, flags)
-        grantedTreeDocument(id)?.takeIf { treeKey(it) == treeKey(tree) }
+        val resolver = context.contentResolver
+        val prior = resolver.persistedUriPermissions.find { it.uri == tree }
+        val acquired = flags and ((if (prior?.isReadPermission == true) Intent.FLAG_GRANT_READ_URI_PERMISSION else 0) or
+            (if (prior?.isWritePermission == true) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)).inv()
+        resolver.takePersistableUriPermission(tree, flags)
+        var accepted = false
+        try {
+            grantedTreeDocument(id, tree)?.also { accepted = true }
+        } finally {
+            if (!accepted && acquired != 0) resolver.releasePersistableUriPermission(tree, acquired)
+        }
     }
 
     internal suspend fun track(id: String) = dao.track(id)
@@ -248,12 +266,15 @@ class LibraryRepository(
                 var track = index.readDocument(uri)
                 if (rules.blocks(track.folder, uri.authority, ids)) throw ExcludedAudio()
                 val knownDoc = documentKey(uri)?.let { key ->
-                    dao.folderAudio().firstOrNull { it.documentKey == key }?.trackId
-                        ?: dao.indexRows().firstOrNull { item -> item.documentUri?.let { documentKey(Uri.parse(it)) } == key }?.id
+                    dao.refByDocument(key)?.trackId
+                        ?: dao.admittedDocuments().firstOrNull { item -> item.documentUri?.let { documentKey(Uri.parse(it)) } == key }?.id
                 }
                 if (knownDoc != null) track = track.copy(id = knownDoc)
                 val previous = dao.track(track.id)
-                storeIncoming(track.copy(dateAdded = previous?.dateAdded ?: track.dateAdded))
+                db.withTransaction {
+                    dao.unhide(track.id, documentKey(uri).orEmpty())
+                    storeIncoming(track.copy(dateAdded = previous?.dateAdded ?: track.dateAdded))
+                }
                 val oldDocument = previous?.documentUri
                 if (oldDocument != null && oldDocument != uri.toString()) {
                     runCatching { releaseAudioGrant(resolver, Uri.parse(oldDocument)) }
@@ -310,16 +331,14 @@ class LibraryRepository(
             var failed = 0
             report(FolderScanPhase.SCANNING)
             try {
-                val known = dao.indexRows().associateBy { it.id }
-                val previousEntries = dao.folderAudio()
-                val previousInFolder = previousEntries.filter { it.folderUri == uri }.associateBy { it.documentKey }
-                val idsByDocument = buildMap {
-                    previousEntries.forEach { put(it.documentKey, it.trackId) }
-                    known.values.forEach { track ->
-                        track.documentUri?.let { documentKey(Uri.parse(it)) }?.let { put(it, track.id) }
-                        documentKey(Uri.parse(track.uri))?.let { put(it, track.id) }
-                    }
-                }
+                val previousInFolder = dao.folderContents(uri).associateBy { it.documentKey }
+                val idsByDocument = dao.admittedDocuments().mapNotNull { track ->
+                    track.documentUri?.let { documentKey(Uri.parse(it)) }?.let { it to track.id }
+                }.toMap()
+                val hidden = dao.hiddenSongs()
+                val hiddenIds = hidden.mapTo(hashSetOf()) { it.id }
+                val hiddenDocs = hidden.mapTo(hashSetOf()) { it.documentKey }
+                var added = 0
                 val tracks = LinkedHashMap<String, Track>()
                 val entries = LinkedHashMap<String, FolderAudio>()
                 val seen = HashSet<String>()
@@ -328,7 +347,7 @@ class LibraryRepository(
                     rules.blocks(path, grant.authority, lineage).also { if (it) skipped++ }
                 }) { doc, parent, lineage ->
                     val docKey = documentKey(doc) ?: run { failed++; return@scanTree }
-                    if (!seen.add(docKey)) return@scanTree
+                    if (!seen.add(docKey) || docKey in hiddenDocs) return@scanTree
                     val audio = try {
                         index.readDocument(doc)
                     } catch (e: CancellationException) {
@@ -342,8 +361,10 @@ class LibraryRepository(
                         return@scanTree
                     }
                     if (rules.blocks(audio.folder, doc.authority, lineage)) { skipped++; return@scanTree }
-                    val id = idsByDocument[docKey] ?: audio.id
-                    val old = known[id]
+                    val id = previousInFolder[docKey]?.trackId ?: idsByDocument[docKey] ?: dao.refByDocument(docKey)?.trackId ?: audio.id
+                    if (id in hiddenIds || docKey in hiddenDocs) { skipped++; return@scanTree }
+                    val old = dao.track(id)
+                    if (!tracks.containsKey(id) && old?.available != true) added++
                     val source = audio.copy(id = id, documentUri = old?.documentUri,
                         dateAdded = old?.dateAdded ?: audio.dateAdded,
                         folder = audio.folder.ifBlank { parent },
@@ -352,8 +373,7 @@ class LibraryRepository(
                     entries[docKey] = FolderAudio(uri, docKey, doc.toString(), id, Json.encodeToString(lineage))
                 }
                 if (key !in treeReadGrants()) throw SecurityException("Folder grant was revoked")
-                val added = tracks.keys.count { known[it]?.available != true }
-                val overrides = dao.overrides().associateBy { it.trackId }
+                val overrides = tracks.keys.chunked(300).flatMap { dao.editsFor(it) }.associateBy { it.trackId }
                 val updates = arrayListOf<MetadataOverride>()
                 val indexed = tracks.values.map { applyEdit(it, overrides[it.id], updates) }
                 currentCoroutineContext().ensureActive()
@@ -420,6 +440,43 @@ class LibraryRepository(
         return raw.withTags(TrackTags(edit.title ?: original.title, edit.artist ?: original.artist, edit.album ?: original.album))
     }
 
+    internal suspend fun parentDocument(id: String): Uri? {
+        val ref = dao.parentRef(id) ?: return null
+        val parent = ancestorIds(ref.ancestorIds).lastOrNull() ?: return null
+        return DocumentsContract.buildDocumentUriUsingTree(Uri.parse(ref.folderUri), parent)
+    }
+    val hiddenSongs = dao.hidden()
+    internal suspend fun hideTrack(track: Track) = scanLock.withLock {
+        db.withTransaction {
+            val key = documentKey(Uri.parse(track.documentUri ?: track.uri)) ?: dao.folderDocuments(track.id).firstOrNull()?.let { documentKey(Uri.parse(it)) }.orEmpty()
+            dao.hide(HiddenSong(track.id, key, track.title))
+            dao.markUnavailable(track.id)
+        }
+    }
+    internal suspend fun deletedFile(track: Track) = withContext(Dispatchers.IO) {
+        scanLock.withLock {
+            db.withTransaction {
+                dao.markUnavailable(track.id)
+                dao.clearDocumentRefs(track.id)
+                dao.clearPlaylistRefs(track.id)
+                dao.clearPublication(track.id)
+                db.downloads().fileRemoved(track.id)
+                dao.deleteFavorite(Favorite(track.id))
+                dao.removeOverride(track.id)
+                organization.deleteRecordingDetails(track.id)
+                dao.unhide(track.id, documentKey(Uri.parse(track.documentUri ?: track.uri)).orEmpty())
+                dao.deleteTrack(track.id)
+            }
+            track.documentUri?.let(Uri::parse)?.takeUnless(DocumentsContract::isTreeUri)?.let {
+                runCatching { releaseAudioGrant(context.contentResolver, it) }
+            }
+        }
+    }
+    internal suspend fun restoreHidden(song: HiddenSong) {
+        scanLock.withLock { dao.unhide(song.id, song.documentKey) }
+        refreshNow()
+    }
+
     suspend fun toggleFavorite(id: String) {
         db.withTransaction {
             val item = Favorite(id)
@@ -440,6 +497,16 @@ class LibraryRepository(
     suspend fun renamePlaylist(id: Long, name: String) = dao.renamePlaylist(id, playlistName(name))
     suspend fun deletePlaylist(id: Long) = dao.deletePlaylist(id)
     suspend fun removeFromPlaylist(id: Long, trackId: String) = dao.removeFromPlaylist(id, trackId)
+    internal suspend fun savePlayingToPlaylist(song: app.semplice.player.playback.QueueSong, playlist: Long?, name: String?) = db.withTransaction {
+        val id = playlist ?: dao.createPlaylist(Playlist(name = playlistName(requireNotNull(name))))
+        require(dao.playlistExists(id))
+        val online = app.semplice.player.plugins.onlineMediaId(song.id)
+        if (online != null) {
+            val uri = Uri.Builder().scheme("semplice-plugin").authority(online.providerId).appendPath(online.sourceId).appendPath(online.trackId).build()
+            dao.upsertTracks(listOf(Track(id = song.id, uri = uri.toString(), title = song.title, artist = song.artist, album = song.album, available = false)))
+        } else require(dao.track(song.id) != null)
+        dao.addToPlaylist(PlaylistEntry(id, song.id, dao.nextPosition(id)))
+    }
     suspend fun addToPlaylist(id: Long, trackId: String) {
         db.withTransaction {
             if (dao.playlistExists(id)) dao.addToPlaylist(PlaylistEntry(id, trackId, dao.nextPosition(id)))

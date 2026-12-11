@@ -16,6 +16,17 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 
+@kotlinx.serialization.Serializable internal data class PublicProfile(val vendor: AiVendor, val endpoint: String, val model: String)
+@kotlinx.serialization.Serializable internal data class ProfileSettings(val enabled: Boolean, val active: AiVendor, val profiles: List<PublicProfile>) {
+    fun validate() {
+        require(profiles.size <= AiVendor.entries.size && profiles.distinctBy { it.vendor }.size == profiles.size)
+        for (profile in profiles) {
+            require(profile.model.length <= 200 && profile.endpoint.length <= 2048)
+            apiEndpoint(profile.endpoint, profile.vendor.protocol)
+        }
+    }
+}
+
 internal class AiProfiles(context: Context) {
     private val store = context.getSharedPreferences("ai_profiles", Context.MODE_PRIVATE)
     private val lock = Mutex()
@@ -31,6 +42,28 @@ internal class AiProfiles(context: Context) {
             mutableEnabled.value = value
         }
     }
+
+    suspend fun publicSettings(): ProfileSettings = withContext(Dispatchers.IO) { lock.withLock {
+        migrate()
+        ProfileSettings(enabled.value, activeVendor(), AiVendor.entries.mapNotNull { vendor ->
+            load(slot(vendor))?.let { PublicProfile(vendor, it.base, it.model) }
+        })
+    } }
+
+    suspend fun restorePublic(value: ProfileSettings) = withContext(Dispatchers.IO) { lock.withLock {
+        value.validate()
+        migrate()
+        val edit = store.edit()
+        for (vendor in AiVendor.entries) {
+            val config = value.profiles.firstOrNull { it.vendor == vendor }
+            if (config == null) { edit.remove(slot(vendor)); continue }
+            val old = load(slot(vendor))
+            val key = old?.takeIf { apiEndpoint(it.base, vendor.protocol) == apiEndpoint(config.endpoint, vendor.protocol) }?.key.orEmpty()
+            edit.putString(slot(vendor), seal(AiProfile(vendor.protocol, config.endpoint, config.model, key, vendor), slot(vendor)))
+        }
+        check(edit.putBoolean("enabled", value.enabled).putString("active_slot", value.active.name).commit())
+        mutableEnabled.value = value.enabled
+    } }
 
     private fun activeVendor() = AiVendor.entries.firstOrNull { it.name == store.getString("active_slot", null) } ?: AiVendor.OPENAI
     private fun slot(vendor: AiVendor) = "model:" + vendor.name

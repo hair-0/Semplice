@@ -14,6 +14,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.semplice.player.MainViewModel
 import app.semplice.player.R
 import app.semplice.player.plugins.*
@@ -21,25 +22,26 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun YouTubeScene(model: MainViewModel, bottom: Dp, back: () -> Unit, manage: () -> Unit) {
+internal fun YouTubeScene(model: MainViewModel, bottom: Dp, back: () -> Unit, manage: () -> Unit, downloads: () -> Unit) {
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
     val enabled = LocalStyleSettings.current.youtubeEnabled
-    var input by rememberSaveable { mutableStateOf("") }
-    var query by rememberSaveable { mutableStateOf("") }
+    val browser = model.youtubeBrowser
+    val view by browser.view.collectAsStateWithLifecycle()
+    val remaining = remainingSearchCooldown(browser)
+    var input by rememberSaveable { mutableStateOf(view.keyword) }
     var history by rememberSaveable { mutableStateOf(false) }
-    var page by rememberSaveable { mutableIntStateOf(1) }
-    var request by remember { mutableIntStateOf(0) }
-    var busy by remember { mutableStateOf(false) }
-    var next by remember { mutableStateOf<Int?>(null) }
-    var rows by remember { mutableStateOf(emptyList<PluginSearchResult>()) }
-    var issue by remember { mutableIntStateOf(0) }
+    val links = androidx.compose.ui.platform.LocalUriHandler.current
     val scope = rememberCoroutineScope()
     fun submit(term: String) {
         if (term.isBlank()) return
-        input = term.trim(); query = input; rows = emptyList(); page = 1; next = null; request++
+        focus.clearFocus()
+        input = term.trim()
         model.rememberYoutubeQuery(input)
+        browser.search(input)
     }
     TopLine(stringResource(R.string.youtube_name), back) {
-        GlyphButton(Glyph.Clock, stringResource(R.string.search_history), { history = true })
+        GlyphButton(Glyph.Download, stringResource(R.string.download_manager), downloads)
+        GlyphButton(Glyph.Clock, stringResource(R.string.search_history), { focus.clearFocus(); history = true })
     }
     if (history) SearchHistoryDialog(model, YOUTUBE_ID, { history = false }, enabled) { history = false; submit(it) }
     if (!enabled) {
@@ -48,38 +50,38 @@ internal fun YouTubeScene(model: MainViewModel, bottom: Dp, back: () -> Unit, ma
         }
         return
     }
-    LaunchedEffect(query, page, request) {
-        if (query.isBlank()) { busy = false; return@LaunchedEffect }
-        busy = true; issue = 0
-        try {
-            val data = model.youtube.search(query, page)
-            rows = ((if (page == 1) emptyList() else rows) + data.results).distinctBy { it.sourceId }
-            next = data.nextPage
-        } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { issue = (e as? PluginFailure)?.issue?.label ?: R.string.failed_playback }
-        finally { busy = false }
-    }
     fun action(id: String, action: BiliAction) {
         scope.launch {
             try { model.biliAction(model.youtube.tracks(id).first(), action) }
             catch (e: CancellationException) { throw e }
-            catch (e: Exception) { issue = (e as? PluginFailure)?.issue?.label ?: R.string.no_public_stream }
+            catch (e: Exception) { model.showMessage((e as? PluginFailure)?.issue?.youtubeLabel ?: R.string.no_public_stream) }
         }
     }
     OutlinedTextField(input, { input = it.take(250) }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         singleLine = true, label = { Text("YouTube") }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { submit(input) }), trailingIcon = { Row {
-            GlyphButton(Glyph.Close, stringResource(R.string.clear_search), { input = ""; query = ""; rows = emptyList(); issue = 0; next = null })
+            GlyphButton(Glyph.Close, stringResource(R.string.clear_search), { input = ""; browser.clear(); focus.clearFocus() })
             GlyphButton(Glyph.Search, stringResource(R.string.nav_search), { submit(input) })
         } })
-    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-    if (issue != 0) Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(issue), Modifier.weight(1f).padding(12.dp))
-        TextButton({ request++ }) { Text(stringResource(R.string.retry)) }
-    }
-    val links = androidx.compose.ui.platform.LocalUriHandler.current
+    if (view.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
     TrackedColumn(contentPadding = PaddingValues(bottom = bottom + 8.dp)) {
-        items(rows, key = { it.sourceId }) { row ->
+        if (view.stale) item { Text(stringResource(R.string.search_cached_offline), Modifier.padding(12.dp)) }
+        if (remaining > 0) item { Text(stringResource(R.string.bili_cooldown, (remaining + 999L) / 1000L), Modifier.padding(12.dp)) }
+        view.issue?.let { issue ->
+            item {
+                Text(stringResource(issue.youtubeLabel), Modifier.padding(12.dp))
+                Row {
+                    TextButton(browser::retry, enabled = remaining == 0L) { Text(stringResource(R.string.retry)) }
+                    TextButton({
+                        runCatching { links.openUri(youtubeSearchPage(view.keyword).toString()) }.onFailure { model.showMessage(R.string.action_failed) }
+                    }) { Text(stringResource(R.string.open_on_youtube)) }
+                }
+            }
+        }
+        if (view.submitted && view.results.isEmpty() && !view.loading && view.issue == null) item {
+            EmptyScene(Glyph.Search, stringResource(R.string.bili_no_results))
+        }
+        items(view.results, key = { it.sourceId }) { row ->
             Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable { action(row.sourceId, BiliAction.PLAY) }
                 .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 SearchArtwork(model, row.artwork?.toString())
@@ -90,6 +92,19 @@ internal fun YouTubeScene(model: MainViewModel, bottom: Dp, back: () -> Unit, ma
                 GlyphButton(Glyph.Download, stringResource(R.string.download_manager), { action(row.sourceId, BiliAction.DOWNLOAD) })
             }
         }
-        next?.let { n -> item { TextButton({ page = n }, enabled = !busy) { Text(stringResource(R.string.more)) } } }
+        if (view.nextPage != null && view.issue == null) item {
+            TextButton(browser::more, enabled = !view.loading && remaining == 0L) { Text(stringResource(R.string.more)) }
+        }
     }
+}
+
+
+private val PluginIssue.youtubeLabel get() = when (this) {
+    PluginIssue.NETWORK -> R.string.youtube_search_network
+    PluginIssue.LIMIT, PluginIssue.VERIFY -> R.string.youtube_search_limited
+    PluginIssue.PROTOCOL -> R.string.youtube_search_protocol
+    PluginIssue.INVALID -> R.string.youtube_invalid_link
+    PluginIssue.RESTRICTED -> R.string.bili_restricted
+    PluginIssue.UNAVAILABLE -> R.string.youtube_unavailable
+    PluginIssue.DISABLED -> R.string.enable_module
 }

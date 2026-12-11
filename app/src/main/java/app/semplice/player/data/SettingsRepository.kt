@@ -2,6 +2,8 @@ package app.semplice.player.data
 
 import android.content.Context
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.Json
 import java.util.UUID
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -13,6 +15,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import app.semplice.player.library.LibraryCategory
 import java.io.IOException
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.settingsStore by preferencesDataStore(name = "semplice_settings")
@@ -65,7 +68,7 @@ data class ThemeAppearance(
     val font: FontChoice = FontChoice.SYSTEM,
     val fontPercent: Int = 100,
     val corners: CornerChoice = CornerChoice.STANDARD,
-    val visual: VisualStyle = VisualStyle(),
+    val visual: VisualStyle = VisualStyle(inlineShortcuts = false, cards = CardTuning(material = SurfaceMaterial.SOLID)),
 ) {
     val files get() = setOfNotNull(lightBackground?.file, darkBackground?.file) +
         (listOf(visual.chinese, visual.english, visual.numbers) + visual.typeOverrides.values.flatMap { listOfNotNull(it.english, it.chinese) })
@@ -91,6 +94,8 @@ data class AppSettings(
     val bilibiliEnabled: Boolean = false,
     val shareMode: ShareMode = ShareMode.NAME,
     val recordHistory: Boolean = true,
+    val downloadAuthor: Boolean = true,
+    val downloadCover: Boolean = true,
     val startupUpdates: Boolean = false,
     val showHistoryShortcut: Boolean = true,
     val showDownloadsShortcut: Boolean = true,
@@ -157,7 +162,7 @@ class SettingsRepository(context: Context) {
     private val queueNumbersKey = booleanPreferencesKey("queue_numbers")
     private val modulesKey = stringPreferencesKey("discover_modules")
     private val hiddenModulesKey = stringPreferencesKey("discover_hidden")
-    private val themeJson = Json { ignoreUnknownKeys = true }
+    private val themeJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val orderKey = stringPreferencesKey("library_category_order")
     private val hiddenLibraryKey = stringPreferencesKey("library_hidden_categories")
     private val alphabetKey = booleanPreferencesKey("song_alphabet")
@@ -165,6 +170,8 @@ class SettingsRepository(context: Context) {
     private val youtubeKey = booleanPreferencesKey("youtube_enabled")
     private val bilibiliKey = booleanPreferencesKey("bilibili_enabled")
     private val shareKey = stringPreferencesKey("share_mode")
+    private val authorKey = booleanPreferencesKey("download_author")
+    private val coverKey = booleanPreferencesKey("download_cover")
     private val recordHistoryKey = booleanPreferencesKey("record_history")
     private val startupUpdatesKey = booleanPreferencesKey("startup_updates")
     private val historyShortcutKey = booleanPreferencesKey("songs_history_shortcut")
@@ -173,6 +180,51 @@ class SettingsRepository(context: Context) {
     private val darkBackgroundKey = stringPreferencesKey("theme_background_dark")
     val settings = store.data.catch { if (it is IOException) emit(emptyPreferences()) else throw it }
         .map(::decode)
+
+    private val backupFlags get() = listOf(glassKey, dynamicKey, alphabetKey, writeTagsKey, youtubeKey, bilibiliKey, recordHistoryKey, startupUpdatesKey, historyShortcutKey, downloadsShortcutKey, authorKey, coverKey, lookupKey, longPressKey, queueNumbersKey)
+    private val backupStrings get() = listOf(themeKey, dayKey, nightKey, accentKey, launcherIconKey, fontKey, cornersKey, presetsKey, workflowKey, visualKey, defaultKey, hiddenLyricsKey, modulesKey, hiddenModulesKey, orderKey, hiddenLibraryKey, shareKey, lightBackgroundKey, darkBackgroundKey)
+    private val backupNumber get() = listOf(scaleKey)
+    private val pendingProfiles = stringPreferencesKey("pending_profile_restore")
+    internal suspend fun pendingProfiles() = store.data.first()[pendingProfiles]
+    private val restoreLocaleKey = stringPreferencesKey("pending_locale_restore")
+    internal suspend fun pendingLocale() = store.data.first()[restoreLocaleKey]
+    private val restoreEffectsKey = stringPreferencesKey("pending_effects_restore")
+    internal suspend fun pendingEffects() = store.data.first()[restoreEffectsKey]
+    internal suspend fun finishRestore() {
+        store.edit { it.remove(pendingProfiles); it.remove(restoreLocaleKey); it.remove(restoreEffectsKey) }
+    }
+
+    internal suspend fun exportValues(): Map<String, String> {
+        val values = store.data.first()
+        return buildMap {
+            backupFlags.forEach { k -> values[k]?.let { put(k.name, it.toString()) } }
+            backupNumber.forEach { k -> values[k]?.let { put(k.name, it.toString()) } }
+            backupStrings.forEach { k -> values[k]?.let { put(k.name, it) } }
+        }
+    }
+    private fun putBackup(values: androidx.datastore.preferences.core.MutablePreferences, data: Map<String, String>) {
+        require(data.size <= 100 && data.values.sumOf(String::length) <= 2_000_000)
+        require(data.keys.all { name -> (backupFlags + backupNumber + backupStrings).any { it.name == name } })
+        backupFlags.forEach { k -> data[k.name]?.let { values[k] = it.toBooleanStrict() } ?: values.remove(k) }
+        backupNumber.forEach { k -> data[k.name]?.let { values[k] = it.toInt() } ?: values.remove(k) }
+        backupStrings.forEach { k -> data[k.name]?.let { values[k] = it } ?: values.remove(k) }
+        data[visualKey.name]?.let { themeJson.decodeFromString<VisualStyle>(it) }
+        data[presetsKey.name]?.let { themeJson.decodeFromString<List<ThemePreset>>(it) }
+        data[workflowKey.name]?.let { themeJson.decodeFromString<app.semplice.player.ai.WorkflowPreferences>(it) }
+    }
+    internal fun assetsFor(data: Map<String, String>): Set<String> {
+        val temp = androidx.datastore.preferences.core.mutablePreferencesOf()
+        putBackup(temp, data)
+        val value = decode(temp)
+        return value.snapshot().files + value.themePresets.flatMap { it.style.files }
+    }
+    internal suspend fun restoreValues(data: Map<String, String>, profiles: String, locale: String?, effects: String? = null) {
+        store.edit {
+            putBackup(it, data); it[pendingProfiles] = profiles
+            if (locale == null) it.remove(restoreLocaleKey) else it[restoreLocaleKey] = locale
+            if (effects == null) it.remove(restoreEffectsKey) else it[restoreEffectsKey] = effects
+        }
+    }
 
     private fun decode(values: androidx.datastore.preferences.core.Preferences) = AppSettings(
         glass = values[glassKey] ?: true,
@@ -193,6 +245,7 @@ class SettingsRepository(context: Context) {
         youtubeEnabled = values[youtubeKey] ?: false,
         bilibiliEnabled = values[bilibiliKey] ?: false,
         shareMode = ShareMode.entries.firstOrNull { it.name == values[shareKey] } ?: ShareMode.NAME,
+        downloadAuthor = values[authorKey] ?: true, downloadCover = values[coverKey] ?: true,
         recordHistory = values[recordHistoryKey] ?: true,
         startupUpdates = values[startupUpdatesKey] ?: false,
         showHistoryShortcut = values[historyShortcutKey] ?: true,
@@ -203,7 +256,9 @@ class SettingsRepository(context: Context) {
         fontPercent = (values[scaleKey] ?: 100).coerceIn(80, 150),
         corners = CornerChoice.entries.firstOrNull { it.name == values[cornersKey] } ?: CornerChoice.STANDARD,
         themePresets = decodePresets(values[presetsKey]),
-        visual = values[visualKey]?.let { runCatching { themeJson.decodeFromString<VisualStyle>(it) }.getOrNull() } ?: VisualStyle(),
+        visual = (values[visualKey]?.let { runCatching { themeJson.decodeFromString<VisualStyle>(it) }.getOrNull() } ?: VisualStyle()).let {
+            if (it.material == null && values[glassKey] == false) it.copy(material = SurfaceMaterial.SOLID) else it
+        },
         hiddenLyricSources = (values[hiddenLyricsKey] ?: "QQ").split(',').filter(String::isNotEmpty).toSet(),
         lyricsEnabled = values[lookupKey] ?: false,
         longPress = values[longPressKey] ?: true,
@@ -244,6 +299,7 @@ class SettingsRepository(context: Context) {
     suspend fun setYoutubeEnabled(value: Boolean) { store.edit { it[youtubeKey] = value } }
     suspend fun setBilibiliEnabled(value: Boolean) { store.edit { it[bilibiliKey] = value } }
     suspend fun setShareMode(value: ShareMode) { store.edit { it[shareKey] = value.name } }
+    suspend fun setDownloadMetadata(cover: Boolean, value: Boolean) { store.edit { it[if (cover) coverKey else authorKey] = value } }
     suspend fun setRecordHistory(value: Boolean) { store.edit { it[recordHistoryKey] = value } }
     suspend fun setStartupUpdates(value: Boolean) { store.edit { it[startupUpdatesKey] = value } }
     suspend fun setHistoryShortcut(value: Boolean) { store.edit { it[historyShortcutKey] = value } }
@@ -280,7 +336,18 @@ class SettingsRepository(context: Context) {
         }
     }
     private fun decodePresets(raw: String?): List<ThemePreset> = raw?.let {
-        runCatching { themeJson.decodeFromString<List<ThemePreset>>(it) }.getOrNull()
+        runCatching {
+            val rows = themeJson.parseToJsonElement(it).jsonArray
+            rows.map { encoded ->
+                val row = themeJson.decodeFromJsonElement(ThemePreset.serializer(), encoded)
+                val saved = encoded.jsonObject["style"]?.jsonObject?.get("visual")?.jsonObject
+                val style = row.style.visual
+                row.copy(style = row.style.copy(visual = style.copy(
+                    inlineShortcuts = if (saved?.containsKey("inlineShortcuts") == true) style.inlineShortcuts else false,
+                    cards = if (saved?.get("cards")?.jsonObject?.containsKey("material") == true) style.cards
+                        else style.cards.copy(material = SurfaceMaterial.SOLID))))
+            }
+        }.getOrNull()
     }.orEmpty().distinctBy(ThemePreset::id).map { row ->
         val style = row.style
         row.copy(style = style.copy(

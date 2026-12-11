@@ -55,6 +55,39 @@ class BiliPipelineTest {
     private val video = "BV1r7411p7R4"
     private val cid = "87654"
 
+    @Test fun youtubeUsesPublicSearchVersionUntilTheSourceChangesIt() = runBlocking(Dispatchers.IO) {
+        withServer { server, _, client ->
+            val routes = client.newBuilder().apply { interceptors().add(0) { chain ->
+                val request = chain.request()
+                val path = request.url.encodedPath + request.url.encodedQuery?.let { "?$it" }.orEmpty()
+                chain.proceed(request.newBuilder().url(server.url(path)).build())
+            } }.build()
+            val source = app.semplice.player.plugins.YouTubeProvider({ true }, routes)
+            val feed = """{"contents":{"twoColumnSearchResultsRenderer":{"primaryContents":{"sectionListRenderer":{"contents":[
+                {"itemSectionRenderer":{"contents":[{"videoRenderer":{"videoId":"eRsGyueVLvQ","title":{"simpleText":"Sintel"}}}]}}
+            ]}}}}}"""
+            fun html(version: String) = json("""<script>{"INNERTUBE_CLIENT_VERSION":"$version"};var ytInitialData = $feed;</script>""")
+            server.enqueue(html("first"))
+            assertEquals("Sintel", source.search("Sintel", 1).results.single().title)
+            assertEquals("/results", server.takeRequest(2, TimeUnit.SECONDS)?.url?.encodedPath)
+            server.enqueue(json(feed))
+            source.search("Second", 1)
+            val second = requireNotNull(server.takeRequest(2, TimeUnit.SECONDS))
+            assertEquals("/youtubei/v1/search", second.url.encodedPath)
+            assertTrue(second.body?.utf8().orEmpty().contains("\"query\":\"Second\""))
+            server.enqueue(MockResponse.Builder().code(400).build())
+            server.enqueue(html("second"))
+            source.search("Schema changed", 1)
+            assertEquals("POST", server.takeRequest(2, TimeUnit.SECONDS)?.method)
+            assertEquals("GET", server.takeRequest(2, TimeUnit.SECONDS)?.method)
+            server.enqueue(MockResponse.Builder().code(429).addHeader("Retry-After", "9").build())
+            val failure = runCatching { source.search("Limited", 1) }.exceptionOrNull() as PluginFailure
+            assertEquals(9000L, failure.retryAfterMs)
+            assertEquals("POST", server.takeRequest(2, TimeUnit.SECONDS)?.method)
+            assertEquals(5, server.requestCount)
+        }
+    }
+
     @Test fun anonymousSearchAndPartsThenRefreshAnExpiredCdnAddress() = runBlocking(Dispatchers.IO) {
         withServer { server, provider, http ->
             server.enqueue(json("""{"code":0,"data":{"numPages":2,"result":[
@@ -118,9 +151,17 @@ class BiliPipelineTest {
                 assertEquals(SharedAudioState.PUBLISHED, SharedAudio(context).ownedDownloadState(uri))
                 val file = requireNotNull(graph.library.track(requireNotNull(done.trackKey)))
                 assertTrue(file.available)
-                assertTrue(context.contentResolver.openInputStream(Uri.parse(file.uri))!!.use {
-                    it.readBytes().contentEquals(streamBytes())
-                })
+                val source = java.io.File.createTempFile("encoded-track", ".m4a", context.cacheDir)
+                try {
+                    source.writeBytes(streamBytes())
+                    assertTrue(audioFrames(Uri.fromFile(source)).contentEquals(audioFrames(uri)))
+                } finally { source.delete() }
+                val meta = android.media.MediaMetadataRetriever()
+                try {
+                    meta.setDataSource(context, uri)
+                    assertEquals(task.title, meta.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_TITLE))
+                    assertEquals(task.artist, meta.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_ARTIST))
+                } finally { meta.release() }
                 server.enqueue(json(viewJson()))
                 val track = provider.tracks(video).first()
                 repeat(2) { graph.downloads.enqueue(track) }
@@ -177,6 +218,27 @@ class BiliPipelineTest {
     private fun playJson(url: HttpUrl) = """{"code":0,"data":{"dash":{"audio":[
         {"codecs":"mp4a.40.2","bandwidth":128000,"base_url":"$url"}]}}}"""
     private fun json(value: String) = MockResponse.Builder().addHeader("Content-Type", "application/json").body(value).build()
+    private fun audioFrames(uri: Uri): ByteArray {
+        val frames = android.media.MediaExtractor()
+        try {
+            frames.setDataSource(context, uri, null)
+            frames.selectTrack(0)
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            val chunk = java.nio.ByteBuffer.allocate(65536)
+            var count = 0
+            while (frames.sampleTrackIndex >= 0) {
+                chunk.clear()
+                val bytes = frames.readSampleData(chunk, 0)
+                check(bytes > 0)
+                chunk.position(0); chunk.limit(bytes)
+                digest.update(chunk); count++
+                if (!frames.advance()) break
+            }
+            check(count > 1)
+            return digest.digest()
+        } finally { frames.release() }
+    }
+
     private fun streamBytes() = instrumentation.context.assets.open("audio/qa.m4a").use { it.readBytes() }
     private fun audioResponse(mime: String = "audio/mp4") = MockResponse.Builder()
         .addHeader("Content-Type", mime).body(Buffer().write(streamBytes())).build()

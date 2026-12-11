@@ -30,6 +30,7 @@ import kotlinx.serialization.json.Json
 
 private val WorkflowStep.label get() = when (this) {
     WorkflowStep.METADATA -> R.string.ai_fix_metadata
+    WorkflowStep.ONLINE_LYRICS -> R.string.online_lyrics
     WorkflowStep.SEARCH -> R.string.ai_find_lyrics
     WorkflowStep.TRANSCRIBE -> R.string.lyric_ai_transcribe
     WorkflowStep.FORMAT -> R.string.lyric_ai_format
@@ -61,15 +62,19 @@ internal fun WorkflowScene(model: MainViewModel, bottom: Dp, back: () -> Unit) {
     val batch by runner.batch.collectAsStateWithLifecycle(null)
     val rows by runner.items.collectAsStateWithLifecycle(emptyList())
     val active by runner.running.collectAsStateWithLifecycle()
-    TopLine(stringResource(R.string.workflow_batch), back)
+    TopLine(stringResource(R.string.batch_desk), back)
     batch?.let { WorkflowProgress(model, it, rows, active, bottom); return }
     val preferences by runner.preferences.collectAsStateWithLifecycle(WorkflowPreferences())
     val defaultName = stringResource(R.string.workflow_default)
-    val fallback = remember(defaultName) { WorkflowRecipe("default", defaultName) }
+    val ai by model.aiEnabled.collectAsStateWithLifecycle()
+    val direct = LocalStyleSettings.current.lyricsEnabled
+    val fallback = remember(defaultName, ai) { if (ai) WorkflowRecipe("default", defaultName)
+        else WorkflowRecipe("direct", defaultName, listOf(WorkflowStep.ONLINE_LYRICS)) }
     val recipes = preferences.recipes.ifEmpty { listOf(fallback) }
     val recipe = recipes.find { it.id == preferences.lastRecipe } ?: recipes.first()
     var manual by rememberSaveable(recipe.id, recipe.manual) { mutableStateOf(recipe.manual) }
     val runRecipe = recipe.copy(manual = manual)
+    val available = runRecipe.available(ai, direct)
     var modeMenu by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<WorkflowRecipe?>(null) }
     var choose by remember { mutableStateOf(false) }
@@ -110,10 +115,11 @@ internal fun WorkflowScene(model: MainViewModel, bottom: Dp, back: () -> Unit) {
             }
         }
         TextButton({ if (runRecipe.needsAudio) consent = true else runner.start(runRecipe, selected.toList(), false) },
-            enabled = selected.isNotEmpty() && !active, modifier = Modifier.testTag("workflow-start")) {
+            enabled = selected.isNotEmpty() && !active && available, modifier = Modifier.testTag("workflow-start")) {
             ScriptText(stringResource(R.string.workflow_start, selected.size))
         }
     }
+    if (!available) ScriptText(stringResource(R.string.batch_needs_plugin), Modifier.padding(horizontal = 16.dp))
     TrackedColumn(contentPadding = PaddingValues(bottom = bottom + 8.dp)) {
         items(tracks.itemCount, key = tracks.itemKey { it.id }) { index -> tracks[index]?.let { track ->
             val checked = track.id in selected
@@ -213,6 +219,11 @@ private fun WorkflowProgress(model: MainViewModel, batch: WorkflowBatch, rows: L
         item {
             ScriptText(recipe.name, style = MaterialTheme.typography.h6)
             ScriptText(stringResource(R.string.workflow_progress, completed, rows.size))
+            ScriptText(stringResource(R.string.batch_counts, rows.count { it.stage == "DONE" }, rows.count { it.stage == "SKIPPED" },
+                rows.count { it.stage == "REVIEW" }, rows.count { it.stage == "PROBLEM" }), style = MaterialTheme.typography.caption)
+            rows.firstOrNull { active && it.inFlight != null && it.stage != "PROBLEM" }?.let {
+                ScriptText(stringResource(R.string.batch_active, it.title, (it.step + 1).coerceAtMost(recipe.steps.size), recipe.steps.size))
+            }
             if (rows.isNotEmpty()) LinearProgressIndicator(completed.toFloat() / rows.size, Modifier.fillMaxWidth())
             Row {
                 if (active) TextButton(runner::pause) { ScriptText(stringResource(R.string.pause)) }
@@ -235,7 +246,12 @@ private fun WorkflowProgress(model: MainViewModel, batch: WorkflowBatch, rows: L
                     "SKIPPED" -> R.string.workflow_skipped
                     "REVIEW" -> R.string.workflow_review_changes
                     "PROBLEM" -> if (row.message == "INTERRUPTED") R.string.workflow_interrupted else
-                        AiIssue.entries.find { it.name == row.message }?.let { AiFailure(it).aiMessage } ?: R.string.workflow_problem
+                        when (row.message) {
+                            "PERMISSION" -> R.string.delete_denied
+                            "STORAGE" -> R.string.download_storage
+                            "FILE_MISSING" -> R.string.history_unavailable
+                            else -> AiIssue.entries.find { it.name == row.message }?.let { AiFailure(it).aiMessage } ?: R.string.workflow_problem
+                        }
                     else -> R.string.workflow_queued
                 }
                 val step = recipe.steps.getOrNull(row.step)
@@ -338,6 +354,6 @@ private fun ReviewSong(model: MainViewModel, row: WorkflowItem, draft: SongDraft
                     ScriptText(stringResource(R.string.ai_new_value, line(new.getOrNull(i))))
                 }
             }
-        }, confirmButton = { TextButton({ details = null }) { ScriptText(stringResource(R.string.done)) } })
+        }, confirmButton = { PillAction({ details = null }) { ScriptText(stringResource(R.string.done)) } })
     }
 }

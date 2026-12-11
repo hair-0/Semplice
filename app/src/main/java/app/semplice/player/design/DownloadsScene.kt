@@ -49,6 +49,8 @@ internal fun DownloadsScene(model: MainViewModel, bottom: Dp) {
     var selected by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var confirm by rememberSaveable { mutableStateOf(false) }
     var clearAll by rememberSaveable { mutableStateOf(false) }
+    var checkCopy by remember { mutableStateOf<DownloadTask?>(null) }
+    checkCopy?.let { CommonsCopyDialog(model, it) { checkCopy = null } }
     val (active, finished) = remember(tasks) { tasks.partition { it.state in activeStages } }
     val history = remember(finished, ranks, order) {
         if (order == TrackOrder.RECENT) finished.sortedByDescending { ranks[it.trackId]?.pinned == true }
@@ -98,9 +100,12 @@ internal fun DownloadsScene(model: MainViewModel, bottom: Dp) {
                     DownloadStage.FAILED -> when (task.error) {
                         DownloadError.RATE_LIMITED.name -> R.string.bili_limited
                         DownloadError.STORAGE.name -> R.string.download_storage
+                        DownloadError.FILE_REMOVED.name -> R.string.download_local_removed
                         DownloadError.INVALID_AUDIO.name -> R.string.download_invalid_audio
                         DownloadError.FILE_LIMIT.name -> R.string.download_size_limit
-                        DownloadError.SOURCE_UNAVAILABLE.name -> R.string.bili_unavailable
+                        DownloadError.SOURCE_UNAVAILABLE.name -> R.string.source_audio_missing
+                        DownloadError.SOURCE_RESTRICTED.name -> R.string.source_audio_restricted
+                        DownloadError.SOURCE_PROTOCOL.name -> R.string.source_audio_protocol
                         else -> R.string.download_failed
                     }
                 }
@@ -115,6 +120,13 @@ internal fun DownloadsScene(model: MainViewModel, bottom: Dp) {
                             TextButton(onClick = { model.playDownload(task) }) { Text(stringResource(R.string.play)) }
                         DownloadStage.FINISHING -> Unit
                     }
+                }
+                if (app.semplice.player.downloads.CommonsAudio.selectedPage(task.url) != null) {
+                    Text(stringResource(R.string.commons_source), style = MaterialTheme.typography.caption)
+                }
+                if (!editing && config.youtubeEnabled && state == DownloadStage.FAILED && task.sourceId == "plugin:youtube" &&
+                    task.error in setOf(DownloadError.SOURCE_RESTRICTED.name, DownloadError.SOURCE_PROTOCOL.name, DownloadError.SOURCE_UNAVAILABLE.name)) {
+                    PillAction(onClick = { checkCopy = task }) { Text(stringResource(R.string.commons_lookup)) }
                 }
                 if (state == DownloadStage.DOWNLOADING) {
                     if (task.total > 0) {

@@ -30,11 +30,12 @@ import app.semplice.player.sources.MusicSource
         MusicSource::class, CatalogTrack::class, DownloadTask::class, MusicFolder::class, FolderAudio::class,
         MetadataOverride::class, StarredPlaylist::class, HistoryEntry::class,
         ScanExclusion::class, ListRank::class, ListMode::class, OnlineFavorite::class, SearchRecord::class,
-        PublishedDownload::class, RecordingDetails::class, WorkflowBatch::class, WorkflowItem::class, WorkflowPart::class,
+        PublishedDownload::class, RecordingDetails::class, WorkflowBatch::class, WorkflowItem::class, WorkflowPart::class, app.semplice.player.library.HiddenSong::class, ListeningDay::class,
     ],
-    version = 6,
+    version = 7,
 )
 abstract class SempliceDatabase : RoomDatabase() {
+    internal abstract fun listening(): ListeningDao
     abstract fun library(): LibraryDao
     abstract fun resume(): ResumeDao
     abstract fun catalog(): CatalogDao
@@ -125,5 +126,28 @@ internal val WorkflowMigration = object : Migration(5, 6) {
         db.execSQL("""CREATE TABLE workflow_items (trackId TEXT NOT NULL PRIMARY KEY, position INTEGER NOT NULL,
             title TEXT NOT NULL, stage TEXT NOT NULL, step INTEGER NOT NULL, inFlight TEXT, message TEXT NOT NULL, applied TEXT NOT NULL)""")
         db.execSQL("""CREATE TABLE workflow_drafts (trackId TEXT NOT NULL, part INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(trackId, part))""")
+    }
+}
+
+internal val ReliabilityMigration = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE hidden_songs (id TEXT NOT NULL PRIMARY KEY, documentKey TEXT NOT NULL, title TEXT NOT NULL)")
+        db.execSQL("ALTER TABLE tracks ADD COLUMN searchKey TEXT NOT NULL DEFAULT ''")
+        db.query("SELECT id,title,artist,album FROM tracks").use { rows ->
+            db.compileStatement("UPDATE tracks SET searchKey=? WHERE id=?").use { update ->
+                while (rows.moveToNext()) {
+                    update.bindString(1, app.semplice.player.library.searchFields(rows.getString(1), rows.getString(2), rows.getString(3)))
+                    update.bindString(2, rows.getString(0))
+                    update.executeUpdateDelete()
+                }
+            }
+        }
+        db.execSQL("ALTER TABLE downloads ADD COLUMN sourceAuthor INTEGER NOT NULL DEFAULT 1")
+        db.execSQL("ALTER TABLE downloads ADD COLUMN sourceCover INTEGER NOT NULL DEFAULT 1")
+        db.execSQL("ALTER TABLE downloads ADD COLUMN artwork TEXT")
+        db.execSQL("""CREATE TABLE listening_days (roundId TEXT NOT NULL, day INTEGER NOT NULL, mediaId TEXT NOT NULL,
+            title TEXT NOT NULL, artist TEXT NOT NULL, album TEXT NOT NULL, elapsed INTEGER NOT NULL, plays INTEGER NOT NULL,
+            PRIMARY KEY(roundId,day))""")
+        db.execSQL("CREATE INDEX index_listening_days_day ON listening_days(day)")
     }
 }

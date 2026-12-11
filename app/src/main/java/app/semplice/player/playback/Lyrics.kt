@@ -177,17 +177,9 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
         write(id, original)
         val (destination, previous) = sibling ?: return@withLock false
         if (previous.contentEquals(portable)) return@withLock true
-        try {
-            write("$id:previous-sidecar", previous)
-            try {
-                writeSibling(destination, portable)
-                check(resolver.openInputStream(destination)?.use(::readBounded)?.contentEquals(portable) == true)
-            } catch (failure: Exception) {
-                runCatching { writeSibling(destination, previous) }
-                throw failure
-            }
-            true
-        } catch (cancel: CancellationException) { throw cancel }
+        try { replaceSidecar(destination, previous, portable); true }
+        catch (cancel: CancellationException) { throw cancel }
+        catch (_: LyricsChanged) { throw LyricsChanged() }
         catch (_: Exception) { false }
     }
 
@@ -218,15 +210,53 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
         writes.withLock {
             val doc = if (fallback == null) documentFor(id) else null
             val out = fallback ?: doc?.let { siblingLyrics(it, true, suffix) } ?: return@withLock false
-            if (fallback == null) {
-                val previous = resolver.openInputStream(out)?.use(::readBounded) ?: return@withLock false
-                try {
-                    writeSibling(out, bytes)
-                    check(resolver.openInputStream(out)?.use(::readBounded)?.contentEquals(bytes) == true)
-                } catch (error: Exception) { runCatching { writeSibling(out, previous) }; throw error }
-            } else writeSibling(out, bytes)
+            val previous = resolver.openInputStream(out)?.use(::readBounded) ?: return@withLock false
+            replaceSidecar(out, previous, bytes)
             true
         }
+    }
+
+    @kotlinx.serialization.Serializable
+    private data class SidecarWrite(val uri: String, val before: String, val after: String)
+
+    private val journalDir get() = File(app.filesDir, "sidecar-writes")
+    private fun bytes64(bytes: ByteArray) = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+    private fun from64(raw: String) = android.util.Base64.decode(raw, android.util.Base64.NO_WRAP)
+
+    private fun recoverSidecar(marker: AtomicFile) {
+        val state = kotlinx.serialization.json.Json.decodeFromString<SidecarWrite>(marker.openRead().bufferedReader().use { it.readText() })
+        val uri = Uri.parse(state.uri)
+        val before = from64(state.before)
+        val after = from64(state.after)
+        val live = resolver.openInputStream(uri)?.use(::readBounded) ?: throw IOException("Cannot check companion lyrics")
+        if (!live.contentEquals(before) && !live.contentEquals(after)) {
+            if (live.size >= after.size || !live.indices.all { live[it] == after[it] }) throw LyricsChanged()
+            writeSibling(uri, before)
+            check(resolver.openInputStream(uri)?.use(::readBounded)?.contentEquals(before) == true)
+        }
+        marker.delete()
+    }
+
+    suspend fun recoverWrites() = withContext(Dispatchers.IO) { writes.withLock {
+        journalDir.listFiles().orEmpty().filter { it.name.endsWith(".json") }.forEach { runCatching { recoverSidecar(AtomicFile(it)) } }
+    } }
+
+    private fun replaceSidecar(uri: Uri, before: ByteArray, after: ByteArray) {
+        if (before.contentEquals(after)) return
+        check(journalDir.isDirectory || journalDir.mkdirs())
+        val key = MessageDigest.getInstance("SHA-256").digest(uri.toString().toByteArray()).toHexString()
+        val marker = AtomicFile(File(journalDir, "$key.json"))
+        if (marker.baseFile.exists()) recoverSidecar(marker)
+        if (resolver.openInputStream(uri)?.use(::readBounded)?.contentEquals(before) != true) throw LyricsChanged()
+        val data = kotlinx.serialization.json.Json.encodeToString(SidecarWrite(uri.toString(), bytes64(before), bytes64(after))).encodeToByteArray()
+        if (journalDir.usableSpace < data.size + 65536L) throw IOException("Insufficient space for lyrics recovery")
+        val out = marker.startWrite()
+        try { out.write(data); marker.finishWrite(out) } catch (e: Exception) { marker.failWrite(out); throw e }
+        try {
+            writeSibling(uri, after)
+            check(resolver.openInputStream(uri)?.use(::readBounded)?.contentEquals(after) == true)
+            marker.delete()
+        } catch (e: Exception) { runCatching { recoverSidecar(marker) }; throw e }
     }
 
     private fun writeSibling(uri: Uri, bytes: ByteArray) {

@@ -15,21 +15,23 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 
 internal class UpdateFiles(private val directory: File) {
-    val apk = File(directory, "ready.apk")
+    private val legacy = File(directory, "ready.apk")
+    private fun named(sha: String) = File(directory, "ready-$sha.apk")
+    val apk: File get() = saved()?.sha256?.takeIf(sha256Hex::matches)?.let(::named)?.takeIf { it.exists() } ?: legacy
+    private fun saved(): StagedUpdate? = try {
+        Json.decodeFromString<StagedUpdate>(metadata.openRead().bufferedReader().use { it.readText() })
+    } catch (_: FileNotFoundException) { null } catch (_: SerializationException) { null }
     private val metadata = AtomicFile(File(directory, "ready.json"))
 
     fun recover(installedCode: Long): StagedUpdate? {
         directory.listFiles()?.filter { it.name.startsWith("update-") && it.name.endsWith(".part.apk") }?.forEach { it.delete() }
-        val saved = try {
-            Json.decodeFromString<StagedUpdate>(metadata.openRead().bufferedReader().use { it.readText() })
-        } catch (_: FileNotFoundException) {
-            null
-        } catch (_: SerializationException) {
-            null
-        }
+        val saved = saved()
         if (saved != null && saved.versionCode > installedCode && StableVersion.parse(saved.versionName) != null &&
             apk.isFile && saved.size > 0 && apk.length() == saved.size && sha256Hex.matches(saved.sha256)
-        ) return saved
+        ) {
+            directory.listFiles()?.filter { it != apk && it.name.matches(Regex("ready-[0-9a-f]{64}\\.apk")) }?.forEach(File::delete)
+            return saved
+        }
         discard()
         return null
     }
@@ -42,13 +44,15 @@ internal class UpdateFiles(private val directory: File) {
     }
 
     fun promote(temporary: File, verified: StagedUpdate) = diskOperation {
-        Files.move(temporary.toPath(), apk.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        try {
-            record(verified)
-        } catch (error: Exception) {
-            apk.delete()
+        require(sha256Hex.matches(verified.sha256))
+        val old = apk
+        val next = named(verified.sha256)
+        Files.move(temporary.toPath(), next.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        try { record(verified) } catch (error: Exception) {
+            if (next != old) next.delete()
             throw error
         }
+        if (old != next) old.delete()
     }
 
     fun record(update: StagedUpdate) = diskOperation {

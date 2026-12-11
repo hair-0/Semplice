@@ -44,19 +44,26 @@ internal abstract class WorkflowDao {
     }
     @Transaction open suspend fun clear() { deleteDrafts(); deleteItems(); deleteBatch() }
 
-    @Transaction open suspend fun checkpoint(item: WorkflowItem, draft: SongDraft) {
-        val out = ByteArrayOutputStream()
-        GZIPOutputStream(out).bufferedWriter().use { it.write(Json.encodeToString(draft)) }
-        val bytes = out.toByteArray()
-        val chunkSize = 80 * 1024 // Keep individual rows below Android's CursorWindow limit.
+    suspend fun checkpoint(item: WorkflowItem, draft: SongDraft) {
+        val encoded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val out = ByteArrayOutputStream()
+            GZIPOutputStream(out).bufferedWriter().use { it.write(Json.encodeToString(draft)) }
+            val bytes = out.toByteArray()
+            val chunkSize = 80 * 1024 // Keep individual rows below Android's CursorWindow limit.
+            (bytes.indices step chunkSize).map { offset ->
+                WorkflowPart(item.trackId, offset / chunkSize, bytes.copyOfRange(offset, minOf(bytes.size, offset + chunkSize)))
+            }
+        }
+        saveDraft(item, encoded)
+    }
+
+    @Transaction open suspend fun saveDraft(item: WorkflowItem, encoded: List<WorkflowPart>) {
         deleteDraft(item.trackId)
-        parts((bytes.indices step chunkSize).map { offset ->
-            WorkflowPart(item.trackId, offset / chunkSize, bytes.copyOfRange(offset, minOf(bytes.size, offset + chunkSize)))
-        })
+        parts(encoded)
         update(item)
     }
 
-    @Transaction open suspend fun draft(id: String): SongDraft? {
+    suspend fun draft(id: String): SongDraft? {
         val chunks = chunks(id)
         if (chunks.isEmpty()) return null
         val out = ByteArrayOutputStream()

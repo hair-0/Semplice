@@ -8,6 +8,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -65,6 +66,28 @@ internal fun bilibiliSearchPage(keyword: String): HttpUrl =
     "https://search.bilibili.com/video".toHttpUrl().newBuilder()
         .addQueryParameter("keyword", keyword).build()
 
+internal fun biliOfficialNavigation(url: HttpUrl): Boolean = url.isHttps && url.port == 443 &&
+    url.username.isEmpty() && url.password.isEmpty() &&
+    (url.host == "bilibili.com" || url.host.endsWith(".bilibili.com") || url.host == "b23.tv")
+
+/** Shares commonly contain a bracketed title, tracking parameters and an official short link. */
+internal fun biliSharedLink(input: String): HttpUrl? {
+    val text = input.trim().takeIf { it.length in 1..4096 } ?: return null
+    if (videoId.matches(text)) return bilibiliPage(text)
+    val candidates = Regex("""https://[^\s<>「」【】]+""", RegexOption.IGNORE_CASE).findAll(text)
+    for (match in candidates.take(8)) {
+        val url = match.value.trimEnd('.', ',', '。', '，', ')', '）').toHttpUrlOrNull() ?: continue
+        if (!biliOfficialNavigation(url)) continue
+        val parts = url.pathSegments.filter(String::isNotEmpty)
+        if (url.host == "b23.tv" && parts.size == 1 && parts.single().matches(Regex("[A-Za-z0-9_-]{4,32}"))) {
+            return url.newBuilder().query(null).fragment(null).build()
+        }
+        val video = runCatching { parseBiliQuery(url.toString()) }.getOrNull() as? BiliQuery.Video ?: continue
+        return bilibiliPage(video.id, video.part)
+    }
+    return null
+}
+
 internal fun biliArtwork(raw: String): HttpUrl? =
     (if (raw.startsWith("//")) "https:$raw" else raw).toHttpUrlOrNull()?.takeIf {
         it.isHttps && it.port == 443 && it.username.isEmpty() && it.password.isEmpty() &&
@@ -114,8 +137,8 @@ internal class BilibiliProvider(
 
     override suspend fun search(keyword: String, page: Int): PluginSearchPage {
         require(page > 0)
-        val data = get("x/web-interface/wbi/search/type", mapOf(
-            "search_type" to "video", "keyword" to keyword, "page" to page.toString(),
+        val data = get("x/web-interface/search/type", mapOf(
+            "search_type" to "video", "page_size" to "20", "keyword" to keyword, "page" to page.toString(),
         ))
         return readBiliSearch(data, page)
     }
@@ -186,7 +209,10 @@ internal fun readBiliEnvelope(body: String): JsonObject {
 }
 
 internal fun readBiliSearch(data: JsonObject, page: Int): PluginSearchPage {
-    val rows = data["result"] as? JsonArray ?: throw PluginFailure(PluginIssue.PROTOCOL)
+    val total = data.text("numResults").toLongOrNull()
+    val rows = data["result"] as? JsonArray ?: if (total == 0L && data["result"].let { it == null || it == JsonNull }) {
+        return PluginSearchPage(emptyList(), null)
+    } else throw PluginFailure(PluginIssue.PROTOCOL)
     val results = rows.mapNotNull { row ->
         val item = row as? JsonObject ?: return@mapNotNull null
         if (item.text("type").let { it.isNotEmpty() && it != "video" }) return@mapNotNull null
@@ -196,7 +222,9 @@ internal fun readBiliSearch(data: JsonObject, page: Int): PluginSearchPage {
         PluginSearchResult(id, title, plainTitle(item.text("author")), durationMs(item.text("duration")), biliArtwork(item.text("pic")))
     }.distinctBy { it.sourceId }
     if (rows.isNotEmpty() && results.isEmpty()) throw PluginFailure(PluginIssue.PROTOCOL)
-    val next = data.text("numPages").toIntOrNull()?.takeIf { page < it && results.isNotEmpty() }?.let { page + 1 }
+    val pageSize = data.text("pagesize").toLongOrNull()?.takeIf { it > 0 } ?: 20L
+    val hasMore = data.text("numPages").toIntOrNull()?.let { page < it } ?: (total != null && page * pageSize < total)
+    val next = if (hasMore && results.isNotEmpty()) page + 1 else null
     return PluginSearchPage(results, next)
 }
 

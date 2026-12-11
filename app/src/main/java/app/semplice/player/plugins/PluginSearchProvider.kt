@@ -23,7 +23,7 @@ data class PluginSearchResult(
     val trackNumber: Int? = null,
 )
 
-data class PluginSearchPage(val results: List<PluginSearchResult>, val nextPage: Int?)
+data class PluginSearchPage(val results: List<PluginSearchResult>, val nextPage: Int?, val stale: Boolean = false)
 
 data class PluginTrack(
     val id: PluginTrackId,
@@ -36,7 +36,7 @@ data class PluginTrack(
     val artwork: HttpUrl? = null,
 )
 
-data class PluginAudio(val urls: List<HttpUrl>, val referer: String)
+data class PluginAudio(val urls: List<HttpUrl>, val referer: String, val localAudio: java.io.File? = null)
 
 internal fun sourceTrackId(provider: String, source: String, track: String): PluginTrackId? = when (provider) {
     BILI_ID -> biliTrackId(source, track)

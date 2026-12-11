@@ -7,7 +7,7 @@ import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 enum class DownloadStage { QUEUED, DOWNLOADING, FINISHING, COMPLETE, FAILED, CANCELLED }
-enum class DownloadError { SERVER, RATE_LIMITED, TRANSFER, INVALID_AUDIO, FILE_LIMIT, STORAGE, SOURCE_UNAVAILABLE }
+enum class DownloadError { SERVER, RATE_LIMITED, TRANSFER, INVALID_AUDIO, FILE_LIMIT, STORAGE, SOURCE_UNAVAILABLE, SOURCE_RESTRICTED, SOURCE_PROTOCOL, FILE_REMOVED }
 
 @Entity(tableName = "downloads", primaryKeys = ["sourceId", "trackId"])
 data class DownloadTask(
@@ -25,6 +25,9 @@ data class DownloadTask(
     val total: Long = -1,
     val error: String? = null,
     val updatedAt: Long,
+    @androidx.room.ColumnInfo(defaultValue = "1") val sourceAuthor: Boolean = true,
+    @androidx.room.ColumnInfo(defaultValue = "1") val sourceCover: Boolean = true,
+    val artwork: String? = null,
 ) {
     val state: DownloadStage get() = DownloadStage.valueOf(stage)
 }
@@ -55,6 +58,22 @@ interface DownloadDao {
     @Upsert
     suspend fun save(task: DownloadTask)
 
+    @Query("""UPDATE downloads SET stage='FAILED', error='FILE_REMOVED', pendingUri=NULL, trackKey=NULL,
+        received=0, total=-1 WHERE stage='COMPLETE' AND trackKey=:trackKey""")
+    suspend fun fileRemoved(trackKey: String)
+
+    @Query("""SELECT * FROM downloads WHERE stage='COMPLETE' AND trackKey IS NOT NULL
+        AND NOT EXISTS(SELECT 1 FROM tracks t WHERE t.id=downloads.trackKey)
+        AND NOT EXISTS(SELECT 1 FROM published_downloads p WHERE p.trackKey=downloads.trackKey)""")
+    suspend fun missingLibraryReferences(): List<DownloadTask>
+
+    @Query("""SELECT * FROM downloads WHERE pendingUri IS NOT NULL AND stage IN ('FINISHING','FAILED','CANCELLED')
+        AND NOT EXISTS(SELECT 1 FROM published_downloads p WHERE p.sourceId=downloads.sourceId AND p.trackId=downloads.trackId)""")
+    suspend fun pendingPublication(): List<DownloadTask>
+    @Query("""UPDATE downloads SET stage='COMPLETE', trackKey=:id, received=:bytes, total=:bytes, error=NULL WHERE token=:token""")
+    suspend fun recoverPublished(token: String, id: String, bytes: Long)
+    @Query("UPDATE downloads SET pendingUri=NULL WHERE token=:token AND stage IN ('FAILED','CANCELLED')")
+    suspend fun forgetMissing(token: String)
     @Query("DELETE FROM downloads WHERE token = :token")
     suspend fun deleteRecord(token: String)
 

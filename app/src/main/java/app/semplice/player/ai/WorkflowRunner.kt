@@ -52,7 +52,7 @@ internal class WorkflowRunner(
     }
 
     fun start(recipe: WorkflowRecipe, ids: List<String>, consent: Boolean) = command {
-        require(model.aiEnabled.value && recipe.steps.isNotEmpty() && (!recipe.needsAudio || consent))
+        require(recipe.available(model.aiEnabled.value, settings.settings.first().lyricsEnabled) && (!recipe.needsAudio || consent))
         val tracks = ids.distinct().chunked(500).flatMap { chunk ->
             val found = model.library.availableByIds(chunk)
             chunk.mapNotNull(found::get)
@@ -107,7 +107,7 @@ internal class WorkflowRunner(
     private suspend fun work() {
         val batch = dao.current() ?: return
         val recipe = Json.decodeFromString<WorkflowRecipe>(batch.recipe)
-        while (proceed && foreground && model.aiEnabled.value) {
+        while (proceed && foreground && recipe.available(model.aiEnabled.value, settings.settings.first().lyricsEnabled)) {
             val row = (if (recipe.manual) dao.nextManual() else dao.next()) ?: return
             if (row.stage == "REVIEW" || row.stage == "PROBLEM") return
             if (row.inFlight != null) {
@@ -131,6 +131,13 @@ internal class WorkflowRunner(
             val current = dao.item(row.trackId) ?: return
             val message = when (error) {
                 is AiFailure -> error.issue.name
+                is SecurityException -> "PERMISSION"
+                is android.database.sqlite.SQLiteFullException -> "STORAGE"
+                is TagWriteException -> when (error.failure) {
+                    TagWriteFailure.FILE_CHANGED, TagWriteFailure.WRONG_FILE -> "CHANGED"
+                    else -> "STORAGE"
+                }
+                is java.io.FileNotFoundException -> "FILE_MISSING"
                 is LyricsChanged -> AiIssue.CHANGED.name
                 is LyricsRateLimit -> AiIssue.RATE_LIMIT.name
                 else -> AiIssue.NETWORK.name
@@ -201,6 +208,9 @@ internal class WorkflowRunner(
                     else -> missing()
                 }
             }
+            WorkflowStep.ONLINE_LYRICS -> if (d.lines.isNotEmpty()) d else model.directLyricMatch(track)?.let {
+                d.copy(lines = it.lines, lyricIdentity = d.tags, needsReview = d.needsReview || !it.verified)
+            } ?: missing()
             WorkflowStep.SEARCH -> if (d.lines.isNotEmpty()) d else searchLyrics(track)?.let {
                 d.copy(lines = it.lines, lyricIdentity = d.tags, needsReview = d.needsReview || !it.verified)
             } ?: missing()
@@ -249,7 +259,8 @@ internal class WorkflowRunner(
             val fields = group.intersect(allowed) - appliedFields(current)
             if (fields.isEmpty()) continue
             if (!proceed || !foreground) return
-            if (!model.aiEnabled.value) throw AiFailure(AiIssue.DISABLED)
+            val recipe = dao.current()?.let { Json.decodeFromString<WorkflowRecipe>(it.recipe) } ?: return
+            if (!recipe.available(model.aiEnabled.value, settings.settings.first().lyricsEnabled)) throw AiFailure(AiIssue.DISABLED)
             val track = track(row.trackId)
             val validate: suspend () -> Unit = {
                 if (snapshot(track(row.trackId)) != expected) throw AiFailure(AiIssue.CHANGED)

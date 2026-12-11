@@ -24,7 +24,7 @@ class DiscoverAndAppearanceTest {
     @Test fun newAndOlderSettingsDefaultToListsAndRetainExplicitGridChoices() {
         for (style in listOf(AppSettings().visual,
             Json.decodeFromString<VisualStyle>("""{"coverRadius":8}"""))) {
-            assertFalse(style.inlineShortcuts)
+            assertTrue(style.inlineShortcuts)
             assertTrue(style.gridLibrary.isEmpty())
         }
         val chosen = Json.decodeFromString<VisualStyle>("""{"inlineShortcuts":true,"gridLibrary":["ALBUMS"]}""")
@@ -45,7 +45,7 @@ class DiscoverAndAppearanceTest {
         assertEquals(CardTuning(18, 35, SurfaceMaterial.FROSTED), style.card(HomeCard.HISTORY, 8, 100))
         assertEquals(CardTuning(18, 65, SurfaceMaterial.LIQUID), style.card(HomeCard.DOWNLOADS, 8, 100))
         assertEquals(style, Json.decodeFromString<VisualStyle>(Json.encodeToString(style)))
-        assertEquals(listOf(DiscoverModule.AI, DiscoverModule.BILIBILI, DiscoverModule.LYRICS, DiscoverModule.DOWNLOADS, DiscoverModule.YOUTUBE),
+        assertEquals(listOf(DiscoverModule.AI, DiscoverModule.BILIBILI, DiscoverModule.LYRICS, DiscoverModule.YOUTUBE, DiscoverModule.BATCH, DiscoverModule.STATS),
             restoredOrder("AI,unknown,AI", DiscoverModule.entries))
     }
 

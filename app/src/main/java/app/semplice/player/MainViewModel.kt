@@ -42,9 +42,10 @@ import app.semplice.player.playback.PlaybackClient
 import app.semplice.player.playback.HistoryEntry
 import app.semplice.player.playback.LyricLine
 import app.semplice.player.playback.QueueSong
+import app.semplice.player.library.SongFiles
 import app.semplice.player.playback.asMediaItem
 import app.semplice.player.plugins.BiliAction
-import app.semplice.player.plugins.BiliBrowser
+import app.semplice.player.plugins.SourceBrowser
 import app.semplice.player.plugins.BiliQuery
 import app.semplice.player.plugins.bilibiliPage
 import app.semplice.player.plugins.historyKeyword
@@ -55,6 +56,7 @@ import app.semplice.player.plugins.biliTrackId
 import app.semplice.player.plugins.downloadKey
 import app.semplice.player.plugins.parseBiliTrackKey
 import app.semplice.player.plugins.BILI_ID
+import app.semplice.player.plugins.YOUTUBE_ID
 import app.semplice.player.plugins.PluginSearchResult
 import app.semplice.player.plugins.PluginFailure
 import app.semplice.player.plugins.PluginIssue
@@ -167,16 +169,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val history = graph.history.recent.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val pluginDownloads = graph.downloads.pluginTasks.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     internal val youtube = graph.youtube
-    internal fun rememberYoutubeQuery(query: String) = storeSearch("youtube", query.trim().lowercase(), query.trim())
+    internal val youtubeBrowser = SourceBrowser(graph.youtube, viewModelScope, graph.youtubePacer, ::biliAction)
+    internal fun rememberYoutubeQuery(query: String) = storeSearch("youtube", app.semplice.player.plugins.searchKey(query), query.trim())
     internal fun setYoutubeEnabled(value: Boolean) = runAction {
         graph.settings.setYoutubeEnabled(value)
-        if (!value) graph.downloads.stopPluginTasks("plugin:youtube")
+        if (!value) {
+            youtubeBrowser.clear()
+            graph.downloads.stopPluginTasks("plugin:youtube")
+        }
     }
-    internal val biliBrowser = BiliBrowser(graph.bilibili, viewModelScope, graph.biliPacer, ::biliAction)
+    internal val biliBrowser = SourceBrowser(graph.bilibili, viewModelScope, graph.biliPacer, ::biliAction)
+    internal val pendingBiliInput = MutableStateFlow<String?>(null)
+    internal val sharedBiliLink = MutableStateFlow<String?>(null)
     internal val searchHistoryCount = graph.db.organizing().searchHistoryCount()
     internal val downloadHistoryCount = graph.db.downloads().historyCount()
     internal fun searchHistory(source: String) = graph.db.organizing().searchHistory(source)
-    internal suspend fun clearSearchHistory() = graph.db.organizing().clearSearchHistory()
+    internal suspend fun clearSearchHistory() {
+        graph.biliPacer.forget()
+        graph.youtubePacer.forget()
+        graph.db.organizing().clearSearchHistory()
+    }
     internal fun clearDownloadHistory() = runAction { graph.downloads.clearHistory() }
     internal fun searchBilibili(input: String) {
         biliBrowser.search(input)
@@ -195,6 +207,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
     internal fun deleteSearchHistory(provider: String, keys: Set<String>) = runAction {
+        if (provider == BILI_ID) graph.biliPacer.forget(keys.filter { it.startsWith("query:") }.mapTo(hashSetOf()) { it.removePrefix("query:") })
+        if (provider == YOUTUBE_ID) graph.youtubePacer.forget(keys)
         graph.db.organizing().deleteSearches(provider, keys.toList())
     }
     internal fun deleteDownloadRecords(tasks: List<DownloadTask>) = runAction { graph.downloads.deleteRecords(tasks) }
@@ -214,14 +228,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val folderScans = mutableMapOf<String, Job>()
 
     fun onVisible() {
+        graph.recoverPendingWrites()
         runAction { library.refreshNow() }
         playback.connect()
-        viewModelScope.launch { graph.downloads.retireLegacyDownloads() }
+        runAction { graph.downloads.retireLegacyDownloads(); graph.downloads.reconcilePluginDownloads() }
         runAction(R.string.launcher_icon_failed) { graph.launcherIcons.reconcile() }
     }
 
     internal fun tracks(selection: TrackSelection) = rootTrackLists[selection] ?: library.tracks(selection)
     internal fun groups(filter: TrackFilter) = rootGroups.getValue(filter)
+
+    private suspend fun playableItem(track: Track): androidx.media3.common.MediaItem {
+        val remote = app.semplice.player.plugins.onlineMediaId(track.id) ?: return track.asMediaItem()
+        val local = graph.downloads.published("plugin:" + remote.providerId, remote.downloadKey())?.let { library.track(it) }
+        return (local ?: track).asMediaItem()
+    }
 
     fun play(track: Track, selection: TrackSelection? = null) {
         startPlayback?.cancel()
@@ -229,14 +250,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val rows = selection?.let { library.queueTracks(it) }.orEmpty()
             val start = rows.indexOfFirst { it.id == track.id }
             val items = withContext(Dispatchers.Default) {
-                if (start < 0) listOf(track.asMediaItem()) else rows.map { it.asMediaItem() }
+                if (start < 0) listOf(playableItem(track)) else rows.map { playableItem(it) }
             }
             if (!playback.play(items, start.coerceAtLeast(0))) messageBus.trySend(R.string.player_connecting)
         }
     }
 
     fun addToQueue(track: Track, next: Boolean) = runAction(R.string.failed_playback) {
-        if (!playback.add(track.asMediaItem(), next)) messageBus.trySend(R.string.player_connecting)
+        if (!playback.add(playableItem(track), next)) messageBus.trySend(R.string.player_connecting)
         else messageBus.trySend(if (next) R.string.play_next_added else R.string.queue_added)
     }
 
@@ -260,6 +281,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun retryDownload(task: DownloadTask) = runAction(R.string.bili_download_failed) {
         if (graph.settings.settings.first().sourceEnabled(task.sourceId.removePrefix("plugin:"))) graph.downloads.retry(task)
         else showMessage(R.string.bili_disabled)
+    }
+    internal suspend fun commonsCopies(task: DownloadTask): List<app.semplice.player.downloads.CommonsRecording> {
+        val id = onlineMediaId(task.sourceId + ":" + task.trackId) ?: return emptyList()
+        if (id.providerId != "youtube" || !graph.settings.settings.first().youtubeEnabled) return emptyList()
+        return graph.commonsAudio.find(id.sourceId)
+    }
+    internal fun downloadCommons(task: DownloadTask, copy: app.semplice.player.downloads.CommonsRecording) = runAction {
+        if (graph.settings.settings.first().youtubeEnabled) graph.downloads.retry(task, copy)
     }
     fun playDownload(task: DownloadTask) = runAction(R.string.failed_playback) {
         val key = task.trackKey ?: return@runAction
@@ -320,6 +349,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     internal suspend fun findTrackLyrics(track: Track): List<LyricLine>? = findTrackLyricMatch(track)?.lines
+
+    internal suspend fun directLyricMatch(track: Track): MatchedLyrics? {
+        val prefs = graph.settings.settings.first()
+        if (!prefs.lyricsEnabled) return null
+        val sources = app.semplice.player.plugins.LyricSource.entries.filter { it.name !in prefs.hiddenLyricSources }
+        if (sources.isEmpty()) return null
+        val match = lyricLookup.bestMatch(app.semplice.player.ai.lookupTitle(track), app.semplice.player.ai.lookupArtist(track),
+            track.durationMs, sources) ?: return null
+        val lines = app.semplice.player.playback.parseLyrics(match.versions.timed.ifBlank { match.versions.plain })
+        return lines.takeIf { it.isNotEmpty() }?.let { MatchedLyrics(it, match.verified) }
+    }
 
     internal suspend fun findTrackLyricMatch(track: Track): MatchedLyrics? = aiTools.enabledCall {
         val prefs = graph.settings.settings.first()
@@ -435,7 +475,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 fileTags.restore(track, uri, pause)
             } else {
                 fileTags.write(track, uri, value, year, trackNumber, cover, textFields, pause)
-                withContext(NonCancellable) { library.saveMetadata(id, value, written = true, writtenFields = textFields) }
             }
             diagnostics.event("tags", if (restoring) "restored" else "written")
             MetadataResult.Saved
@@ -495,6 +534,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleFavorite(id: String) = runAction { library.toggleFavorite(id) }
+    internal fun savePlayingToPlaylist(song: QueueSong, id: Long?, name: String?) = runAction { library.savePlayingToPlaylist(song, id, name) }
     fun createPlaylist(name: String, addId: String? = null, onCreated: ((Long) -> Unit)? = null) = runAction {
         val created = library.createPlaylist(name)
         if (addId != null) library.addToPlaylist(created, addId)
@@ -562,6 +602,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun setAlphabet(value: Boolean) = runAction { graph.settings.setAlphabet(value) }
     fun setShareMode(value: app.semplice.player.data.ShareMode) = runAction { graph.settings.setShareMode(value) }
+    internal suspend fun clearAudioCache() = graph.publicAudio.clearCache()
+    internal fun exportConfig(uri: Uri) = runAction { graph.archive.export(uri); showMessage(R.string.backup_ok) }
+    internal fun restoreConfig(uri: Uri) = runAction { graph.archive.restore(uri); graph.launcherIcons.reconcile(); showMessage(R.string.restore_ok) }
+    internal val songFiles = SongFiles(getApplication<Application>(), library)
+    internal fun hideTrack(track: Track) = runAction { library.hideTrack(track) }
+    internal fun restoreHidden(song: app.semplice.player.library.HiddenSong) = runAction { library.restoreHidden(song) }
+    internal val listening get() = graph.db.listening()
+    internal val sleep get() = graph.sleep
+    internal fun setDownloadMetadata(cover: Boolean, enabled: Boolean) = runAction { graph.settings.setDownloadMetadata(cover, enabled) }
     fun setRecordHistory(value: Boolean) = runAction { graph.settings.setRecordHistory(value) }
     fun setStartupUpdates(value: Boolean) = runAction { graph.settings.setStartupUpdates(value) }
     fun setHistoryShortcut(value: Boolean) = runAction { graph.settings.setHistoryShortcut(value) }

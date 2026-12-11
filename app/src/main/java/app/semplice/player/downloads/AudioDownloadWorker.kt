@@ -34,6 +34,10 @@ import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody.Companion.asResponseBody
+import okhttp3.MediaType.Companion.toMediaType
+import okio.source
+import okio.buffer
 
 class AudioDownloadWorker internal constructor(
     context: Context, params: WorkerParameters, private val client: OkHttpClient?,
@@ -43,7 +47,7 @@ class AudioDownloadWorker internal constructor(
     override suspend fun doWork(): Result {
         // Old persisted work must not restart on app upgrade. Tests can still exercise it.
         val transport = client ?: return Result.success()
-        return transferAudio(applicationContext, inputData, plugin = false) { task, type, consume ->
+        return transferAudio(applicationContext, inputData, attempts = runAttemptCount, plugin = false) { task, type, consume ->
             val request = Request.Builder().url(requireHttps(task.url))
                 .header("Accept", type.mime + ", application/octet-stream;q=0.5").build()
             transport.newCall(request).withResponse { response ->
@@ -62,21 +66,48 @@ class PluginAudioDownloadWorker internal constructor(
 
     override suspend fun doWork(): Result {
         val graph = applicationContext.sempliceGraph
-        return transferAudio(applicationContext, inputData, plugin = true) { task, _, consume ->
+        return transferAudio(applicationContext, inputData, attempts = runAttemptCount, plugin = true) { task, _, consume ->
             val id = app.semplice.player.plugins.onlineMediaId(task.sourceId + ":" + task.trackId) ?: throw DownloadFailure(DownloadError.SOURCE_UNAVAILABLE)
             val provider = testProvider ?: graph.pluginSearch.providerFor(id.providerId) ?: throw DownloadFailure(DownloadError.SOURCE_UNAVAILABLE)
             val client = testClient ?: graph.pluginHttp
+            val commonsPage = CommonsAudio.selectedPage(task.url)
+            if (commonsPage != null && id.providerId == "youtube") {
+                if (!graph.settings.settings.first().youtubeEnabled) throw PluginFailure(PluginIssue.DISABLED)
+                val copy = graph.commonsAudio.find(id.sourceId, commonsPage).singleOrNull() ?: throw PluginFailure(PluginIssue.UNAVAILABLE)
+                graph.commonsAudio.withAudio(applicationContext, copy, progress = { bytes, total ->
+                    graph.db.downloads().progress(task.token, bytes, total)
+                }) { file ->
+                    val req = Request.Builder().url(copy.page).tag(CommonsRecording::class.java, copy).build()
+                    val body = file.source().buffer().asResponseBody("audio/opus".toMediaType(), file.length())
+                    Response.Builder().request(req).protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("OK")
+                        .header("Content-Type", "audio/opus").body(body).build().use { consume(it) }
+                }
+                return@transferAudio
+            }
+            var denied = false
             for (refresh in 0..1) {
                 if (testProvider == null && !graph.settings.settings.first().sourceEnabled(id.providerId)) {
                     throw PluginFailure(PluginIssue.DISABLED)
                 }
                 val audio = provider.resolveAudio(id)
+                audio.localAudio?.let { file ->
+                    val mime = if (file.extension == "m4a") "audio/mp4" else "audio/webm"
+                    val body = file.source().buffer().asResponseBody(mime.toMediaType(), file.length())
+                    Response.Builder().request(Request.Builder().url(audio.referer).build()).protocol(okhttp3.Protocol.HTTP_1_1)
+                        .code(200).message("OK").header("Content-Type", mime).body(body).build().use { consume(it) }
+                    return@transferAudio
+                }
                 var expired = false
                 for (url in audio.urls.take(3)) {
                     val request = Request.Builder().url(url).biliAudioHeaders(audio).build()
                     val done = client.newCall(request).withResponse { response ->
                         when (response.code) {
-                            401, 403, 410 -> { expired = true; false }
+                            401, 403, 410 -> {
+                                if (id.providerId == "youtube" && response.code != 410 && !app.semplice.player.plugins.expiredYoutubeMedia(url)) {
+                                    throw DownloadFailure(DownloadError.SOURCE_RESTRICTED)
+                                }
+                                expired = true; denied = denied || response.code != 410; false
+                            }
                             404, 502, 503 -> false
                             else -> { consume(response); true }
                         }
@@ -85,12 +116,12 @@ class PluginAudioDownloadWorker internal constructor(
                 }
                 if (!expired) throw DownloadFailure(DownloadError.SERVER)
             }
-            throw DownloadFailure(DownloadError.SOURCE_UNAVAILABLE)
+            throw DownloadFailure(if (denied) DownloadError.SOURCE_RESTRICTED else DownloadError.SOURCE_UNAVAILABLE)
         }
     }
 }
 
-private suspend fun <T> Call.withResponse(consume: suspend (Response) -> T): T = coroutineScope {
+internal suspend fun <T> Call.withResponse(consume: suspend (Response) -> T): T = coroutineScope {
     val cancelCall = launch(start = CoroutineStart.UNDISPATCHED) {
         try { awaitCancellation() } finally { this@withResponse.cancel() }
     }
@@ -101,6 +132,7 @@ private suspend fun <T> Call.withResponse(consume: suspend (Response) -> T): T =
 private suspend fun transferAudio(
     context: Context,
     input: Data,
+    attempts: Int,
     plugin: Boolean,
     send: suspend (DownloadTask, AudioType, consume: suspend (Response) -> Unit) -> Unit,
 ): Result = withContext(Dispatchers.IO) {
@@ -143,9 +175,13 @@ private suspend fun transferAudio(
         val type = AudioType.resolve(task.mimeType) ?: throw DownloadFailure(DownloadError.INVALID_AUDIO)
         send(task, type) { response ->
             if (response.code in setOf(412, 429)) throw DownloadFailure(DownloadError.RATE_LIMITED)
-            if (response.code != 200) throw DownloadFailure(DownloadError.SERVER)
             val body = response.body
-            val expected = body.contentLength()
+            val expected = when (response.code) {
+                200 -> body.contentLength()
+                206 -> completeRangeLength(response.header("Content-Range"), body.contentLength())
+                    ?: throw DownloadFailure(DownloadError.TRANSFER)
+                else -> throw DownloadFailure(DownloadError.SERVER)
+            }
             if (expected > MAX_AUDIO_BYTES) throw DownloadFailure(DownloadError.FILE_LIMIT)
             val mime = response.header("Content-Type")
             val dashMp4 = plugin && mime?.substringBefore(';')?.trim().equals("video/mp4", ignoreCase = true)
@@ -161,7 +197,8 @@ private suspend fun transferAudio(
             }
             var received = 0L
             var lastProgress = 0L
-            dao.progress(token, received, expected)
+            val reportBodyProgress = response.request.tag(CommonsRecording::class.java) == null
+            if (reportBodyProgress) dao.progress(token, received, expected)
             body.byteStream().use { stream ->
                 audio.open(uri).buffered().use { output ->
                     val buffer = ByteArray(64 * 1024)
@@ -173,7 +210,7 @@ private suspend fun transferAudio(
                         if (received > MAX_AUDIO_BYTES) throw DownloadFailure(DownloadError.FILE_LIMIT)
                         output.write(buffer, 0, read)
                         val now = SystemClock.elapsedRealtime()
-                        if (now - lastProgress >= 250) {
+                        if (reportBodyProgress && now - lastProgress >= 250) {
                             dao.progress(token, received, expected)
                             lastProgress = now
                         }
@@ -182,7 +219,16 @@ private suspend fun transferAudio(
             }
             if (received == 0L || (expected >= 0 && received != expected)) throw DownloadFailure(DownloadError.TRANSFER)
             audio.validate(uri)
-            commit(uri, received)
+            var retryCover = false
+            if (plugin) {
+                if (actualType == AudioType.WEBM) audio.prepareOpus(uri, task)
+                val artwork = task.artwork?.takeIf { task.sourceCover }?.let { graph.biliArtwork.load(it) }
+                val credit = response.request.tag(CommonsRecording::class.java)?.attribution
+                retryCover = !audio.embed(uri, task, artwork, credit) && task.sourceCover && task.artwork != null
+                audio.validate(uri)
+            }
+            commit(uri, if (plugin) 0 else received)
+            if (retryCover) CoverRepairWorker.schedule(context, task, uri)
         }
         Result.success()
     } catch (_: DownloadSuperseded) {
@@ -201,17 +247,30 @@ private suspend fun transferAudio(
             is PluginFailure -> when (e.issue) {
                 PluginIssue.LIMIT -> DownloadError.RATE_LIMITED
                 PluginIssue.NETWORK -> DownloadError.TRANSFER
+                PluginIssue.RESTRICTED, PluginIssue.VERIFY -> DownloadError.SOURCE_RESTRICTED
+                PluginIssue.PROTOCOL -> DownloadError.SOURCE_PROTOCOL
                 else -> DownloadError.SOURCE_UNAVAILABLE
             }
             is SecurityException -> DownloadError.STORAGE
             is IOException -> DownloadError.TRANSFER
             else -> DownloadError.STORAGE
         }
+        if (plugin && attempts < 3 && reason in setOf(DownloadError.TRANSFER, DownloadError.SERVER)) {
+            dao.requeue(token)
+            return@withContext Result.retry()
+        }
         dao.fail(token, reason.name)
         Result.failure()
     } finally {
         withContext(NonCancellable) { destination?.let { runCatching { audio.deleteOwnedPendingDownload(it) } } }
     }
+}
+
+internal fun completeRangeLength(header: String?, bodyLength: Long): Long? {
+    val parts = Regex("""bytes 0-([0-9]+)/([0-9]+)""", RegexOption.IGNORE_CASE).matchEntire(header?.trim().orEmpty()) ?: return null
+    val end = parts.groupValues[1].toLongOrNull() ?: return null
+    val total = parts.groupValues[2].toLongOrNull() ?: return null
+    return total.takeIf { it > 0 && end == it - 1 && (bodyLength < 0 || bodyLength == it) }
 }
 
 private class DownloadSuperseded : IllegalStateException()

@@ -152,8 +152,8 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                 tab == Tab.Songs && songsPage != null -> songsPage = null
                 tab == Tab.Settings && settingsPage in setOf(SettingsPage.UPDATE, SettingsPage.LICENSES, SettingsPage.LOGS) -> settingsPage = SettingsPage.ABOUT
                 tab == Tab.Settings && settingsPage == SettingsPage.AI -> settingsPage = SettingsPage.PLUGINS
-                tab == Tab.Settings && settingsPage == SettingsPage.FOLDERS -> settingsPage = SettingsPage.BASIC
-                tab == Tab.Settings && settingsPage in setOf(SettingsPage.BACKGROUND, SettingsPage.VISUALS, SettingsPage.PRESETS) ->
+                tab == Tab.Settings && settingsPage == SettingsPage.FOLDERS -> settingsPage = SettingsPage.PERMISSIONS
+                tab == Tab.Settings && settingsPage in visualPages + listOf(SettingsPage.BACKGROUND, SettingsPage.PRESETS) ->
                     settingsPage = SettingsPage.THEME
                 tab == Tab.Settings && settingsPage != null -> {
                     if (pluginsOpenedFromSearch) selectTab(Tab.Search)
@@ -169,6 +169,19 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
         }
         BackHandler(metadataId != null || expandedQueue || expandedPlayer || tab != Tab.Songs || songsPage != null, onBack)
 
+        val sharedBiliLink by model.sharedBiliLink.collectAsStateWithLifecycle()
+        LaunchedEffect(sharedBiliLink) {
+            if (sharedBiliLink != null) {
+                expandedQueue = false
+                expandedPlayer = false
+                metadataId = null
+                searchDownloads = false
+                discoverPage = DiscoverModule.BILIBILI
+                pager.scrollToPage(Tab.Search.ordinal)
+                model.sharedBiliLink.value?.let { model.pendingBiliInput.value = it }
+                model.sharedBiliLink.value = null
+            }
+        }
         LaunchedEffect(playerRequest) {
             if (playerRequest > 0) { expandedQueue = false; metadataId = null; expandedPlayer = true }
         }
@@ -256,13 +269,11 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                                         BackOnly(onBack)
                                         DownloadsScene(model, bottomSpace)
                                     } else when (val module = discoverPage) {
-                                        null -> DiscoverScene(model, bottomSpace, { discoverPage = it }, managePlugins)
-                                        DiscoverModule.YOUTUBE -> YouTubeScene(model, bottomSpace, onBack, managePlugins)
+                                        null -> DiscoverScene(model, bottomSpace, { discoverPage = it }, { searchDownloads = true }, managePlugins)
+                                        DiscoverModule.YOUTUBE -> YouTubeScene(model, bottomSpace, onBack, managePlugins) { searchDownloads = true }
                                         DiscoverModule.BILIBILI -> SearchScene(model, bottomSpace, { searchDownloads = true }, onBack, managePlugins)
-                                        DiscoverModule.DOWNLOADS -> {
-                                            BackOnly(onBack)
-                                            DownloadsScene(model, bottomSpace)
-                                        }
+                                        DiscoverModule.BATCH -> WorkflowScene(model, bottomSpace, onBack)
+                                        DiscoverModule.STATS -> StatisticsScene(model, bottomSpace, onBack)
                                         DiscoverModule.LYRICS, DiscoverModule.AI -> TrackToolScene(module, model, now, bottomSpace, onBack, managePlugins)
                                     }
                                 }

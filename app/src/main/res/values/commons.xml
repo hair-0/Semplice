@@ -1,0 +1,7 @@
+<resources>
+    <string name="commons_source">Wikimedia Commons</string>
+    <string name="commons_lookup">Find an openly licensed copy</string>
+    <string name="commons_no_copy">No openly licensed recording with this video as its credited source was found.</string>
+    <string name="commons_error">Could not reach Wikimedia Commons.</string>
+    <string name="commons_save">Save this audio</string>
+</resources>

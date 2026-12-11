@@ -22,10 +22,15 @@ internal fun sessionCoverLoader(context: Context): BitmapLoader {
     val images = CacheBitmapLoader(DataSourceBitmapLoader.Builder(context).build())
     fun defaultCover(): ListenableFuture<Bitmap> {
         val night = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-        val id = if (night) R.drawable.aria_cover_dark else R.drawable.aria_cover_light
-        val uri = Uri.Builder().scheme(ContentResolver.SCHEME_ANDROID_RESOURCE).authority(context.packageName)
-            .appendPath(id.toString()).build()
-        return images.loadBitmap(uri)
+        val cover = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(cover)
+        canvas.drawColor(if (night) 0xff292a2d.toInt() else 0xffeeeeef.toInt())
+        context.getDrawable(R.drawable.aria_mark)?.mutate()?.apply {
+            setTint(if (night) android.graphics.Color.WHITE else android.graphics.Color.DKGRAY)
+            setBounds(64, 64, 192, 192)
+            draw(canvas)
+        }
+        return Futures.immediateFuture(cover)
     }
     return object : BitmapLoader by images {
         override fun loadBitmapFromMetadata(metadata: MediaMetadata): ListenableFuture<Bitmap> {

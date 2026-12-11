@@ -28,7 +28,7 @@ internal sealed interface AiChange {
     data class Metadata(val tags: TrackTags, val releaseYear: Int? = null, val trackNumber: Int? = null) : AiChange
 }
 internal data class MusicCandidate(val tags: TrackTags, val duration: Long, val source: String,
-    val change: AiChange, val version: String = "")
+    val change: AiChange, val version: String = "", val evidenceHosts: Set<String> = emptySet())
 
 internal interface MusicLookup {
     suspend fun candidates(track: Track, task: AiTask): List<MusicCandidate>
@@ -68,12 +68,13 @@ internal class PublicMusicLookup(client: OkHttpClient = OkHttpClient()) : MusicL
             }
         } }
         val results = mutableListOf(apple.await(), mb.await())
-        if (results.none { hit -> hit.getOrNull().orEmpty().any { recordingScore(track, it) >= 8 } }) {
+        if (reliableMatch(track, results.flatMap { it.getOrNull().orEmpty() }) == null) {
             results.add(collect { deezer(term, task) })
         }
         if (results.all { it.isFailure }) throw results.first().exceptionOrNull()!!
         results.flatMap { it.getOrNull().orEmpty() }.sortedByDescending { recordingScore(track, it) }
-            .distinctBy { listOf(it.tags, it.duration / 1000, it.version) }.take(16)
+            .groupBy { Triple(it.tags, it.duration / 1000, it.version) }
+            .values.take(16).map { rows -> rows.first().copy(evidenceHosts = rows.flatMapTo(mutableSetOf()) { it.sources() }) }
     }
 
     private suspend fun deezer(term: String, task: AiTask): List<MusicCandidate> {

@@ -77,6 +77,6 @@ internal fun SongLanguageDialog(model: MainViewModel, id: String?, title: String
             if (busy) LinearProgressIndicator()
             if (error != 0) Text(stringResource(error), color = MaterialTheme.colors.error)
         }
-    }, confirmButton = { TextButton({ languages.choose(id, selection); close() }, enabled = !busy) { Text(stringResource(R.string.save)) } },
+    }, confirmButton = { PillAction({ languages.choose(id, selection); close() }, enabled = !busy) { Text(stringResource(R.string.save)) } },
         dismissButton = { TextButton(close) { Text(stringResource(R.string.cancel)) } })
 }

@@ -267,7 +267,7 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
                     }, Modifier.testTag("lyric-add"), enabled = !locked && rows.size < 5_000)
                     Row {
                         TextButton(close, enabled = !saving) { Text(stringResource(R.string.cancel)) }
-                        TextButton({
+                        PillAction({
                             val draft = rows.map(LyricEditRow::line)
                             if (!validLyricDraft(draft)) {
                                 error = R.string.lyric_invalid_draft

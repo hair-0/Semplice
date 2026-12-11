@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import app.semplice.player.R
 
 internal enum class Glyph(@DrawableRes val image: Int) {
+    Locate(R.drawable.lucide_locate),
     Grid(R.drawable.lucide_grid),
     Wallpaper(R.drawable.lucide_wallpaper),
     Layers(R.drawable.lucide_layers),

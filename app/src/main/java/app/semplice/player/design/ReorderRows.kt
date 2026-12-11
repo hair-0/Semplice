@@ -65,7 +65,7 @@ internal fun <T : Enum<T>> ReorderRows(
         items(order, key = { it.name }) { item ->
             val title = label(item)
             val index = order.indexOf(item)
-            Row(Modifier.fillMaxWidth().zIndex(if (dragged == item) 1f else 0f).graphicsLayer {
+            Row(Modifier.then(if (LocalStyleSettings.current.visual.pageMotion && dragged != item) Modifier.animateItem() else Modifier).fillMaxWidth().zIndex(if (dragged == item) 1f else 0f).graphicsLayer {
                 if (dragged == item) {
                     val info = state.layoutInfo.visibleItemsInfo.find { it.key == item.name }
                     translationY = if (info == null) 0f else center - info.offset - info.size / 2f

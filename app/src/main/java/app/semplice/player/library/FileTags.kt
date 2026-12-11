@@ -37,6 +37,25 @@ internal class TagWriteException(val failure: TagWriteFailure, cause: Throwable?
 internal class FileTags(private val context: Context, private val afterWrite: () -> Unit = {}) {
     private val resolver: ContentResolver get() = context.contentResolver
     private val lock = Mutex()
+    var onCommitted: (suspend (String, TrackTags, Set<String>?) -> Unit)? = null
+
+    suspend fun discardPreparations() = withContext(Dispatchers.IO) { lock.withLock {
+        File(context.filesDir, "tag-writes").listFiles().orEmpty().forEach { dir ->
+            val marker = AtomicFile(File(dir, "pending.json"))
+            val pending = runCatching { Json.decodeFromString<PendingWrite>(marker.openRead().bufferedReader().use { it.readText() }) }.getOrNull()
+            if (pending?.preparing == true) dir.deleteRecursively()
+            else if (pending != null && pending.id != null && pending.tags != null && pending.target != null) {
+                try {
+                    val hash = digest(Uri.parse(pending.target))
+                    if (hash == pending.candidateHash) {
+                        onCommitted?.invoke(pending.id, pending.tags, pending.fields)
+                        marker.delete(); dir.deleteRecursively()
+                    } else if (hash == pending.originalHash) { marker.delete(); dir.deleteRecursively() }
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) { /* Keep the original until the provider is accessible again. */ }
+            }
+        }
+    } }
 
     suspend fun info(track: Track): FileTagInfo = withContext(Dispatchers.IO) {
         val uri = Uri.parse(track.uri)
@@ -93,19 +112,24 @@ internal class FileTags(private val context: Context, private val afterWrite: ()
                 // Check permission and seekability without truncating or touching the file.
                 probe(target)
                 if (!path.isDirectory && !path.mkdirs()) throw IOException("Unable to create tag workspace")
+                val size = resolver.openFileDescriptor(target, "r")?.use { it.statSize }?.takeIf { it > 0 } ?: info.size
+                if (size <= 0 || size > (path.usableSpace - 4L * 1024 * 1024 - (cover?.size ?: 0)) / 2)
+                    throw IOException("Insufficient space for verified tag write")
                 val original = File(path, "original.$ext")
                 val candidate = File(path, "edited.$ext")
                 try {
+                    journal.write(PendingWrite(ext, "", "", preparing = true, target = target.toString()))
                     val originalHash = copySource(target, original)
                     original.copyTo(candidate, overwrite = true)
                     updateCandidate(candidate, tags, year, trackNumber, cover, textFields)
                     val candidateHash = candidate.inputStream().use { it.sha256() }
-                    if (digest(target) != originalHash) throw TagWriteException(TagWriteFailure.FILE_CHANGED)
                     currentCoroutineContext().ensureActive()
                     withContext(NonCancellable) {
                         holdPlayback()
+                        // Handing off the media session can suspend while another editor saves the file.
+                        if (digest(target) != originalHash) throw TagWriteException(TagWriteFailure.FILE_CHANGED)
                         // Retain a durable original before any attempt to change the source.
-                        journal.write(PendingWrite(ext, originalHash, candidateHash))
+                        journal.write(PendingWrite(ext, originalHash, candidateHash, target = target.toString(), id = track.id, tags = tags, fields = textFields))
                         try {
                             replace(target, candidate)
                             afterWrite()
@@ -118,9 +142,12 @@ internal class FileTags(private val context: Context, private val afterWrite: ()
                             if (restored) journal.delete()
                             throw TagWriteException(if (restored) TagWriteFailure.WRITE_FAILED else TagWriteFailure.RECOVERY, failure)
                         }
+                        onCommitted?.invoke(track.id, tags, textFields)
                         journal.delete()
                     }
                 } finally {
+                    val preparation = runCatching { Json.decodeFromString<PendingWrite>(journal.openRead().bufferedReader().use { it.readText() }).preparing }.getOrDefault(false)
+                    if (preparation) journal.delete()
                     if (!journal.baseFile.isFile) path.deleteRecursively() else candidate.delete()
                 }
             }
@@ -136,6 +163,7 @@ internal class FileTags(private val context: Context, private val afterWrite: ()
                 throw TagWriteException(TagWriteFailure.RECOVERY, failure)
             }
             if (pending.ext !in supported) throw TagWriteException(TagWriteFailure.RECOVERY)
+            if (pending.preparing) { journal.delete(); directory(track).deleteRecursively(); return@withLock }
             val original = File(directory(track), "original.${pending.ext}")
             if (!original.isFile || original.inputStream().use { it.sha256() } != pending.originalHash) {
                 throw TagWriteException(TagWriteFailure.RECOVERY)
@@ -143,7 +171,9 @@ internal class FileTags(private val context: Context, private val afterWrite: ()
             probe(target)
             withContext(NonCancellable) {
                 holdPlayback()
-                if (digest(target) != pending.originalHash) replace(target, original)
+                val live = digest(target)
+                if (live != pending.originalHash && live != pending.candidateHash) throw TagWriteException(TagWriteFailure.FILE_CHANGED)
+                if (live == pending.candidateHash) replace(target, original)
                 if (digest(target) != pending.originalHash) throw TagWriteException(TagWriteFailure.RECOVERY)
                 journal.delete()
                 directory(track).deleteRecursively()
@@ -243,7 +273,8 @@ internal class FileTags(private val context: Context, private val afterWrite: ()
     private fun journal(track: Track) = AtomicFile(File(directory(track), "pending.json"))
 
     @Serializable
-    private data class PendingWrite(val ext: String, val originalHash: String, val candidateHash: String)
+    private data class PendingWrite(val ext: String, val originalHash: String, val candidateHash: String, val preparing: Boolean = false, val target: String? = null, val id: String? = null,
+        val tags: TrackTags? = null, val fields: Set<String>? = null)
 
     private fun AtomicFile.write(pending: PendingWrite) {
         val stream = startWrite()
@@ -268,7 +299,7 @@ internal class FileTags(private val context: Context, private val afterWrite: ()
     }
 
     private companion object {
-        val supported = setOf("mp3", "flac", "m4a")
+        val supported = setOf("mp3", "flac", "m4a", "ogg", "opus")
         fun audioExtension(name: String, type: String): String? =
             name.substringAfterLast('.', "").lowercase(Locale.ROOT).takeIf { it in supported } ?: when (type.lowercase(Locale.ROOT)) {
                 "audio/mpeg", "mp3" -> "mp3"

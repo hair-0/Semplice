@@ -108,6 +108,7 @@ internal fun UpdateScene(updates: AppUpdateCoordinator, bottom: Dp) {
                         }
                     }
                     is UpdateState.Ready -> {
+                        PillAction(updates::check, enabled = current.update.sessionId == null) { Text(stringResource(R.string.update_check)) }
                         UpdatePackage(current.update.versionName, current.update.size)
                         Text(stringResource(R.string.update_ready), Modifier.testTag("update-ready-message"))
                         UpdateProblem(current.issue)

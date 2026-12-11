@@ -1,0 +1,7 @@
+<resources>
+    <string name="commons_source">维基共享资源</string>
+    <string name="commons_lookup">查找开放授权副本</string>
+    <string name="commons_no_copy">未找到明确引用此视频为原始来源的开放授权录音。</string>
+    <string name="commons_error">暂时无法连接维基共享资源。</string>
+    <string name="commons_save">保存此音轨</string>
+</resources>

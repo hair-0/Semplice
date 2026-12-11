@@ -75,6 +75,10 @@ internal class ThemeImages(private val context: Context, private val settings: S
         }
     }
 
+    suspend fun prefetchFont(font: CatalogFont) = withContext(Dispatchers.IO) {
+        val dest = requireNotNull(fontFile(context, font.digest + ".font"))
+        if (!dest.isFile) installFontFile(font.digest, { copy -> font.download(copy) }, null)
+    }
     suspend fun installFont(font: CatalogFont, apply: (VisualStyle, String) -> VisualStyle) = withContext(Dispatchers.IO) {
         val dest = requireNotNull(fontFile(context, font.digest + ".font"))
         if (edits.withLock {
@@ -84,7 +88,7 @@ internal class ThemeImages(private val context: Context, private val settings: S
     }
 
     private suspend fun installFontFile(expected: String?, read: suspend ((java.io.InputStream) -> Unit) -> Unit,
-        apply: (VisualStyle, String) -> VisualStyle) {
+        apply: ((VisualStyle, String) -> VisualStyle)?) {
         val directory = File(context.filesDir, "typefaces").apply { mkdirs() }
         val temp = File.createTempFile("import-", ".tmp", directory)
         try {
@@ -112,6 +116,7 @@ internal class ThemeImages(private val context: Context, private val settings: S
                 val dest = requireNotNull(fontFile(context, name))
                 if (!dest.exists()) check(temp.renameTo(dest))
                 withContext(NonCancellable) {
+                    if (apply == null) return@withContext
                     val before = references(settings.settings.first()) + name
                     try { settings.editVisual { apply(it, name) } } finally { cleanInactive(before) }
                 }
@@ -121,10 +126,23 @@ internal class ThemeImages(private val context: Context, private val settings: S
 
     suspend fun editVisual(change: (VisualStyle) -> VisualStyle) = changePreset { settings.editVisual(change) }
 
+    internal suspend fun <T> exclusive(action: suspend () -> T): T = edits.withLock { action() }
+    internal suspend fun unusedFontBytes(): Long {
+        val protected = references(settings.settings.first())
+        return catalogFonts.map { it.digest + ".font" }.filterNot { it in protected }.sumOf { fontFile(context, it)?.length() ?: 0L }
+    }
+    internal suspend fun cleanCatalogCache() = edits.withLock {
+        val protected = references(settings.settings.first())
+        for (font in catalogFonts) {
+            val name = font.digest + ".font"
+            if (name !in protected) fontFile(context, name)?.delete()
+        }
+    }
+
     private fun references(value: AppSettings) = value.snapshot().files + value.themePresets.flatMap { it.style.files }
-    private suspend fun cleanInactive(old: Set<String>) {
+    internal suspend fun cleanInactive(old: Set<String>) {
         val removed = old - references(settings.settings.first())
-        removed.forEach { fontFile(context, it)?.delete() }
+        removed.filterNot { name -> catalogFonts.any { it.digest + ".font" == name } }.forEach { fontFile(context, it)?.delete() }
         for (name in removed) if (name.matches(Regex("[0-9a-f]{32}\\.png"))) {
             File(folder, name).delete()
             images.snapshot().keys.filter { it.startsWith("$name:") }.forEach { images.remove(it) }

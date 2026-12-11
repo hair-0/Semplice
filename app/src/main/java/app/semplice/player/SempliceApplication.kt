@@ -1,5 +1,6 @@
 package app.semplice.player
 
+import app.semplice.player.data.FontPrefetch
 import android.app.Application
 import android.content.Context
 import androidx.room.Room
@@ -13,8 +14,10 @@ import app.semplice.player.data.SempliceDatabase
 import app.semplice.player.data.LibraryMigration
 import app.semplice.player.data.HistoryAndFavoritesMigration
 import app.semplice.player.data.ManualLibraryMigration
+import app.semplice.player.data.ReliabilityMigration
 import app.semplice.player.data.WorkflowMigration
 import app.semplice.player.data.RecordingDetailsMigration
+import app.semplice.player.data.ConfigArchive
 import app.semplice.player.data.LocalLog
 import app.semplice.player.data.SettingsRepository
 import app.semplice.player.data.ThemeImages
@@ -26,16 +29,20 @@ import app.semplice.player.library.LibraryRepository
 import app.semplice.player.playback.ResumeStore
 import app.semplice.player.playback.SessionAudioEffects
 import app.semplice.player.playback.PlaybackHistory
+import app.semplice.player.playback.SleepTimer
 import app.semplice.player.playback.SongLanguages
 import app.semplice.player.playback.LyricsStore
 import app.semplice.player.plugins.PluginSearchRegistry
 import app.semplice.player.plugins.BilibiliProvider
+import app.semplice.player.plugins.PublicSabr
+import app.semplice.player.downloads.CommonsAudio
 import app.semplice.player.plugins.YouTubeProvider
 import app.semplice.player.plugins.youtubeMedia
 import app.semplice.player.plugins.allowedBiliMedia
 import app.semplice.player.plugins.DirectLyrics
 import app.semplice.player.plugins.BiliArtwork
-import app.semplice.player.plugins.BiliSearchPacer
+import app.semplice.player.plugins.SearchPageCache
+import app.semplice.player.plugins.SavedSearchPages
 import app.semplice.player.plugins.biliMediaClient
 import app.semplice.player.sources.CatalogRepository
 import app.semplice.player.updates.AppUpdateCoordinator
@@ -55,14 +62,15 @@ class SempliceApplication : Application() {
 
 val Context.sempliceGraph: AppGraph get() = (applicationContext as SempliceApplication).graph
 
-class AppGraph(app: Application) {
+class AppGraph(private val app: Application) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     init {
+        FontPrefetch.schedule(app)
         val processStartMs = System.currentTimeMillis()
         scope.launch { deleteInterruptedTranscriptions(app, processStartMs) }
     }
     val db = Room.databaseBuilder(app, SempliceDatabase::class.java, "semplice.db")
-        .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration, RecordingDetailsMigration, WorkflowMigration).build()
+        .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration, RecordingDetailsMigration, WorkflowMigration, ReliabilityMigration).build()
     internal val diagnostics = LocalLog(app)
     val settings = SettingsRepository(app)
     internal val themeImages = ThemeImages(app, settings)
@@ -71,9 +79,15 @@ class AppGraph(app: Application) {
         AppUpdateCoordinator(app, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), GitHubReleases())
     }
     val library = LibraryRepository(app, db)
-    internal val fileTags = FileTags(app)
+    internal val fileTags = FileTags(app).also { tags ->
+        tags.onCommitted = { id, value, fields -> library.saveMetadata(id, value, written = true, writtenFields = fields) }
+    }
     val covers = CoverCache(app)
     internal val effects by lazy { SessionAudioEffects(app) }
+    internal val sleep = SleepTimer(app)
+    private val listeningWrites = kotlinx.coroutines.channels.Channel<app.semplice.player.data.ListeningDay>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+    init { scope.launch { for (row in listeningWrites) try { db.listening().save(row) } catch (e: android.database.sqlite.SQLiteException) { diagnostics.event("statistics", "storage") } } }
+    internal fun recordListening(row: app.semplice.player.data.ListeningDay) { listeningWrites.trySend(row) }
     val resume = ResumeStore(db.resume(), scope)
     internal val history by lazy { PlaybackHistory(db.history(), scope) { settings.settings.first().recordHistory } }
     internal val lyrics = LyricsStore(app, library::grantedTreeDocument)
@@ -97,13 +111,35 @@ class AppGraph(app: Application) {
     }
     val catalog by lazy { CatalogRepository(app, db, http) }
     val downloads by lazy { DownloadRepository(app, db, library) }
-    internal val biliPacer = BiliSearchPacer()
+    private val searchCacheDir = java.io.File(app.cacheDir, "search-previews")
+    internal val biliPacer = SearchPageCache(SavedSearchPages(searchCacheDir, "bilibili"))
+    internal val youtubePacer = SearchPageCache(SavedSearchPages(searchCacheDir, "youtube"))
     internal val bilibili = BilibiliProvider(isEnabled = { settings.settings.first().bilibiliEnabled })
     internal val biliArtwork by lazy { BiliArtwork() }
-    internal val youtube = YouTubeProvider(enabled = { settings.settings.first().youtubeEnabled })
+    internal val commonsAudio = CommonsAudio()
+    internal val publicAudio = PublicSabr(app, diagnostics)
+    internal val youtube = YouTubeProvider(enabled = { settings.settings.first().youtubeEnabled }, sabr = publicAudio, diagnostics = diagnostics)
     internal val pluginHttp by lazy { biliMediaClient(allowed = { allowedBiliMedia(it) || youtubeMedia(it) }) }
     val pluginSearch = PluginSearchRegistry(listOf(bilibili, youtube))
     internal val lyricLookup by lazy { DirectLyrics() }
     internal val aiTools by lazy { AiLibraryTools(AiProfiles(app), PublicMusicLookup()) }
+    internal val archive by lazy { ConfigArchive(app, settings, themeImages, aiTools.profiles, effects) }
+    private val recoveryGate = kotlinx.coroutines.sync.Mutex()
+    internal fun recoverPendingWrites() {
+        scope.launch {
+            if (!recoveryGate.tryLock()) return@launch
+            try {
+                val tasks = listOf<Pair<String, suspend () -> Unit>>(
+                    "metadata" to { fileTags.discardPreparations() },
+                    "lyrics" to { lyrics.recoverWrites() },
+                    "configuration" to { archive.recover() },
+                )
+                for ((module, action) in tasks) try { action() }
+                catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                catch (_: Exception) { diagnostics.event(module, "recovery_pending") }
+            } finally { recoveryGate.unlock() }
+        }
+    }
+    init { recoverPendingWrites() }
     val ai: AiPlaylistAdvisor = UnavailableAiPlaylistAdvisor
 }

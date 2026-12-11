@@ -1,5 +1,6 @@
 package app.semplice.player.design
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -150,6 +151,9 @@ internal fun SongsScene(model: MainViewModel, playingId: String?, bottom: Dp, on
                             Text(pluralStringResource(R.plurals.library_count, count, count),
                                 style = MaterialTheme.typography.caption, color = supportingColor())
                         }
+                        val locate = LocalLocateSong.current
+                        GlyphButton(Glyph.Locate, stringResource(R.string.locate_song), { playingId?.let(locate) },
+                            enabled = playingId != null && !playingId.startsWith("plugin:"))
                         GlyphButton(Glyph.Search, stringResource(R.string.nav_search), { if (filtering) closeSearch() else filtering = true },
                             Modifier.testTag("songs-search"))
                         SortMenu(order) { order = it }
@@ -211,9 +215,19 @@ internal fun LibraryScene(
             val ranks = listRanks(model, scope)
             val ordered = remember(online, ranks, order) { orderItems(online, ranks, order, OnlineFavorite::key, OnlineFavorite::title) }
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                ChoicePill(stringResource(R.string.local_favorites_tab), !onlineFavorites, { onlineFavorites = false })
-                ChoicePill(stringResource(R.string.online_favorites_tab), onlineFavorites, { onlineFavorites = true })
-                Box(Modifier.weight(1f))
+                androidx.compose.material.TabRow(if (onlineFavorites) 1 else 0, Modifier.weight(1f),
+                    backgroundColor = androidx.compose.ui.graphics.Color.Transparent, contentColor = LocalDecorativeAccent.current) {
+                    listOf(R.string.local_favorites_tab, R.string.online_favorites_tab).forEachIndexed { i, title ->
+                        val selected = onlineFavorites == (i == 1)
+                        val outline = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
+                        val accent = LocalDecorativeAccent.current
+                        androidx.compose.material.Tab(selected = selected, onClick = { onlineFavorites = i == 1 },
+                            modifier = Modifier.padding(horizontal = 1.dp).clip(outline)
+                                .background(accent.copy(alpha = if (selected) .14f else .035f))
+                                .border(1.dp, accent.copy(alpha = if (selected) .34f else .12f), outline),
+                            text = { Text(stringResource(title), maxLines = 1) })
+                    }
+                }
                 ListOrderButton(model, scope, order) {
                     if (onlineFavorites) ordered.map { OrderRow(it.key, it.title) }
                     else model.library.queueTracks(selection).map { OrderRow(it.id, it.title) }
@@ -578,6 +592,7 @@ private fun TrackRow(
 ) {
     var menu by remember(track.id) { mutableStateOf(false) }
     val edit = LocalEditTrack.current
+    var fileActions by rememberSaveable(track.id) { mutableStateOf(false) }
     var playlistPicker by rememberSaveable { mutableStateOf(false) }
     var createPlaylist by rememberSaveable { mutableStateOf(false) }
     val color = MaterialTheme.colors
@@ -614,6 +629,9 @@ private fun TrackRow(
                 }
                 DropdownMenuItem({ menu = false; model.addToQueue(track, true) }) { Text(stringResource(R.string.play_next)) }
                 DropdownMenuItem({ menu = false; model.addToQueue(track, false) }) { Text(stringResource(R.string.add_to_queue)) }
+                if (!track.id.startsWith("plugin:")) DropdownMenuItem({ menu = false; fileActions = true }) {
+                    Text(stringResource(R.string.track_actions))
+                }
                 if (allowPlaylistActions) DropdownMenuItem({ menu = false; playlistPicker = true }) {
                     Text(stringResource(R.string.add_to_playlist))
                 }
@@ -625,6 +643,7 @@ private fun TrackRow(
     }
     Divider(Modifier.padding(start = 78.dp), color = color.onSurface.copy(alpha = .08f))
 
+    if (fileActions) SongFileDialog(model, track) { fileActions = false }
     if (playlistPicker) {
         val options by model.playlists.collectAsStateWithLifecycle()
         PlaylistPicker(options, { playlistPicker = false }, { playlistPicker = false; createPlaylist = true }) { id ->
@@ -637,7 +656,7 @@ private fun TrackRow(
 }
 
 @Composable
-private fun PlaylistPicker(items: List<PlaylistSummary>, onClose: () -> Unit, onNew: () -> Unit, onSelect: (Long) -> Unit) {
+internal fun PlaylistPicker(items: List<PlaylistSummary>, onClose: () -> Unit, onNew: () -> Unit, onSelect: (Long) -> Unit) {
     GlassAlert(onDismissRequest = onClose,
         title = { Text(stringResource(R.string.add_to_playlist)) },
         text = {

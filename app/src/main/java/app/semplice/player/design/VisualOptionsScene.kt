@@ -53,84 +53,106 @@ import app.semplice.player.data.AppSettings
 import kotlin.math.roundToInt
 
 @Composable
-internal fun VisualOptionsScene(model: MainViewModel, settings: AppSettings, bottom: Dp) {
+internal fun VisualOptionsScene(model: MainViewModel, settings: AppSettings, bottom: Dp, section: SettingsPage) {
+    var selectedPage by rememberSaveable { mutableStateOf(app.semplice.player.data.StylePage.SONGS) }
     val style = settings.visual
     val cardOpacity = (LocalCardOpacity.current * 100).roundToInt()
     TrackedColumn(Modifier.fillMaxWidth().testTag("visual-options"),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottom + 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            Column(Modifier.fillMaxWidth().glassCard().padding(16.dp)) {
-                Text("Semplice · 声音与旋律", style = MaterialTheme.typography.h5)
-                Text("Midnight Serenade  夜曲", style = MaterialTheme.typography.body1)
-                Text("01   09   10   100", style = MaterialTheme.typography.subtitle1.copy(fontFamily = LocalNumberFont.current))
+        if (section == SettingsPage.FONTS) {
+            item {
+                Column(Modifier.fillMaxWidth().glassCard().padding(16.dp)) {
+                    Text("Semplice · 声音与旋律", style = MaterialTheme.typography.h5)
+                    Text("Midnight Serenade  夜曲", style = MaterialTheme.typography.body1)
+                    Text("01   09   10   100", style = MaterialTheme.typography.subtitle1.copy(fontFamily = LocalNumberFont.current))
+                }
+            }
+            item { ValueSlider(stringResource(R.string.app_font_scale), settings.fontPercent, 80..150, "%", model::setFontPercent, "font-size") }
+            items(FontSlot.entries) { slot -> FontOptions(model, slot, style.font(slot)) }
+        }
+        if (section == SettingsPage.PAGES) {
+            item { PageChoices(selectedPage) { selectedPage = it } }
+            item { PageWallpaper(model, settings, selectedPage) }
+            item { TextOverrides(model, settings, selectedPage) }
+            if (selectedPage == app.semplice.player.data.StylePage.QUEUE) item { ValueSlider(stringResource(R.string.queue_opacity), style.queueOpacity, 0..100, "%",
+                { value -> model.editVisual { it.copy(queueOpacity = value) } }, "queue-opacity") }
+        }
+        if (section == SettingsPage.CARDS) {
+            item { AppearanceHeading(stringResource(R.string.global_cards)) }
+            item { CardOptions(style.card(null, settings.corners.radius, cardOpacity)) { change ->
+                model.editVisual { it.copy(cards = change(it.cards)) }
+            } }
+            items(HomeCard.entries) { which ->
+                val own = if (which == HomeCard.HISTORY) style.history else style.downloads
+                val name = stringResource(if (which == HomeCard.HISTORY) R.string.history_title else R.string.download_manager)
+                fun set(change: (CardTuning?) -> CardTuning?) {
+                    model.editVisual { current -> if (which == HomeCard.HISTORY) current.copy(history = change(current.history))
+                        else current.copy(downloads = change(current.downloads)) }
+                }
+                SwitchRow(name, stringResource(R.string.card_override), own != null, true, "custom-card-" + which.name) {
+                    set { _ -> if (it) CardTuning() else null }
+                }
+                if (own != null) CardOptions(style.card(which, settings.corners.radius, cardOpacity)) { change ->
+                    set { change(it ?: CardTuning()) }
+                }
             }
         }
-        item { ValueSlider(stringResource(R.string.app_font_scale), settings.fontPercent, 80..150, "%", model::setFontPercent, "font-size") }
-        items(FontSlot.entries) { slot -> FontOptions(model, slot, style.font(slot)) }
-        item { TextOverrides(model, settings) }
-        item { ValueSlider(stringResource(R.string.queue_opacity), style.queueOpacity, 0..100, "%",
-            { value -> model.editVisual { it.copy(queueOpacity = value) } }, "queue-opacity") }
-        item { AppearanceHeading(stringResource(R.string.global_cards)) }
-        item { CardOptions(style.card(null, settings.corners.radius, cardOpacity)) { change ->
-            model.editVisual { it.copy(cards = change(it.cards)) }
-        } }
-        items(HomeCard.entries) { which ->
-            val own = if (which == HomeCard.HISTORY) style.history else style.downloads
-            val name = stringResource(if (which == HomeCard.HISTORY) R.string.history_title else R.string.download_manager)
-            fun set(change: (CardTuning?) -> CardTuning?) {
-                model.editVisual { current -> if (which == HomeCard.HISTORY) current.copy(history = change(current.history))
-                    else current.copy(downloads = change(current.downloads)) }
-            }
-            SwitchRow(name, stringResource(R.string.card_override), own != null, true, "custom-card-" + which.name) {
-                set { _ -> if (it) CardTuning() else null }
-            }
-            if (own != null) CardOptions(style.card(which, settings.corners.radius, cardOpacity)) { change ->
-                set { change(it ?: CardTuning()) }
-            }
-        }
-        item { SwitchRow(stringResource(R.string.page_motion), null, style.pageMotion, true, "page_motion") { enabled ->
-            model.editVisual { it.copy(pageMotion = enabled) }
-        } }
-        item { SwitchRow(stringResource(R.string.inline_shortcuts), null, style.inlineShortcuts, true, "inline_shortcuts") { enabled ->
-            model.editVisual { it.copy(inlineShortcuts = enabled) }
-        } }
-        item { SwitchRow(stringResource(R.string.round_cover), null, style.roundCover, true, "round_cover") { enabled ->
-            model.editVisual { it.copy(roundCover = enabled) }
-        } }
-        item { SwitchRow(stringResource(R.string.artwork_palette), null, style.artworkPalette, true, "artwork_palette") { enabled ->
-            model.editVisual { it.copy(artworkPalette = enabled) }
-        } }
-        item { SwitchRow(stringResource(R.string.icon_only), null, style.iconOnly, true, "icon_only") { enabled ->
-            model.editVisual { it.copy(iconOnly = enabled) }
-        } }
-        item { SwitchRow(stringResource(R.string.scroll_thumb), null, style.showScrollThumb, true, "scroll_thumb") { enabled ->
-            model.editVisual { it.copy(showScrollThumb = enabled) }
-        } }
-        item { ValueSlider(stringResource(R.string.cover_radius), style.coverRadius, 0..40, " dp",
-            { value -> model.editVisual { it.copy(coverRadius = value) } }, "cover_radius") }
-        item { ValueSlider(stringResource(R.string.mini_controls), style.miniControls, 40..72, "%",
-            { value -> model.editVisual { it.copy(miniControls = value) } }, "mini_controls") }
-        item { ValueSlider(stringResource(R.string.lyrics_scale), style.lyricsScale, 70..180, "%",
-            { value -> model.editVisual { it.copy(lyricsScale = value) } }, "lyrics_scale") }
-        item { ValueSlider(stringResource(R.string.scroll_thickness), style.scrollThumb, 1..8, " dp",
-            { value -> model.editVisual { it.copy(scrollThumb = value) } }, "scroll_thickness") }
-        item { AppearanceHeading(stringResource(R.string.seek_style))
-            Row { listOf(R.string.seek_line, R.string.seek_capsule, R.string.seek_wave).forEachIndexed { index, label ->
-                ChoicePill(stringResource(label), style.seekStyle == index, { model.editVisual { it.copy(seekStyle = index) } })
+        if (section == SettingsPage.VISUALS) {
+            item { SwitchRow(stringResource(R.string.page_motion), null, style.pageMotion, true, "page_motion") { enabled ->
+                model.editVisual { it.copy(pageMotion = enabled) }
             } }
         }
-        item { AppearanceHeading(stringResource(R.string.bubble_tint))
-            Row { listOf(null, 0xff2674e8.toInt(), 0xffab5ac7.toInt(), 0xff169982.toInt()).forEachIndexed { index, value ->
-                val label = listOf(R.string.follow_material, R.string.tint_blue, R.string.tint_purple, R.string.tint_teal)[index]
-                ChoicePill(stringResource(label), style.pillColor == value, { model.editVisual { it.copy(pillColor = value) } })
+        if (section == SettingsPage.CARDS) {
+            item { SwitchRow(stringResource(R.string.inline_shortcuts), null, style.inlineShortcuts, true, "inline_shortcuts") { enabled ->
+                model.editVisual { it.copy(inlineShortcuts = enabled) }
             } }
         }
-        item { AppearanceHeading(stringResource(R.string.mini_size)) }
-        item { ValueSlider(stringResource(R.string.height), style.miniHeight, 56..88, " dp",
-            { value -> model.editVisual { it.copy(miniHeight = value) } }, "mini-height") }
-        item { ValueSlider(stringResource(R.string.width), style.miniWidth, 70..100, "%",
-            { value -> model.editVisual { it.copy(miniWidth = value) } }, "mini-width") }
+        if (section == SettingsPage.VISUALS) {
+            item { SwitchRow(stringResource(R.string.round_cover), null, style.roundCover, true, "round_cover") { enabled ->
+                model.editVisual { it.copy(roundCover = enabled) }
+            } }
+            item { SwitchRow(stringResource(R.string.artwork_palette), null, style.artworkPalette, true, "artwork_palette") { enabled ->
+                model.editVisual { it.copy(artworkPalette = enabled) }
+            } }
+            item { SwitchRow(stringResource(R.string.icon_only), null, style.iconOnly, true, "icon_only") { enabled ->
+                model.editVisual { it.copy(iconOnly = enabled) }
+            } }
+            item { SwitchRow(stringResource(R.string.scroll_thumb), null, style.showScrollThumb, true, "scroll_thumb") { enabled ->
+                model.editVisual { it.copy(showScrollThumb = enabled) }
+            } }
+            item { ValueSlider(stringResource(R.string.cover_radius), style.coverRadius, 0..40, " dp",
+                { value -> model.editVisual { it.copy(coverRadius = value) } }, "cover_radius") }
+        }
+        if (section == SettingsPage.MINI) {
+            item { ValueSlider(stringResource(R.string.mini_controls), style.miniControls, 40..72, "%",
+                { value -> model.editVisual { it.copy(miniControls = value) } }, "mini_controls") }
+        }
+        if (section == SettingsPage.VISUALS) {
+            item { ValueSlider(stringResource(R.string.lyrics_scale), style.lyricsScale, 70..180, "%",
+                { value -> model.editVisual { it.copy(lyricsScale = value) } }, "lyrics_scale") }
+            item { ValueSlider(stringResource(R.string.scroll_thickness), style.scrollThumb, 1..8, " dp",
+                { value -> model.editVisual { it.copy(scrollThumb = value) } }, "scroll_thickness") }
+            item { AppearanceHeading(stringResource(R.string.seek_style))
+                Row { listOf(R.string.seek_line, R.string.seek_capsule, R.string.seek_wave).forEachIndexed { index, label ->
+                    ChoicePill(stringResource(label), style.seekStyle == index, { model.editVisual { it.copy(seekStyle = index) } })
+                } }
+            }
+            item { AppearanceHeading(stringResource(R.string.bubble_tint))
+                Row { listOf(null, 0xff2674e8.toInt(), 0xffab5ac7.toInt(), 0xff169982.toInt()).forEachIndexed { index, value ->
+                    val label = listOf(R.string.follow_material, R.string.tint_blue, R.string.tint_purple, R.string.tint_teal)[index]
+                    ChoicePill(stringResource(label), style.pillColor == value, { model.editVisual { it.copy(pillColor = value) } })
+                } }
+            }
+        }
+        if (section == SettingsPage.MINI) {
+            item { AppearanceHeading(stringResource(R.string.mini_size)) }
+            item { ValueSlider(stringResource(R.string.height), style.miniHeight, 56..88, " dp",
+                { value -> model.editVisual { it.copy(miniHeight = value) } }, "mini-height") }
+            item { ValueSlider(stringResource(R.string.width), style.miniWidth, 70..100, "%",
+                { value -> model.editVisual { it.copy(miniWidth = value) } }, "mini-width") }
+        }
+
     }
 }
 
@@ -153,7 +175,11 @@ private fun FontOptions(model: MainViewModel, slot: FontSlot, selected: String) 
         Text(stringResource(title), Modifier.weight(1f), style = MaterialTheme.typography.subtitle1)
         TextButton({ picker.launch(arrayOf("*/*")) }) { Text(stringResource(R.string.import_font)) }
     }
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    var expanded by rememberSaveable(slot.name) { mutableStateOf(false) }
+    val label = choices.find { it.first == selected }?.second ?: app.semplice.player.data.catalogFonts.find { it.digest + ".font" == selected }?.label
+        ?: stringResource(if (selected == "system") R.string.font_system else R.string.local_font)
+    FoldPill(label, expanded, { expanded = !expanded })
+    if (expanded) LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         items(listOf("system" to "") + choices) { (key, label) ->
             ChoicePill(if (key == "system") stringResource(R.string.font_system) else label, selected == key,
                 { model.editVisual { it.withFont(slot, key) } }, Modifier.testTag("font-" + slot.name + "-" + key))

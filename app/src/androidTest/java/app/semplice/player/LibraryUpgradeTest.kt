@@ -106,7 +106,7 @@ class LibraryUpgradeTest {
             legacy.version = version
         }
         val upgraded = Room.databaseBuilder(context, SempliceDatabase::class.java, name)
-            .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration, RecordingDetailsMigration, WorkflowMigration).build()
+            .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration, RecordingDetailsMigration, WorkflowMigration, app.semplice.player.data.ReliabilityMigration).build()
         try {
             val key = "media:external_primary:9"
             assertTrue(upgraded.workflows().items().first().isEmpty())
@@ -223,6 +223,19 @@ class LibraryUpgradeTest {
             val failure = runCatching { writer.write(track, uri, TrackTags("Do not keep", "", "")) {} }.exceptionOrNull()
             assertEquals(TagWriteFailure.WRITE_FAILED, (failure as TagWriteException).failure)
             assertEquals(initial, hash(uri))
+            assertFalse(writer.info(track).recovery)
+            var externalHash = ""
+            val conflict = runCatching {
+                FileTags(context).write(track, uri, TrackTags("Concurrent edit", "", "")) {
+                    requireNotNull(context.contentResolver.openOutputStream(uri, "wa")).use {
+                        it.write("another editor".encodeToByteArray())
+                    }
+                    externalHash = hash(uri)
+                }
+            }.exceptionOrNull()
+            assertEquals(TagWriteFailure.FILE_CHANGED, (conflict as TagWriteException).failure)
+            assertNotEquals(initial, externalHash)
+            assertEquals(externalHash, hash(uri))
             assertFalse(writer.info(track).recovery)
         } finally {
             context.contentResolver.delete(uri, null, null)

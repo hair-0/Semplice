@@ -28,6 +28,8 @@ class PlayerActivity : AppCompatActivity() {
         if (restored == null) {
             handleIntent(intent)
             model.checkStartupUpdate()
+        } else if (model.sharedBiliLink.value == null && model.pendingBiliInput.value == null) {
+            model.sharedBiliLink.value = restored.getString(PENDING_BILI_LINK)
         }
         setContent { SempliceApp(model, playerRequests) }
     }
@@ -35,6 +37,7 @@ class PlayerActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putInt(UI_STATE_KEY, UI_STATE_VERSION)
+        outState.putString(PENDING_BILI_LINK, model.sharedBiliLink.value ?: model.pendingBiliInput.value)
     }
 
     override fun onRestoreInstanceState(savedInstanceState: Bundle) {
@@ -58,15 +61,21 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        setIntent(intent)
+        // Secondary intents are consumed here. Keep the activity's launch intent stable across recreation.
         handleIntent(intent)
     }
 
     private fun handleIntent(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)
+            val page = if (text != null && text.length <= 4096) app.semplice.player.plugins.biliSharedLink(text.toString()) else null
+            if (page != null) model.sharedBiliLink.value = page.toString() else model.showMessage(R.string.bili_invalid)
+        }
         if (intent?.action == PlaybackService.OPEN_PLAYER) playerRequests.value += 1
     }
 
     private companion object {
+        const val PENDING_BILI_LINK = "app.semplice.player.pendingBiliLink"
         const val UI_STATE_KEY = "app.semplice.player.uiStateVersion"
         const val UI_STATE_VERSION = 2
     }

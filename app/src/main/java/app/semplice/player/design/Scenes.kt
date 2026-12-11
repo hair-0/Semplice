@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -30,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -140,12 +142,15 @@ internal fun artworkShape(): androidx.compose.ui.graphics.Shape {
 }
 
 @Composable
-internal fun CoverImage(bitmap: Bitmap?, modifier: Modifier) {
+internal fun CoverImage(bitmap: Bitmap?, modifier: Modifier, fallbackInk: Color? = null) {
     if (bitmap != null) {
         Image(bitmap.asImageBitmap(), null, modifier, contentScale = ContentScale.Crop)
     } else {
-        val resource = if (MaterialTheme.colors.isLight) R.drawable.aria_cover_light else R.drawable.aria_cover_dark
-        Image(painterResource(resource), null, modifier, contentScale = ContentScale.Fit)
+        Box(modifier.background((fallbackInk ?: MaterialTheme.colors.onSurface).copy(alpha = .09f)), contentAlignment = Alignment.Center) {
+            if (fallbackInk != null) androidx.compose.material.Icon(painterResource(R.drawable.aria_mark), null,
+                Modifier.fillMaxSize(.5f), tint = fallbackInk)
+            else GlyphIcon(Glyph.Music, size = 20.dp, tint = supportingColor())
+        }
     }
 }
 
@@ -161,7 +166,10 @@ internal fun Artwork(track: Track?, cache: CoverCache, size: Dp, modifier: Modif
             value = coverId?.takeIf { it != track?.id }?.let { cache.loadOverride(it, 128) }
                 ?: track?.let { cache.load(it, 128) }
         }
-        CoverImage(image, modifier.size(size).clip(artworkShape()))
+        val style = LocalStyleSettings.current.visual
+        val listShape = if (style.roundCover) androidx.compose.foundation.shape.CircleShape
+            else RoundedCornerShape((style.coverRadius * .4f).dp)
+        CoverImage(image, modifier.size(size).clip(listShape))
     }
 }
 
@@ -183,7 +191,7 @@ internal fun InputDialog(
             value = input, onValueChange = { input = it.take(maxLength) }, label = { Text(label) },
             modifier = Modifier.fillMaxWidth(), singleLine = true, visualTransformation = scriptInput()
         ) },
-        confirmButton = { TextButton(enabled = input.isNotBlank(), onClick = { onSubmit(input.trim()) }) { Text(submitLabel) } },
+        confirmButton = { PillAction(enabled = input.isNotBlank(), onClick = { onSubmit(input.trim()) }) { Text(submitLabel) } },
         dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.cancel)) } },
     )
 }

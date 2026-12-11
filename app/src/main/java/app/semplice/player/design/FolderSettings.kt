@@ -34,6 +34,7 @@ import app.semplice.player.library.FolderScanPhase
 @Composable
 internal fun FolderSettings(model: MainViewModel, bottom: Dp) {
     val folders by model.library.folders.collectAsStateWithLifecycle(emptyList())
+    val hidden by model.library.hiddenSongs.collectAsStateWithLifecycle(emptyList())
     val exclusions by model.library.exclusions.collectAsStateWithLifecycle(emptyList())
     val audio = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
         if (it.isNotEmpty()) model.importAudio(it)
@@ -60,6 +61,10 @@ internal fun FolderSettings(model: MainViewModel, bottom: Dp) {
             }, modifier = Modifier.testTag("add-music-folder")) {
                 Text(stringResource(R.string.folder_add))
             }
+        }
+        if (hidden.isNotEmpty()) item { AppearanceHeading(stringResource(R.string.hidden_songs)) }
+        items(hidden, key = { "hidden-" + it.id }) { song ->
+            SettingRow(song.title, stringResource(R.string.restore_track), Glyph.Reload, "restore-" + song.id) { model.restoreHidden(song) }
         }
         if (folders.isEmpty()) item {
             EmptyScene(Glyph.Import, stringResource(R.string.folder_empty), stringResource(R.string.folder_empty_hint))

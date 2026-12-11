@@ -1,0 +1,16 @@
+{
+  "name": "semplice-public-audio",
+  "private": true,
+  "scripts": {
+    "build": "esbuild sabr.js --bundle --minify --target=chrome87 --outfile=../../app/src/main/assets/youtube/sabr.js"
+  },
+  "dependencies": {
+    "googlevideo": "5.2.0"
+  },
+  "overrides": {
+    "@bufbuild/protobuf": "2.17.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}

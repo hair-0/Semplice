@@ -35,18 +35,20 @@ private val DiscoverModule.label get() = when (this) {
     DiscoverModule.BILIBILI -> R.string.bili_name
     DiscoverModule.LYRICS -> R.string.online_lyrics
     DiscoverModule.AI -> R.string.ai_tools
-    DiscoverModule.DOWNLOADS -> R.string.download_manager
+    DiscoverModule.BATCH -> R.string.batch_desk
+    DiscoverModule.STATS -> R.string.statistics
 }
 private val DiscoverModule.icon get() = when (this) {
     DiscoverModule.YOUTUBE -> Glyph.Play
     DiscoverModule.BILIBILI -> Glyph.Search
     DiscoverModule.LYRICS -> Glyph.Lyrics
     DiscoverModule.AI -> Glyph.Lightbulb
-    DiscoverModule.DOWNLOADS -> Glyph.Download
+    DiscoverModule.BATCH -> Glyph.Layers
+    DiscoverModule.STATS -> Glyph.Equalizer
 }
 
 @Composable
-internal fun DiscoverScene(model: MainViewModel, bottom: Dp, open: (DiscoverModule) -> Unit, plugins: () -> Unit) {
+internal fun DiscoverScene(model: MainViewModel, bottom: Dp, open: (DiscoverModule) -> Unit, downloads: () -> Unit, plugins: () -> Unit) {
     val prefs = LocalStyleSettings.current
     var editing by rememberSaveable { mutableStateOf(false) }
     if (editing) {
@@ -66,6 +68,7 @@ internal fun DiscoverScene(model: MainViewModel, bottom: Dp, open: (DiscoverModu
     }
     TopLine(stringResource(R.string.discover)) {
         GlyphButton(Glyph.Edit, stringResource(R.string.discover_edit), { editing = true })
+        GlyphButton(Glyph.Download, stringResource(R.string.download_manager), downloads, Modifier.testTag("discover-downloads"))
         GlyphButton(Glyph.Puzzle, stringResource(R.string.plugin_management), plugins, Modifier.testTag("discover-plugins"))
     }
     TrackedColumn(contentPadding = PaddingValues(bottom = bottom + 8.dp)) {
@@ -83,17 +86,8 @@ internal fun TrackToolScene(module: DiscoverModule, model: MainViewModel, now: N
     val enabled = if (module == DiscoverModule.LYRICS) LocalStyleSettings.current.lyricsEnabled else ai
     val workflowPrefs by model.workflow.preferences.collectAsStateWithLifecycle(app.semplice.player.ai.WorkflowPreferences())
     val task = LibraryTask.entries.find { it.name == workflowPrefs.mode } ?: LibraryTask.METADATA
-    var batch by rememberSaveable { mutableStateOf(false) }
-    if (module == DiscoverModule.AI && enabled && batch) {
-        WorkflowScene(model, bottom) { batch = false }
-        return
-    }
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }
-    if (module == DiscoverModule.AI && enabled) {
-        TopLine(stringResource(R.string.ai_tools), back) {
-            GlyphButton(Glyph.MultiSelect, stringResource(R.string.workflow_batch), { batch = true }, Modifier.testTag("workflow-open"))
-        }
-    } else BackOnly(back)
+    if (module == DiscoverModule.AI) TopLine(stringResource(R.string.ai_tools), back) else BackOnly(back)
     if (!enabled) {
         EmptyScene(module.icon, stringResource(module.label), stringResource(R.string.enable_module)) {
             TextButton(plugins) { Text(stringResource(R.string.plugin_management)) }
@@ -115,11 +109,8 @@ internal fun TrackToolScene(module: DiscoverModule, model: MainViewModel, now: N
         val ordered = remember(workflowPrefs.modeOrder) {
             (workflowPrefs.modeOrder.mapNotNull { name -> LibraryTask.entries.find { it.name == name } } + LibraryTask.entries).distinct()
         }
-        Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { expanded = !expanded }.testTag("workflow-mode")
-            .heightIn(min = 48.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(task.label), Modifier.weight(1f))
-            GlyphIcon(if (expanded) Glyph.Up else Glyph.Down, stringResource(R.string.ai_tools))
-        }
+        FoldPill(stringResource(task.label), expanded, { expanded = !expanded },
+            Modifier.padding(horizontal = 16.dp).testTag("workflow-mode"))
         if (expanded) TrackedColumn(Modifier.fillMaxWidth().heightIn(max = 250.dp)) {
             items(ordered, key = { it.name }) { action ->
                 Row(Modifier.fillMaxWidth().selectable(selected = task == action, role = Role.RadioButton, onClick = {
@@ -137,7 +128,7 @@ internal fun TrackToolScene(module: DiscoverModule, model: MainViewModel, now: N
                 ReorderRows(draft, { draft = it }, Modifier.heightIn(max = 340.dp), label = { stringResource(it.label) }) { action ->
                     Text(stringResource(action.label), Modifier.weight(1f))
                 }
-            }, confirmButton = { TextButton({
+            }, confirmButton = { PillAction({
                 model.workflow.preferences { it.copy(modeOrder = draft.map(LibraryTask::name)) }; edit = false; expanded = false
             }) { Text(stringResource(R.string.save)) } }, dismissButton = { TextButton({ edit = false }) { Text(stringResource(R.string.cancel)) } })
         }
@@ -197,7 +188,7 @@ internal fun DirectLyricsDialog(model: MainViewModel, id: String, title: String,
     val enabledSources = LyricSource.entries.filter { it.name !in LocalStyleSettings.current.hiddenLyricSources }
     if (enabledSources.isEmpty()) {
         GlassAlert(dismiss, title = { Text(stringResource(R.string.online_lyrics)) }, text = { Text(stringResource(R.string.enable_lyrics_source)) },
-            confirmButton = { TextButton(dismiss) { Text(stringResource(R.string.done)) } })
+            confirmButton = { PillAction(dismiss) { Text(stringResource(R.string.done)) } })
         return
     }
     var source by rememberSaveable(enabledSources) { mutableStateOf(enabledSources.first()) }
@@ -211,7 +202,7 @@ internal fun DirectLyricsDialog(model: MainViewModel, id: String, title: String,
     var error by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val text = lyrics?.let { if (synced) it.timed else it.plain }
-    val previewLines = remember(text) { text.orEmpty().lineSequence().take(5000).toList() }
+    val previewLines = remember(text) { text.orEmpty().lines() }
     LaunchedEffect(id, source, name, singer, request, selected) {
         error = 0
         busy = request > 0
@@ -236,7 +227,7 @@ internal fun DirectLyricsDialog(model: MainViewModel, id: String, title: String,
                     enabledSources.forEach { ChoicePill(if (it == LyricSource.KUGOU) stringResource(R.string.kugou) else it.label,
                         it == source, { source = it }) }
                 } } }
-                TextButton({ selected = null; request++ }, enabled = name.isNotBlank() && !busy) { Text(stringResource(R.string.nav_search)) }
+                PillAction({ selected = null; request++ }, enabled = name.isNotBlank() && !busy) { Text(stringResource(R.string.nav_search)) }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (error != 0) Text(stringResource(error), color = MaterialTheme.colors.error)
             }

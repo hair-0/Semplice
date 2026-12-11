@@ -14,8 +14,8 @@ import app.semplice.player.library.effectiveExclusions
 import app.semplice.player.library.excludedPath
 import app.semplice.player.library.orderItems
 import app.semplice.player.playback.moveQueueGroup
-import app.semplice.player.plugins.BiliBrowser
-import app.semplice.player.plugins.BiliSearchPacer
+import app.semplice.player.plugins.SourceBrowser
+import app.semplice.player.plugins.SearchPageCache
 import app.semplice.player.plugins.PluginAudio
 import app.semplice.player.plugins.PluginFailure
 import app.semplice.player.plugins.PluginIssue
@@ -71,7 +71,7 @@ class UpdateBehaviorTest {
     }
 
     @Test fun paceCoalescesSamePagesAndRespectsRetryHeaders() = runTest {
-        val pacer = BiliSearchPacer({ testScheduler.currentTime })
+        val pacer = SearchPageCache({ testScheduler.currentTime })
         val first = PluginSearchPage(listOf(PluginSearchResult("BV1r7411p7R4", "Piano")), 2)
         var fetched = 0
         val ready = CompletableDeferred<Unit>()
@@ -97,6 +97,40 @@ class UpdateBehaviorTest {
         assertEquals(11_000L, retryAfterMillis("Thu, 01 Jan 1970 00:00:12 GMT", 1_000L))
     }
 
+    @Test fun networkAndRateLimitsCanServeEarlierResultsWithinOneDay() = runTest {
+        val cache = SearchPageCache { testScheduler.currentTime }
+        val page = PluginSearchPage(listOf(PluginSearchResult("hit", "Title")), 2)
+        cache.search("title", 1) { page }
+        advanceTimeBy(300_001L)
+        val rateLimited = cache.search("title", 1) { throw PluginFailure(PluginIssue.LIMIT, retryAfterMs = 7000) }
+        assertEquals(page.copy(stale = true), rateLimited)
+        assertEquals(rateLimited, cache.search("TITLE", 1) { error("source still limited") })
+        advanceTimeBy(7001)
+        assertEquals(rateLimited, cache.search("title", 1) { throw java.io.IOException("offline") })
+        val denied = runCatching { cache.search("title", 1) { throw PluginFailure(PluginIssue.RESTRICTED) } }
+        assertEquals(PluginIssue.RESTRICTED, (denied.exceptionOrNull() as PluginFailure).issue)
+        advanceTimeBy(86_400_000L)
+        assertTrue(runCatching { cache.search("title", 1) { throw java.io.IOException("offline") } }.isFailure)
+    }
+
+    @Test fun cachedQueriesReturnWhileAnotherKeywordIsWaitingForTheNetwork() = runTest {
+        val cache = SearchPageCache { testScheduler.currentTime }
+        val first = PluginSearchPage(listOf(PluginSearchResult("upper", "Upper")), null)
+        val other = PluginSearchPage(listOf(PluginSearchResult("lower", "Lower")), null)
+        val a = "https://youtu.be/ABCdef12345"
+        val b = "https://youtu.be/abcdef12345"
+        assertEquals(first, cache.search(a, 1) { first })
+        val wait = CompletableDeferred<Unit>()
+        val active = async { cache.search(b, 1) { wait.await(); other } }
+        runCurrent()
+        val hit = async { cache.search(a, 1) { error("wrong key") } }
+        runCurrent()
+        assertTrue(hit.isCompleted)
+        assertEquals(first, hit.await())
+        wait.complete(Unit)
+        assertEquals(other, active.await())
+    }
+
     @Test fun lateSearchCannotRestoreClearedResults() = runTest {
         val ready = CompletableDeferred<Unit>()
         val source = object : PluginSearchProvider {
@@ -108,7 +142,7 @@ class UpdateBehaviorTest {
             override suspend fun tracks(sourceId: String): List<PluginTrack> = error("unexpected")
             override suspend fun resolveAudio(id: PluginTrackId): PluginAudio = error("unexpected")
         }
-        val browser = BiliBrowser(source, backgroundScope, BiliSearchPacer({ testScheduler.currentTime })) { _, _ -> }
+        val browser = SourceBrowser(source, backgroundScope, SearchPageCache({ testScheduler.currentTime })) { _, _ -> }
         browser.search("one")
         runCurrent()
         assertTrue(browser.view.value.loading)

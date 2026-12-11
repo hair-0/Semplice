@@ -45,6 +45,8 @@ internal class FolderIndex(private val resolver: ContentResolver) {
             val files: List<Entry> = try {
                 val directory = DocumentsContract.buildChildDocumentsUriUsingTree(root, id)
                 query(directory, columns) { rows ->
+                    if (rows.extras.getBoolean(DocumentsContract.EXTRA_LOADING) ||
+                        rows.extras.containsKey(DocumentsContract.EXTRA_ERROR)) onIssue()
                     val key = rows.getColumnIndexOrThrow(Document.COLUMN_DOCUMENT_ID)
                     val label = rows.getColumnIndex(Document.COLUMN_DISPLAY_NAME)
                     val mime = rows.getColumnIndex(Document.COLUMN_MIME_TYPE)
@@ -101,7 +103,7 @@ internal class FolderIndex(private val resolver: ContentResolver) {
 
     private companion object {
         val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE)
-        val audioExtensions = setOf("mp3", "m4a", "m4b", "aac", "flac", "ogg", "opus", "wav", "aif", "aiff", "wma", "ape", "amr", "mka")
+        val audioExtensions = setOf("mp3", "m4a", "m4b", "aac", "flac", "ogg", "opus", "wav", "aif", "aiff", "wma", "ape", "amr", "mka", "webm")
     }
 }
 

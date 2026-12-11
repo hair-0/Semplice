@@ -64,6 +64,42 @@ class BiliProtocolTest {
         assertEquals(2, first.nextPage)
     }
 
+    @Test fun totalCountIsUsedWhenPaginationFieldsAreMissing() {
+        val empty = readBiliSearch(readBiliEnvelope("""{"code":0,"data":{"numResults":0}}"""), 1)
+        assertTrue(empty.results.isEmpty())
+        val data = readBiliEnvelope("""{"code":0,"data":{"numResults":21,"result":[{"type":"video","bvid":"$id","title":"hit"}]}}""")
+        assertEquals(2, readBiliSearch(data, 1).nextPage)
+        assertNull(readBiliSearch(data, 2).nextPage)
+    }
+
+    @Test fun youtubePrimaryFeedIgnoresUnrelatedVideosAndCursors() {
+        fun video(id: String) = """{"videoRenderer":{"videoId":"$id","title":{"runs":[{"text":"sample"}]}}}"""
+        fun cursor(token: String) = """{"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"$token"}}}}"""
+        val main = video("eRsGyueVLvQ")
+        val side = video("YE7VzlLtp-4")
+        val shelf = """{"shelfRenderer":{"content":{"horizontalListRenderer":{"items":[${video("QWERTY12345")}]}}}}"""
+        val feed = """[{"itemSectionRenderer":{"contents":[$main,$main,$shelf,${cursor("shelf")}]}},${cursor("page2")}]"""
+        val page = Json.parseToJsonElement("""{"contents":{"twoColumnSearchResultsRenderer":{"primaryContents":{"sectionListRenderer":{"contents":$feed}},"secondaryContents":[$side,${cursor("sidebar")}]}}}""")
+        val (hits, token) = app.semplice.player.plugins.readYoutubeSearch(page)
+        assertEquals(listOf("eRsGyueVLvQ", "QWERTY12345"), hits.map { it.sourceId })
+        assertEquals("page2", token)
+        val continuation = Json.parseToJsonElement("""{"onResponseReceivedCommands":[{"appendContinuationItemsAction":{"continuationItems":[$side]}}]}""")
+        assertEquals("YE7VzlLtp-4", app.semplice.player.plugins.readYoutubeSearch(continuation).first.single().sourceId)
+        assertThrows(PluginFailure::class.java) { app.semplice.player.plugins.readYoutubeSearch(Json.parseToJsonElement("{}")) }
+    }
+
+    @Test fun sharedOfficialLinksKeepVideoAndPartOrOpenAnOfficialShortLink() {
+        fun share(s: String) = app.semplice.player.plugins.biliSharedLink(s)?.toString()
+        assertEquals("https://www.bilibili.com/video/$id?p=3", share("【标题】 https://m.bilibili.com/video/$id?p=3&share_source=copy"))
+        assertEquals("https://b23.tv/AbC1234", share("视频分享 https://b23.tv/AbC1234?from=share"))
+        assertEquals("https://www.bilibili.com/video/$id", share(id))
+        assertNull(share("https://b23.tv.evil.invalid/AbC1234"))
+        assertNull(share("https://www.bilibili.com:8443/video/$id"))
+        assertNull(share("https://fake@www.bilibili.com/video/$id"))
+        assertFalse(app.semplice.player.plugins.biliOfficialNavigation("http://www.bilibili.com".toHttpUrl()))
+        assertTrue(app.semplice.player.plugins.biliOfficialNavigation("https://passport.bilibili.com/".toHttpUrl()))
+    }
+
     @Test fun canonicalLinksAreRecognizedWithoutFollowingUntrustedUrls() {
         assertEquals(BiliQuery.Keyword("钢琴"), parseBiliQuery("  钢琴 "))
         assertEquals(BiliQuery.Video(id, null), parseBiliQuery(id))

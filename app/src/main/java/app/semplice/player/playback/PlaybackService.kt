@@ -1,5 +1,6 @@
 package app.semplice.player.playback
 
+import app.semplice.player.plugins.downloadKey
 import app.semplice.player.plugins.BILI_ID
 import app.semplice.player.plugins.mimeType
 import app.semplice.player.plugins.onlineMediaId
@@ -34,6 +35,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
@@ -47,9 +49,11 @@ class PlaybackService : MediaSessionService() {
     private lateinit var session: MediaSession
     private var initialized = false
     private var queueIds: List<String> = emptyList()
+    private var mixedQueue: List<QueueSong> = emptyList()
     private var preserveLocalResume = false
     private var enabledPlugins = emptySet<String>()
     private var lastAudibleItem: String? = null
+    private val meter by lazy { ListeningMeter(sempliceGraph::recordListening) }
     private var lastHistoryTime = 0L
 
     override fun onCreate() {
@@ -72,12 +76,31 @@ class PlaybackService : MediaSessionService() {
             }
         })
         graph.effects.attach(player.audioSessionId)
+        scope.launch {
+            graph.settings.settings.map { it.recordHistory }.distinctUntilChanged().collect { meter.sample(player, record = it) }
+        }
+        scope.launch {
+            graph.sleep.deadline.collectLatest { end ->
+                player.pauseAtEndOfMediaItems = end == -1L
+                if (end > 0) {
+                    delay((end - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0))
+                    player.pause()
+                    graph.sleep.set(0)
+                }
+            }
+        }
         player.addListener(object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM && graph.sleep.deadline.value == -1L)
+                    graph.sleep.set(0)
+            }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 scope.launch { graph.diagnostics.event("playback", error.errorCodeName) }
             }
 
             override fun onEvents(player: Player, events: Player.Events) {
+                if (events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_POSITION_DISCONTINUITY, Player.EVENT_MEDIA_ITEM_TRANSITION))
+                    meter.sample(player, transition = events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION))
                 if (player.isPlaying && events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
                     player.currentMediaItem?.let { item ->
                         if (item.mediaId != lastAudibleItem && item.mediaId.isNotBlank()) {
@@ -92,6 +115,7 @@ class PlaybackService : MediaSessionService() {
                 }
                 if (events.contains(Player.EVENT_TIMELINE_CHANGED)) {
                     queueIds = List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId }
+                    mixedQueue = if (queueIds.any { it.startsWith("plugin:") }) List(player.mediaItemCount) { player.getMediaItemAt(it).asQueueSong() } else emptyList()
                     if (queueIds.isNotEmpty()) preserveLocalResume = queueIds.any { it.startsWith("plugin:") }
                 }
                 if (events.containsAny(
@@ -160,7 +184,7 @@ class PlaybackService : MediaSessionService() {
             if (player.mediaItemCount > 0) storePosition()
             while (isActive) {
                 delay(5000)
-                if (player.isPlaying) storePosition()
+                if (player.isPlaying) { meter.sample(player); storePosition() }
             }
         }
     }
@@ -169,6 +193,31 @@ class PlaybackService : MediaSessionService() {
 
     private suspend fun restore() {
         val graph = sempliceGraph
+        val mixed = graph.resume.mixed()
+        if (mixed != null && mixed.songs.isNotEmpty()) {
+            graph.library.refreshNow()
+            val local = graph.library.availableByIds(mixed.songs.map { it.id })
+            val prefs = graph.settings.settings.first()
+            val restored = mixed.songs.mapIndexedNotNull { index, song ->
+                val remote = onlineMediaId(song.id)
+                val track = local[song.id] ?: remote?.let { graph.downloads.published("plugin:" + it.providerId, it.downloadKey()) }?.let { graph.library.track(it) }
+                val item = track?.asMediaItem() ?: remote?.takeIf { prefs.sourceEnabled(it.providerId) }?.let {
+                    val uri = Uri.Builder().scheme(PLUGIN_SCHEME).authority(it.providerId).appendPath(it.sourceId).appendPath(it.trackId).build()
+                    MediaItem.Builder().setMediaId(song.id).setMimeType(it.mimeType).setUri(uri)
+                        .setMediaMetadata(MediaMetadata.Builder().setTitle(song.title).setArtist(song.artist).setAlbumTitle(song.album)
+                            .setArtworkUri(song.artwork?.let(Uri::parse)).build()).build()
+                } ?: return@mapIndexedNotNull null
+                index to item.withQueueIdentity(song.entryId).withDisplayTitle(graph.languages)
+            }
+            if (restored.isNotEmpty()) {
+                if (player.mediaItemCount > 0) return
+                val index = restored.indexOfFirst { it.first >= mixed.index }.coerceAtLeast(0)
+                player.setMediaItems(restored.map { it.second }, index, if (restored[index].first == mixed.index) mixed.position else 0L)
+                player.shuffleModeEnabled = mixed.shuffle; player.repeatMode = mixed.repeat.coerceIn(0, 2)
+                player.playWhenReady = false; player.prepare()
+                return
+            }
+        }
         val snapshot = withContext(Dispatchers.IO) { graph.resume.load() } ?: return
         if (snapshot.ids.isEmpty()) return
         // Index against actual storage and grants before attempting to reopen earlier URIs.
@@ -192,6 +241,8 @@ class PlaybackService : MediaSessionService() {
             queueIds = List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId }
         }
         val position = player.currentMediaItemIndex.coerceAtLeast(0)
+        sempliceGraph.resume.saveMixed(ResumeStore.Mixed(mixedQueue, position, player.currentPosition.coerceAtLeast(0),
+            player.shuffleModeEnabled, player.repeatMode))
         if (queueIds.isEmpty() && preserveLocalResume || queueIds.getOrNull(position)?.startsWith("plugin:") == true) return
         val localIds = queueIds.filterNot { it.startsWith("plugin:") }
         val localIndex = queueIds.take(position).count { !it.startsWith("plugin:") }
@@ -202,6 +253,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        meter.sample(player, record = false)
         storePosition()
         scope.cancel()
         session.release()
@@ -262,6 +314,7 @@ internal fun Track.asMediaItem(): MediaItem {
     val location = Uri.parse(uri)
     return MediaItem.Builder()
         .setMediaId(id)
+        .setMimeType(onlineMediaId(id)?.mimeType)
         .setUri(location)
         .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(location).build())
         .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist)

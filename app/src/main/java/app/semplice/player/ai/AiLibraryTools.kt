@@ -33,7 +33,7 @@ internal class AiLibraryTools(
         val found = try { lookup.candidates(track, task) }
         catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
         catch (failure: java.io.IOException) { if (profile == null || task == AiTask.LYRICS) throw failure else emptyList() }
-        if (task == AiTask.LYRICS || profile == null || found.any { recordingScore(track, it) >= 8 }) return@enabledCall found
+        if (task == AiTask.LYRICS || profile == null || reliableMatch(track, found) != null) return@enabledCall found
         val query = kotlinx.serialization.json.buildJsonObject {
             put("title", kotlinx.serialization.json.JsonPrimitive(track.title))
             put("artist", kotlinx.serialization.json.JsonPrimitive(track.artist))
@@ -42,8 +42,11 @@ internal class AiLibraryTools(
         val hint = try { models.searchRecording(profile, query.toString()) }
             catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
             catch (error: AiFailure) { if (found.isEmpty()) throw error else null }
-        if (hint == null) found else (found + lookup.candidates(track.copy(title = hint.first, artist = hint.second), task))
-            .distinctBy { it.source to it.tags }.sortedByDescending { recordingScore(track, it) }
+        if (hint == null || hint == (track.title to track.artist)) return@enabledCall found
+        val additional = try { lookup.candidates(track.copy(title = hint.first, artist = hint.second), task) }
+            catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (failure: java.io.IOException) { if (found.isEmpty()) throw failure else emptyList() }
+        (found + additional).distinctBy { it.source to it.tags }.sortedByDescending { recordingScore(track, it) }
     }
 
     suspend fun translate(title: String, lines: List<LyricLine>, target: String): List<String> = enabledCall {

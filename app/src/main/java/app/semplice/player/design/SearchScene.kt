@@ -57,7 +57,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import app.semplice.player.plugins.PluginIssue
 import app.semplice.player.plugins.BiliQuery
-import app.semplice.player.plugins.parseBiliQuery
+import app.semplice.player.plugins.biliSharedLink
 import kotlinx.coroutines.delay
 import app.semplice.player.plugins.bilibiliPage
 import app.semplice.player.plugins.bilibiliSearchPage
@@ -68,15 +68,7 @@ internal fun SearchScene(model: MainViewModel, bottom: Dp, onDownloads: () -> Un
     val preferences by model.settings.collectAsStateWithLifecycle()
     val browser = model.biliBrowser
     val view by browser.view.collectAsStateWithLifecycle()
-    val cooldown by browser.cooldown.collectAsStateWithLifecycle()
-    var remaining by rememberSaveable { mutableLongStateOf(0L) }
-    LaunchedEffect(cooldown) {
-        do {
-            remaining = browser.cooldownRemaining()
-            if (remaining <= 0) break
-            delay(minOf(remaining, 250L))
-        } while (true)
-    }
+    val remaining = remainingSearchCooldown(browser)
     val downloads by model.pluginDownloads.collectAsStateWithLifecycle()
     val completed = downloads.filter { it.state == DownloadStage.COMPLETE }.mapTo(hashSetOf()) { it.trackId }
     val focus = LocalFocusManager.current
@@ -84,26 +76,51 @@ internal fun SearchScene(model: MainViewModel, bottom: Dp, onDownloads: () -> Un
     var history by rememberSaveable { mutableStateOf(false) }
     var fallback by rememberSaveable { mutableStateOf<String?>(null) }
     var input by rememberSaveable { mutableStateOf(view.keyword) }
-    val cooldownBlocksInput = remaining > 0 && runCatching { parseBiliQuery(input) is BiliQuery.Keyword }.getOrDefault(false)
-    val search = {
-        focus.clearFocus()
-        if (!cooldownBlocksInput) model.searchBilibili(input)
-    }
+    var officialPage by rememberSaveable { mutableStateOf<String?>(null) }
     fun openOfficial(url: String) {
         if (!openOfficialBilibili(context, Uri.parse(url))) fallback = url
     }
+    fun openInside(url: String) {
+        if (android.webkit.WebView.getCurrentWebViewPackage() == null) openOfficial(url) else officialPage = url
+    }
+    fun submit(text: String) {
+        focus.clearFocus()
+        val shared = biliSharedLink(text)
+        when {
+            shared?.host == "b23.tv" -> openInside(shared.toString())
+            shared != null -> { officialPage = null; input = shared.toString(); model.searchBilibili(input) }
+            else -> model.searchBilibili(text)
+        }
+    }
+    val pendingShare by model.pendingBiliInput.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingShare, preferences.bilibiliEnabled) {
+        val link = pendingShare ?: return@LaunchedEffect
+        input = link
+        if (preferences.bilibiliEnabled) {
+            model.pendingBiliInput.value = null
+            submit(link)
+        }
+    }
+    val search = { submit(input) }
+    fallback?.let { BilibiliFallback(model, it) { fallback = null } }
+    officialPage?.takeIf { preferences.bilibiliEnabled }?.let { url ->
+        BiliOfficialSearch(url, { officialPage = null }, {
+            officialPage = null
+            submit(it)
+        }, { openOfficial(url) })
+        return
+    }
     TopLine(stringResource(R.string.bili_name), onBack) {
-        GlyphButton(Glyph.Clock, stringResource(R.string.search_history), { history = true },
+        GlyphButton(Glyph.Clock, stringResource(R.string.search_history), { focus.clearFocus(); history = true },
             Modifier.testTag("search-history"))
         GlyphButton(Glyph.Download, stringResource(R.string.download_manager), onDownloads, Modifier.testTag("search-downloads"))
         GlyphButton(Glyph.Puzzle, stringResource(R.string.plugin_management), onManagePlugins, Modifier.testTag("search-plugins"))
     }
     if (history) SearchHistoryDialog(model, BILI_ID, { history = false }, preferences.bilibiliEnabled) {
         input = it
-        model.searchBilibili(it)
+        submit(it)
         history = false
     }
-    fallback?.let { BilibiliFallback(model, it) { fallback = null } }
     if (!preferences.bilibiliEnabled) {
         TrackedColumn(contentPadding = PaddingValues(top = 16.dp, bottom = bottom + 8.dp),
             modifier = Modifier.fillMaxWidth().testTag("search-placeholder")) {
@@ -128,7 +145,7 @@ internal fun SearchScene(model: MainViewModel, bottom: Dp, onDownloads: () -> Un
                     input = ""; browser.clear(); focus.clearFocus()
                 }, Modifier.testTag("bili-search-clear"), enabled = input.isNotEmpty() || view.submitted)
                 GlyphButton(Glyph.Search, stringResource(R.string.nav_search), search,
-                    modifier = Modifier.testTag("bili-search-submit"), enabled = input.isNotBlank() && !cooldownBlocksInput)
+                    modifier = Modifier.testTag("bili-search-submit"), enabled = input.isNotBlank())
             }
         }, visualTransformation = scriptInput()
     )
@@ -149,6 +166,9 @@ internal fun SearchScene(model: MainViewModel, bottom: Dp, onDownloads: () -> Un
             Text(stringResource(R.string.bili_cooldown, (remaining + 999L) / 1000L),
                 Modifier.padding(horizontal = 20.dp, vertical = 8.dp).testTag("bili-search-cooldown"), color = supportingColor())
         }
+        if (view.stale) item {
+            Text(stringResource(R.string.search_cached_offline), Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+        }
         view.issue?.let { issue ->
             item {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
@@ -159,6 +179,10 @@ internal fun SearchScene(model: MainViewModel, bottom: Dp, onDownloads: () -> Un
                         }
                     }
                     if (view.keyword.isNotBlank() && issue != PluginIssue.DISABLED) {
+                        TextButton(onClick = { openInside(bilibiliSearchPage(view.keyword).toString()) },
+                            modifier = Modifier.testTag("bili-in-app-search")) {
+                            Text(stringResource(R.string.bili_official_search))
+                        }
                         TextButton(onClick = { openOfficial(bilibiliSearchPage(view.keyword).toString()) },
                             modifier = Modifier.testTag("bili-official-search")) {
                             Text(stringResource(R.string.bili_open_search))
@@ -218,6 +242,20 @@ internal fun SearchScene(model: MainViewModel, bottom: Dp, onDownloads: () -> Un
 }
 
 @Composable
+internal fun remainingSearchCooldown(browser: app.semplice.player.plugins.SourceBrowser): Long {
+    val cooldown by browser.cooldown.collectAsStateWithLifecycle()
+    var remaining by remember(browser) { mutableLongStateOf(0L) }
+    LaunchedEffect(cooldown) {
+        do {
+            remaining = browser.cooldownRemaining()
+            if (remaining <= 0) break
+            delay(minOf(remaining, 1000L))
+        } while (true)
+    }
+    return remaining
+}
+
+@Composable
 internal fun SearchHistoryDialog(model: MainViewModel, provider: String, close: () -> Unit, canSearch: Boolean, run: (String) -> Unit) {
     val rows by remember(provider) { model.searchHistory(provider) }.collectAsStateWithLifecycle(emptyList())
     val total by model.searchHistoryCount.collectAsStateWithLifecycle(0)
@@ -246,16 +284,21 @@ internal fun SearchHistoryDialog(model: MainViewModel, provider: String, close: 
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                if (editing) {
-                    model.deleteSearchHistory(provider, selected.toSet()); selected = emptyList(); editing = false
-                } else editing = true
-            }, enabled = if (editing) selected.isNotEmpty() else rows.isNotEmpty(),
-                modifier = Modifier.testTag(if (editing) "search-history-delete" else "search-history-edit")) {
-                Text(stringResource(if (editing) R.string.delete_records else R.string.select_records))
+            if (editing) {
+                PillAction({
+                    model.deleteSearchHistory(provider, selected.toSet())
+                    selected = emptyList()
+                    editing = false
+                }, Modifier.testTag("search-history-delete"), enabled = selected.isNotEmpty()) {
+                    Text(stringResource(R.string.delete_records))
+                }
+            } else {
+                PillAction({ editing = true }, Modifier.testTag("search-history-edit"), enabled = rows.isNotEmpty()) {
+                    Text(stringResource(R.string.select_records))
+                }
             }
         },
-        dismissButton = { TextButton(close) { Text(stringResource(R.string.done)) } })
+        dismissButton = { PillAction(close) { Text(stringResource(R.string.done)) } })
     if (clear) ConfirmDialog(stringResource(R.string.clear_history), stringResource(R.string.search_clear_all_hint),
         onClose = { clear = false }, confirm = {
             clear = false

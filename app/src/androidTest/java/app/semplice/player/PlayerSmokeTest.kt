@@ -18,6 +18,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
@@ -33,6 +34,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performScrollToNode
@@ -119,7 +121,7 @@ class PlayerSmokeTest {
             try {
                 compose.onNodeWithTag("tab-Settings").performClick()
                 compose.onNodeWithTag("settings-open-THEME").performClick()
-                compose.onNodeWithTag("settings-THEME").performScrollToIndex(2)
+                compose.onNodeWithTag("settings-THEME").performScrollToNode(hasTestTag("material-SOLID"))
                 compose.onNodeWithTag("material-SOLID").assertIsDisplayed().performClick()
                 compose.waitUntil(10_000) {
                     runBlocking { graph.settings.settings.first().material == app.semplice.player.data.SurfaceMaterial.SOLID }
@@ -136,8 +138,10 @@ class PlayerSmokeTest {
     @Test fun swipingThePageAndTappingTheDockKeepTheSameSelection() {
         waitForTag("song-list")
         compose.onNodeWithTag("song-list").performTouchInput { swipeLeft() }
+        waitForSelectedTab("Library")
         compose.onNodeWithTag("tab-Library").assertIsSelected()
         compose.onNodeWithTag("tab-Settings").performTouchInput { click() }
+        waitForSelectedTab("Settings")
         compose.onNodeWithTag("tab-Settings").assertIsSelected()
         compose.onNodeWithTag("settings-open-THEME").assertIsDisplayed()
         compose.onNodeWithTag("tab-Songs").performTouchInput { click() }
@@ -145,20 +149,22 @@ class PlayerSmokeTest {
     }
 
     @Test fun localSearchUsesTitleArtistAlbumAndRestoresRowsAfterClosing() {
-        synthetic = true
-        val source = Track("qa-synthetic-query", "content://test/query", title = "Paper Moon", artist = "Quartet", album = "100%_Live")
-        val other = source.copy(id = "qa-synthetic-other", title = "Other song", artist = "Other", album = "100abLive")
-        runBlocking { graph.db.library().upsertTracks(listOf(source, other)) }
+        val source = trackId(fixture("qa.wav", "audio/wav"))
+        val other = trackId(fixture("qa.m4a", "audio/mp4"))
+        runBlocking {
+            graph.library.saveMetadata(source, app.semplice.player.library.TrackTags("Paper Moon 臺灣戀曲", "Quartet", "100%_Live"))
+            graph.library.saveMetadata(other, app.semplice.player.library.TrackTags("Other song", "Other", "100abLive"))
+        }
         compose.onNodeWithTag("songs-search").performClick()
-        for (query in listOf("Paper Moon", "Quartet", "%_Live")) {
+        for (query in listOf("Paper Moon", "Quartet", "%_Live", "台湾恋曲", "臺灣戀曲")) {
             compose.onNodeWithTag("songs-search-input").performTextReplacement(query)
-            waitForTag("track:" + source.id)
-            compose.waitUntil(10_000) { compose.onAllNodesWithTag("track:" + other.id).fetchSemanticsNodes().isEmpty() }
+            waitForTag("track:" + source)
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("track:" + other).fetchSemanticsNodes().isEmpty() }
         }
         compose.onNodeWithTag("songs-search-input").performTextReplacement("definitely-missing-recording")
         compose.waitUntil(10_000) { compose.onAllNodesWithText(context.getString(R.string.local_search_empty)).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription(context.getString(R.string.clear_search)).performClick()
-        waitForTag("track:" + other.id)
+        waitForTag("track:" + other)
         compose.onNodeWithTag("songs-search-input").assertDoesNotExist()
     }
 
@@ -193,7 +199,8 @@ class PlayerSmokeTest {
             compose.onNodeWithText(context.getString(R.string.ai_find_covers)).performClick()
             compose.onNodeWithText(context.getString(R.string.workflow_mode_order)).assertDoesNotExist()
             compose.waitUntil(8000) { runBlocking { graph.settings.workflowPreferences.first().mode == "COVER" } }
-            compose.onNodeWithTag("workflow-open").performClick()
+            compose.onNodeWithContentDescription(context.getString(R.string.back)).performClick()
+            compose.onNodeWithTag("discover-BATCH").performClick()
             compose.onNodeWithContentDescription(context.getString(R.string.workflow_recipe_edit)).performClick()
             compose.onNodeWithTag("reorder-METADATA").assertIsDisplayed()
             compose.onNodeWithText(context.getString(R.string.save)).performClick()
@@ -330,8 +337,11 @@ class PlayerSmokeTest {
                 compose.onNodeWithTag("seek").assertIsDisplayed()
                 compose.onNodeWithTag("show-queue").performClick()
                 waitForTag("queue-list")
-                val count = compose.runOnIdle { player.mediaItemCount }
-                assertEquals(4, count)
+                val expected = runBlocking { graph.library.queueTracks(app.semplice.player.library.TrackSelection()).map { it.id }.toSet() }
+                val actual = compose.runOnIdle { List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId } }
+                assertEquals(expected, actual.toSet())
+                assertEquals(expected.size, actual.size)
+                assertTrue(actual.containsAll(fixtures.map(::trackId)))
             }
         }
         compose.runOnIdle { player.pause() }
@@ -459,6 +469,7 @@ class PlayerSmokeTest {
             compose.onNodeWithTag("settings-open-ABOUT").performClick()
             compose.onNodeWithTag("setting-licenses").performClick()
             waitForTag("licenses-list")
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("Miuix", substring = true).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("licenses-list").performScrollToIndex(12)
             compose.onNodeWithTag("licenses-list").performScrollToIndex(0)
             compose.onNodeWithText("Miuix", substring = true).assertIsDisplayed()
@@ -508,6 +519,45 @@ class PlayerSmokeTest {
             runBlocking {
                 for (id in listOf(first, second)) if (graph.db.library().isFavorite(id)) graph.library.toggleFavorite(id)
             }
+        }
+    }
+
+    @Test fun equalizerFromPlayingTrackAdjustsTheSelectedBand() {
+        val player = connect()
+        val id = trackId(fixture("qa.wav", "audio/wav"))
+        val original = runBlocking { graph.effects.snapshot() }
+        val originalRepeat = compose.runOnIdle { player.repeatMode }
+        try {
+            runBlocking { graph.library.refreshNow() }
+            compose.runOnIdle { graph.effects.reset(); player.repeatMode = Player.REPEAT_MODE_ONE }
+            waitForTag("track:$id")
+            compose.onNodeWithTag("track:$id").performClick()
+            waitPlaying(player, id)
+            compose.onNodeWithTag("open-full-player").performClick()
+            waitForTag("player-controls")
+            if (compose.onAllNodesWithTag("player-audio-effects").fetchSemanticsNodes().isEmpty()) {
+                compose.onNodeWithTag("player-more").performClick()
+            }
+            compose.onNodeWithTag("player-audio-effects").performClick()
+            val state = graph.effects.state.value
+            if (state.canEdit && state.bands.isNotEmpty()) {
+                compose.onNodeWithContentDescription(context.getString(R.string.effects_equalizer)).performClick()
+                val index = state.bands.lastIndex
+                compose.onNodeWithTag("eq-band-$index").performScrollTo().performClick().assertIsSelected()
+                compose.onNodeWithTag("eq-band-gain").performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) {
+                    it(state.maximum.toFloat())
+                }
+                compose.waitUntil(5_000) { graph.effects.state.value.bands[index].level > 0 }
+            } else {
+                val reason = if (state.bands.isNotEmpty()) R.string.effects_control_unavailable
+                    else if (state.session > 0) R.string.effects_not_supported else R.string.effects_play_first
+                compose.onNodeWithText(context.getString(reason)).assertIsDisplayed()
+            }
+            compose.onNodeWithText(context.getString(R.string.done)).performClick()
+            waitPlaying(player, id)
+        } finally {
+            compose.runOnIdle { player.repeatMode = originalRepeat }
+            runBlocking { graph.effects.restoreSettings(original) }
         }
     }
 
@@ -614,6 +664,29 @@ class PlayerSmokeTest {
         assertTrue(!runBlocking { graph.settings.settings.first().bilibiliEnabled })
     }
 
+    @Test fun officialAndroidShareNavigatesToTheExactVideoAndKeepsThePluginChoice() {
+        val old = runBlocking { graph.settings.settings.first().bilibiliEnabled }
+        val id = "BV1r7411p7R4"
+        try {
+            runBlocking { graph.settings.setBilibiliEnabled(false) }
+            val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, "【共享视频】 https://m.bilibili.com/video/$id?p=2&share_source=copy")
+            val aliases = context.packageManager.queryIntentActivities(send.setPackage(context.packageName), 0)
+            assertTrue(aliases.any { it.activityInfo.name.endsWith(".ShareBilibili") })
+            val launchIntent = Intent(compose.activity.intent)
+            instrumentation.runOnMainSync { instrumentation.callActivityOnNewIntent(compose.activity, send) }
+            waitForTag("search-placeholder")
+            compose.runOnIdle { assertTrue(launchIntent.filterEquals(compose.activity.intent)) }
+            compose.activityRule.scenario.recreate()
+            waitForTag("search-placeholder")
+            compose.runOnIdle {
+                val model = androidx.lifecycle.ViewModelProvider(compose.activity)[MainViewModel::class.java]
+                assertEquals("https://www.bilibili.com/video/$id?p=2", model.pendingBiliInput.value)
+                model.pendingBiliInput.value = null
+            }
+        } finally { runBlocking { graph.settings.setBilibiliEnabled(old) } }
+    }
+
     @Test fun searchCanClearTheInputWithoutClearingSavedHistoryAndDeleteSelectedRows() {
         val oldEnabled = runBlocking { graph.settings.settings.first().bilibiliEnabled }
         val dao = graph.db.organizing()
@@ -634,7 +707,14 @@ class PlayerSmokeTest {
             assertTrue(runBlocking { dao.searchHistory("bilibili").first().any { it.key == first } })
             compose.onNodeWithTag("search-history").performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithText("QA search one").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithTag("search-history-edit").performClick()
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithTag("search-history-edit").fetchSemanticsNodes().singleOrNull()?.let { node ->
+                    androidx.compose.ui.semantics.SemanticsProperties.Disabled !in node.config
+                } == true
+            }
+            compose.onNodeWithTag("search-history-edit").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+            waitForTag("search-history-delete")
+            compose.onNodeWithTag("search-history-list").performScrollToNode(hasTestTag("search-history-select:$first"))
             compose.onNodeWithTag("search-history-select:$first").performClick()
             compose.onNodeWithTag("search-history-delete").performClick()
             compose.waitUntil(10_000) { runBlocking { dao.searchHistory("bilibili").first().none { it.key == first } } }
@@ -661,8 +741,10 @@ class PlayerSmokeTest {
             compose.onNodeWithTag("tab-Library").performClick()
             compose.onNodeWithTag("setting-audio-permission").assertDoesNotExist()
             compose.onNodeWithTag("tab-Settings").performClick()
-            compose.onNodeWithTag("settings-open-BASIC").performClick()
+            compose.onNodeWithTag("settings-open-PERMISSIONS").performClick()
             compose.onNodeWithTag("setting-audio-permission").assertIsDisplayed()
+            compose.onNodeWithContentDescription(context.getString(R.string.back)).performClick()
+            compose.onNodeWithTag("settings-open-BASIC").performClick()
             compose.onNodeWithTag("setting-language").performClick()
             compose.onNodeWithTag("language-CHINESE").performClick()
             waitForTag("settings-BASIC")
@@ -759,12 +841,12 @@ class PlayerSmokeTest {
             val downloads = compose.onNodeWithTag("songs-downloads")
             val first = history.fetchSemanticsNode().boundsInRoot
             val second = downloads.fetchSemanticsNode().boundsInRoot
-            assertTrue(first.left == second.left && first.bottom <= second.top + 1f)
-            runBlocking { graph.settings.editVisual { it.copy(inlineShortcuts = true) } }
+            assertTrue(first.top == second.top && first.right <= second.left + 1f)
+            runBlocking { graph.settings.editVisual { it.copy(inlineShortcuts = false) } }
             compose.waitUntil(5_000) {
                 val a = history.fetchSemanticsNode().boundsInRoot
                 val b = downloads.fetchSemanticsNode().boundsInRoot
-                a.top == b.top && a.right <= b.left + 1f
+                a.left == b.left && a.bottom <= b.top + 1f
             }
             compose.onNodeWithTag("songs-history").performClick()
             waitForTag("playback-history")
@@ -801,16 +883,28 @@ class PlayerSmokeTest {
             waitForTag("open-full-player")
             compose.onNodeWithTag("open-full-player").performClick()
             waitForTag("player-cover")
-            for ((mode, image) in listOf(ThemeMode.LIGHT to R.drawable.aria_cover_light, ThemeMode.DARK to R.drawable.aria_cover_dark)) {
+            for (mode in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
                 runBlocking { graph.settings.setTheme(mode) }
-                checkPlayerCover(BitmapFactory.decodeResource(context.resources, image))
+                checkLegacyMark(mode == ThemeMode.DARK)
             }
             runBlocking { graph.covers.setOverride(id, bytes) }
             checkPlayerCover(custom)
             runBlocking { graph.covers.clearOverride(id) }
-            checkPlayerCover(BitmapFactory.decodeResource(context.resources, R.drawable.aria_cover_dark))
+            checkLegacyMark(true)
         } finally {
             runBlocking { graph.covers.clearOverride(id); graph.settings.setTheme(originalTheme) }
+        }
+    }
+
+    private fun checkLegacyMark(dark: Boolean) {
+        compose.waitUntil(10_000) {
+            val pixels = compose.onNodeWithTag("player-cover").captureToImage().toPixelMap()
+            val background = pixels[pixels.width / 6, pixels.height / 2].luminance()
+            val center = (8..24).flatMap { x -> (8..24).map { y ->
+                pixels[x * pixels.width / 32, y * pixels.height / 32].luminance()
+            } }
+            if (dark) background < .22f && center.any { it > .65f }
+            else background > .55f && center.any { it < .22f }
         }
     }
 
@@ -834,13 +928,16 @@ class PlayerSmokeTest {
         val art = checkNotNull(loader.loadBitmapFromMetadata(androidx.media3.common.MediaMetadata.EMPTY)).get(5, TimeUnit.SECONDS)
         val dark = context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES
-        val expected = BitmapFactory.decodeResource(context.resources, if (dark) R.drawable.aria_cover_dark else R.drawable.aria_cover_light)
-        assertTrue(expected.sameAs(art))
-        val embeddedId = if (dark) R.drawable.aria_cover_light else R.drawable.aria_cover_dark
-        val bytes = context.resources.openRawResource(embeddedId).use { it.readBytes() }
+        assertEquals(256, art.width)
+        assertEquals(art.width, art.height)
+        val panel = art.getPixel(16, 128)
+        assertTrue((64 until 192).any { x -> (64 until 192).any { y -> art.getPixel(x, y) != panel } })
+        assertTrue(if (dark) android.graphics.Color.red(panel) < 80 else android.graphics.Color.red(panel) > 180)
+        val cover = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.MAGENTA) }
+        val bytes = ByteArrayOutputStream().use { out -> cover.compress(Bitmap.CompressFormat.PNG, 100, out); out.toByteArray() }
         val metadata = androidx.media3.common.MediaMetadata.Builder().setArtworkData(bytes, androidx.media3.common.MediaMetadata.PICTURE_TYPE_FRONT_COVER).build()
         val embedded = checkNotNull(loader.loadBitmapFromMetadata(metadata)).get(5, TimeUnit.SECONDS)
-        assertTrue(BitmapFactory.decodeResource(context.resources, embeddedId).sameAs(embedded))
+        assertTrue(cover.sameAs(embedded))
     }
 
     @Test fun appUpdatesAreAnExplicitActionUnderAbout() {
@@ -876,7 +973,8 @@ class PlayerSmokeTest {
             assertEquals(ThemeMode.LIGHT, runBlocking { graph.settings.settings.first().theme })
             waitPlaying(player, track)
             compose.activityRule.scenario.recreate()
-            waitForTag("setting-launcher-icon")
+            waitForTag("settings-THEME")
+            compose.onNodeWithTag("settings-THEME").performScrollToNode(hasTestTag("setting-launcher-icon"))
             assertLauncher(".LauncherDark", R.mipmap.gram_dark)
             assertEquals(LauncherIconMode.DARK, runBlocking { graph.settings.settings.first().launcherIcon })
 
@@ -893,6 +991,7 @@ class PlayerSmokeTest {
     }
 
     private fun chooseIcon(name: String, alias: String, icon: Int) {
+        compose.onNodeWithTag("settings-THEME").performScrollToNode(hasTestTag("setting-launcher-icon"))
         compose.onNodeWithTag("setting-launcher-icon").performClick()
         compose.onNodeWithTag("launcher-icon-$name").performClick()
         compose.waitUntil(10_000) {
@@ -910,7 +1009,7 @@ class PlayerSmokeTest {
         val entry = launcherEntries().single()
         assertEquals(context.packageName + alias, entry.activityInfo.name)
         assertEquals(icon, entry.activityInfo.icon)
-        assertEquals(R.mipmap.ic_launcher, entry.activityInfo.applicationInfo.icon)
+        assertEquals(R.mipmap.gram_light, entry.activityInfo.applicationInfo.icon)
     }
 
     private fun chooseTheme(value: String) {
@@ -939,6 +1038,13 @@ class PlayerSmokeTest {
     private fun waitPlaying(player: MediaController, id: String) {
         compose.waitUntil(35_000) {
             compose.runOnIdle { player.currentMediaItem?.mediaId == id && player.isPlaying && player.playerError == null }
+        }
+    }
+
+    private fun waitForSelectedTab(tab: String) {
+        compose.waitUntil(10_000) {
+            compose.onNodeWithTag("tab-$tab").fetchSemanticsNode().config
+                .getOrElse(androidx.compose.ui.semantics.SemanticsProperties.Selected) { false }
         }
     }
 

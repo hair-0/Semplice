@@ -34,8 +34,7 @@ internal fun PageChoices(selected: StylePage, change: (StylePage) -> Unit) {
 }
 
 @Composable
-internal fun TextOverrides(model: MainViewModel, settings: AppSettings) {
-    var page by rememberSaveable { mutableStateOf(StylePage.SONGS) }
+internal fun TextOverrides(model: MainViewModel, settings: AppSettings, page: StylePage) {
     var role by rememberSaveable { mutableStateOf(TextRole.ALL) }
     val key = "$page/$role"
     val own = settings.visual.typeOverrides[key]
@@ -44,8 +43,7 @@ internal fun TextOverrides(model: MainViewModel, settings: AppSettings) {
             (key to change(style.typeOverrides[key] ?: TextTuning()))) }
     }
     Column {
-        AppearanceHeading(stringResource(R.string.page_scope))
-        PageChoices(page) { page = it }
+        AppearanceHeading(stringResource(R.string.font_settings))
         LazyRow { items(TextRole.entries.size) { i ->
             val label = listOf(R.string.scope_all, R.string.scope_title, R.string.scope_body, R.string.scope_controls, R.string.player_lyrics)[i]
             ChoicePill(stringResource(label), role == TextRole.entries[i], { role = TextRole.entries[i] })
@@ -60,7 +58,11 @@ internal fun TextOverrides(model: MainViewModel, settings: AppSettings) {
                     else listOf("system" to "System", "notoSans" to "Noto Sans SC", "notoSerif" to "Noto Serif SC")
                 val configured = if (latin) settings.visual.english else settings.visual.chinese
                 val choices = if (configured.endsWith(".font")) options + (configured to stringResource(R.string.local_font)) else options
-                LazyRow { items(choices.size) { i ->
+                val selected = (if (latin) own.english else own.chinese) ?: configured
+                var expanded by rememberSaveable(key, latin) { mutableStateOf(false) }
+                FoldPill(choices.find { it.first == selected }?.second ?: catalogFonts.find { it.digest + ".font" == selected }?.label
+                    ?: stringResource(R.string.font_system), expanded, { expanded = !expanded })
+                if (expanded) LazyRow { items(choices.size) { i ->
                     val (name, label) = choices[i]
                     ChoicePill(label, name == (if (latin) own.english else own.chinese), {
                         adjust { if (latin) it.copy(english = name) else it.copy(chinese = name) }
@@ -77,6 +79,25 @@ internal fun TextOverrides(model: MainViewModel, settings: AppSettings) {
             ValueSlider(stringResource(R.string.english_size), own.englishSize, 70..175, "%", { n -> adjust { it.copy(englishSize = n) } }, "latin-scale")
             ValueSlider(stringResource(R.string.chinese_size), own.chineseSize, 70..175, "%", { n -> adjust { it.copy(chineseSize = n) } }, "han-scale")
             ValueSlider(stringResource(R.string.font_weight), own.weight ?: 400, 100..900, "", { n -> adjust { it.copy(weight = n) } }, "font-weight")
+        }
+    }
+}
+
+@Composable internal fun PageWallpaper(model: MainViewModel, settings: AppSettings, page: StylePage) {
+    var pack by rememberSaveable { mutableStateOf(ThemePack.LIGHT) }
+    var pending by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
+    val choose = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+        val target = pending; pending = null
+        if (uri != null && target != null) model.replaceWallpaper(ThemePack.valueOf(target.first), uri, StylePage.valueOf(target.second))
+    }
+    val own = if (page == StylePage.GLOBAL) settings.background(pack) else settings.visual.wallpapers["$page/$pack"]
+    Column {
+        AppearanceHeading(stringResource(R.string.wallpaper_title))
+        Row { for (value in ThemePack.entries) ChoicePill(stringResource(value.label), value == pack, { pack = value }) }
+        if (page != StylePage.GLOBAL && own == null) ScriptText(stringResource(R.string.use_global))
+        Row {
+            PillAction({ pending = pack.name to page.name; choose.launch(arrayOf("image/*")) }) { ScriptText(stringResource(R.string.wallpaper_title)) }
+            if (page != StylePage.GLOBAL && own != null) PillAction({ model.removeWallpaper(pack, page) }) { ScriptText(stringResource(R.string.use_global)) }
         }
     }
 }

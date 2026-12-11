@@ -29,12 +29,17 @@ internal val LocalNumberFont = staticCompositionLocalOf<FontFamily> { FontFamily
 @Composable
 internal fun typeface(key: String, fallback: FontFamily): FontFamily {
     val context = LocalContext.current
+    if (key == "notoSans" || key == "notoSerif") {
+        return androidx.compose.runtime.produceState(fallback, key, fallback) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                bundledChineseFont(context, key)
+            }
+        }.value
+    }
     return remember(key, fallback) {
         val resource = when (key) {
             "inter" -> R.font.inter
             "crimson" -> R.font.crimsontext
-            "notoSans" -> R.font.noto_sans_sc
-            "notoSerif" -> R.font.noto_serif_sc
             "script" -> R.font.dancing_script
             else -> null
         }

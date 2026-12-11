@@ -28,6 +28,7 @@ data class Track(
     val dateModified: Long = 0,
     val size: Long = 0,
     val available: Boolean = true,
+    @ColumnInfo(defaultValue = "''") val searchKey: String = searchFields(title, artist, album),
     @ColumnInfo(defaultValue = "''") val titleSort: String = alphabetSortKey(title),
     @ColumnInfo(defaultValue = "''") val artistSort: String = alphabetSortKey(artist),
 )
@@ -55,7 +56,7 @@ internal fun MetadataOverride.originalTags() = TrackTags(originalTitle, original
 
 internal fun Track.withTags(tags: TrackTags) = copy(
     title = tags.title, artist = tags.artist, album = tags.album,
-    albumKey = albumKey(tags.album, tags.artist),
+    albumKey = albumKey(tags.album, tags.artist), searchKey = searchFields(tags.title, tags.artist, tags.album),
     titleSort = alphabetSortKey(tags.title), artistSort = alphabetSortKey(tags.artist),
 )
 
@@ -116,7 +117,11 @@ data class TrackSelection(
 }
 
 internal fun searchPattern(query: String): String {
-    val input = query.trim()
+    val input = searchScript(query.trim())
     if (input.isEmpty()) return ""
     return "%" + input.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 }
+
+data class AdmittedDocument(val id: String, val documentUri: String?)
+@Entity(tableName = "hidden_songs")
+data class HiddenSong(@PrimaryKey val id: String, val documentKey: String, val title: String)

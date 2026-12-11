@@ -228,6 +228,18 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
     var choosingLanguage by rememberSaveable(song.id) { mutableStateOf(false) }
     if (choosingLanguage) SongLanguageDialog(model, song.id, song.title) { choosingLanguage = false }
     var editor by remember(song.entryId) { mutableStateOf<LyricAction?>(null) }
+    var timer by rememberSaveable { mutableStateOf(false) }
+    var addPlaylist by rememberSaveable(song.entryId) { mutableStateOf(false) }
+    var createPlaylist by rememberSaveable(song.entryId) { mutableStateOf(false) }
+    if (timer) SleepDialog(model) { timer = false }
+    if (addPlaylist) {
+        val lists by model.playlists.collectAsStateWithLifecycle()
+        PlaylistPicker(lists, { addPlaylist = false }, { addPlaylist = false; createPlaylist = true }) { id ->
+            model.savePlayingToPlaylist(song, id, null); addPlaylist = false
+        }
+    }
+    if (createPlaylist) InputDialog(stringResource(R.string.new_playlist), stringResource(R.string.playlist_name),
+        stringResource(R.string.save), onClose = { createPlaylist = false }, onSubmit = { model.savePlayingToPlaylist(song, null, it); createPlaylist = false })
     val locateSong = LocalLocateSong.current
     val aiEnabled by model.aiEnabled.collectAsStateWithLifecycle()
     val openEditor: (LyricAction) -> Unit = { editor = it }
@@ -242,7 +254,7 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
     val tools: @Composable (Boolean, Boolean) -> Unit = { compact, lyricPage ->
         PlayerTools(palette, compact, lyricPage, track != null, online, song.id in favoriteIds, lyrics.imported,
             favorite = { model.toggleFavorite(song.id) }, download = { model.downloadPlaying(song) },
-            locate = { locateSong(song.id) }, language = { choosingLanguage = true }, showInfo = { onMetadata(song) }, share = share, pick = chooseLyrics, reset = { model.clearLyrics(song.id) },
+            sleep = { timer = true }, addPlaylist = { addPlaylist = true }, locate = { locateSong(song.id) }, language = { choosingLanguage = true }, showInfo = { onMetadata(song) }, share = share, pick = chooseLyrics, reset = { model.clearLyrics(song.id) },
             effects = { showEffects = true }, comments = comments, changeCover = chooseCover,
             resetCover = { model.changeCover(song.id, null) }, lyricAction = openEditor,
             onlineLyrics = if (useLyrics) ({ lookup = true }) else null, lyricReady = loadedLyrics != null, aiEnabled = aiEnabled, canFormat = lyrics.lines.isNotEmpty())
@@ -266,7 +278,7 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
                 Row(Modifier.weight(1f).widthIn(max = 1100.dp).fillMaxWidth().padding(horizontal = gutter),
                     horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     Column(Modifier.weight(1f).fillMaxHeight()) {
-                        CoverSquare(cover, Modifier.fillMaxWidth().weight(1f), wide = true)
+                        CoverSquare(cover, ink, Modifier.fillMaxWidth().weight(1f), wide = true)
                         PlayerSeek(model.playback, song.entryId, duration, position, palette)
                     }
                     Column(Modifier.weight(1.15f).fillMaxHeight().testTag("player-controls")) {
@@ -287,7 +299,7 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
                     verticalAlignment = Alignment.Top) { page ->
                     Column(Modifier.fillMaxSize()) {
                         if (page == 0) {
-                            CoverSquare(cover, Modifier.fillMaxWidth().weight(1f))
+                            CoverSquare(cover, ink, Modifier.fillMaxWidth().weight(1f))
                             PlayerIdentity(song, source, palette, compact)
                             if (!compact) tools(false, false)
                         } else {
@@ -358,10 +370,10 @@ private fun CoverBackdrop(cover: Bitmap, modifier: Modifier) {
 }
 
 @Composable
-private fun CoverSquare(art: Bitmap?, modifier: Modifier, wide: Boolean = false) {
+private fun CoverSquare(art: Bitmap?, ink: Color, modifier: Modifier, wide: Boolean = false) {
     BoxWithConstraints(modifier.padding(vertical = 3.dp), contentAlignment = Alignment.Center) {
         val size = minOf(if (wide) maxWidth else maxWidth * .9f, maxHeight, 560.dp)
-        CoverImage(art, Modifier.size(size).clip(artworkShape()).testTag("player-cover"))
+        CoverImage(art, Modifier.size(size).clip(artworkShape()).testTag("player-cover"), fallbackInk = ink)
     }
 }
 
@@ -421,7 +433,7 @@ private fun PlayerNav(colors: PlayerPalette, pager: PagerState?, compact: Boolea
 
 @Composable
 private fun PlayerTools(colors: PlayerPalette, compact: Boolean, lyric: Boolean, local: Boolean, online: Boolean,
-    starred: Boolean, imported: Boolean, favorite: () -> Unit, download: () -> Unit, language: () -> Unit, locate: () -> Unit, showInfo: () -> Unit, share: () -> Unit,
+    starred: Boolean, imported: Boolean, favorite: () -> Unit, download: () -> Unit, sleep: () -> Unit, addPlaylist: () -> Unit, language: () -> Unit, locate: () -> Unit, showInfo: () -> Unit, share: () -> Unit,
     pick: () -> Unit, reset: () -> Unit, effects: () -> Unit, comments: () -> Unit, changeCover: () -> Unit,
     resetCover: () -> Unit, lyricAction: (LyricAction) -> Unit, onlineLyrics: (() -> Unit)?, lyricReady: Boolean, aiEnabled: Boolean,
     canFormat: Boolean) {
@@ -455,6 +467,8 @@ private fun PlayerTools(colors: PlayerPalette, compact: Boolean, lyric: Boolean,
                 if (compact && local) DropdownMenuItem({ menu = false; favorite() }) {
                     Text(stringResource(if (starred) R.string.favorite_remove else R.string.favorite_add))
                 }
+                DropdownMenuItem({ menu = false; addPlaylist() }) { Text(stringResource(R.string.add_to_playlist)) }
+                DropdownMenuItem({ menu = false; sleep() }) { Text(stringResource(R.string.sleep_timer)) }
                 if (compact && online) DropdownMenuItem({ menu = false; download() }) { Text(stringResource(R.string.bili_track_download)) }
                 if (compact || lyric) {
                     DropdownMenuItem({ menu = false; effects() }, modifier = Modifier.testTag("player-audio-effects")) {

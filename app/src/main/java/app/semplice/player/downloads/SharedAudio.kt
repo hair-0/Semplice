@@ -1,6 +1,12 @@
 package app.semplice.player.downloads
 
 import android.content.ContentValues
+import android.media.MediaCodec
+import android.media.MediaMuxer
+import java.nio.ByteBuffer
+import java.io.File
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import android.content.Context
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -20,7 +26,7 @@ internal class SharedAudio(private val context: Context) {
         val values = ContentValues().apply {
             put(Audio.DISPLAY_NAME, audioFilename(task.title, type.extension))
             put(Audio.TITLE, task.title)
-            if (task.artist.isNotEmpty()) put(Audio.ARTIST, task.artist)
+            if (task.sourceAuthor && task.artist.isNotEmpty()) put(Audio.ARTIST, task.artist)
             put(Audio.MIME_TYPE, type.mime)
             put(Audio.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/Semplice/")
             put(Audio.IS_PENDING, 1)
@@ -73,13 +79,28 @@ internal class SharedAudio(private val context: Context) {
         val extractor = MediaExtractor()
         try {
             extractor.setDataSource(context, uri, null)
-            var hasAudio = false
+            var audioTrack = -1
             for (i in 0 until extractor.trackCount) {
                 val mime = extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME).orEmpty()
                 if (mime.startsWith("video/")) throw DownloadFailure(DownloadError.INVALID_AUDIO)
-                if (mime.startsWith("audio/")) hasAudio = true
+                if (audioTrack < 0 && mime.startsWith("audio/")) audioTrack = i
             }
-            if (!hasAudio) throw DownloadFailure(DownloadError.INVALID_AUDIO)
+            if (audioTrack < 0) throw DownloadFailure(DownloadError.INVALID_AUDIO)
+            extractor.selectTrack(audioTrack)
+            fun hasSample() = extractor.sampleTrackIndex == audioTrack && extractor.sampleSize > 0L &&
+                extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_ENCRYPTED == 0
+            if (!hasSample()) throw DownloadFailure(DownloadError.INVALID_AUDIO)
+            val format = extractor.getTrackFormat(audioTrack)
+            val durationUs = if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) else 0L
+            if (durationUs > 2_000_000) {
+                extractor.seekTo(durationUs - 1_000_000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                var last = -1L
+                while (hasSample()) {
+                    last = extractor.sampleTime
+                    if (!extractor.advance()) break
+                }
+                if (last < durationUs - 2_000_000) throw DownloadFailure(DownloadError.INVALID_AUDIO)
+            }
         } catch (_: IOException) {
             throw DownloadFailure(DownloadError.INVALID_AUDIO)
         } catch (_: IllegalArgumentException) {
@@ -87,6 +108,45 @@ internal class SharedAudio(private val context: Context) {
         } finally {
             extractor.release()
         }
+    }
+
+    suspend fun prepareOpus(uri: Uri, task: DownloadTask) {
+        val ex = MediaExtractor()
+        val temp = java.io.File.createTempFile("opus-", ".ogg", context.cacheDir)
+        try {
+            ex.setDataSource(context, uri, null)
+            if (ex.trackCount != 1 || ex.getTrackFormat(0).getString(MediaFormat.KEY_MIME) != MediaFormat.MIMETYPE_AUDIO_OPUS) return
+            muxOpus(ex, 0, temp)
+            val check = MediaExtractor()
+            try { check.setDataSource(temp.path); require(check.trackCount == 1 && check.getTrackFormat(0)
+                .getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_AUDIO_OPUS) } finally { check.release() }
+            requireNotNull(resolver.openOutputStream(uri, "rwt")).use { out -> temp.inputStream().use { it.copyTo(out) } }
+            require(resolver.update(uri, ContentValues().apply {
+                put(Audio.MIME_TYPE, "audio/ogg"); put(Audio.DISPLAY_NAME, audioFilename(task.title, "opus"))
+            }, null, null) == 1)
+        } finally { ex.release(); temp.delete() }
+    }
+
+    fun embed(uri: Uri, task: DownloadTask, cover: android.graphics.Bitmap?, credit: String? = null): Boolean {
+        fun fd(mode: String) = requireNotNull(resolver.openFileDescriptor(uri, mode)).detachFd()
+        val fields = com.kyant.taglib.TagLib.getMetadata(fd("r"), false)?.propertyMap ?: if (credit != null) throw DownloadFailure(DownloadError.INVALID_AUDIO) else return false
+        val tags = HashMap(fields)
+        if (credit != null) tags["COMMENT"] = arrayOf(credit)
+        tags["TITLE"] = arrayOf(task.title)
+        if (task.sourceAuthor && task.artist.isNotBlank()) tags["ARTIST"] = arrayOf(task.artist) else tags.remove("ARTIST")
+        check(com.kyant.taglib.TagLib.savePropertyMap(fd("rw"), tags))
+        val verify = com.kyant.taglib.TagLib.getMetadata(fd("r"), false)?.propertyMap
+        check(verify?.get("TITLE")?.firstOrNull() == task.title && verify["ARTIST"]?.firstOrNull().orEmpty() == if (task.sourceAuthor) task.artist else "")
+        if (credit != null) check(verify?.get("COMMENT")?.contains(credit) == true)
+        if (!task.sourceCover || task.artwork == null) return true
+        val art = cover ?: return false
+        val bytes = java.io.ByteArrayOutputStream().use { out ->
+            if (!art.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out)) return false
+            out.toByteArray()
+        }
+        val picture = com.kyant.taglib.Picture(bytes, "", "Front Cover", "image/jpeg")
+        return com.kyant.taglib.TagLib.savePictures(fd("rw"), arrayOf(picture)) &&
+            com.kyant.taglib.TagLib.getPictures(fd("r")).orEmpty().any { it.data.contentEquals(bytes) }
     }
 
     fun publish(uri: Uri) {
@@ -101,3 +161,36 @@ internal class SharedAudio(private val context: Context) {
 }
 
 internal class DownloadFailure(val kind: DownloadError) : IOException(kind.name)
+
+/** Copy Opus packets into an Ogg container without decoding or changing their timestamps. */
+internal suspend fun muxOpus(ex: MediaExtractor, track: Int, output: File, seconds: Double? = null) {
+    ex.selectTrack(track)
+    val mux = MediaMuxer(output.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_OGG)
+    try {
+        val dest = mux.addTrack(ex.getTrackFormat(track))
+        mux.start()
+        var bytes = ByteBuffer.allocateDirect(64 * 1024)
+        val info = MediaCodec.BufferInfo()
+        var last = -1L
+        while (ex.sampleTime >= 0) {
+            currentCoroutineContext().ensureActive()
+            val size = ex.sampleSize
+            if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_ENCRYPTED != 0 || size !in 1L..1_048_576L) {
+                throw DownloadFailure(DownloadError.INVALID_AUDIO)
+            }
+            if (size > bytes.capacity()) bytes = ByteBuffer.allocateDirect(size.toInt())
+            bytes.clear()
+            val n = ex.readSampleData(bytes, 0)
+            if (n != size.toInt()) throw DownloadFailure(DownloadError.TRANSFER)
+            last = ex.sampleTime
+            val flags = if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+            info.set(0, n, last, flags)
+            mux.writeSampleData(dest, bytes, info)
+            if (!ex.advance()) break
+        }
+        if (last < 0L || seconds != null && kotlin.math.abs(last / 1_000_000.0 - seconds) > 2) {
+            throw DownloadFailure(DownloadError.TRANSFER)
+        }
+        mux.stop()
+    } finally { mux.release() }
+}

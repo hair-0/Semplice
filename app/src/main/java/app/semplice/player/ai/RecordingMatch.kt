@@ -3,6 +3,7 @@ package app.semplice.player.ai
 import app.semplice.player.library.Track
 import java.text.Normalizer
 import kotlin.math.abs
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 private val audioSuffix = Regex("""\.(?:mp3|m4a|flac|wav|aac|opus|ogg)$""", RegexOption.IGNORE_CASE)
 private val trackPrefix = Regex("""^\s*(?:\d{1,3}[.、_-]\s*|\d{1,3}\s+-\s+|\d{1,2}\s+(?=.+? - ))""")
@@ -40,7 +41,24 @@ internal fun recordingScore(track: Track, item: MusicCandidate): Int {
     return score
 }
 
+internal fun MusicCandidate.sources(): Set<String> =
+    evidenceHosts + listOfNotNull(source.toHttpUrlOrNull()?.host?.removePrefix("www."))
+
 internal fun reliableMatch(track: Track, matches: List<MusicCandidate>): MusicCandidate? {
-    val exact = matches.filter { recordingScore(track, it) >= 12 && key(lookupTitle(track)) == key(it.tags.title) }
-    return exact.firstOrNull()?.takeIf { exact.map { key(it.tags.artist) to key(it.tags.album) }.distinct().size == 1 }
+    val title = key(lookupTitle(track))
+    val ranked = matches.filter { key(it.tags.title) == title }
+        .groupBy { key(it.tags.artist) to key(it.tags.album) }
+        .map { (_, rows) ->
+            val best = rows.maxBy { recordingScore(track, it) }
+            val corroborated = rows.filter { it.duration > 0 && abs(track.durationMs - it.duration) <= 3000 && recordingScore(track, it) >= 8 }
+                .flatMapTo(mutableSetOf()) { it.sources() }.size >= 2
+            Triple(best, recordingScore(track, best), corroborated)
+        }.sortedByDescending { it.second }
+    val best = ranked.firstOrNull() ?: return null
+    val artist = key(lookupArtist(track))
+    if (artist.isNotEmpty() && artist != key(best.first.tags.artist)) return null
+    if (track.album.isNotBlank() && key(track.album) != key(best.first.tags.album)) return null
+    val sufficient = best.second >= 12 || (best.second >= 8 && best.third &&
+        track.durationMs > 0 && best.first.duration > 0 && abs(track.durationMs - best.first.duration) <= 3000)
+    return best.first.takeIf { sufficient && (ranked.getOrNull(1)?.second ?: 0) < best.second - 1 }
 }

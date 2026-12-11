@@ -52,7 +52,8 @@ class Version015Test {
 
     @Test fun publicAudioRequiresARealAudioFormatAndAnAllowedHost() {
         val reply = Json.parseToJsonElement("""{"streamingData":{"adaptiveFormats":[
-          {"mimeType":"audio/mp4","url":"https://r1.googlevideo.com/videoplayback"},
+          {"mimeType":"audio/mp4","url":"https://r1.googlevideo.com/videoplayback","drmFamilies":[]},
+          {"mimeType":"audio/mp4","url":"https://r1.googlevideo.com/protected","drmFamilies":["widevine"]},
           {"mimeType":"audio/mp4","url":"https://googlevideo.com.example.org/a"},
           {"mimeType":"video/mp4","url":"https://r1.googlevideo.com/video"}]}}""").jsonObject
         assertEquals(listOf("r1.googlevideo.com"), audioUrls(reply).map { it.host })
@@ -61,10 +62,27 @@ class Version015Test {
         assertEquals("braces } inside", parsed?.get("title")?.jsonPrimitive?.content)
     }
 
+    @Test fun defaultUnprocessedStereoAudioLeadsSurroundDubAndProcessedVariants() {
+        val reply = Json.parseToJsonElement("""{"streamingData":{"adaptiveFormats":[
+          {"mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","audioChannels":6,"bitrate":390000,"url":"https://r1.googlevideo.com/surround"},
+          {"mimeType":"audio/mp4","audioChannels":2,"bitrate":192000,"isDrc":true,"url":"https://r1.googlevideo.com/drc"},
+          {"mimeType":"audio/mp4","audioChannels":2,"bitrate":128000,"url":"https://r1.googlevideo.com/stereo"},
+          {"mimeType":"audio/mp4","audioChannels":2,"bitrate":256000,"audioTrack":{"audioIsDefault":false},"url":"https://r1.googlevideo.com/dub"}
+        ]}}""").jsonObject
+        assertEquals(listOf("/stereo", "/drc", "/surround", "/dub"), audioUrls(reply).map { it.encodedPath })
+    }
+
     @Test fun ambiguousRecordingsAreNeverAutomaticallyWritten() {
         val track = Track("song", "content://fixture/1", title = "01 Artist - Name.mp3", durationMs = 150000)
         fun item(album: String) = TrackTags("Name", "Artist", album).let { MusicCandidate(it, 150010, "https://example.org", AiChange.Metadata(it)) }
         assertNotNull(reliableMatch(track, listOf(item("Studio"))))
         assertNull(reliableMatch(track, listOf(item("Studio"), item("Compilation"))))
+        val unnamed = Track("song", "content://fixture/2", title = "Name", durationMs = 150000)
+        val release = item("Studio")
+        val sameCatalogue = listOf(release, release.copy(source = "https://example.org/another-track"))
+        assertNull(reliableMatch(unnamed, sameCatalogue))
+        val independent = sameCatalogue + release.copy(source = "https://second.example/track")
+        assertNotNull(reliableMatch(unnamed, independent))
+        assertNull(reliableMatch(unnamed.copy(artist = "Different artist"), independent))
     }
 }

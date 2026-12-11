@@ -6,7 +6,7 @@ import kotlinx.serialization.Serializable
 
 internal data class MatchedLyrics(val lines: List<LyricLine>, val verified: Boolean)
 
-internal enum class WorkflowStep { METADATA, SEARCH, TRANSCRIBE, FORMAT, ALIGN, LANGUAGE, COVER }
+internal enum class WorkflowStep { METADATA, SEARCH, TRANSCRIBE, FORMAT, ALIGN, LANGUAGE, COVER, ONLINE_LYRICS }
 internal enum class WorkflowLanguage(val mode: SongTextMode) {
     SIMPLIFIED(SongTextMode(form = ChineseForm.SIMPLIFIED)), TRADITIONAL(SongTextMode(form = ChineseForm.TRADITIONAL)),
     CHINESE(SongTextMode(TextLanguage.CHINESE)), JAPANESE(SongTextMode(TextLanguage.JAPANESE))
@@ -16,6 +16,9 @@ internal enum class WorkflowLanguage(val mode: SongTextMode) {
     val id: String, val name: String, val steps: List<WorkflowStep> = listOf(WorkflowStep.METADATA, WorkflowStep.SEARCH, WorkflowStep.COVER),
     val manual: Boolean = true, val language: WorkflowLanguage = WorkflowLanguage.SIMPLIFIED,
 ) {
+    fun available(ai: Boolean, online: Boolean) = steps.isNotEmpty() && steps.all {
+        if (it == WorkflowStep.ONLINE_LYRICS) online else ai
+    }
     val needsAudio get() = WorkflowStep.TRANSCRIBE in steps || WorkflowStep.ALIGN in steps
 }
 

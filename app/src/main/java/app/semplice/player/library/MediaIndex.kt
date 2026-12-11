@@ -59,8 +59,11 @@ internal class MediaIndex(private val context: Context) {
     fun isDocumentReadable(uri: Uri): Boolean = runCatching {
         // Query existence without reading audio bytes or fetching embedded art during an index pass.
         resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-            ?.use { it.moveToFirst() } == true
-    }.getOrDefault(false)
+            ?.use {
+                it.moveToFirst() || it.extras.getBoolean(android.provider.DocumentsContract.EXTRA_LOADING) ||
+                    it.extras.containsKey(android.provider.DocumentsContract.EXTRA_ERROR)
+            } ?: true
+    }.getOrElse { it !is SecurityException && it !is java.io.FileNotFoundException }
 
     fun readDocument(uri: Uri): Track {
         require(uri.scheme == ContentResolver.SCHEME_CONTENT)

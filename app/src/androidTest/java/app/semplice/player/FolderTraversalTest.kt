@@ -49,6 +49,15 @@ class FolderTraversalTest {
         assertTrue("bad" !in provider.queried)
     }
 
+    @Test fun providersMayDeliverValidRowsWhileTheFolderIsStillLoading() = runBlocking(Dispatchers.IO) {
+        val index = FolderIndex(ContentResolver.wrap(FakeFolders(incomplete = true)))
+        val seen = mutableListOf<Uri>()
+        var incomplete = 0
+        index.scan(root, "Music", { incomplete++ }) { doc, _ -> seen.add(doc) }
+        assertTrue(seen.isNotEmpty())
+        assertTrue(incomplete >= 3)
+    }
+
     @Test fun lostRootGrantAndCancellationAreNotReportedAsSkippedChildren() = runBlocking(Dispatchers.IO) {
         val failed = FolderIndex(ContentResolver.wrap(FakeFolders(inaccessibleRoot = true)))
         val unavailable = runCatching { failed.scan(root, "Music", { error("Root is not a child") }) { _, _ -> } }
@@ -63,7 +72,7 @@ class FolderTraversalTest {
     }
 }
 
-private class FakeFolders(private val inaccessibleRoot: Boolean = false) : ContentProvider() {
+private class FakeFolders(private val inaccessibleRoot: Boolean = false, private val incomplete: Boolean = false) : ContentProvider() {
     val queried = mutableListOf<String>()
     override fun onCreate() = true
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0
@@ -76,6 +85,7 @@ private class FakeFolders(private val inaccessibleRoot: Boolean = false) : Conte
         queried.add(id)
         if (id == "bad" || (id == "root" && inaccessibleRoot)) throw SecurityException("Temporary provider failure")
         return MatrixCursor(arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE)).apply {
+            if (incomplete && id == "root") extras = android.os.Bundle().apply { putBoolean(android.provider.DocumentsContract.EXTRA_LOADING, true) }
             when (id) {
                 "root" -> {
                     addRow(arrayOf("nested", "Nested", Document.MIME_TYPE_DIR))

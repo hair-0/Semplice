@@ -49,6 +49,7 @@ internal class PluginAudioSource(
     private val enabled: suspend (PluginTrackId) -> Boolean,
     private val resolve: suspend (PluginTrackId) -> PluginAudio,
 ) : DataSource {
+    private var local: androidx.media3.datasource.FileDataSource? = null
     private var opened: Uri? = null
     private var cached: Pair<PluginTrackId, PluginAudio>? = null
 
@@ -75,6 +76,11 @@ internal class PluginAudioSource(
     }
 
     private fun openAudio(spec: DataSpec, audio: PluginAudio): Long {
+        audio.localAudio?.let { file ->
+            val cache = androidx.media3.datasource.FileDataSource()
+            local = cache
+            return cache.open(spec.withUri(Uri.fromFile(file)))
+        }
         var last: IOException? = null
         for (url in audio.urls.take(3)) {
             try {
@@ -82,6 +88,10 @@ internal class PluginAudioSource(
                     .withRequestHeaders(spec.httpRequestHeaders + mapOf("Referer" to audio.referer)))
             } catch (error: IOException) {
                 runCatching { http.close() }
+                if (error is HttpDataSource.InvalidResponseCodeException && error.responseCode in setOf(401, 403) &&
+                    app.semplice.player.plugins.youtubeMedia(url) && !app.semplice.player.plugins.expiredYoutubeMedia(url)) {
+                    throw PluginFailure(PluginIssue.RESTRICTED)
+                }
                 if (Thread.currentThread().isInterrupted ||
                     (error is HttpDataSource.InvalidResponseCodeException && error.responseCode in setOf(412, 429))
                 ) throw error
@@ -93,9 +103,10 @@ internal class PluginAudioSource(
 
     override fun getUri(): Uri? = opened
     override fun getResponseHeaders(): Map<String, List<String>> = http.responseHeaders
-    override fun read(buffer: ByteArray, offset: Int, length: Int): Int = http.read(buffer, offset, length)
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int = (local ?: http).read(buffer, offset, length)
     override fun close() {
         opened = null
+        local?.close(); local = null
         http.close()
     }
 }

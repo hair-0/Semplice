@@ -69,12 +69,25 @@ internal fun AlphabetRail(positions: Map<String, Int>, jump: (Int) -> Unit, modi
                 }
                 awaitEachGesture {
                     val first = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    first.consume()
+                    var tracking = false
                     try {
-                        locate(first.position.y)
                         while (true) {
                             val point = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == first.id } ?: break
-                            if (!point.pressed) break
+                            if (!point.pressed) {
+                                if (!tracking && !point.isConsumed) {
+                                    locate(first.position.y)
+                                    point.consume()
+                                }
+                                break
+                            }
+                            if (!tracking) {
+                                val delta = point.position - first.position
+                                val horizontal = kotlin.math.abs(delta.x)
+                                val vertical = kotlin.math.abs(delta.y)
+                                if (maxOf(horizontal, vertical) < viewConfiguration.touchSlop) continue
+                                if (horizontal > vertical || point.isConsumed) break
+                                tracking = true
+                            }
                             locate(point.position.y)
                             point.consume()
                         }

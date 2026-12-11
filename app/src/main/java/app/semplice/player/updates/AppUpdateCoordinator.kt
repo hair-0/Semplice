@@ -35,6 +35,7 @@ internal class AppUpdateCoordinator(
     private val mutableConfirmation = MutableStateFlow<InstallConfirmation?>(null)
     val confirmation = mutableConfirmation.asStateFlow()
     private var shownSession: Int? = null
+    private var fallback: StagedUpdate? = null
     private var downloadJob: Job? = null
 
     private val recovery = scope.launch {
@@ -56,8 +57,11 @@ internal class AppUpdateCoordinator(
     @MainThread
     fun check() {
         if (state.value is UpdateState.Loading || state.value is UpdateState.Checking ||
-            state.value is UpdateState.Downloading || state.value is UpdateState.Ready || state.value is UpdateState.Installing
+            state.value is UpdateState.Downloading || state.value is UpdateState.Installing
         ) return
+        val ready = (state.value as? UpdateState.Ready)?.update ?: fallback
+        if (ready?.sessionId != null) return
+        fallback = ready
         mutableState.value = UpdateState.Checking
         scope.launch {
             try {
@@ -65,14 +69,16 @@ internal class AppUpdateCoordinator(
                 val result = source.check(installed)
                 log.event("updates", when (result) { ReleaseCheck.Current -> "current"; ReleaseCheck.NoRelease -> "no_release"; is ReleaseCheck.Available -> "available" })
                 mutableState.value = when (result) {
-                    ReleaseCheck.Current -> UpdateState.Current
-                    ReleaseCheck.NoRelease -> UpdateState.NoRelease
-                    is ReleaseCheck.Available -> UpdateState.Available(result.offer)
+                    ReleaseCheck.Current -> ready?.let { UpdateState.Ready(it) } ?: UpdateState.Current
+                    ReleaseCheck.NoRelease -> ready?.let { UpdateState.Ready(it) } ?: UpdateState.NoRelease
+                    is ReleaseCheck.Available -> if (ready != null && StableVersion.parse(ready.versionName)?.let { it >= result.offer.version } == true)
+                        UpdateState.Ready(ready) else UpdateState.Available(result.offer)
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (failure: Exception) {
-                mutableState.value = UpdateState.Failed(failure.issueOr(UpdateIssue.NETWORK))
+                val issue = failure.issueOr(UpdateIssue.NETWORK)
+                mutableState.value = ready?.let { UpdateState.Ready(it, issue) } ?: UpdateState.Failed(issue)
             }
         }
     }
@@ -99,11 +105,13 @@ internal class AppUpdateCoordinator(
                     promoted = record
                     record
                 }
+                fallback = verified
                 UpdateState.Ready(verified)
             } catch (_: CancellationException) {
-                promoted?.let { UpdateState.Ready(it) } ?: UpdateState.Available(offer, UpdateIssue.DOWNLOAD_CANCELED)
+                promoted?.let { UpdateState.Ready(it) } ?: fallback?.let { UpdateState.Ready(it, UpdateIssue.DOWNLOAD_CANCELED) } ?: UpdateState.Available(offer, UpdateIssue.DOWNLOAD_CANCELED)
             } catch (failure: Exception) {
-                UpdateState.Available(offer, failure.issueOr(UpdateIssue.NETWORK))
+                val issue = failure.issueOr(UpdateIssue.NETWORK)
+                fallback?.let { UpdateState.Ready(it, issue) } ?: UpdateState.Available(offer, issue)
             } finally {
                 withContext(NonCancellable) {
                     withContext(Dispatchers.IO) { temporary?.delete() }
@@ -178,6 +186,7 @@ internal class AppUpdateCoordinator(
     @MainThread
     fun discardDownload() {
         val ready = (state.value as? UpdateState.Ready)?.update ?: return
+        fallback = null
         mutableState.value = UpdateState.Loading
         scope.launch {
             mutableState.value = try {

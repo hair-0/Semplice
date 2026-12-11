@@ -1,5 +1,7 @@
 package app.semplice.player.design
 
+import kotlinx.coroutines.launch
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -80,6 +82,8 @@ private fun QueueScene(model: MainViewModel, now: NowPlaying, onBack: () -> Unit
     val queue by playback.queue.collectAsStateWithLifecycle()
     val showRanks = LocalStyleSettings.current.queueNumbers
     val numberWidth = rankWidth(queue.size)
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    val scroll = androidx.compose.runtime.rememberCoroutineScope()
     val keys = remember(queue) { queue.map { it.entryId } }
     var editing by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable { mutableStateOf(emptyList<String>()) }
@@ -93,12 +97,16 @@ private fun QueueScene(model: MainViewModel, now: NowPlaying, onBack: () -> Unit
         if (!playback.moveEntries(keys, select, song.entryId, by)) model.showMessage(R.string.queue_changed)
     }
     TopLine(stringResource(if (editing) R.string.queue_edit else R.string.queue), onBack) {
-        if (editing) TextButton(onClick = { editing = false; selected = emptyList() }, modifier = Modifier.testTag("queue-edit-done")) {
+        if (editing) PillAction(onClick = { editing = false; selected = emptyList() }, modifier = Modifier.testTag("queue-edit-done")) {
             Text(stringResource(R.string.done))
         }
         else {
             if (queue.isNotEmpty()) Text(stringResource(R.string.queue_position, now.index + 1, queue.size),
                 style = MaterialTheme.typography.caption, color = supportingColor())
+            GlyphButton(Glyph.Locate, stringResource(R.string.locate_song), {
+                val index = queue.indexOfFirst { it.entryId == now.song?.entryId }
+                if (index >= 0) scroll.launch { list.scrollToItem(index) }
+            }, enabled = now.song != null)
             ModeButton(playback, now, supportingColor(), LocalDecorativeAccent.current, "queue-mode")
             GlyphButton(Glyph.Edit, stringResource(R.string.queue_edit), { editing = true },
                 Modifier.testTag("queue-edit"), enabled = queue.isNotEmpty())
@@ -112,13 +120,14 @@ private fun QueueScene(model: MainViewModel, now: NowPlaying, onBack: () -> Unit
         GlyphButton(Glyph.Trash, stringResource(R.string.remove_from_queue), { remove(chosen) },
             Modifier.testTag("queue-remove-batch"), enabled = chosen.isNotEmpty())
     }
-    TrackedColumn(Modifier.fillMaxWidth().navigationBarsPadding().testTag("queue-list"),
+    TrackedColumn(Modifier.fillMaxWidth().navigationBarsPadding().testTag("queue-list"), state = list,
         contentPadding = PaddingValues(bottom = 12.dp)) {
         if (queue.isEmpty()) item { EmptyScene(Glyph.Queue, stringResource(R.string.empty_queue)) }
         itemsIndexed(queue, key = { _, song -> song.entryId }) { index, song ->
             val id = song.entryId
             val check = { selected = if (id in chosen) selected - id else selected + id }
             QueueRow(model, song, if (showRanks) index + 1 else null, numberWidth, id == now.song?.entryId, editing, id in chosen,
+                modifier = if (LocalStyleSettings.current.visual.pageMotion) Modifier.animateItem() else Modifier,
                 onPlay = { if (editing) check() else playback.playQueued(id) },
                 drag = { move(song, it, chosen) },
                 moveUp = if (index > 0) ({ move(song, -1, emptySet()) }) else null,
@@ -132,12 +141,12 @@ private fun QueueScene(model: MainViewModel, now: NowPlaying, onBack: () -> Unit
 
 @Composable
 private fun QueueRow(model: MainViewModel, song: QueueSong, rank: Int?, numberWidth: androidx.compose.ui.unit.Dp, playing: Boolean, editing: Boolean, selected: Boolean,
-    onPlay: () -> Unit, drag: (Int) -> Unit, moveUp: (() -> Unit)?, moveDown: (() -> Unit)?, remove: () -> Unit) {
+    modifier: Modifier, onPlay: () -> Unit, drag: (Int) -> Unit, moveUp: (() -> Unit)?, moveDown: (() -> Unit)?, remove: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val locate = LocalLocateSong.current
     val colors = MaterialTheme.colors
     val track by remember(song.id) { model.library.observeTrack(song.id) }.collectAsStateWithLifecycle(null)
-    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp)
+    Row(modifier.fillMaxWidth().heightIn(min = 60.dp)
         .background(if (selected || playing) LocalDecorativeAccent.current.copy(alpha = .14f) else androidx.compose.ui.graphics.Color.Transparent)
         .rowActions(!editing, menu, onPlay) { menu = true }
         .padding(start = if (rank != null) 4.dp else 16.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),

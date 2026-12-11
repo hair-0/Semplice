@@ -9,7 +9,7 @@ enum class TextRole { ALL, TITLE, BODY, CONTROLS, LYRICS }
     val englishSize: Int = 100, val chineseSize: Int = 100, val weight: Int? = null)
 enum class FontSlot { ENGLISH, CHINESE, NUMBERS }
 enum class HomeCard { HISTORY, DOWNLOADS }
-enum class DiscoverModule { BILIBILI, LYRICS, AI, DOWNLOADS, YOUTUBE }
+enum class DiscoverModule { BILIBILI, LYRICS, AI, YOUTUBE, BATCH, STATS }
 
 @Serializable
 data class CardTuning(val radius: Int? = null, val opacity: Int? = null, val material: SurfaceMaterial? = null)
@@ -28,7 +28,7 @@ data class VisualStyle(
     val queueOpacity: Int = 85,
     val gridLibrary: Set<String> = emptySet(),
     val pageMotion: Boolean = true,
-    val inlineShortcuts: Boolean = false,
+    val inlineShortcuts: Boolean = true,
     val miniControls: Int = 52,
     val coverRadius: Int = 20,
     val roundCover: Boolean = false,
@@ -60,7 +60,7 @@ data class VisualStyle(
         }
         return CardTuning((local?.radius ?: cards.radius ?: defaultRadius).coerceIn(0, 40),
             (local?.opacity ?: cards.opacity ?: defaultOpacity).coerceIn(0, 100),
-            local?.material ?: cards.material ?: SurfaceMaterial.SOLID)
+            local?.material ?: cards.material ?: material ?: SurfaceMaterial.LIQUID)
     }
 }
 
