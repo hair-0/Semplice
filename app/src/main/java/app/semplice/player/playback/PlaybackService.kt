@@ -55,6 +55,7 @@ class PlaybackService : MediaSessionService() {
     private var lastAudibleItem: String? = null
     private val meter by lazy { ListeningMeter(sempliceGraph::recordListening) }
     private var lastHistoryTime = 0L
+    private var desktopLyrics: DesktopLyricsController? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -65,9 +66,10 @@ class PlaybackService : MediaSessionService() {
                 checkNotNull(graph.pluginSearch.providerFor(id.providerId)).resolveAudio(id)
             }
         }
-        player = ExoPlayer.Builder(this).setMediaSourceFactory(DefaultMediaSourceFactory(source)).build().apply {
+        player = ExoPlayer.Builder(this, SpectrumRenderers(this)).setMediaSourceFactory(DefaultMediaSourceFactory(source)).build().apply {
             setAudioAttributes(AudioAttributes.DEFAULT, true)
             setHandleAudioBecomingNoisy(true)
+            volume = getSharedPreferences("playback", MODE_PRIVATE).getFloat("volume", 1f).coerceIn(0f, 1f)
             setWakeMode(C.WAKE_MODE_LOCAL)
         }
         player.addAnalyticsListener(object : AnalyticsListener {
@@ -76,6 +78,7 @@ class PlaybackService : MediaSessionService() {
             }
         })
         graph.effects.attach(player.audioSessionId)
+        desktopLyrics = DesktopLyricsController(this, player, scope)
         scope.launch {
             graph.settings.settings.map { it.recordHistory }.distinctUntilChanged().collect { meter.sample(player, record = it) }
         }
@@ -94,14 +97,20 @@ class PlaybackService : MediaSessionService() {
                 if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM && graph.sleep.deadline.value == -1L)
                     graph.sleep.set(0)
             }
+            override fun onVolumeChanged(volume: Float) {
+                getSharedPreferences("playback", MODE_PRIVATE).edit().putFloat("volume", volume).apply()
+            }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 scope.launch { graph.diagnostics.event("playback", error.errorCodeName) }
             }
 
             override fun onEvents(player: Player, events: Player.Events) {
-                if (events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_POSITION_DISCONTINUITY, Player.EVENT_MEDIA_ITEM_TRANSITION))
+                activeTrackId = player.currentMediaItem?.mediaId
+                if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_POSITION_DISCONTINUITY,
+                        Player.EVENT_IS_PLAYING_CHANGED)) SpectrumAudio.clear()
+                if (events.containsAny(Player.EVENT_VOLUME_CHANGED, Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_POSITION_DISCONTINUITY, Player.EVENT_MEDIA_ITEM_TRANSITION))
                     meter.sample(player, transition = events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION))
-                if (player.isPlaying && events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                if (player.isPlaying && events.containsAny(Player.EVENT_VOLUME_CHANGED, Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
                     player.currentMediaItem?.let { item ->
                         if (item.mediaId != lastAudibleItem && item.mediaId.isNotBlank()) {
                             lastAudibleItem = item.mediaId
@@ -255,10 +264,13 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         meter.sample(player, record = false)
         storePosition()
+        desktopLyrics?.close()
         scope.cancel()
         session.release()
         sempliceGraph.effects.attach(0)
         player.release()
+        activeTrackId = null
+        SpectrumAudio.clear()
         super.onDestroy()
     }
 
@@ -297,7 +309,11 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    companion object { const val OPEN_PLAYER = "app.semplice.player.OPEN_PLAYER" }
+    companion object {
+        const val OPEN_PLAYER = "app.semplice.player.OPEN_PLAYER"
+        @Volatile internal var activeTrackId: String? = null
+            private set
+    }
 }
 
 internal const val ORIGINAL_QUEUE_TITLE = "semplice.originalTitle"

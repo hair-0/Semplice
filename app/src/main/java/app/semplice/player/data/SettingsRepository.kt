@@ -40,15 +40,32 @@ enum class ThemePack { LIGHT, DARK }
 enum class AccentMode { BLUE, PURPLE, TEAL, WALLPAPER }
 enum class SystemThemeSlot { DAY, NIGHT }
 
-@Serializable
-data class ThemeBackground(val file: String, val blur: Int = 12, val visibility: Int = 45, val surfaceOpacity: Int = 80)
+enum class BackgroundKind { IMAGE, VIDEO, ANIMATION, GRADIENT }
+internal val backgroundFile = Regex("[a-f0-9]{32}\\.(?:png|gif|webp|mp4)")
+internal val gradientKeys = listOf("flow-ocean", "flow-dusk", "flow-meadow", "flow-orchid")
 
-private val backgroundFile = Regex("[a-f0-9]{32}\\.png")
+@Serializable
+data class ThemeBackground(val file: String, val blur: Int = 12, val visibility: Int = 45, val surfaceOpacity: Int = 80,
+    val speed: Int = 100) {
+    init {
+        require(file in gradientKeys || backgroundFile.matches(file))
+        require(blur in 0..60 && visibility in 0..100 && surfaceOpacity in 0..100 && speed in 50..200)
+    }
+    val kind get() = when {
+        file in gradientKeys -> BackgroundKind.GRADIENT
+        file.endsWith(".mp4") -> BackgroundKind.VIDEO
+        file.endsWith(".png") -> BackgroundKind.IMAGE
+        else -> BackgroundKind.ANIMATION
+    }
+    val asset get() = file.takeUnless { kind == BackgroundKind.GRADIENT }
+}
+
 internal fun decodeBackground(raw: String?): ThemeBackground? {
     val fields = raw?.split(',') ?: return null
-    if (fields.size != 4 || !backgroundFile.matches(fields[0])) return null
+    if (fields.size !in 4..5 || (fields[0] !in gradientKeys && !backgroundFile.matches(fields[0]))) return null
     return ThemeBackground(fields[0], fields[1].toIntOrNull()?.coerceIn(0, 60) ?: 12,
-        fields[2].toIntOrNull()?.coerceIn(0, 100) ?: 45, fields[3].toIntOrNull()?.coerceIn(0, 100) ?: 80)
+        fields[2].toIntOrNull()?.coerceIn(0, 100) ?: 45, fields[3].toIntOrNull()?.coerceIn(0, 100) ?: 80,
+        fields.getOrNull(4)?.toIntOrNull()?.coerceIn(50, 200) ?: 100)
 }
 
 @Serializable
@@ -70,9 +87,9 @@ data class ThemeAppearance(
     val corners: CornerChoice = CornerChoice.STANDARD,
     val visual: VisualStyle = VisualStyle(inlineShortcuts = false, cards = CardTuning(material = SurfaceMaterial.SOLID)),
 ) {
-    val files get() = setOfNotNull(lightBackground?.file, darkBackground?.file) +
+    val files get() = setOfNotNull(lightBackground?.asset, darkBackground?.asset) +
         (listOf(visual.chinese, visual.english, visual.numbers) + visual.typeOverrides.values.flatMap { listOfNotNull(it.english, it.chinese) })
-            .filter { it.endsWith(".font") } + visual.wallpapers.values.map { it.file }
+            .filter { it.endsWith(".font") } + visual.wallpapers.values.mapNotNull { it.asset } + setOfNotNull(visual.banner.custom)
 }
 
 @Serializable
@@ -108,6 +125,8 @@ data class AppSettings(
     val themePresets: List<ThemePreset> = emptyList(),
     val hiddenLyricSources: Set<String> = setOf("QQ"),
     val lyricsEnabled: Boolean = false,
+    val infoEnabled: Boolean = true,
+    val infoNetwork: String = "ASK",
     val longPress: Boolean = true,
     val queueNumbers: Boolean = true,
     val defaultLibrary: LibraryCategory = LibraryCategory.PLAYLISTS,
@@ -157,6 +176,10 @@ class SettingsRepository(context: Context) {
     private val visualKey = stringPreferencesKey("visual_style")
     private val defaultKey = stringPreferencesKey("library_default")
     private val hiddenLyricsKey = stringPreferencesKey("hidden_lyric_sources")
+    private val infoEnabledKey = booleanPreferencesKey("info_enabled")
+    private val infoNetworkKey = stringPreferencesKey("info_network")
+    private val restoreInfoKey = stringPreferencesKey("pending_info_restore")
+    internal suspend fun pendingInfo() = store.data.first()[restoreInfoKey]
     private val lookupKey = booleanPreferencesKey("direct_lyrics")
     private val longPressKey = booleanPreferencesKey("row_long_press")
     private val queueNumbersKey = booleanPreferencesKey("queue_numbers")
@@ -181,7 +204,7 @@ class SettingsRepository(context: Context) {
     val settings = store.data.catch { if (it is IOException) emit(emptyPreferences()) else throw it }
         .map(::decode)
 
-    private val backupFlags get() = listOf(glassKey, dynamicKey, alphabetKey, writeTagsKey, youtubeKey, bilibiliKey, recordHistoryKey, startupUpdatesKey, historyShortcutKey, downloadsShortcutKey, authorKey, coverKey, lookupKey, longPressKey, queueNumbersKey)
+    private val backupFlags get() = listOf(glassKey, dynamicKey, alphabetKey, writeTagsKey, youtubeKey, bilibiliKey, recordHistoryKey, startupUpdatesKey, historyShortcutKey, downloadsShortcutKey, authorKey, coverKey, infoEnabledKey, lookupKey, longPressKey, queueNumbersKey)
     private val backupStrings get() = listOf(themeKey, dayKey, nightKey, accentKey, launcherIconKey, fontKey, cornersKey, presetsKey, workflowKey, visualKey, defaultKey, hiddenLyricsKey, modulesKey, hiddenModulesKey, orderKey, hiddenLibraryKey, shareKey, lightBackgroundKey, darkBackgroundKey)
     private val backupNumber get() = listOf(scaleKey)
     private val pendingProfiles = stringPreferencesKey("pending_profile_restore")
@@ -191,7 +214,7 @@ class SettingsRepository(context: Context) {
     private val restoreEffectsKey = stringPreferencesKey("pending_effects_restore")
     internal suspend fun pendingEffects() = store.data.first()[restoreEffectsKey]
     internal suspend fun finishRestore() {
-        store.edit { it.remove(pendingProfiles); it.remove(restoreLocaleKey); it.remove(restoreEffectsKey) }
+        store.edit { it.remove(pendingProfiles); it.remove(restoreLocaleKey); it.remove(restoreEffectsKey); it.remove(restoreInfoKey) }
     }
 
     internal suspend fun exportValues(): Map<String, String> {
@@ -208,6 +231,9 @@ class SettingsRepository(context: Context) {
         backupFlags.forEach { k -> data[k.name]?.let { values[k] = it.toBooleanStrict() } ?: values.remove(k) }
         backupNumber.forEach { k -> data[k.name]?.let { values[k] = it.toInt() } ?: values.remove(k) }
         backupStrings.forEach { k -> data[k.name]?.let { values[k] = it } ?: values.remove(k) }
+        listOf(lightBackgroundKey, darkBackgroundKey).forEach { key ->
+            data[key.name]?.let { requireNotNull(decodeBackground(it)) }
+        }
         data[visualKey.name]?.let { themeJson.decodeFromString<VisualStyle>(it) }
         data[presetsKey.name]?.let { themeJson.decodeFromString<List<ThemePreset>>(it) }
         data[workflowKey.name]?.let { themeJson.decodeFromString<app.semplice.player.ai.WorkflowPreferences>(it) }
@@ -218,9 +244,12 @@ class SettingsRepository(context: Context) {
         val value = decode(temp)
         return value.snapshot().files + value.themePresets.flatMap { it.style.files }
     }
-    internal suspend fun restoreValues(data: Map<String, String>, profiles: String, locale: String?, effects: String? = null) {
+    internal suspend fun restoreValues(data: Map<String, String>, profiles: String, locale: String?, effects: String? = null, associations: String? = null) {
         store.edit {
             putBackup(it, data); it[pendingProfiles] = profiles
+            if (associations == null) it.remove(restoreInfoKey) else it[restoreInfoKey] = associations
+            // Network grants are device-local. A restore never grants consent.
+            it.remove(infoNetworkKey)
             if (locale == null) it.remove(restoreLocaleKey) else it[restoreLocaleKey] = locale
             if (effects == null) it.remove(restoreEffectsKey) else it[restoreEffectsKey] = effects
         }
@@ -261,6 +290,8 @@ class SettingsRepository(context: Context) {
         },
         hiddenLyricSources = (values[hiddenLyricsKey] ?: "QQ").split(',').filter(String::isNotEmpty).toSet(),
         lyricsEnabled = values[lookupKey] ?: false,
+        infoEnabled = values[infoEnabledKey] ?: true,
+        infoNetwork = values[infoNetworkKey] ?: "ASK",
         longPress = values[longPressKey] ?: true,
         queueNumbers = values[queueNumbersKey] ?: true,
         defaultLibrary = LibraryCategory.entries.find { it.name == values[defaultKey] } ?: LibraryCategory.PLAYLISTS,
@@ -313,26 +344,28 @@ class SettingsRepository(context: Context) {
         store.edit {
             val key = if (pack == ThemePack.LIGHT) lightBackgroundKey else darkBackgroundKey
             if (value == null) it.remove(key)
-            else it[key] = listOf(value.file, value.blur, value.visibility, value.surfaceOpacity).joinToString(",")
+            else it[key] = value.encoded()
         }
     }
     internal suspend fun tuneBackground(pack: ThemePack, expectedFile: String, blur: Int? = null,
-        visibility: Int? = null, surfaceOpacity: Int? = null, page: StylePage = StylePage.GLOBAL) {
+        visibility: Int? = null, surfaceOpacity: Int? = null, page: StylePage = StylePage.GLOBAL, speed: Int? = null) {
+        fun adjusted(old: ThemeBackground) = old.copy(blur = blur?.coerceIn(0, 60) ?: old.blur,
+            visibility = visibility?.coerceIn(0, 100) ?: old.visibility,
+            surfaceOpacity = surfaceOpacity?.coerceIn(0, 100) ?: old.surfaceOpacity,
+            speed = speed?.coerceIn(50, 200) ?: old.speed)
         if (page != StylePage.GLOBAL) {
             editVisual { style ->
                 val key = "$page/$pack"
                 val old = style.wallpapers[key]
                 if (old == null || old.file != expectedFile) style else style.copy(wallpapers = style.wallpapers +
-                    (key to old.copy(blur = blur?.coerceIn(0, 60) ?: old.blur, visibility = visibility?.coerceIn(0, 100) ?: old.visibility,
-                        surfaceOpacity = surfaceOpacity?.coerceIn(0, 100) ?: old.surfaceOpacity)))
+                    (key to adjusted(old)))
             }
             return
         }
         store.edit {
             val key = if (pack == ThemePack.LIGHT) lightBackgroundKey else darkBackgroundKey
             val old = decodeBackground(it[key])?.takeIf { it.file == expectedFile } ?: return@edit
-            it[key] = listOf(old.file, blur?.coerceIn(0, 60) ?: old.blur, visibility?.coerceIn(0, 100) ?: old.visibility,
-                surfaceOpacity?.coerceIn(0, 100) ?: old.surfaceOpacity).joinToString(",")
+            it[key] = adjusted(old).encoded()
         }
     }
     private fun decodePresets(raw: String?): List<ThemePreset> = raw?.let {
@@ -355,7 +388,7 @@ class SettingsRepository(context: Context) {
             darkBackground = style.darkBackground?.let { decodeBackground(it.encoded()) },
             fontPercent = style.fontPercent.coerceIn(80, 150)))
     }
-    private fun ThemeBackground.encoded() = listOf(file, blur, visibility, surfaceOpacity).joinToString(",")
+    private fun ThemeBackground.encoded() = listOf(file, blur, visibility, surfaceOpacity, speed).joinToString(",")
 
     internal suspend fun setFont(value: FontChoice) { store.edit { it[fontKey] = value.name } }
     internal suspend fun setFontPercent(value: Int) { store.edit { it[scaleKey] = value.coerceIn(80, 150) } }
@@ -373,6 +406,8 @@ class SettingsRepository(context: Context) {
             values[hiddenLyricsKey] = (if (enabled) hidden - source else hidden + source).joinToString(",")
         }
     }
+    internal suspend fun setInfoEnabled(value: Boolean) { store.edit { it[infoEnabledKey] = value } }
+    internal suspend fun setInfoNetwork(value: Boolean) { store.edit { it[infoNetworkKey] = if (value) "ALLOW" else "DENY" } }
     suspend fun setLyricsEnabled(value: Boolean) { store.edit { it[lookupKey] = value } }
     suspend fun setLongPress(value: Boolean) { store.edit { it[longPressKey] = value } }
     suspend fun setQueueNumbers(value: Boolean) { store.edit { it[queueNumbersKey] = value } }

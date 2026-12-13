@@ -32,6 +32,8 @@ data class NowPlaying(
     val shuffle: Boolean = false,
     val repeat: Int = Player.REPEAT_MODE_OFF,
     val error: Boolean = false,
+    val volume: Float = 1f,
+    val speed: Float = 1f,
 )
 
 @OptIn(UnstableApi::class)
@@ -99,7 +101,7 @@ class PlaybackClient(private val app: Context) {
             buffering = player.playbackState == Player.STATE_BUFFERING,
             durationMs = player.duration.coerceAtLeast(0), hasPrevious = player.hasPreviousMediaItem(),
             hasNext = player.hasNextMediaItem(), shuffle = player.shuffleModeEnabled, repeat = player.repeatMode,
-            error = player.playerError != null,
+            error = player.playerError != null, volume = player.volume, speed = player.playbackParameters.speed,
         )
     }
 
@@ -107,8 +109,15 @@ class PlaybackClient(private val app: Context) {
         mutableQueue.value = List(player.mediaItemCount) { player.getMediaItemAt(it).asQueueSong() }
     }
 
-    fun play(items: List<MediaItem>, start: Int): Boolean {
+    fun volume(value: Float) { controller?.volume = value.coerceIn(0f, 1f) }
+    fun speed(value: Float) { controller?.setPlaybackSpeed(value.coerceIn(.5f, 2f)) }
+
+    fun play(items: List<MediaItem>, start: Int, shuffled: Boolean? = null): Boolean {
         val player = controller ?: return false
+        if (shuffled != null) {
+            player.shuffleModeEnabled = shuffled
+            if (player.repeatMode == Player.REPEAT_MODE_ONE) player.repeatMode = Player.REPEAT_MODE_OFF
+        }
         player.setMediaItems(items.map { it.withQueueIdentity() }, start, C.TIME_UNSET)
         player.prepare()
         player.play()

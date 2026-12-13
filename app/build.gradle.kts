@@ -17,8 +17,8 @@ android {
         minSdk = 29
         targetSdk = 36
         // Keep Android's install counter increasing independently of the displayed version.
-        versionCode = 11
-        versionName = "0.1.6"
+        versionCode = 13
+        versionName = "0.1.7-gamma"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

@@ -1,0 +1,26 @@
+<resources>
+    <string name="pixel_title">Pixel stage</string>
+    <string name="pixel_summary">Characters, time of day and animation</string>
+    <string name="pixel_show">Show on Songs</string>
+    <string name="pixel_singer">Lyra</string>
+    <string name="pixel_keeper">Sora</string>
+    <string name="pixel_wizard">Hazel</string>
+    <string name="pixel_custom">Imported</string>
+    <string name="pixel_load">Import PNG + JSON</string>
+    <string name="pixel_remove">Remove imported sprite</string>
+    <string name="pixel_hint">Select a PNG strip and its JSON together. Use one row or four rows in time order. Each frame must be 8–256 px. Example JSON\n{\"version\":1,\"frames\":4,\"fps\":6,\"rows\":4}</string>
+    <string name="pixel_failed">Cannot load this sprite. Check the PNG dimensions and JSON settings.</string>
+    <string name="pixel_auto">Follow local time</string>
+    <string name="pixel_time">Changes at 05:00, 11:00, 17:00 and 20:00</string>
+    <string name="pixel_morning">Morning</string>
+    <string name="pixel_day">Afternoon</string>
+    <string name="pixel_evening">Sunset</string>
+    <string name="pixel_night">Night</string>
+    <string name="pixel_height">Banner height</string>
+    <string name="pixel_corners">Corner radius</string>
+    <string name="pixel_tempo">Animation speed</string>
+    <string name="library_pinch">Pinch to resize library items</string>
+    <string name="library_pinch_detail">Remember density separately for each section and layout</string>
+    <string name="library_reset_zoom">Reset library density</string>
+    <string name="tab_vibration">Vibrate when dragging across tabs</string>
+</resources>

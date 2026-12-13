@@ -41,6 +41,7 @@ private val WorkflowStep.label get() = when (this) {
 private val WorkflowLanguage.label get() = when (this) {
     WorkflowLanguage.SIMPLIFIED -> R.string.simplified_text
     WorkflowLanguage.TRADITIONAL -> R.string.traditional_text
+    WorkflowLanguage.BILINGUAL -> R.string.bilingual_lyrics
     WorkflowLanguage.CHINESE -> R.string.language_chinese_text
     WorkflowLanguage.JAPANESE -> R.string.language_japanese_text
 }
@@ -73,7 +74,7 @@ internal fun WorkflowScene(model: MainViewModel, bottom: Dp, back: () -> Unit) {
     val recipes = preferences.recipes.ifEmpty { listOf(fallback) }
     val recipe = recipes.find { it.id == preferences.lastRecipe } ?: recipes.first()
     var manual by rememberSaveable(recipe.id, recipe.manual) { mutableStateOf(recipe.manual) }
-    val runRecipe = recipe.copy(manual = manual)
+    val runRecipe = recipe.copy(manual = manual, speechDestination = null, translationDestination = null)
     val available = runRecipe.available(ai, direct)
     var modeMenu by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<WorkflowRecipe?>(null) }
@@ -150,19 +151,40 @@ internal fun WorkflowScene(model: MainViewModel, bottom: Dp, back: () -> Unit) {
         runner.preferences { old -> old.copy(recipes = old.recipes.filterNot { it.id == recipe.id }, lastRecipe = null) }
         remove = false
     }, R.string.workflow_recipe_remove)
-    if (consent) {
-        val names by produceState(emptyList<String>(), selected.toList()) {
-            value = selected.toList().chunked(500).flatMap { ids -> model.library.availableByIds(ids).let { map -> ids.mapNotNull { map[it]?.title } } }
-        }
-        GlassAlert({ consent = false }, title = { ScriptText(stringResource(R.string.workflow_audio)) }, text = {
-            TrackedColumn(Modifier.heightIn(max = 340.dp)) {
-                item { ScriptText(stringResource(R.string.workflow_audio_hint, selected.size)) }
-                items(names) { ScriptText(it, style = MaterialTheme.typography.body2) }
-            }
-        }, confirmButton = { TextButton({ consent = false; runner.start(runRecipe, selected.toList(), true) }) {
-            ScriptText(stringResource(R.string.lyric_upload))
-        } }, dismissButton = { TextButton({ consent = false }) { ScriptText(stringResource(R.string.cancel)) } })
+    if (consent) WorkflowConsent(model, selected.toList(),
+        close = { consent = false }) { speech ->
+        consent = false
+        val confirmed = runRecipe.copy(speechDestination = speech)
+        runner.start(confirmed, selected.toList(), confirmed.needsAudio)
     }
+}
+
+@Composable
+private fun WorkflowConsent(
+    model: MainViewModel, ids: List<String>, close: () -> Unit, start: (speech: String?) -> Unit,
+) {
+    val speech = currentSpeech(model)
+    val names by produceState(emptyList<String>(), ids) {
+        value = ids.chunked(500).flatMap { group ->
+            val found = model.library.availableByIds(group)
+            group.mapNotNull { found[it]?.title }
+        }
+    }
+    GlassAlert(close, title = { ScriptText(stringResource(R.string.workflow_audio)) }, text = {
+        TrackedColumn(Modifier.heightIn(max = 340.dp)) {
+            item {
+                ScriptText(if (speech?.saved == true) stringResource(R.string.workflow_audio_hint, ids.size, speech.destination)
+                    else stringResource(R.string.ai_audio_configure))
+            }
+            items(names) { ScriptText(it, style = MaterialTheme.typography.body2) }
+        }
+    }, confirmButton = {
+        TextButton({
+            start(speech?.identity)
+        }, enabled = speech?.saved == true) {
+            ScriptText(stringResource(R.string.workflow_start, ids.size))
+        }
+    }, dismissButton = { TextButton(close) { ScriptText(stringResource(R.string.cancel)) } })
 }
 
 @Composable
@@ -212,6 +234,12 @@ private fun WorkflowProgress(model: MainViewModel, batch: WorkflowBatch, rows: L
     var discard by remember { mutableStateOf(false) }
     var review by rememberSaveable { mutableStateOf<String?>(null) }
     var retry by remember { mutableStateOf<WorkflowItem?>(null) }
+    var reconfirm by remember { mutableStateOf<WorkflowItem?>(null) }
+    val translationDecision = rows.firstOrNull { it.stage == "PROBLEM" && it.message == "CONFIGURATION" &&
+        recipe.steps.getOrNull(it.step) == WorkflowStep.LANGUAGE && recipe.needsTranslation }
+    LaunchedEffect(translationDecision, active) {
+        if (!active && translationDecision != null) reconfirm = translationDecision
+    }
     val firstReview = rows.firstOrNull { it.stage == "REVIEW" }?.trackId
     val waitingForDecision = recipe.manual && rows.firstOrNull { it.stage !in setOf("DONE", "SKIPPED") }?.stage in setOf("REVIEW", "PROBLEM")
     LaunchedEffect(firstReview, active) { if (recipe.manual && !active && firstReview != null) review = firstReview }
@@ -247,6 +275,8 @@ private fun WorkflowProgress(model: MainViewModel, batch: WorkflowBatch, rows: L
                     "REVIEW" -> R.string.workflow_review_changes
                     "PROBLEM" -> if (row.message == "INTERRUPTED") R.string.workflow_interrupted else
                         when (row.message) {
+                            "CONFIGURATION" -> if (recipe.steps.getOrNull(row.step) == WorkflowStep.LANGUAGE)
+                                R.string.workflow_confirm_translation else R.string.ai_configure_first
                             "PERMISSION" -> R.string.delete_denied
                             "STORAGE" -> R.string.download_storage
                             "FILE_MISSING" -> R.string.history_unavailable
@@ -266,7 +296,9 @@ private fun WorkflowProgress(model: MainViewModel, batch: WorkflowBatch, rows: L
                 if (row.stage in setOf("REVIEW", "PROBLEM")) Row {
                     if (row.stage == "REVIEW") TextButton({ review = row.trackId }, enabled = !active) { ScriptText(stringResource(R.string.workflow_review)) }
                     else TextButton({
-                        if (row.message == "INTERRUPTED" || row.inFlight?.startsWith("SAVE/") == true) retry = row
+                        if (step == WorkflowStep.LANGUAGE && recipe.needsTranslation && row.message == "CONFIGURATION")
+                            reconfirm = row
+                        else if (row.message == "INTERRUPTED" || row.inFlight?.startsWith("SAVE/") == true) retry = row
                         else runner.retry(row.trackId)
                     }, enabled = !active) { ScriptText(stringResource(R.string.retry)) }
                     TextButton({ runner.skip(row.trackId) }, enabled = !active) { ScriptText(stringResource(R.string.workflow_skip)) }
@@ -276,6 +308,28 @@ private fun WorkflowProgress(model: MainViewModel, batch: WorkflowBatch, rows: L
     }
     if (discard) ConfirmDialog(stringResource(R.string.workflow_cancel), stringResource(R.string.workflow_cancel_hint),
         { discard = false }, { discard = false; runner.discard() }, R.string.workflow_cancel)
+    reconfirm?.let { item ->
+        val ai by model.aiEnabled.collectAsStateWithLifecycle()
+        val info by produceState<AiProfileInfo?>(null, item.trackId, ai) {
+            if (ai) value = model.aiTools.profiles.activeInfo()
+        }
+        val destination = info?.takeIf { ai && it.configured }?.translationDestination
+        val pending by produceState<SongDraft?>(null, item.trackId) { value = runner.draft(item.trackId) }
+        GlassAlert({ reconfirm = null }, title = { ScriptText(stringResource(R.string.workflow_single_title)) }, text = {
+            Column {
+                ScriptText(pending?.tags?.title ?: item.title, style = MaterialTheme.typography.subtitle1)
+                ScriptText(if (destination == null) stringResource(R.string.workflow_translation_offline)
+                    else stringResource(R.string.workflow_translation_prompt, destination))
+                TextButton({ reconfirm = null; runner.retry(item.trackId, useExistingOnly = true) }) {
+                    ScriptText(stringResource(R.string.translation_existing_only))
+                }
+            }
+        }, confirmButton = {
+            PillAction({ reconfirm = null; runner.retry(item.trackId, destination) }, enabled = destination != null) {
+                ScriptText(stringResource(R.string.translate_one))
+            }
+        }, dismissButton = { TextButton({ reconfirm = null }) { ScriptText(stringResource(R.string.cancel)) } })
+    }
     retry?.let { item -> ConfirmDialog(stringResource(R.string.retry),
         if (item.inFlight != null) stringResource(R.string.workflow_interrupted) else item.title, { retry = null },
         { retry = null; runner.retry(item.trackId) }, R.string.retry) }

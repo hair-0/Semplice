@@ -1,6 +1,16 @@
 package app.semplice.player.design
 
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.clickable
+import app.semplice.player.playback.LyricBaseline
+import app.semplice.player.playback.LyricsChanged
+import app.semplice.player.playback.retime
+import app.semplice.player.playback.shiftBounds
+import app.semplice.player.playback.shifted
+import kotlin.math.roundToLong
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
@@ -95,10 +105,38 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
     val list = rememberLazyListState()
     val playback = model.playback
     val locked = busy || saving
+    var baseline by remember(song.entryId) { mutableStateOf<LyricBaseline?>(null) }
+    LaunchedEffect(song.entryId) {
+        try {
+            val doc = model.library.grantedTreeDocument(song.id)
+            val stamp = model.lyrics.sidecarStamp(doc)
+            baseline = LyricBaseline(sheet.lines, stamp)
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { error = R.string.lyric_changed }
+    }
+    var whole by remember(song.entryId) { mutableStateOf(false) }
+    var offset by remember(song.entryId) { mutableLongStateOf(0L) }
+    var previousOffset by remember(song.entryId) { mutableLongStateOf(0L) }
+    var loopA by remember(song.entryId) { mutableStateOf<Long?>(null) }
+    var loopB by remember(song.entryId) { mutableStateOf<Long?>(null) }
     val rowSnapshot = rows.toList()
-    val activeKey = remember(rowSnapshot, position.value) {
-        rowSnapshot.asSequence().filter { it.line.timeMs != null && it.line.timeMs <= position.value }
-            .maxByOrNull { it.line.timeMs ?: 0L }?.key
+    val limits = remember(rowSnapshot, duration) { shiftBounds(rows.map { it.line }, duration) }
+    val activeIndex by remember(rowSnapshot, position) { derivedStateOf {
+        val time = position.value - offset
+        rowSnapshot.indexOfLast { (it.line.timeMs ?: Long.MAX_VALUE) <= time }
+    } }
+    val activeKey = rowSnapshot.getOrNull(activeIndex)?.key
+    LaunchedEffect(activeIndex, whole) {
+        if (whole && activeIndex >= 0 && !list.isScrollInProgress) list.animateScrollToItem((activeIndex - 1).coerceAtLeast(0))
+    }
+    LaunchedEffect(loopA, loopB) {
+        val a = loopA ?: return@LaunchedEffect
+        val b = loopB ?: return@LaunchedEffect
+        playback.audition(song.entryId, a)
+        while (playback.now.value.song?.entryId == song.entryId) {
+            delay(45)
+            if (playback.now.value.showPause && playback.positionMs() >= b) playback.audition(song.entryId, a)
+        }
     }
     val undo = remember(song.entryId) { mutableStateListOf<List<LyricLine>>() }
     fun rememberCues() {
@@ -110,6 +148,17 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
         rows.clear()
         rows.addAll(lines.map { LyricEditRow(sequence++, it) })
     }
+    fun toggleTimingMode() {
+        if (whole && offset != 0L) {
+            rememberCues()
+            replace(rowSnapshot.map { it.line.shifted(offset) })
+        }
+        offset = 0L
+        previousOffset = 0L
+        whole = !whole
+        scope.launch { list.scrollToItem(activeIndex.coerceAtLeast(0)) }
+    }
+    val speech = currentSpeech(model)
     val run: (LyricAction) -> Unit = request@{ task ->
         if (locked || !enabled || task == LyricAction.EDIT) return@request
         val snapshot = rowSnapshot.map(LyricEditRow::line)
@@ -123,7 +172,7 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
                         model.findTrackLyrics(local)
                     }
                     LyricAction.FORMAT -> model.aiTools.format(snapshot)
-                    LyricAction.TRANSCRIBE -> model.transcribePlaying(song)
+                    LyricAction.TRANSCRIBE -> model.transcribePlaying(song, speech?.identity.orEmpty())
                     LyricAction.EDIT -> null
                 }
                 if (result.isNullOrEmpty()) error = R.string.ai_no_match else { rememberCues(); replace(result) }
@@ -152,6 +201,8 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
         onDispose { if (lastAudition != null) playback.pauseAudition(song.entryId) }
     }
     val preview: (Long) -> Unit = { cue ->
+        loopA = null
+        loopB = null
         val later = rowSnapshot.mapNotNull { it.line.timeMs?.takeIf { at -> at > cue } }.minOrNull()
         val end = (later ?: (cue + 4_000)).let { if (duration > 0) it.coerceAtMost(duration) else it }
         val start = (cue - 140).coerceAtLeast(0)
@@ -162,7 +213,13 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
     }
     val update: (Int, LyricLine) -> Unit = { at, line ->
         error = null
-        rows[at] = rows[at].copy(line = line)
+        val original = rows[at].line
+        val updated = when {
+            line.text != original.text -> line.copy(words = emptyList(), translation = null)
+            line.timeMs != original.timeMs -> original.retime(line.timeMs)
+            else -> line
+        }
+        rows[at] = rows[at].copy(line = updated)
     }
     Dialog(onDismissRequest = { if (!saving) close() },
         properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -177,8 +234,13 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
                         Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.caption)
                     }
-                    if (enabled) androidx.compose.foundation.layout.Box {
-                        GlyphButton(Glyph.Lightbulb, stringResource(R.string.ai_tools), { menu = true },
+                    if (rowSnapshot.any { it.line.timeMs != null }) {
+                        TextButton({ toggleTimingMode() }, enabled = !locked, modifier = Modifier.testTag("lyric-mode")) {
+                            Text(stringResource(if (whole) R.string.lyric_mode_each else R.string.lyric_mode_whole))
+                        }
+                    }
+                    if (enabled && !whole) androidx.compose.foundation.layout.Box {
+                        GlyphButton(Glyph.AudioAI, stringResource(R.string.ai_tools), { menu = true },
                             Modifier.testTag("lyric-ai-menu"), enabled = !locked)
                         GlassMenu(menu, { menu = false }) {
                             listOf(LyricAction.FIND, LyricAction.FORMAT, LyricAction.TRANSCRIBE).forEach { task ->
@@ -200,8 +262,49 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
                         modifier = Modifier.weight(1f).testTag("lyric-seek"))
                     Text(lyricTimestamp(position.value), Modifier.padding(start = 6.dp),
                         style = MaterialTheme.typography.caption)
+                    TextButton(onClick = {
+                        val here = playback.positionMs().coerceAtLeast(0)
+                        val a = loopA
+                        audition = null
+                        when {
+                            loopB != null -> { loopA = null; loopB = null }
+                            a == null -> {
+                                loopA = here
+                                if (!now.showPause) playback.audition(song.entryId, here)
+                            }
+                            here >= a + 300 -> loopB = here
+                            else -> { loopA = null; error = R.string.lyric_loop_short }
+                        }
+                    }, modifier = Modifier.testTag("lyric-loop")) {
+                        Text(when { loopB != null -> "A↔B ×"; loopA == null -> "A–B"; else -> "B" })
+                    }
                 }
-                if (rows.isNotEmpty()) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (whole) {
+                    val min = maxOf(limits.first, -30_000L)
+                    val max = minOf(limits.last, 30_000L)
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton({ previousOffset = offset; offset = 0L }, enabled = !locked && offset != 0L) {
+                            Text(stringResource(R.string.lyric_reset_all))
+                        }
+                        TextButton({
+                            val current = offset
+                            offset = previousOffset
+                            previousOffset = current
+                        }, enabled = !locked && previousOffset != offset) { Text(stringResource(R.string.lyric_undo)) }
+                        TextButton({ previousOffset = offset; offset = (offset - 100).coerceAtLeast(min) },
+                            enabled = !locked && offset > min) { Text("−0.1 s") }
+                        Text(String.format(Locale.ROOT, "%+.3f s", offset / 1000.0), color = LocalDecorativeAccent.current)
+                        TextButton({ previousOffset = offset; offset = (offset + 100).coerceAtMost(max) },
+                            enabled = !locked && offset < max) { Text("+0.1 s") }
+                    }
+                    var dragging by remember { mutableStateOf(false) }
+                    Slider(offset.toFloat(), onValueChange = {
+                        if (!dragging) { previousOffset = offset; dragging = true }
+                        offset = it.roundToLong().coerceIn(min, max)
+                    }, enabled = !locked && min < max, modifier = Modifier.testTag("lyric-offset"),
+                        onValueChangeFinished = { dragging = false },
+                        valueRange = min.toFloat()..max.coerceAtLeast(min + 1).toFloat())
+                } else if (rows.isNotEmpty()) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     TextButton({ if (undo.isNotEmpty()) { replace(undo.removeAt(undo.lastIndex)); alignIndex = (alignIndex - 1).coerceAtLeast(0) } },
                         enabled = undo.isNotEmpty() && !locked) { Text(stringResource(R.string.lyric_undo)) }
                     TextButton({ val index = alignIndex.coerceIn(rows.indices)
@@ -215,7 +318,7 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
                     }, enabled = rows.getOrNull(alignIndex)?.line?.timeMs != null && !locked) { GlyphIcon(Glyph.Play, stringResource(R.string.lyric_audition)) }
                 }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().testTag("lyric-ai-progress"))
-                Text(stringResource(R.string.lyric_help), Modifier.padding(bottom = 4.dp),
+                Text(stringResource(if (whole) R.string.lyric_shift_help else R.string.lyric_help), Modifier.padding(bottom = 4.dp),
                     style = MaterialTheme.typography.caption)
                 error?.let { Text(stringResource(it), Modifier.padding(bottom = 4.dp).testTag("lyric-error"),
                     color = MaterialTheme.colors.error, style = MaterialTheme.typography.caption) }
@@ -223,6 +326,17 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
                     contentPadding = PaddingValues(top = 3.dp, bottom = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     itemsIndexed(rows, key = { _, row -> row.key }) { index, row ->
+                        if (whole) {
+                            val at = row.line.timeMs?.plus(offset)
+                            Row(Modifier.fillMaxWidth().clickable(enabled = at != null && !locked) {
+                                at?.let { playback.seekTo(it) }
+                            }.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                val color = if (activeKey == row.key) LocalDecorativeAccent.current else MaterialTheme.colors.onSurface
+                                Text(at?.let(::lyricTimestamp) ?: "—", color = color, style = MaterialTheme.typography.caption)
+                                Text(row.line.text, color = color)
+                            }
+                            return@itemsIndexed
+                        }
                         val cue = row.line.timeMs
                         val number = index + 1
                         val shape = RoundedCornerShape(LocalCornerRadius.current)
@@ -264,21 +378,23 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
                     GlyphButton(Glyph.Plus, stringResource(R.string.lyric_add_line), {
                         rows.add(LyricEditRow(sequence++, LyricLine(null, "")))
                         scope.launch { list.animateScrollToItem(rows.lastIndex) }
-                    }, Modifier.testTag("lyric-add"), enabled = !locked && rows.size < 5_000)
+                    }, Modifier.testTag("lyric-add"), enabled = !whole && !locked && rows.size < 5_000)
                     Row {
                         TextButton(close, enabled = !saving) { Text(stringResource(R.string.cancel)) }
                         PillAction({
-                            val draft = rows.map(LyricEditRow::line)
+                            val draft = rows.map { it.line.shifted(offset) }
                             if (!validLyricDraft(draft)) {
                                 error = R.string.lyric_invalid_draft
                             } else {
                                 saving = true
                                 scope.launch {
                                     try {
-                                        model.saveLyricDraft(song, draft)
+                                        model.saveLyricDraft(song, draft, requireNotNull(baseline))
                                         close()
                                     } catch (e: CancellationException) {
                                         throw e
+                                    } catch (_: LyricsChanged) {
+                                        error = R.string.lyric_changed
                                     } catch (_: Exception) {
                                         error = R.string.player_lyrics_failed
                                     } finally {
@@ -286,7 +402,7 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
                                     }
                                 }
                             }
-                        }, enabled = !locked, modifier = Modifier.testTag("lyric-save")) { Text(stringResource(R.string.save)) }
+                        }, enabled = !locked && baseline != null, modifier = Modifier.testTag("lyric-save")) { Text(stringResource(R.string.save)) }
                     }
                 }
             }
@@ -294,10 +410,10 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
     }
     if (consent && enabled) GlassAlert({ consent = false },
         title = { Text(stringResource(R.string.lyric_ai_transcribe)) },
-        text = { Text(stringResource(R.string.lyric_transcribe_consent, song.title)) },
+        text = { Text(if (speech?.saved == true) stringResource(R.string.lyric_transcribe_consent, song.title, speech.destination) else stringResource(R.string.ai_audio_configure)) },
         dismissButton = { TextButton({ consent = false }) { Text(stringResource(R.string.cancel)) } },
         confirmButton = { TextButton({ consent = false; run(LyricAction.TRANSCRIBE) },
-            Modifier.testTag("lyric-upload-consent")) { Text(stringResource(R.string.lyric_upload)) } })
+            Modifier.testTag("lyric-upload-consent"), enabled = speech?.saved == true) { Text(stringResource(R.string.lyric_upload)) } })
 }
 
 private fun lyricTimestamp(ms: Long): String {

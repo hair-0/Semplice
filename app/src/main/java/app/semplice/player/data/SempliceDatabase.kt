@@ -1,6 +1,7 @@
 package app.semplice.player.data
 
 import androidx.room.Database
+import app.semplice.player.info.*
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
@@ -26,15 +27,17 @@ import app.semplice.player.sources.MusicSource
 
 @Database(
     entities = [
+        InfoEntity::class, InfoLink::class, InfoScan::class, InfoCache::class,
         Track::class, Favorite::class, Playlist::class, PlaylistEntry::class, ResumeRow::class,
         MusicSource::class, CatalogTrack::class, DownloadTask::class, MusicFolder::class, FolderAudio::class,
         MetadataOverride::class, StarredPlaylist::class, HistoryEntry::class,
         ScanExclusion::class, ListRank::class, ListMode::class, OnlineFavorite::class, SearchRecord::class,
         PublishedDownload::class, RecordingDetails::class, WorkflowBatch::class, WorkflowItem::class, WorkflowPart::class, app.semplice.player.library.HiddenSong::class, ListeningDay::class,
     ],
-    version = 7,
+    version = 8,
 )
 abstract class SempliceDatabase : RoomDatabase() {
+    internal abstract fun info(): InfoDao
     internal abstract fun listening(): ListeningDao
     abstract fun library(): LibraryDao
     abstract fun resume(): ResumeDao
@@ -149,5 +152,23 @@ internal val ReliabilityMigration = object : Migration(6, 7) {
             title TEXT NOT NULL, artist TEXT NOT NULL, album TEXT NOT NULL, elapsed INTEGER NOT NULL, plays INTEGER NOT NULL,
             PRIMARY KEY(roundId,day))""")
         db.execSQL("CREATE INDEX index_listening_days_day ON listening_days(day)")
+    }
+}
+
+internal val InfoMigration = object : Migration(7, 8) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("""CREATE TABLE info_entities (uid TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL,
+            display TEXT NOT NULL, aliases TEXT NOT NULL)""")
+        db.execSQL("""CREATE TABLE info_links (trackId TEXT NOT NULL, kind TEXT NOT NULL, uid TEXT NOT NULL,
+            manual INTEGER NOT NULL, excluded TEXT NOT NULL, edition TEXT NOT NULL, PRIMARY KEY(trackId,kind))""")
+        db.execSQL("CREATE INDEX index_info_links_uid ON info_links(uid)")
+        db.execSQL("CREATE TABLE info_scans (trackId TEXT NOT NULL PRIMARY KEY, modified INTEGER NOT NULL, bytes INTEGER NOT NULL)")
+        db.execSQL("CREATE TABLE info_cache (cacheKey TEXT NOT NULL PRIMARY KEY, savedAt INTEGER NOT NULL, payload TEXT NOT NULL)")
+        db.execSQL("ALTER TABLE published_downloads ADD COLUMN coverState TEXT NOT NULL DEFAULT 'UNKNOWN'")
+        db.execSQL("ALTER TABLE published_downloads ADD COLUMN coverUrl TEXT")
+        db.execSQL("ALTER TABLE published_downloads ADD COLUMN coverToken TEXT")
+        db.execSQL("""UPDATE published_downloads SET coverState='DISABLED' WHERE EXISTS(
+            SELECT 1 FROM downloads d WHERE d.sourceId=published_downloads.sourceId
+            AND d.trackId=published_downloads.trackId AND d.sourceCover=0)""")
     }
 }

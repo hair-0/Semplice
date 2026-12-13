@@ -127,6 +127,9 @@ class DownloadRepository(private val context: Context, private val db: SempliceD
     internal suspend fun reconcilePluginDownloads() = withContext(Dispatchers.IO) {
         gate.withLock {
             reconcilePublications()
+            for (row in db.organizing().pendingCovers()) {
+                attemptRetirement { CoverRepairWorker.schedule(context, row) }
+            }
             for (task in dao.unfinished().filter { it.sourceId.startsWith("plugin:") }) {
                 attemptRetirement {
                     val name = downloadWorkName(task.sourceId, task.trackId)
@@ -154,8 +157,9 @@ class DownloadRepository(private val context: Context, private val db: SempliceD
                     val track = library.indexPublished(uri)
                     db.withTransaction {
                         dao.recoverPublished(task.token, track.id, track.size)
-                        db.organizing().savePublished(PublishedDownload(task.sourceId, task.trackId, track.id))
+                        db.organizing().savePublished(task.publication(track.id))
                     }
+                    attemptRetirement { CoverRepairWorker.schedule(context, task.publication(track.id)) }
                 }
                 SharedAudioState.MISSING -> dao.forgetMissing(task.token)
                 SharedAudioState.PENDING -> if (task.state in setOf(DownloadStage.FAILED, DownloadStage.CANCELLED)) {
@@ -236,7 +240,9 @@ class DownloadRepository(private val context: Context, private val db: SempliceD
                     when (audio.ownedDownloadState(uri)) {
                         SharedAudioState.PUBLISHED -> {
                             val indexed = library.indexPublished(uri)
-                            db.organizing().savePublished(PublishedDownload(current.sourceId, current.trackId, indexed.id))
+                            val published = current.publication(indexed.id)
+                            db.organizing().savePublished(published)
+                            attemptRetirement { CoverRepairWorker.schedule(context, published) }
                         }
                         SharedAudioState.PENDING -> audio.deleteOwnedPendingDownload(uri)
                         else -> Unit

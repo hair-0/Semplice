@@ -55,23 +55,6 @@ internal fun TopLine(
     wordmark: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
-    val expansion = LocalPageExpansion.current
-    if (onBack != null && expansion != null) {
-        val shape = RoundedCornerShape(26.dp)
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
-            .glassMaterial(shape, LocalStyleSettings.current.material, .85f, LocalWallpaperLayers.current)
-            .heightIn(min = 48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            GlyphButton(Glyph.Back, stringResource(R.string.back), onBack)
-            Box(Modifier.weight(1f)) {
-                if (expansion < .45f) Text(title, style = MaterialTheme.typography.subtitle1,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            actions()
-        }
-        if (expansion >= .45f) Text(title, Modifier.padding(start = 20.dp, top = 8.dp * expansion, bottom = 8.dp * expansion),
-            style = MaterialTheme.typography.h5, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        return
-    }
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -93,13 +76,18 @@ internal fun TopLine(
         )
         actions()
     }
+    if (onBack != null) PageHairline()
 }
+
+@Composable private fun PageHairline() = androidx.compose.material.Divider(
+    Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colors.onSurface.copy(alpha = .15f))
 
 @Composable
 internal fun BackOnly(back: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp)) {
         GlyphButton(Glyph.Back, stringResource(R.string.back), back)
     }
+    PageHairline()
 }
 
 @Composable

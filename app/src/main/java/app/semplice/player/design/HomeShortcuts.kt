@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -43,36 +44,45 @@ internal fun HomeShortcuts(model: MainViewModel, showHistory: Boolean, showDownl
     val recent = history.firstOrNull()
     val subtitle = recent?.let { listOf(it.title, it.artist).filter(String::isNotBlank).joinToString(" · ") }
         ?: stringResource(R.string.history_empty)
-    val margin = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 8.dp)
+    val margin = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp)
     if (LocalStyleSettings.current.visual.inlineShortcuts) {
         Row(margin, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (showHistory) Box(Modifier.weight(1f)) {
-                Shortcut(Glyph.Clock, stringResource(R.string.history_title), subtitle, "songs-history", onHistory)
+                Shortcut(Glyph.Clock, stringResource(R.string.history_title), stringResource(R.string.shortcut_history),
+                    recent?.let { subtitle } ?: stringResource(R.string.shortcut_idle), "songs-history", onHistory)
             }
             if (showDownloads) Box(Modifier.weight(1f)) {
-                Shortcut(Glyph.Download, stringResource(R.string.download_manager), null, "songs-downloads", onDownloads)
+                val records by model.downloadHistoryCount.collectAsStateWithLifecycle(0)
+                Shortcut(Glyph.DownloadManager, stringResource(R.string.download_manager), stringResource(R.string.shortcut_downloads),
+                    if (records == 0) stringResource(R.string.shortcut_idle) else stringResource(R.string.shortcut_records, records),
+                    "songs-downloads", onDownloads)
             }
         }
     } else Column(Modifier.fillMaxWidth()) {
         if (showHistory) SettingRow(stringResource(R.string.history_title), subtitle, Glyph.Clock, "songs-history", onClick = onHistory)
-        if (showDownloads) SettingRow(stringResource(R.string.download_manager), null, Glyph.Download, "songs-downloads", onClick = onDownloads)
+        if (showDownloads) SettingRow(stringResource(R.string.download_manager), null, Glyph.DownloadManager, "songs-downloads", onClick = onDownloads)
     }
 }
 
 @Composable
-private fun Shortcut(icon: Glyph, title: String, subtitle: String?, tag: String, open: () -> Unit) {
+private fun Shortcut(icon: Glyph, title: String, shortTitle: String, subtitle: String, tag: String, open: () -> Unit) {
     val card = if (tag == "songs-history") app.semplice.player.data.HomeCard.HISTORY else app.semplice.player.data.HomeCard.DOWNLOADS
     val accent = LocalDecorativeAccent.current
-    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).glassCard(card).clickable(role = Role.Button, onClick = open).testTag(tag)
-        .padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)).background(accent.copy(alpha = .14f)),
-            contentAlignment = Alignment.Center) { GlyphIcon(icon, tint = accent, size = 21.dp) }
-        Column(Modifier.weight(1f).padding(start = 12.dp, end = 4.dp)) {
-            Text(title, style = MaterialTheme.typography.subtitle1)
-            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.caption, color = supportingColor(),
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+    BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 64.dp).glassCard(card)
+        .clickable(role = Role.Button, onClick = open).testTag(tag), contentAlignment = Alignment.CenterStart) {
+        val compact = maxWidth < 230.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale
+        Row(Modifier.fillMaxWidth().padding(horizontal = if (compact) 10.dp else 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(if (compact) 32.dp else 36.dp).clip(RoundedCornerShape(9.dp)).background(accent.copy(alpha = .14f)),
+                contentAlignment = Alignment.Center) { GlyphIcon(icon, tint = accent, size = 21.dp) }
+            Column(Modifier.weight(1f).padding(start = if (compact) 8.dp else 12.dp)) {
+                Text(if (compact) shortTitle else title, style = MaterialTheme.typography.subtitle1,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, style = MaterialTheme.typography.caption, color = supportingColor(),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (!compact) GlyphIcon(Glyph.Forward, tint = supportingColor(), size = 19.dp)
         }
-        GlyphIcon(Glyph.Forward, tint = supportingColor(), size = 19.dp)
     }
 }
 

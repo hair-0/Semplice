@@ -67,7 +67,11 @@ internal fun QueueSheet(model: MainViewModel, now: NowPlaying, close: () -> Unit
                 val background = style.background(pack, page)
                 androidx.compose.runtime.CompositionLocalProvider(LocalStylePage provides page) {
                     Box {
-                        Wallpaper(model.themeImages, background, dark, Modifier.matchParentSize().graphicsLayer { alpha = style.visual.queueOpacity / 100f })
+                        if (style.visual.queueOpacity > 0) {
+                            Wallpaper(model.themeImages, background, dark, Modifier.matchParentSize().graphicsLayer {
+                                alpha = style.visual.queueOpacity.coerceAtMost(100) / 100f
+                            })
+                        }
                         Column { QueueScene(model, now, close) }
                     }
                 }
@@ -83,6 +87,7 @@ private fun QueueScene(model: MainViewModel, now: NowPlaying, onBack: () -> Unit
     val showRanks = LocalStyleSettings.current.queueNumbers
     val numberWidth = rankWidth(queue.size)
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    val centering = rememberCenterRow(list)
     val scroll = androidx.compose.runtime.rememberCoroutineScope()
     val keys = remember(queue) { queue.map { it.entryId } }
     var editing by rememberSaveable { mutableStateOf(false) }
@@ -105,8 +110,8 @@ private fun QueueScene(model: MainViewModel, now: NowPlaying, onBack: () -> Unit
                 style = MaterialTheme.typography.caption, color = supportingColor())
             GlyphButton(Glyph.Locate, stringResource(R.string.locate_song), {
                 val index = queue.indexOfFirst { it.entryId == now.song?.entryId }
-                if (index >= 0) scroll.launch { list.scrollToItem(index) }
-            }, enabled = now.song != null)
+                if (index >= 0) scroll.launch { centering.center(index, queue[index].entryId) }
+            }, Modifier.testTag("queue-locate"), enabled = now.song != null)
             ModeButton(playback, now, supportingColor(), LocalDecorativeAccent.current, "queue-mode")
             GlyphButton(Glyph.Edit, stringResource(R.string.queue_edit), { editing = true },
                 Modifier.testTag("queue-edit"), enabled = queue.isNotEmpty())
@@ -121,13 +126,15 @@ private fun QueueScene(model: MainViewModel, now: NowPlaying, onBack: () -> Unit
             Modifier.testTag("queue-remove-batch"), enabled = chosen.isNotEmpty())
     }
     TrackedColumn(Modifier.fillMaxWidth().navigationBarsPadding().testTag("queue-list"), state = list,
-        contentPadding = PaddingValues(bottom = 12.dp)) {
+        contentPadding = centering.padding(12.dp)) {
         if (queue.isEmpty()) item { EmptyScene(Glyph.Queue, stringResource(R.string.empty_queue)) }
         itemsIndexed(queue, key = { _, song -> song.entryId }) { index, song ->
             val id = song.entryId
             val check = { selected = if (id in chosen) selected - id else selected + id }
             QueueRow(model, song, if (showRanks) index + 1 else null, numberWidth, id == now.song?.entryId, editing, id in chosen,
-                modifier = if (LocalStyleSettings.current.visual.pageMotion) Modifier.animateItem() else Modifier,
+                modifier = (if (LocalStyleSettings.current.visual.pageMotion) Modifier.animateItem() else Modifier)
+                    .then(if (centering.highlight == id) Modifier.background(LocalDecorativeAccent.current.copy(alpha = .2f))
+                        else Modifier).testTag("queue-row:$id"),
                 onPlay = { if (editing) check() else playback.playQueued(id) },
                 drag = { move(song, it, chosen) },
                 moveUp = if (index > 0) ({ move(song, -1, emptySet()) }) else null,

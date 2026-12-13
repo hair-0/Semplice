@@ -9,9 +9,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import app.semplice.player.info.BrainzGate
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -40,8 +38,7 @@ private val uuid = Regex("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", RegexOpt
 internal class PublicMusicLookup(client: OkHttpClient = OkHttpClient()) : MusicLookup {
     private val http = client.newBuilder().followRedirects(false).followSslRedirects(false)
         .callTimeout(20, TimeUnit.SECONDS).build()
-    private val brainz = Mutex()
-    private var brainzRequestAt = 0L
+
 
     override suspend fun candidates(track: Track, task: AiTask): List<MusicCandidate> = when (task) {
         AiTask.LYRICS -> lyrics(track)
@@ -134,10 +131,7 @@ internal class PublicMusicLookup(client: OkHttpClient = OkHttpClient()) : MusicL
     private data class Release(val item: MusicCandidate, val release: String?)
 
     private suspend fun musicbrainz(track: Track): List<Release> {
-        val response = brainz.withLock {
-            val now = System.nanoTime() / 1_000_000
-            if (brainzRequestAt > 0 && now - brainzRequestAt < 1050) delay(1050L - (now - brainzRequestAt))
-            brainzRequestAt = System.nanoTime() / 1_000_000
+        val response = BrainzGate.request {
             val title = lookupTitle(track).take(250).replace("\\", "\\\\").replace("\"", "\\\"")
             val artist = lookupArtist(track).replace('"', ' ')
             val query = if (artist.isEmpty()) "recording:\"$title\"" else "recording:\"$title\" AND artist:\"$artist\""
@@ -191,7 +185,7 @@ internal class PublicMusicLookup(client: OkHttpClient = OkHttpClient()) : MusicL
         var current = url
         repeat(5) {
             val request = Request.Builder().url(current).header("Accept", accept)
-                .header("User-Agent", "Semplice/0.1 (https://github.com/hair-0/Semplice)").build()
+                .header("User-Agent", "Semplice/" + app.semplice.player.BuildConfig.VERSION_NAME + " (https://github.com/hair-0/Semplice)").build()
             val response = try {
                 http.consume(request) {
                     when (it.code) {

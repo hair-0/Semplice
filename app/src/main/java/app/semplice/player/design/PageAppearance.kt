@@ -84,20 +84,8 @@ internal fun TextOverrides(model: MainViewModel, settings: AppSettings, page: St
 }
 
 @Composable internal fun PageWallpaper(model: MainViewModel, settings: AppSettings, page: StylePage) {
-    var pack by rememberSaveable { mutableStateOf(ThemePack.LIGHT) }
-    var pending by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
-    val choose = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
-        val target = pending; pending = null
-        if (uri != null && target != null) model.replaceWallpaper(ThemePack.valueOf(target.first), uri, StylePage.valueOf(target.second))
-    }
-    val own = if (page == StylePage.GLOBAL) settings.background(pack) else settings.visual.wallpapers["$page/$pack"]
     Column {
         AppearanceHeading(stringResource(R.string.wallpaper_title))
-        Row { for (value in ThemePack.entries) ChoicePill(stringResource(value.label), value == pack, { pack = value }) }
-        if (page != StylePage.GLOBAL && own == null) ScriptText(stringResource(R.string.use_global))
-        Row {
-            PillAction({ pending = pack.name to page.name; choose.launch(arrayOf("image/*")) }) { ScriptText(stringResource(R.string.wallpaper_title)) }
-            if (page != StylePage.GLOBAL && own != null) PillAction({ model.removeWallpaper(pack, page) }) { ScriptText(stringResource(R.string.use_global)) }
-        }
+        WallpaperEditor(model, settings, page, !MaterialTheme.colors.isLight)
     }
 }

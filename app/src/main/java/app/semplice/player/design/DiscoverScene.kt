@@ -37,14 +37,16 @@ private val DiscoverModule.label get() = when (this) {
     DiscoverModule.AI -> R.string.ai_tools
     DiscoverModule.BATCH -> R.string.batch_desk
     DiscoverModule.STATS -> R.string.statistics
+    DiscoverModule.INFO -> R.string.info_title
 }
 private val DiscoverModule.icon get() = when (this) {
-    DiscoverModule.YOUTUBE -> Glyph.Play
-    DiscoverModule.BILIBILI -> Glyph.Search
+    DiscoverModule.YOUTUBE -> Glyph.Youtube
+    DiscoverModule.BILIBILI -> Glyph.Bili
     DiscoverModule.LYRICS -> Glyph.Lyrics
-    DiscoverModule.AI -> Glyph.Lightbulb
-    DiscoverModule.BATCH -> Glyph.Layers
-    DiscoverModule.STATS -> Glyph.Equalizer
+    DiscoverModule.AI -> Glyph.AudioAI
+    DiscoverModule.BATCH -> Glyph.Batch
+    DiscoverModule.STATS -> Glyph.Chart
+    DiscoverModule.INFO -> Glyph.ArchiveMusic
 }
 
 @Composable
@@ -68,7 +70,7 @@ internal fun DiscoverScene(model: MainViewModel, bottom: Dp, open: (DiscoverModu
     }
     TopLine(stringResource(R.string.discover)) {
         GlyphButton(Glyph.Edit, stringResource(R.string.discover_edit), { editing = true })
-        GlyphButton(Glyph.Download, stringResource(R.string.download_manager), downloads, Modifier.testTag("discover-downloads"))
+        GlyphButton(Glyph.DownloadManager, stringResource(R.string.download_manager), downloads, Modifier.testTag("discover-downloads"))
         GlyphButton(Glyph.Puzzle, stringResource(R.string.plugin_management), plugins, Modifier.testTag("discover-plugins"))
     }
     TrackedColumn(contentPadding = PaddingValues(bottom = bottom + 8.dp)) {

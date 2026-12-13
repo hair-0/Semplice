@@ -39,6 +39,8 @@ import app.semplice.player.downloads.DownloadStage
 @Composable
 internal fun DownloadsScene(model: MainViewModel, bottom: Dp) {
     val tasks by model.pluginDownloads.collectAsStateWithLifecycle()
+    val publications by model.coverPublications.collectAsStateWithLifecycle(emptyList())
+    val byTrack = remember(publications) { publications.associateBy { it.trackKey } }
     val historyCount by model.downloadHistoryCount.collectAsStateWithLifecycle(0)
     val config by model.settings.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -72,8 +74,9 @@ internal fun DownloadsScene(model: MainViewModel, bottom: Dp) {
                 Modifier.testTag("download-edit-records"), enabled = tasks.isNotEmpty())
         }
     }
+    if (!editing && publications.isNotEmpty()) DownloadPictureChecks(model, publications)
     LibraryItems(active + history, bottom, { it.trackId }, Modifier.fillMaxWidth().testTag("plugin-downloads"),
-        empty = { EmptyScene(Glyph.Download, stringResource(R.string.download_empty)) },
+        empty = { EmptyScene(Glyph.DownloadManager, stringResource(R.string.download_empty)) },
         header = if (active.isEmpty()) null else ({ Text(stringResource(R.string.download_in_progress),
             Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.caption, color = supportingColor()) })) { task ->
             val state = task.state
@@ -86,7 +89,7 @@ internal fun DownloadsScene(model: MainViewModel, bottom: Dp) {
                     Text(task.title, Modifier.weight(1f), style = MaterialTheme.typography.subtitle1)
                     if (!editing && state !in activeStages) {
                         val pinned = ranks[task.trackId]?.pinned == true
-                        if (pinned) GlyphIcon(Glyph.StarOn, size = 15.dp)
+                        if (pinned) GlyphIcon(Glyph.Pin, size = 15.dp)
                         PinOnlyMenu(pinned) { model.togglePin(scope, task.trackId) }
                     }
                 }
@@ -120,6 +123,9 @@ internal fun DownloadsScene(model: MainViewModel, bottom: Dp) {
                             TextButton(onClick = { model.playDownload(task) }) { Text(stringResource(R.string.play)) }
                         DownloadStage.FINISHING -> Unit
                     }
+                }
+                if (state == DownloadStage.COMPLETE) byTrack[task.trackKey]?.let { row ->
+                    SourcePictureStatus(row)
                 }
                 if (app.semplice.player.downloads.CommonsAudio.selectedPage(task.url) != null) {
                     Text(stringResource(R.string.commons_source), style = MaterialTheme.typography.caption)

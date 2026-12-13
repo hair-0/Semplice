@@ -11,6 +11,7 @@ import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.room.withTransaction
 import app.semplice.player.data.SempliceDatabase
+import app.semplice.player.sempliceGraph
 import app.semplice.player.data.ScanExclusion
 import app.semplice.player.data.ListMode
 import app.semplice.player.data.ListRank
@@ -51,6 +52,9 @@ class LibraryRepository(
     val favorites = dao.favoriteIds().map(List<String>::toSet)
     val playlists = dao.playlists()
     val folders = dao.musicFolders()
+    internal val folderCounts = dao.folderCounts().map { rows -> rows.associate { it.folderUri to it.count } }
+    internal val removedCount = dao.hiddenCount()
+    internal fun removedSongs(query: String) = dao.removedSongs(searchPattern(query))
     private val mutableFolderReports = MutableStateFlow(emptyMap<String, FolderScanReport>())
     internal val folderReports = mutableFolderReports.asStateFlow()
     private val mutableMetadataChanges = MutableSharedFlow<Track>(extraBufferCapacity = 8)
@@ -133,12 +137,16 @@ class LibraryRepository(
 
     fun tracks(selection: TrackSelection, initialOffset: Int? = null): Flow<PagingData<Track>> {
         val indexable = selection.filter == TrackFilter.ALL && selection.query.isEmpty() && selection.order in setOf(TrackOrder.TITLE, TrackOrder.ARTIST, TrackOrder.RECENT)
-        return Pager(if (indexable) indexedConfig else pagingConfig, initialKey = initialOffset.takeIf { indexable }) {
+        // Room can seek to an absolute row in filtered results and playlists too. A
+        // rail/locate jump needs placeholders or an offset past the first page is lost.
+        val seekable = indexable || initialOffset != null
+        return Pager(if (seekable) indexedConfig else pagingConfig, initialKey = initialOffset) {
             when {
                 indexable && selection.order == TrackOrder.TITLE -> dao.indexedTitle()
                 indexable && selection.order == TrackOrder.RECENT -> dao.indexedRecent()
                 indexable -> dao.indexedArtist()
-                selection.filter == TrackFilter.PLAYLIST -> dao.playlistTracks(selection.key.toLong(), selection.order.name, selection.scope)
+                selection.filter == TrackFilter.PLAYLIST -> dao.playlistTracks(selection.key.toLong(), selection.order.name,
+                    selection.scope, searchPattern(selection.query))
                 else -> dao.tracks(selection.filter.name, selection.key, searchPattern(selection.query), selection.order.name, selection.scope)
             }
         }.flow
@@ -147,10 +155,19 @@ class LibraryRepository(
     fun alphabet(order: TrackOrder): Flow<Map<String, Int>> =
         (if (order == TrackOrder.ARTIST) dao.artistBuckets() else dao.titleBuckets()).map(::alphabetPositions)
 
+    internal fun collectionAlphabet(selection: TrackSelection): Flow<Map<String, Int>> {
+        val pattern = searchPattern(selection.query)
+        val buckets = if (selection.filter == TrackFilter.PLAYLIST)
+            dao.playlistSections(selection.key.toLong(), pattern, selection.scope)
+        else dao.trackSections(selection.filter.name, selection.key, pattern, selection.scope)
+        return buckets.map { alphabetPositions(it) - "-" }
+    }
+
     fun groups(filter: TrackFilter) = dao.groups(filter.name)
 
     suspend fun queueTracks(selection: TrackSelection): List<Track> =
-        if (selection.filter == TrackFilter.PLAYLIST) dao.playlistTracksForQueue(selection.key.toLong(), selection.order.name, selection.scope)
+        if (selection.filter == TrackFilter.PLAYLIST) dao.playlistTracksForQueue(selection.key.toLong(), selection.order.name,
+            selection.scope, searchPattern(selection.query))
         else dao.tracksForQueue(selection.filter.name, selection.key, searchPattern(selection.query), selection.order.name, selection.scope)
 
     suspend fun rankOf(id: String, selection: TrackSelection): Int =
@@ -212,6 +229,7 @@ class LibraryRepository(
             scanLock.withLock {
                 db.withTransaction {
                     val old = dao.track(id) ?: return@withTransaction null
+                    if (written && writtenFields?.isEmpty() == true) return@withTransaction old
                     val saved = dao.overrideFor(id)
                     val original = saved?.originalTags() ?: old.tags()
                     if (tags == null) {
@@ -253,7 +271,10 @@ class LibraryRepository(
         resolver.releasePersistableUriPermission(uri, read or write)
     }
 
-    suspend fun importDocument(uri: Uri) = withContext(Dispatchers.IO) {
+    suspend fun importDocument(uri: Uri) = importDocument(uri, null)
+
+    /** Regranting a track must never silently add a different file with a similar name. */
+    internal suspend fun importDocument(uri: Uri, expectedTrackId: String?) = withContext(Dispatchers.IO) {
         scanLock.withLock {
             require(uri.scheme == ContentResolver.SCHEME_CONTENT)
             val resolver = context.contentResolver
@@ -270,6 +291,7 @@ class LibraryRepository(
                         ?: dao.admittedDocuments().firstOrNull { item -> item.documentUri?.let { documentKey(Uri.parse(it)) } == key }?.id
                 }
                 if (knownDoc != null) track = track.copy(id = knownDoc)
+                if (expectedTrackId != null && track.id != expectedTrackId) throw WrongAudio()
                 val previous = dao.track(track.id)
                 db.withTransaction {
                     dao.unhide(track.id, documentKey(uri).orEmpty())
@@ -337,7 +359,7 @@ class LibraryRepository(
                 }.toMap()
                 val hidden = dao.hiddenSongs()
                 val hiddenIds = hidden.mapTo(hashSetOf()) { it.id }
-                val hiddenDocs = hidden.mapTo(hashSetOf()) { it.documentKey }
+                val hiddenDocs = hidden.associateBy { it.documentKey }
                 var added = 0
                 val tracks = LinkedHashMap<String, Track>()
                 val entries = LinkedHashMap<String, FolderAudio>()
@@ -347,7 +369,14 @@ class LibraryRepository(
                     rules.blocks(path, grant.authority, lineage).also { if (it) skipped++ }
                 }) { doc, parent, lineage ->
                     val docKey = documentKey(doc) ?: run { failed++; return@scanTree }
-                    if (!seen.add(docKey) || docKey in hiddenDocs) return@scanTree
+                    if (!seen.add(docKey)) return@scanTree
+                    // Re-authorizing a removed folder or adding an overlapping tree may
+                    // create a new usable source. Retain it without bringing the song back.
+                    hiddenDocs[docKey]?.let { removed ->
+                        entries[docKey] = FolderAudio(uri, docKey, doc.toString(), removed.id, Json.encodeToString(lineage))
+                        skipped++
+                        return@scanTree
+                    }
                     val audio = try {
                         index.readDocument(doc)
                     } catch (e: CancellationException) {
@@ -362,7 +391,11 @@ class LibraryRepository(
                     }
                     if (rules.blocks(audio.folder, doc.authority, lineage)) { skipped++; return@scanTree }
                     val id = previousInFolder[docKey]?.trackId ?: idsByDocument[docKey] ?: dao.refByDocument(docKey)?.trackId ?: audio.id
-                    if (id in hiddenIds || docKey in hiddenDocs) { skipped++; return@scanTree }
+                    if (id in hiddenIds) {
+                        entries[docKey] = FolderAudio(uri, docKey, doc.toString(), id, Json.encodeToString(lineage))
+                        skipped++
+                        return@scanTree
+                    }
                     val old = dao.track(id)
                     if (!tracks.containsKey(id) && old?.available != true) added++
                     val source = audio.copy(id = id, documentUri = old?.documentUri,
@@ -412,6 +445,15 @@ class LibraryRepository(
     private fun treeReadGrants(): Map<Pair<String, String>, Uri> = context.contentResolver.persistedUriPermissions
         .mapNotNull { grant -> treeKey(grant.uri)?.takeIf { grant.isReadPermission }?.let { it to grant.uri } }.toMap()
 
+    /** Keep the user's existing tags, visibility and folder relationships during picture repair. */
+    internal suspend fun refreshEmbeddedCover(track: Track) = withContext(Dispatchers.IO) {
+        scanLock.withLock {
+            val current = dao.track(track.id)?.takeIf { it.uri == track.uri } ?: return@withLock
+            val indexed = index.readMedia(Uri.parse(current.uri)) ?: return@withLock
+            dao.upsertTracks(listOf(current.copy(size = indexed.size, dateModified = indexed.dateModified)))
+        }
+    }
+
     suspend fun indexPublished(uri: Uri): Track = withContext(Dispatchers.IO) {
         scanLock.withLock {
             val track = index.readMedia(uri) ?: error("Published audio is not indexed")
@@ -440,17 +482,18 @@ class LibraryRepository(
         return raw.withTags(TrackTags(edit.title ?: original.title, edit.artist ?: original.artist, edit.album ?: original.album))
     }
 
-    internal suspend fun parentDocument(id: String): Uri? {
-        val ref = dao.parentRef(id) ?: return null
-        val parent = ancestorIds(ref.ancestorIds).lastOrNull() ?: return null
-        return DocumentsContract.buildDocumentUriUsingTree(Uri.parse(ref.folderUri), parent)
-    }
+    internal suspend fun sourceDocuments(id: String) = dao.refsFor(listOf(id))
+
     val hiddenSongs = dao.hidden()
     internal suspend fun hideTrack(track: Track) = scanLock.withLock {
+        require(!track.id.startsWith("plugin:"))
         db.withTransaction {
-            val key = documentKey(Uri.parse(track.documentUri ?: track.uri)) ?: dao.folderDocuments(track.id).firstOrNull()?.let { documentKey(Uri.parse(it)) }.orEmpty()
-            dao.hide(HiddenSong(track.id, key, track.title))
-            dao.markUnavailable(track.id)
+            val current = checkNotNull(dao.track(track.id))
+            check(current.available)
+            val key = documentKey(Uri.parse(current.documentUri ?: current.uri))
+                ?: dao.folderDocuments(current.id).firstOrNull()?.let { documentKey(Uri.parse(it)) }.orEmpty()
+            dao.hide(HiddenSong(current.id, key, current.title))
+            dao.markUnavailable(current.id)
         }
     }
     internal suspend fun deletedFile(track: Track) = withContext(Dispatchers.IO) {
@@ -464,17 +507,70 @@ class LibraryRepository(
                 dao.deleteFavorite(Favorite(track.id))
                 dao.removeOverride(track.id)
                 organization.deleteRecordingDetails(track.id)
-                dao.unhide(track.id, documentKey(Uri.parse(track.documentUri ?: track.uri)).orEmpty())
+                dao.clearRemoved(listOf(track.id))
                 dao.deleteTrack(track.id)
             }
+            context.sempliceGraph.covers.updateSource(track.id, null)
             track.documentUri?.let(Uri::parse)?.takeUnless(DocumentsContract::isTreeUri)?.let {
                 runCatching { releaseAudioGrant(context.contentResolver, it) }
             }
         }
     }
-    internal suspend fun restoreHidden(song: HiddenSong) {
-        scanLock.withLock { dao.unhide(song.id, song.documentKey) }
-        refreshNow()
+    internal suspend fun restoreHidden(song: HiddenSong) = restoreHidden(setOf(song.id))
+
+    /** Probe only the requested entries. Leave failures in the removed list with a repair action. */
+    internal suspend fun restoreHidden(ids: Set<String>): Map<String, SourceProblem> = withContext(Dispatchers.IO) {
+        scanLock.withLock {
+            val resolver = context.contentResolver
+            val direct = resolver.persistedUriPermissions.filter { it.isReadPermission }.mapTo(hashSetOf()) { it.uri.toString() }
+            val trees = treeReadGrants()
+            val active = dao.folderRows().filter { it.hasAccess && treeKey(Uri.parse(it.uri)) in trees }
+                .mapTo(hashSetOf()) { it.uri }
+            val rules = ScanRules(organization.exclusionRows(), resolver)
+            val published = dao.publishedIds().toSet()
+            val failures = mutableMapOf<String, SourceProblem>()
+            ids.chunked(128).forEach { batch ->
+                val refs = dao.refsFor(batch).filter { it.folderUri in active }.groupBy { it.trackId }
+                val tracks = dao.removedTracks(batch).associateBy { it.id }
+                val restored = mutableListOf<Track>()
+                for (id in batch) {
+                    currentCoroutineContext().ensureActive()
+                    val track = tracks[id]
+                    if (track == null || id.startsWith("plugin:")) {
+                        failures[id] = SourceProblem.MISSING
+                        continue
+                    }
+                    val original = Uri.parse(track.uri)
+                    val locations = buildList {
+                        if ((track.ownedByApp || id in published) && original.authority == MediaStore.AUTHORITY) {
+                            add(original to emptyList<String>())
+                        }
+                        track.documentUri?.takeIf { it in direct }?.let {
+                            val uri = Uri.parse(it)
+                            add(uri to listOfNotNull(documentId(uri)))
+                        }
+                        refs[id].orEmpty().forEach { ref ->
+                            val uri = Uri.parse(ref.documentUri)
+                            add(uri to (ancestorIds(ref.ancestorIds) + listOfNotNull(documentId(uri))))
+                        }
+                    }
+                    var problem = SourceProblem.ACCESS
+                    val source = locations.firstOrNull { (uri, lineage) ->
+                        val issue = if (rules.blocks(track.folder, uri.authority, lineage, uri)) SourceProblem.EXCLUDED
+                            else resolver.checkAudioSource(uri)
+                        if (issue != null) problem = issue
+                        issue == null
+                    }
+                    if (source == null) failures[id] = problem
+                    else restored += track.copy(uri = source.first.toString(), available = true)
+                }
+                if (restored.isNotEmpty()) db.withTransaction {
+                    dao.upsertTracks(restored)
+                    dao.clearRemoved(restored.map { it.id })
+                }
+            }
+            failures
+        }
     }
 
     suspend fun toggleFavorite(id: String) {
@@ -497,6 +593,10 @@ class LibraryRepository(
     suspend fun renamePlaylist(id: Long, name: String) = dao.renamePlaylist(id, playlistName(name))
     suspend fun deletePlaylist(id: Long) = dao.deletePlaylist(id)
     suspend fun removeFromPlaylist(id: Long, trackId: String) = dao.removeFromPlaylist(id, trackId)
+
+    internal suspend fun removePlaylistMembers(id: Long, tracks: Set<String>) = db.withTransaction {
+        tracks.chunked(500).forEach { dao.removePlaylistMembers(id, it) }
+    }
     internal suspend fun savePlayingToPlaylist(song: app.semplice.player.playback.QueueSong, playlist: Long?, name: String?) = db.withTransaction {
         val id = playlist ?: dao.createPlaylist(Playlist(name = playlistName(requireNotNull(name))))
         require(dao.playlistExists(id))

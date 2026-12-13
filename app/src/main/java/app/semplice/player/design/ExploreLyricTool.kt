@@ -41,7 +41,7 @@ internal fun ExploreLyricTool(model: MainViewModel, track: Track, initial: Libra
             catch (e: Exception) { err = e.aiMessage } finally { busy = false }
         }
     }
-    val close = { if (!busy) dismiss() }
+    val close = { scope.coroutineContext[kotlinx.coroutines.Job]?.cancel(); dismiss() }
     GlassAlert(close, title = { ScriptText(stringResource(if (formatOnly) R.string.lyric_ai_format else initial.label)) }, text = {
         TrackedColumn(Modifier.fillMaxWidth().heightIn(max = 440.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             item {
@@ -73,10 +73,14 @@ internal fun ExploreLyricTool(model: MainViewModel, track: Track, initial: Libra
         model.saveTrackDraft(track.id, lines)
         dismiss()
     } }, enabled = !busy && lines.isNotEmpty() && original != null && lines != original) { ScriptText(stringResource(R.string.save)) } },
-        dismissButton = { TextButton(close, enabled = !busy) { ScriptText(stringResource(R.string.cancel)) } })
-    if (consent) ConfirmDialog(stringResource(R.string.lyric_ai_transcribe), stringResource(R.string.lyric_transcribe_consent, track.title),
+        dismissButton = { TextButton(close) { ScriptText(stringResource(R.string.cancel)) } })
+    val speech = currentSpeech(model)
+    if (consent && speech != null && !speech.saved) {
+        LaunchedEffect(consent) { consent = false; err = R.string.ai_audio_configure }
+    } else if (consent && speech != null && original != null) ConfirmDialog(stringResource(R.string.lyric_ai_transcribe),
+        stringResource(R.string.lyric_transcribe_consent, track.title, speech.destination),
         { consent = false }, { consent = false; run {
-            val heard = model.transcribeTrack(track)
+            val heard = model.transcribeTrack(track, speech.identity)
             val result = if (align) alignToRecording(lines, heard) else heard
             if (align && result == lines) throw AiFailure(AiIssue.SOURCE)
             lines = result

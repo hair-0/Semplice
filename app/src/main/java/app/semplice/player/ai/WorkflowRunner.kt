@@ -22,7 +22,7 @@ internal class WorkflowRunner(
     private val scope: CoroutineScope,
     private val tools: AiLibraryTools = model.aiTools,
     private val searchLyrics: suspend (Track) -> MatchedLyrics? = model::findTrackLyricMatch,
-    private val transcribe: suspend (Track) -> List<LyricLine> = model::transcribeTrack,
+    private val transcribe: (suspend (Track) -> List<LyricLine>)? = null,
 ) {
     private val dao = db.workflows()
     val batch = dao.batch()
@@ -57,7 +57,7 @@ internal class WorkflowRunner(
             val found = model.library.availableByIds(chunk)
             chunk.mapNotNull(found::get)
         }
-        dao.start(WorkflowBatch(recipe = Json.encodeToString(recipe), audioConsent = consent),
+        dao.start(WorkflowBatch(recipe = Json.encodeToString(recipe.copy(translationDestination = null)), audioConsent = consent),
             tracks.mapIndexed { i, track -> WorkflowItem(track.id, i, track.title) })
         proceed = true
         work()
@@ -70,9 +70,26 @@ internal class WorkflowRunner(
         proceed = true
         work()
     }
-    fun retry(id: String) = command {
+    fun retry(id: String, translationDestination: String? = null, useExistingOnly: Boolean = false) = command {
         val row = dao.item(id) ?: return@command
         if (row.stage != "PROBLEM") return@command
+        if (translationDestination != null || useExistingOnly) {
+            val batch = dao.current() ?: return@command
+            val recipe = Json.decodeFromString<WorkflowRecipe>(batch.recipe)
+            require(recipe.needsTranslation && recipe.steps.getOrNull(row.step) == WorkflowStep.LANGUAGE)
+            if (translationDestination != null) {
+                val profile = tools.profiles.activeInfo()
+                require(profile.configured && profile.translationDestination == translationDestination)
+            }
+            // Never persist authorization in the recipe. This invocation is scoped to this step of this song.
+            proceed = true
+            guarded(row) {
+                prepare(row.copy(stage = "PENDING", inFlight = null, message = ""), recipe, batch.audioConsent,
+                    translationDestination, useExistingOnly)
+            }
+            work()
+            return@command
+        }
         val saved = dao.draft(id)
         if (saved != null && (row.message == "CHANGED" || row.inFlight?.startsWith("SAVE/") == true)) {
             // Keep completed model results. Reconcile only outstanding proposals against the file as it is now.
@@ -167,14 +184,40 @@ internal class WorkflowRunner(
             db.library().overrideFor(track.id) != null, model.languages.own(track.id), model.lyrics.sidecarStamp(document))
     }
 
-    private suspend fun prepare(row: WorkflowItem, recipe: WorkflowRecipe, consent: Boolean) {
+    private suspend fun prepare(row: WorkflowItem, recipe: WorkflowRecipe, consent: Boolean,
+        confirmedDestination: String? = null, useExistingOnly: Boolean = false) {
         val original = track(row.trackId)
         val draft = dao.draft(row.trackId) ?: SongDraft(snapshot(original)).also { dao.checkpoint(row, it) }
         if (row.step < recipe.steps.size) {
             val step = recipe.steps[row.step]
             val next = row.copy(inFlight = step.name)
             dao.update(next)
-            val updated = runStep(step, recipe, consent, original.withTags(draft.tags), draft)
+            val staged = original.withTags(draft.tags)
+            val updated = if (step == WorkflowStep.LANGUAGE && recipe.needsTranslation) {
+                val mode = recipe.language
+                val lang = mode.target
+                val existing = model.languages.equivalents(original.id, draft.tags.title, draft.lines, lang)
+                val choice = if (lang == TextLanguage.CHINESE && draft.pendingTranslations == null &&
+                    draft.lines.indices.any { draft.lines[it].text.isNotBlank() && existing[it].isBlank() })
+                    model.publishedLyrics(original.id, draft.tags.title, draft.lines, staged)
+                        .verifiedFill(existing) else null
+                val published = draft.pendingTranslations ?: choice?.lines ?: emptyList()
+                val source = draft.translationOrigin ?: choice?.references?.keys?.joinToString("+")
+                val pending = draft.copy(pendingTranslations = published, translationOrigin = source)
+                // The decision can survive process death. Never repeat the lookup or store a grant.
+                if (pending != draft) dao.checkpoint(next, pending)
+                if (!foreground || !proceed) {
+                    dao.update(row.copy(stage = "PENDING", inFlight = null))
+                    return
+                }
+                val translated = tools.translateForBatch(model.languages, original.id, draft.tags.title, draft.lines, lang,
+                    confirmedDestination, published, !mode.mode.bilingual, useExistingOnly)
+                if (useExistingOnly && translated.drop(1).all(String::isBlank)) {
+                    draft.copy(notes = draft.notes + step, pendingTranslations = null)
+                } else pending.copy(language = mode, translated = translated, translationTitle = draft.tags.title,
+                    translationLines = draft.lines, pendingTranslations = null, needsReview = draft.needsReview ||
+                        draft.before.languageMode != null || model.languages.available(original.id, draft.tags.title, lang))
+            } else runStep(step, recipe, consent, staged, draft)
             dao.checkpoint(row.copy(step = row.step + 1, message = ""), updated)
             return
         }
@@ -190,7 +233,7 @@ internal class WorkflowRunner(
         fun missing() = d.copy(notes = d.notes + step)
         suspend fun transcript(): List<LyricLine> {
             require(consent && recipe.needsAudio)
-            return d.heard ?: transcribe(track)
+            return d.heard ?: transcribe?.invoke(track) ?: model.transcribeTrack(track, recipe.speechDestination.orEmpty())
         }
         return when (step) {
             WorkflowStep.METADATA, WorkflowStep.COVER -> {
@@ -227,12 +270,8 @@ internal class WorkflowRunner(
                     notes = if (aligned == d.lines) d.notes + step else d.notes)
             }
             WorkflowStep.LANGUAGE -> {
-                val target = recipe.language
-                val translated = if (target.mode.language == TextLanguage.ORIGINAL) null else
-                    tools.translate(d.tags.title, d.lines, if (target == WorkflowLanguage.JAPANESE) "Japanese" else "Chinese")
-                d.copy(language = target, translated = translated, translationTitle = d.tags.title, translationLines = d.lines,
-                    needsReview = d.needsReview || d.before.languageMode != null ||
-                        (translated != null && model.languages.available(track.id, d.tags.title, target.mode.language)))
+                check(recipe.language.target == TextLanguage.ORIGINAL)
+                d.copy(language = recipe.language, needsReview = d.needsReview || d.before.languageMode != null)
             }
         }
     }
@@ -283,9 +322,10 @@ internal class WorkflowRunner(
                 }
                 DraftField.LYRICS in fields -> if (!model.saveTrackDraft(row.trackId, draft.lines, LyricBaseline(expected.lines, expected.sidecarStamp))) localOnly = true
                 DraftField.LANGUAGE in fields -> {
-                    val mode = requireNotNull(draft.language).mode
-                    draft.translated?.let { model.languages.save(track.id, tags.title, expected.lines, mode.language, it) }
-                    model.languages.choose(track.id, mode)
+                    val language = requireNotNull(draft.language)
+                    draft.translated?.let { model.languages.save(track.id, tags.title, expected.lines, language.target, it,
+                        origin = draft.translationOrigin ?: "AI") }
+                    model.languages.choose(track.id, language.mode)
                 }
             }
             val after = snapshot(track(row.trackId))

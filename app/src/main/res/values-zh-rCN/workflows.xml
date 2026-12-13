@@ -17,8 +17,9 @@
     <string name="workflow_finish">结束批次</string>
     <string name="workflow_cancel">放弃未完成的任务</string>
     <string name="workflow_cancel_hint">放弃本批次待处理的草稿？已保存的修改会保留。</string>
-    <string name="workflow_audio">将所选音频发送到 OpenAI？</string>
-    <string name="workflow_audio_hint">听写和时间轴对齐可能会把这 %1$d 首歌曲的音频发送到已配置的 OpenAI 听写服务，并产生费用。</string>
+    <string name="workflow_audio">确认批量处理的数据发送范围</string>
+    <string name="workflow_translation_offline">AI 翻译暂不可用。可以保留已找到的译文，缺少翻译的行留空。</string>
+    <string name="workflow_audio_hint">本批次的 %1$d 首歌曲可能发送给 %2$s 听写或对齐，可能产生费用。</string>
     <string name="workflow_queued">等待处理</string>
     <string name="workflow_review">核对修改</string>
     <string name="workflow_problem">需要处理</string>

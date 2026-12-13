@@ -1,0 +1,38 @@
+<resources>
+    <string name="lookup_translation">查找在线译文</string>
+    <string name="undo_translation">撤销上次译文修改</string>
+    <string name="translation_reverted">已恢复上一版译文。</string>
+    <string name="lyric_quick_language">切换简繁或双语对照，长按查看译文选项。</string>
+    <string name="translation_disabled">在线歌词或全部歌词来源已关闭。</string>
+    <string name="translation_unavailable">部分歌词源暂时不可用，可稍后重试。</string>
+    <string name="translation_incomplete">已有译文将保留，只发送缺少翻译的行。</string>
+    <plurals name="translation_confirm">
+        <item quantity="other">确定将这首歌中缺少翻译的 %1$d 行交给 %2$s 吗？结果会缓存在本机。</item>
+    </plurals>
+    <string name="translation_send_title">本次也会发送尚未翻译的歌名。</string>
+    <string name="translate_one">翻译本曲 (beta)</string>
+    <string name="translation_missing">未找到与原词匹配的中文译文。</string>
+    <string name="compare_translation">对比译文</string>
+    <string name="translation_preview">按行核对后选择应用方式，保留原词和时间轴。</string>
+    <string name="translation_uncertain">版本或原文可能不同，请逐行核对后再应用。</string>
+    <string name="translation_current">现有 · %1$s</string>
+    <string name="translation_candidate">在线 · %1$s</string>
+    <string name="translation_identical">可匹配的行与当前译文相同。</string>
+    <string name="translation_fill">只补缺失（%1$d）</string>
+    <string name="translation_selected">替换选中（%1$d）</string>
+    <string name="translation_replace_all">替换全部匹配行</string>
+    <plurals name="translation_replace_warning">
+        <item quantity="other">确定替换 %1$d 行译文吗？未匹配的行保持原样，可撤销上一次修改。</item>
+    </plurals>
+    <string name="translation_skip">跳过在线译文</string>
+    <string name="desktop_resize_hint">解锁后拖动右下角调整窗口大小，拖动歌词移动。</string>
+    <string name="desktop_reset_size">重置窗口大小及位置</string>
+    <string name="desktop_highlight">播放高亮</string>
+    <string name="desktop_highlight_hint">有逐字时间时按进度高亮，否则高亮当前行。</string>
+    <string name="desktop_highlight_color">高亮颜色</string>
+    <string name="workflow_confirm_translation">本曲有未翻译的内容，需要单独确认。</string>
+    <string name="workflow_translation_prompt">仅发送本曲缺少译文的原文给 %1$s。若方案包括歌名翻译，还会发送未译的歌名。其他歌曲会单独询问。</string>
+    <string name="workflow_single_title">翻译本曲 (beta)</string>
+    <string name="translation_existing_only">只使用已有和在线译文</string>
+    <string name="translation_title_only">只将这首歌的歌名发送给 %1$s 翻译吗？结果会缓存在本机。</string>
+</resources>

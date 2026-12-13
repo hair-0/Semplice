@@ -38,10 +38,10 @@ import java.io.File
     }
     TrackedColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = bottom + 12.dp)) {
         if (backup) {
-            item { SettingRow(stringResource(R.string.export_config), stringResource(R.string.backup_hint), Glyph.Share, "backup-export") {
+            item { SettingRow(stringResource(R.string.export_config), stringResource(R.string.backup_hint), Glyph.ExportConfig, "backup-export") {
                 save.launch("Semplice-" + java.time.LocalDate.now() + ".zip")
             } }
-            item { SettingRow(stringResource(R.string.restore_config), null, Glyph.Import, "backup-restore") {
+            item { SettingRow(stringResource(R.string.restore_config), null, Glyph.Restore, "backup-restore") {
                 open.launch(arrayOf("application/zip", "application/octet-stream"))
             } }
         } else {

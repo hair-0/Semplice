@@ -1,0 +1,40 @@
+<resources>
+    <string name="lookup_translation">Find online translations</string>
+    <string name="undo_translation">Undo last translation change</string>
+    <string name="translation_reverted">Previous translation restored.</string>
+    <string name="lyric_quick_language">Switch Chinese script or bilingual lyrics. Hold for translation options.</string>
+    <string name="translation_disabled">Online lyrics or all sources are off.</string>
+    <string name="translation_unavailable">Some lyric sources could not be reached. You can try again later.</string>
+    <string name="translation_incomplete">Existing translations will be kept. Only untranslated lines will be sent.</string>
+    <plurals name="translation_confirm">
+        <item quantity="one">Send %1$d untranslated line from this song to %2$s? The result will be cached locally.</item>
+        <item quantity="other">Send %1$d untranslated lines from this song to %2$s? The result will be cached locally.</item>
+    </plurals>
+    <string name="translation_send_title">The song title will also be sent.</string>
+    <string name="translate_one">Translate this song (beta)</string>
+    <string name="translation_missing">No matching Chinese translation found.</string>
+    <string name="compare_translation">Compare translations</string>
+    <string name="translation_preview">Only checked or missing lines will change. Your timing will stay intact.</string>
+    <string name="translation_uncertain">The recording or lyrics may differ. Check the matched lines before applying.</string>
+    <string name="translation_current">Current · %1$s</string>
+    <string name="translation_candidate">Online · %1$s</string>
+    <string name="translation_identical">No changes in matched lines.</string>
+    <string name="translation_fill">Fill missing lines (%1$d)</string>
+    <string name="translation_selected">Replace selected lines (%1$d)</string>
+    <string name="translation_replace_all">Replace all matched lines</string>
+    <plurals name="translation_replace_warning">
+        <item quantity="one">Replace the translation on %1$d line? Unmatched lines stay intact. You can undo the last change.</item>
+        <item quantity="other">Replace translations on %1$d lines? Unmatched lines stay intact. You can undo the last change.</item>
+    </plurals>
+    <string name="translation_skip">Skip this source</string>
+    <string name="desktop_resize_hint">Drag the lower-right grip to resize the unlocked window. Drag the text to move it.</string>
+    <string name="desktop_reset_size">Reset window size and position</string>
+    <string name="desktop_highlight">Playback highlight</string>
+    <string name="desktop_highlight_hint">Highlight timed words when available, otherwise highlight the current line.</string>
+    <string name="desktop_highlight_color">Highlight color</string>
+    <string name="workflow_confirm_translation">Translation needs your approval for this song.</string>
+    <string name="workflow_translation_prompt">Send only untranslated lines to %1$s? If title translation is enabled, the untranslated title is also sent. Other songs will ask separately.</string>
+    <string name="workflow_single_title">Translate this song (beta)</string>
+    <string name="translation_existing_only">Use only existing and online translations</string>
+    <string name="translation_title_only">Send only this song title to %1$s for translation? The result will be cached locally.</string>
+</resources>

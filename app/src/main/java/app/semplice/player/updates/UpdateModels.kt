@@ -23,12 +23,16 @@ internal data class StableVersion(val major: Int, val minor: Int, val patch: Int
     }
 }
 
-internal data class InstalledVersion(val number: StableVersion, val beta: Boolean = false) {
-    fun precedes(release: StableVersion) = number < release || (beta && number == release)
+internal data class InstalledVersion(val number: StableVersion, val preview: Boolean = false) {
+    fun precedes(release: StableVersion) = number < release || (preview && number == release)
 
     companion object {
         fun parse(value: String): InstalledVersion? =
-            StableVersion.parse(value.removeSuffix("-beta"))?.let { InstalledVersion(it, value.endsWith("-beta")) }
+            when {
+                value.endsWith("-beta") || value.endsWith("-gamma") ->
+                    StableVersion.parse(value.substringBeforeLast('-'))?.let { InstalledVersion(it, preview = true) }
+                else -> StableVersion.parse(value)?.let { InstalledVersion(it) }
+            }
     }
 }
 

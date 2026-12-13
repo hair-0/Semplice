@@ -36,6 +36,32 @@ class CoverCache(private val context: Context) {
     internal fun revision(id: String) = revisions.map { it[id] ?: 0L }.distinctUntilChanged()
     private fun changed(id: String) = revisions.update { it + (id to ((it[id] ?: 0L) + 1)) }
 
+    internal fun invalidate(id: String) = changed(id)
+
+    private fun sourceFile(id: String) = File(File(context.filesDir, "source-covers"), file(id).nameWithoutExtension + ".jpg")
+    internal suspend fun hasSource(id: String) = withContext(io) { sourceFile(id).isFile }
+
+    // A source fallback is distinct from a manually chosen cover. A future embedded
+    // picture takes precedence, and clearing a user override can reveal the source.
+    internal suspend fun updateSource(id: String, bytes: ByteArray?) = withContext(io) {
+        edits.withLock {
+            val target = sourceFile(id)
+            val atomic = AtomicFile(target)
+            if (bytes == null) atomic.delete() else {
+                check(target.parentFile?.let { it.isDirectory || it.mkdirs() } == true)
+                val output = atomic.startWrite()
+                try {
+                    output.write(bytes)
+                    atomic.finishWrite(output)
+                } catch (e: Exception) {
+                    atomic.failWrite(output)
+                    throw e
+                }
+            }
+            changed(id)
+        }
+    }
+
     internal suspend fun hasOverride(id: String) = withContext(io) { file(id).isFile }
 
     internal suspend fun setOverride(id: String, uri: Uri) =
@@ -91,31 +117,50 @@ class CoverCache(private val context: Context) {
     suspend fun load(track: Track, sizePx: Int): Bitmap? {
         loadOverride(track.id, sizePx)?.let { return it }
         val size = sizePx.coerceIn(64, 640)
-        val key = track.id + ":" + track.uri + ":" + track.dateModified + ":" + track.size + ":" + size
+        val key = track.id + ":" + track.uri + ":" + track.dateModified + ":" + track.size + ":" + size + ":" + (revisions.value[track.id] ?: 0L)
         images.get(key)?.let { return it }
         if (misses.get(key) == true) return null
         return withContext(io) {
             images.get(key)?.let { return@withContext it }
             if (misses.get(key) == true) return@withContext null
             val uri = Uri.parse(track.uri)
-            val bitmap = if (track.volume != null && track.documentUri != track.uri) {
+            fun thumbnail() = if (track.volume != null && track.documentUri != track.uri) {
                 runCatching { context.contentResolver.loadThumbnail(uri, Size(size, size), null) }.getOrNull()
             } else null
-            val cover = bitmap ?: embedded(uri, size)
+            val source = sourceFile(track.id)
+            val cover = if (track.ownedByApp || source.isFile) {
+                embedded(uri, size, useTagLib = true) ?: source.takeIf { it.isFile }?.let {
+                    runCatching { decode(AtomicFile(it).readFully(), size) }.getOrNull()
+                } ?: thumbnail()
+            } else thumbnail() ?: embedded(uri, size)
             if (cover == null) misses.put(key, true) else images.put(key, cover)
             cover
         }
     }
 
-    private fun embedded(uri: Uri, size: Int): Bitmap? = runCatching {
+    private fun embedded(uri: Uri, size: Int, useTagLib: Boolean = false): Bitmap? {
+        if (useTagLib) {
+            val artwork = runCatching {
+                val fd = requireNotNull(context.contentResolver.openFileDescriptor(uri, "r"))
+                com.kyant.taglib.TagLib.getPictures(fd.detachFd()).orEmpty().firstOrNull()?.data?.let { decode(it, size) }
+            }.getOrNull()
+            if (artwork != null) return artwork
+        }
+        return runCatching { retrieve(uri)?.let { decode(it, size) } }.getOrNull()
+    }
+
+    private fun retrieve(uri: Uri): ByteArray? {
         val reader = MediaMetadataRetriever()
-        val bytes = try {
+        return try {
             reader.setDataSource(context, uri)
             reader.embeddedPicture
         } finally {
             reader.release()
         }
-        if (bytes == null || bytes.size > 12 * 1024 * 1024) return@runCatching null
+    }
+
+    private fun decode(bytes: ByteArray, size: Int): Bitmap? = runCatching {
+        if (bytes.size > 12 * 1024 * 1024) return@runCatching null
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
         val dimension = maxOf(options.outWidth, options.outHeight)

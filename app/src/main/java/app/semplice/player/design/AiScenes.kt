@@ -152,6 +152,7 @@ internal fun AiSettingsScene(model: MainViewModel, bottom: Dp) {
             if (working) LinearProgressIndicator(Modifier.fillMaxWidth())
             status?.let { Text(stringResource(it), Modifier.padding(bottom = 8.dp), color = supportingColor()) }
         }
+        item { SpeechOptions(model) }
         if (info?.configured == true) item {
             TextButton(onClick = {
                 scope.launch {
@@ -239,16 +240,16 @@ internal fun AiBatchDialog(model: MainViewModel, ids: Set<String>, initialTask: 
     if (writeOffer) GlassAlert(onDismissRequest = { writeOffer = false },
         title = { Text(stringResource(R.string.ai_write_confirm)) },
         text = { Text(stringResource(R.string.ai_write_scope)) },
-        confirmButton = { TextButton({ writeOffer = false; execute(pending, true, true) }) { Text(stringResource(R.string.metadata_save_file)) } },
-        dismissButton = { TextButton({ writeOffer = false; execute(pending, true) }) { Text(stringResource(R.string.metadata_save_local)) } })
+        confirmButton = { MatchAction({ writeOffer = false; execute(pending, true, true) }) { Text(stringResource(R.string.metadata_save_file)) } },
+        dismissButton = { PillAction({ writeOffer = false; execute(pending, true) }) { Text(stringResource(R.string.metadata_save_local)) } })
     GlassAlert(onDismissRequest = { job?.cancel(); onClose() }, title = { Text(stringResource(R.string.ai_tools)) },
         text = {
             Column {
                 Text(stringResource(R.string.ai_batch_privacy), style = MaterialTheme.typography.body2)
                 if (settings?.configured == false) Text(stringResource(R.string.catalog_fallback_hint), color = supportingColor())
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    if (fixedTask) Text(stringResource(task.label), style = MaterialTheme.typography.subtitle2)
-                    else TextButton({ menu = true }, enabled = !running) { Text(stringResource(task.label)) }
+                Column(Modifier.fillMaxWidth()) {
+                    if (fixedTask) ToolGroupHeading(stringResource(task.label))
+                    else PillAction({ menu = true }, enabled = !running) { Text(stringResource(task.label)) }
                     GlassMenu(menu, { menu = false }) {
                         AiTask.entries.forEach { kind ->
                             DropdownMenuItem({
@@ -257,9 +258,9 @@ internal fun AiBatchDialog(model: MainViewModel, ids: Set<String>, initialTask: 
                             }) { Text(stringResource(kind.label)) }
                         }
                     }
-                    TextButton({ execute(tracks.filter { it.id !in outcomes }.ifEmpty { tracks }, false) },
+                    MatchAction({ execute(tracks.filter { it.id !in outcomes }.ifEmpty { tracks }, false) },
                         enabled = tracks.isNotEmpty() && !running,
-                        modifier = Modifier.testTag("ai-run-batch")) { Text(stringResource(R.string.ai_find)) }
+                        modifier = Modifier.fillMaxWidth().testTag("ai-run-batch")) { Text(stringResource(R.string.ai_find)) }
                 }
                 if (running) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (outcomes.isNotEmpty()) Text(stringResource(R.string.ai_progress, outcomes.size, tracks.size),
@@ -277,7 +278,7 @@ internal fun AiBatchDialog(model: MainViewModel, ids: Set<String>, initialTask: 
                             }
                             if (row != null && row.alternatives.size > 1 && !row.applied) {
                                 var choosing by remember { mutableStateOf(false) }
-                                TextButton({ choosing = true }) { Text(stringResource(R.string.choose_recording)) }
+                                MatchAction({ choosing = true }, enabled = !running) { Text(stringResource(R.string.choose_recording)) }
                                 GlassMenu(choosing, { choosing = false }) {
                                     row.alternatives.forEach { candidate -> DropdownMenuItem({
                                         outcomes = outcomes + (track.id to row.copy(candidate = candidate))
@@ -289,7 +290,7 @@ internal fun AiBatchDialog(model: MainViewModel, ids: Set<String>, initialTask: 
                             row?.candidate?.let { AiPreview(model, track, it) }
                             row?.message?.let { message ->
                                 Text(stringResource(message), color = supportingColor(), style = MaterialTheme.typography.caption)
-                                if (row.candidate == null && !running) TextButton({ execute(listOf(track), false) }) {
+                                if (row.candidate == null && !running) PillAction({ execute(listOf(track), false) }) {
                                     Text(stringResource(R.string.retry))
                                 }
                             }
@@ -299,15 +300,22 @@ internal fun AiBatchDialog(model: MainViewModel, ids: Set<String>, initialTask: 
                 }
             }
         },
-        confirmButton = { TextButton({
+        confirmButton = { MatchAction({
             if (task != AiTask.LYRICS && appSettings.writeFileTags) writeOffer = true else execute(pending, true)
         },
             enabled = !running && canApply, modifier = Modifier.testTag("ai-apply-selected")) {
             Text(stringResource(R.string.ai_apply_selected))
         } },
-        dismissButton = { TextButton({ if (running) job?.cancel() else onClose() }) {
+        dismissButton = { PillAction({ if (running) job?.cancel() else onClose() }) {
             Text(stringResource(if (running) R.string.cancel else R.string.done))
         } })
+}
+
+@Composable
+private fun MatchAction(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
+    content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+    androidx.compose.material.Button(onClick, modifier.heightIn(min = 48.dp), enabled,
+        shape = androidx.compose.foundation.shape.CircleShape, elevation = null, content = content)
 }
 
 @Composable

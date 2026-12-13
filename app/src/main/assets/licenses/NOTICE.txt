@@ -44,3 +44,24 @@ Lucide 0.468.0 icons, ISC and MIT. See Lucide.txt.
 Noto Sans SC, Noto Serif SC, Inter and Crimson Text, SIL Open Font License 1.1.
 
 googlevideo 5.2.0 (MIT), Protobuf-ES 2.17.0 (Apache 2.0 and BSD), and XZ for Java 1.10 (0BSD). See googlevideo.txt, Buf.txt and XZ.txt.
+
+Spectrum FFT adapted from https://github.com/nayuki/Nayuki-web-published-code/tree/master/free-small-fft-in-multiple-languages
+Copyright (c) 2020 Project Nayuki (MIT License)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is furnished to do
+so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

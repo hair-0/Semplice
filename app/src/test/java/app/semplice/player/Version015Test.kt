@@ -39,7 +39,8 @@ class Version015Test {
         val xml = """<tt xmlns="http://www.w3.org/ns/ttml" xmlns:m="urn:test"><body><div>
             <p begin="00:01.250"><span>First </span><span>line</span><span m:role="x-translation">译文</span></p>
             <p><span begin="2.75s">Second</span></p></div></body></tt>"""
-        assertEquals(listOf(LyricLine(1250, "First line"), LyricLine(2750, "Second")), parseLyrics(timedText(xml)))
+        assertEquals(listOf(LyricLine(1250, "First line", translation = "译文"), LyricLine(2750, "Second")), parseLyrics(xml))
+        assertEquals(listOf(LyricLine(1250, "First line", translation = "译文"), LyricLine(2750, "Second")), parseLyrics(timedText(xml)))
         assertThrows(IllegalArgumentException::class.java) { timedText("<!DOCTYPE tt><tt/>") }
     }
 

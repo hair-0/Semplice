@@ -16,11 +16,16 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 @Serializable
-internal data class LyricLine(val timeMs: Long?, val text: String)
+internal data class LyricLine(
+    val timeMs: Long?, val text: String, val translation: String? = null,
+    val words: List<LyricWord> = emptyList(), val endMs: Long? = null,
+)
 internal data class LyricSheet(val lines: List<LyricLine> = emptyList(), val imported: Boolean = false) {
     private val cues = lines.mapIndexedNotNull { index, line -> line.timeMs?.let { it to index } }
 
@@ -42,7 +47,16 @@ internal fun validLyricDraft(lines: List<LyricLine>): Boolean {
         val at = it.timeMs
         val valid = it.text.length <= 4_000 && '\u0000' !in it.text && (at == null || at >= previous)
         if (at != null) previous = at
-        valid
+        var next = 0
+        var time = at ?: 0
+        valid && (it.translation?.length ?: 0) <= 4000 && (it.endMs == null || it.endMs >= time) &&
+            it.words.all { word ->
+                val ordered = word.start >= next && word.end > word.start && word.end <= it.text.length &&
+                    word.startMs >= time && (word.endMs == null || word.endMs >= word.startMs)
+                next = word.end
+                time = word.endMs ?: word.startMs
+                ordered
+            }
     }
 }
 
@@ -50,12 +64,14 @@ private val timeTag = Regex("""\[([0-9]{1,4}):([0-9]{2})(?:[.:]([0-9]{1,3}))?]""
 private val offsetTag = Regex("""\[offset:([+-]?[0-9]+)]""", RegexOption.IGNORE_CASE)
 private val otherTag = Regex("""^\[[A-Za-z][A-Za-z0-9]*:.*]$""")
 private const val MAX_LRC = 512 * 1024
+// A compact TTML/LRC grows when per-word offsets are represented as typed JSON records.
+private const val MAX_DRAFT = 4 * 1024 * 1024
 private const val DRAFT_HEADER = "SempliceLyrics/1\n"
 
 internal fun encodeLyricDraft(lines: List<LyricLine>): ByteArray {
     if (!validLyricDraft(lines)) throw IOException("Invalid lyric draft")
     return (DRAFT_HEADER + Json.encodeToString(lines)).encodeToByteArray().also {
-        if (it.size > MAX_LRC) throw IOException("Lyric draft is too large")
+        if (it.size > MAX_DRAFT) throw IOException("Lyric draft is too large")
     }
 }
 
@@ -68,6 +84,9 @@ internal fun decodeLyricDraft(text: String): List<LyricLine>? {
 internal fun parseLyrics(text: String): List<LyricLine> {
     if ('\u0000' in text) return emptyList()
     val clean = text.removePrefix("\uFEFF")
+    if (clean.trimStart().let { it.startsWith("<?xml") || it.startsWith("<tt ") || it.startsWith("<tt>") }) {
+        return runCatching { app.semplice.player.plugins.ttmlLines(clean) }.getOrDefault(emptyList())
+    }
     val offset = offsetTag.find(clean)?.groupValues?.get(1)?.toLongOrNull()?.coerceIn(-86_400_000, 86_400_000) ?: 0L
     val timed = ArrayList<LyricLine>()
     val plain = ArrayList<LyricLine>()
@@ -84,14 +103,13 @@ internal fun parseLyrics(text: String): List<LyricLine> {
             val seconds = match.groupValues[2].toInt()
             if (seconds >= 60) continue
             val ms = (match.groupValues[1].toLong() * 60L + seconds) * 1000L + match.groupValues[3].padEnd(3, '0').toLong()
-            timed.add(LyricLine((ms + offset).coerceAtLeast(0), lyric))
+            val parsed = enhancedLine((ms + offset).coerceAtLeast(0), lyric, offset)
+            if (parsed.text.isNotBlank()) timed.add(parsed)
             if (timed.size >= 5_000) break
         }
         if (timed.size >= 5_000) break
     }
-    return if (timed.isEmpty()) plain else timed.groupBy { it.timeMs }.entries.sortedBy { it.key }.map { (time, lines) ->
-        LyricLine(time, lines.map { it.text }.distinct().joinToString("\n").take(4_000))
-    }
+    return if (timed.isEmpty()) plain else mergeLyricRows(timed)
 }
 
 private fun parseBytes(bytes: ByteArray): List<LyricLine> {
@@ -107,15 +125,16 @@ private fun parseBytes(bytes: ByteArray): List<LyricLine> {
 }
 
 internal fun portableLyrics(lines: List<LyricLine>): ByteArray = lines.joinToString("\n", postfix = "\n") { line ->
-    val prefix = line.timeMs?.let { ms -> "[%02d:%02d.%03d]".format(java.util.Locale.ROOT,
-        ms / 60000, ms / 1000 % 60, ms % 1000) }.orEmpty()
-    line.text.lines().joinToString("\n") { prefix + it }
+    val prefix = line.timeMs?.let { "[${lrcStamp(it)}]" }.orEmpty()
+    (line.enhancedText().lines() + line.translation?.lines().orEmpty()).joinToString("\n") { prefix + it }
 }.encodeToByteArray()
 
 internal data class LyricBaseline(val lines: List<LyricLine>, val sidecar: String?)
 internal class LyricsChanged : IOException("Lyrics changed since preview")
 
-internal class LyricsStore(private val app: Context, private val documentFor: suspend (String) -> Uri? = { null }) {
+internal class LyricsStore(private val app: Context, private val documentFor: suspend (String) -> Uri? = { null },
+    private val audioFor: suspend (String) -> Uri? = { null }) {
+    val revision = MutableStateFlow(0)
     private val writes = kotlinx.coroutines.sync.Mutex()
     private val resolver get() = app.contentResolver
     private val directory get() = File(app.filesDir, "track-lyrics")
@@ -123,9 +142,18 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
     suspend fun load(id: String, treeDocument: Uri?): LyricSheet = withContext(Dispatchers.IO) {
         val manual = file(id)
         try {
-            if (manual.baseFile.isFile) return@withContext LyricSheet(manual.openRead().use(::readLyrics), imported = true)
-            val sideload = treeDocument?.let(::siblingLyrics) ?: return@withContext LyricSheet()
-            LyricSheet(resolver.openInputStream(sideload)?.use(::readLyrics).orEmpty())
+            if (manual.baseFile.isFile) return@withContext LyricSheet(manual.openRead().use { parseBytes(readBounded(it, MAX_DRAFT)) }, imported = true)
+            val sideload = treeDocument?.let(::siblingLyrics)
+            if (sideload != null) return@withContext LyricSheet(resolver.openInputStream(sideload)?.use(::readLyrics).orEmpty())
+            if (id.startsWith("plugin:")) return@withContext LyricSheet()
+            val source = treeDocument ?: audioFor(id) ?: return@withContext LyricSheet()
+            val properties = resolver.openFileDescriptor(source, "r")?.use { fd ->
+                com.kyant.taglib.TagLib.getMetadata(fd.detachFd(), false)?.propertyMap
+            } ?: return@withContext LyricSheet()
+            val lyrics = sequenceOf("SYNCEDLYRICS", "LYRICS", "UNSYNCEDLYRICS")
+                .flatMap { name -> properties[name].orEmpty().asSequence() }
+                .filter { it.isNotBlank() && it.length <= MAX_LRC }.distinct().take(4).toList()
+            LyricSheet(embeddedLines(lyrics))
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -174,26 +202,39 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
             if (baseline.sidecar != digest && !(baseline.sidecar == null && previous.isEmpty())) throw LyricsChanged()
         }
 
+        // Keep the previous in-app copy available until the final conflict check against the provider.
+        val manual = file(id)
+        val before = if (sibling != null && manual.baseFile.exists())
+            manual.openRead().use { readBounded(it, MAX_DRAFT) } else null
         write(id, original)
-        val (destination, previous) = sibling ?: return@withLock false
-        if (previous.contentEquals(portable)) return@withLock true
-        try { replaceSidecar(destination, previous, portable); true }
-        catch (cancel: CancellationException) { throw cancel }
-        catch (_: LyricsChanged) { throw LyricsChanged() }
-        catch (_: Exception) { false }
+        val mirrored = if (sibling == null) false else {
+            val (destination, previous) = sibling
+            try {
+                if (!previous.contentEquals(portable)) replaceSidecar(destination, previous, portable)
+                true
+            } catch (changed: LyricsChanged) {
+                if (before == null) manual.delete() else write(id, before)
+                throw changed
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { false }
+        }
+        revision.update { it + 1 }
+        mirrored
     }
 
     suspend fun companionLanguage(id: String, target: TextLanguage): Pair<String, List<LyricLine>>? = withContext(Dispatchers.IO) {
         val doc = documentFor(id) ?: return@withContext null
         val names = when (target) {
-            TextLanguage.CHINESE -> listOf("zh", "zh-Hans", "zh-Hant")
+            TextLanguage.CHINESE -> listOf("zh", "zh-Hans", "zh-Hant", "ja-zh", "en-zh")
             TextLanguage.JAPANESE -> listOf("ja")
             TextLanguage.ORIGINAL -> return@withContext null
         }
-        for (name in names) {
-            val version = siblingLyrics(doc, suffix = name) ?: continue
-            val bytes = resolver.openInputStream(version)?.use(::readBounded) ?: continue
+        for ((name, version) in lyricVersions(doc, names)) {
+            val bytes = try { resolver.openInputStream(version)?.use(::readBounded) }
+                catch (_: IOException) { null } ?: continue
             val lines = parseBytes(bytes)
+            // Never mistake the original half of an exported bilingual edition for its translation.
+            if (name?.endsWith("-zh") == true && lines.none { !it.translation.isNullOrBlank() }) continue
             if (lines.isNotEmpty()) {
                 val title = Regex("""(?im)^\[ti:([^\]\r\n]{1,250})]""").find(bytes.decodeToString())?.groupValues?.get(1).orEmpty()
                 return@withContext title to lines
@@ -203,7 +244,7 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
     }
 
     suspend fun exportVersion(id: String, lines: List<LyricLine>, suffix: String, title: String, fallback: Uri? = null): Boolean = withContext(Dispatchers.IO) {
-        require(suffix in setOf("ja", "zh", "zh-Hans", "zh-Hant", "original") && validLyricDraft(lines))
+        require(suffix in setOf("ja", "ja-zh", "en-zh", "zh", "zh-Hans", "zh-Hant", "original") && validLyricDraft(lines))
         val safeTitle = title.filter { it != ']' && !it.isISOControl() }.take(250)
         val bytes = "[ti:$safeTitle]\n".encodeToByteArray() + portableLyrics(lines)
         require(bytes.size <= MAX_LRC)
@@ -212,6 +253,7 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
             val out = fallback ?: doc?.let { siblingLyrics(it, true, suffix) } ?: return@withLock false
             val previous = resolver.openInputStream(out)?.use(::readBounded) ?: return@withLock false
             replaceSidecar(out, previous, bytes)
+            revision.update { it + 1 }
             true
         }
     }
@@ -277,13 +319,17 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
         }
     }
 
-    suspend fun clear(id: String) = withContext(Dispatchers.IO) { file(id).delete() }
+    suspend fun clear(id: String) = withContext(Dispatchers.IO) { writes.withLock { file(id).delete(); revision.update { it + 1 } } }
 
     private fun file(id: String) = AtomicFile(File(directory, MessageDigest.getInstance("SHA-256")
         .digest(id.toByteArray()).joinToString("") { "%02x".format(it) } + ".lrc"))
 
-    private fun siblingLyrics(doc: Uri, create: Boolean = false, suffix: String? = null): Uri? {
-        if (!DocumentsContract.isTreeUri(doc)) return null
+    private fun siblingLyrics(doc: Uri, create: Boolean = false, suffix: String? = null): Uri? =
+        lyricVersions(doc, listOf(suffix), create).firstOrNull()?.second
+
+    /** A folder can contain thousands of tracks. Resolve all language variants in one provider query. */
+    private fun lyricVersions(doc: Uri, suffixes: List<String?>, create: Boolean = false): List<Pair<String?, Uri>> {
+        if (!DocumentsContract.isTreeUri(doc)) return emptyList()
         val id = DocumentsContract.getDocumentId(doc)
         val tree = DocumentsContract.getTreeDocumentId(doc)
         val parent = runCatching { DocumentsContract.findDocumentPath(resolver, doc)?.path?.dropLast(1)?.lastOrNull() }
@@ -291,41 +337,48 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
             id.substringBeforeLast('/', id.substringBefore(':') + ":").takeIf { it == tree || it.startsWith("$tree/") ||
                 (tree.endsWith(':') && it.startsWith(tree)) }
         } else null
-        parent ?: return null
+        parent ?: return emptyList()
         val name = resolver.query(doc, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)
-            ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: return null
-        val target = name.substringBeforeLast('.') + (suffix?.let { ".$it" } ?: "") + ".lrc"
+            ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: return emptyList()
+        val stem = name.substringBeforeLast('.')
+        val targets = suffixes.map { suffix -> stem + (suffix?.let { ".$it" } ?: "") + ".lrc" }
         val siblings = DocumentsContract.buildChildDocumentsUriUsingTree(doc, parent)
-        val existing = resolver.query(siblings, arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE),
+        val found = mutableMapOf<Int, Uri>()
+        resolver.query(siblings, arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE),
             null, null, null)?.use { cursor ->
             val key = cursor.getColumnIndexOrThrow(Document.COLUMN_DOCUMENT_ID)
             val label = cursor.getColumnIndexOrThrow(Document.COLUMN_DISPLAY_NAME)
-            var found: Uri? = null
             while (cursor.moveToNext()) {
                 val sibling = cursor.getString(label).orEmpty()
                 if (create && cursor.getString(key) != id && cursor.getString(2).orEmpty().startsWith("audio/") &&
-                    sibling.substringBeforeLast('.').equals(name.substringBeforeLast('.'), ignoreCase = true)) return null
-                if (sibling.equals(target, ignoreCase = true)) {
-                    found = cursor.getString(key)?.let { DocumentsContract.buildDocumentUriUsingTree(doc, it) }
-                    if (!create && found != null) break
-                }
+                    sibling.substringBeforeLast('.').equals(stem, ignoreCase = true)) return emptyList()
+                if (!sibling.endsWith(".lrc", ignoreCase = true)) continue
+                val index = targets.indexOfFirst { sibling.equals(it, ignoreCase = true) }
+                if (index < 0 || index in found) continue
+                val other = cursor.getString(key) ?: continue
+                found[index] = DocumentsContract.buildDocumentUriUsingTree(doc, other)
+                if (!create && found.size == targets.size) break
             }
-            found
         }
-        if (existing != null || !create) return existing
-        return DocumentsContract.createDocument(resolver,
-            DocumentsContract.buildDocumentUriUsingTree(doc, parent), "application/octet-stream", target)
+        if (found.isEmpty() && create) {
+            val uri = DocumentsContract.createDocument(resolver, DocumentsContract.buildDocumentUriUsingTree(doc, parent),
+                "application/octet-stream", targets.single()) ?: return emptyList()
+            return listOf(suffixes.single() to uri)
+        }
+        return suffixes.mapIndexedNotNull { index, suffix -> found[index]?.let { suffix to it } }
     }
 
     private fun readLyrics(input: InputStream) = parseBytes(readBounded(input))
 
-    private fun readBounded(input: InputStream): ByteArray {
+    private fun readBounded(input: InputStream) = readBounded(input, MAX_LRC)
+
+    private fun readBounded(input: InputStream, limit: Int): ByteArray {
         val output = ByteArrayOutputStream()
         val bytes = ByteArray(8192)
         while (true) {
             val count = input.read(bytes)
             if (count < 0) return output.toByteArray()
-            if (output.size() + count > MAX_LRC) throw IOException("LRC is too large")
+            if (output.size() + count > limit) throw IOException("LRC is too large")
             output.write(bytes, 0, count)
         }
     }

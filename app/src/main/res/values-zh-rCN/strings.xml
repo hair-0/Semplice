@@ -237,7 +237,7 @@
     <string name="bili_track_download">下载音轨</string>
     <string name="bili_downloaded">已下载</string>
     <string name="bili_download_queued">已加入音轨下载队列。</string>
-    <string name="bili_disabled">在插件管理中开启 bilibili 后即可搜索。</string>
+    <string name="bili_disabled">请在插件管理中开启当前音源后再试。</string>
     <string name="bili_download_failed">无法下载音轨。</string>
     <string name="download_empty">暂无音轨下载</string>
     <string name="download_queued">等待网络</string>
@@ -383,7 +383,7 @@
     <string name="ai_enabled">启用 AI 曲库工具(beta)</string>
     <string name="ai_disabled">AI 工具已关闭。</string>
     <string name="ai_audio_unavailable">当前音频文件或听写服务不受支持。</string>
-    <string name="ai_audio_configure">请先在「设置 → 插件管理 → AI 曲库工具」中选择 OpenAI，使用官方地址保存密钥，再进行听写。</string>
+    <string name="ai_audio_configure">请在「设置 → 插件管理 → AI 曲库工具 → 音频听写服务」配置服务商、模型与密钥。</string>
     <string name="lyric_edit">编辑歌词</string>
     <string name="lyric_help">播放或拖动进度条，再为每句打点。可以试听并以 0.1 秒为单位微调。</string>
     <string name="lyric_line">第 %1$d 句</string>
@@ -396,7 +396,7 @@
     <string name="lyric_invalid_draft">请至少填入一句歌词，且打点必须按播放先后排列。</string>
     <string name="lyric_ai_format">歌词排版(beta)</string>
     <string name="lyric_ai_transcribe">听写生成歌词(beta)</string>
-    <string name="lyric_transcribe_consent">将《%1$s》的完整音频发送给 OpenAI 听写？将使用你保存的 API Key，最大 25 MB，可能产生费用。保存前可预览原语言歌词和返回的时间戳。</string>
+    <string name="lyric_transcribe_consent">将《%1$s》的音频发送给 %2$s 听写？长音频会分段发送，可能产生费用。保存前可预览歌词和时间戳。</string>
     <string name="lyric_upload">上传这一首</string>
     <string name="ai_release_year">发行年份 · %1$d</string>
     <string name="ai_track_number">曲序 · %1$d</string>
@@ -489,7 +489,7 @@
     <string name="tint_teal">青色</string>
     <string name="choose_recording">选择录音或发行版本</string>
     <string name="song_language">歌名与歌词语言</string>
-    <string name="linked_language_hint">歌名与每句歌词使用同一显示设置。中日翻译使用 AI。</string>
+    <string name="linked_language_hint">简繁体同时应用于歌名和歌词。双语对照优先使用已有和在线译文，缺失时会先询问是否使用 AI 补全。</string>
     <string name="original_text">原文</string>
     <string name="language_chinese_text">中文</string>
     <string name="language_japanese_text">日本語</string>

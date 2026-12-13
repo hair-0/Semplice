@@ -61,24 +61,28 @@ internal enum class SettingsPage(
     @StringRes val summary: Int,
     val icon: Glyph,
 ) {
-    PERMISSIONS(R.string.permissions, R.string.permissions_detail, Glyph.Source),
-    BACKUP(R.string.backup_settings, R.string.backup_hint, Glyph.Import),
-    STORAGE(R.string.storage_title, R.string.storage_cache, Glyph.Folder),
-    BASIC(R.string.settings_basic, R.string.settings_basic_summary, Glyph.Settings),
+    PERMISSIONS(R.string.permissions, R.string.permissions_detail, Glyph.Permission),
+    BACKUP(R.string.backup_settings, R.string.backup_hint, Glyph.Archive),
+    STORAGE(R.string.storage_title, R.string.storage_cache, Glyph.Storage),
+    BASIC(R.string.settings_basic, R.string.settings_basic_summary, Glyph.Preferences),
     THEME(R.string.appearance, R.string.settings_theme_summary, Glyph.Palette),
     PLUGINS(R.string.plugin_management, R.string.settings_plugins_summary, Glyph.Puzzle),
-    AI(R.string.ai_tools, R.string.ai_settings_hint, Glyph.Lightbulb),
+    AI(R.string.ai_tools, R.string.ai_settings_hint, Glyph.AudioAI),
     ABOUT(R.string.about, R.string.version_name, Glyph.Info),
-    UPDATE(R.string.update_title, R.string.update_entry_detail, Glyph.Download),
-    LOGS(R.string.local_log, R.string.local_log_hint, Glyph.Queue),
+    UPDATE(R.string.update_title, R.string.update_entry_detail, Glyph.Update),
+    LOGS(R.string.local_log, R.string.local_log_hint, Glyph.Log),
     LICENSES(R.string.settings_licenses, R.string.settings_licenses_summary, Glyph.Book),
+    LIST_DENSITY(R.string.song_layout_title, R.string.song_layout_title, Glyph.Density),
+    LYRICS_STYLE(R.string.lyrics_personal, R.string.lyrics_personal, Glyph.LyricStyle),
+    PIXEL(R.string.pixel_title, R.string.pixel_summary, Glyph.Pixel),
+    DESKTOP(R.string.desktop_title, R.string.desktop_title, Glyph.Overlay),
     FOLDERS(R.string.folder_settings, R.string.folder_settings_hint, Glyph.Folder),
     BACKGROUND(R.string.wallpaper_title, R.string.wallpaper_hint, Glyph.Wallpaper),
-    FONTS(R.string.font_settings, R.string.english_font, Glyph.Language),
-    PAGES(R.string.page_appearance, R.string.page_scope, Glyph.Wallpaper),
-    CARDS(R.string.global_cards, R.string.card_opacity, Glyph.Grid),
-    MINI(R.string.mini_settings, R.string.mini_size, Glyph.Play),
-    VISUALS(R.string.general_appearance, R.string.appearance_preview, Glyph.Equalizer),
+    FONTS(R.string.font_settings, R.string.english_font, Glyph.Font),
+    PAGES(R.string.page_appearance, R.string.page_scope, Glyph.Pages),
+    CARDS(R.string.global_cards, R.string.card_opacity, Glyph.Cards),
+    MINI(R.string.mini_settings, R.string.mini_size, Glyph.Mini),
+    VISUALS(R.string.general_appearance, R.string.appearance_preview, Glyph.Controls),
     PRESETS(R.string.theme_presets, R.string.theme_preset_empty, Glyph.Layers),
 }
 
@@ -103,6 +107,19 @@ internal fun SettingsScene(
     val aiEnabled by model.aiEnabled.collectAsStateWithLifecycle()
 
     TopLine(stringResource(page?.title ?: R.string.settings), if (page == null) null else onBack)
+    if (page == SettingsPage.PIXEL || page == SettingsPage.LIST_DENSITY || page == SettingsPage.LYRICS_STYLE || page == SettingsPage.DESKTOP) {
+        TrackedColumn(contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, bottom + 12.dp)) {
+            item { Column {
+                when (page) {
+                    SettingsPage.PIXEL -> PixelSettings(model, settings.visual.banner)
+                    SettingsPage.LIST_DENSITY -> LibraryDisplayOptions(model)
+                    SettingsPage.LYRICS_STYLE -> LyricDisplayOptions(model)
+                    else -> DesktopLyricsOptions(model)
+                }
+            } }
+        }
+        return
+    }
     if (page != null && page in visualPages) {
         VisualOptionsScene(model, settings, bottom, page)
         return
@@ -126,7 +143,7 @@ internal fun SettingsScene(
         return
     }
     if (page == SettingsPage.FOLDERS) {
-        FolderSettings(model, bottom)
+        FolderSettings(model, bottom, onPermissions)
         return
     }
     if (page == SettingsPage.BACKGROUND) {
@@ -151,12 +168,12 @@ internal fun SettingsScene(
                 SettingRow(
                     stringResource(R.string.settings_audio_permission),
                     stringResource(if (hasPermission) R.string.audio_permission_granted else R.string.audio_permission_optional),
-                    Glyph.Music, "setting-audio-permission", onClick = onPermissions,
+                    Glyph.MediaAccess, "setting-audio-permission", onClick = onPermissions,
                 )
                 SettingRow(stringResource(R.string.folder_settings), stringResource(R.string.folder_settings_hint),
                     Glyph.Folder, "settings-open-FOLDERS") { onOpen(SettingsPage.FOLDERS) }
                 val context = androidx.compose.ui.platform.LocalContext.current
-                SettingRow(stringResource(R.string.installer_permission), null, Glyph.Download, "allow-updates") {
+                SettingRow(stringResource(R.string.installer_permission), null, Glyph.Install, "allow-updates") {
                     context.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                         android.net.Uri.parse("package:" + context.packageName)))
                 }
@@ -166,7 +183,7 @@ internal fun SettingsScene(
                     Glyph.Language, "setting-language") { choosingLanguage = true }
                 SettingRow(stringResource(R.string.import_audio), stringResource(R.string.settings_import_summary),
                     Glyph.Import, "setting-import", onClick = onImport)
-                SettingRow(stringResource(R.string.song_language), stringResource(R.string.linked_language_hint), Glyph.Lyrics, "song-languages") { choosingText = true }
+                SettingRow(stringResource(R.string.song_language), stringResource(R.string.linked_language_hint), Glyph.SongLanguage, "song-languages") { choosingText = true }
                 SettingsGroup(R.string.sharing_playback) {
                 AppearanceHeading(stringResource(R.string.share_default))
                 Row { app.semplice.player.data.ShareMode.entries.forEach { mode ->
@@ -213,7 +230,7 @@ internal fun SettingsScene(
                 }
                 item {
                     SettingRow(stringResource(R.string.launcher_icon_title), stringResource(settings.launcherIcon.label),
-                        Glyph.Star, "setting-launcher-icon") { choosingIcon = true }
+                        Glyph.Launcher, "setting-launcher-icon") { choosingIcon = true }
                 }
                 items(visualPages) { section ->
                     SettingRow(stringResource(section.title), null, section.icon, "settings-open-" + section.name) { onOpen(section) }
@@ -222,6 +239,9 @@ internal fun SettingsScene(
                     SettingRow(stringResource(R.string.theme_presets), null, Glyph.Layers, "settings-open-PRESETS") { onOpen(SettingsPage.PRESETS) }
                     SettingRow(stringResource(R.string.wallpaper_title), stringResource(R.string.wallpaper_hint),
                         Glyph.Wallpaper, "settings-open-BACKGROUND") { onOpen(SettingsPage.BACKGROUND) }
+                }
+                items(listOf(SettingsPage.LIST_DENSITY, SettingsPage.PIXEL, SettingsPage.LYRICS_STYLE, SettingsPage.DESKTOP)) { entry ->
+                    SettingRow(stringResource(entry.title), null, entry.icon, "settings-open-" + entry.name) { onOpen(entry) }
                 }
                 item {
                     SettingsGroup(R.string.songs_home_shortcuts) {
@@ -233,6 +253,7 @@ internal fun SettingsScene(
                 }
             }
             SettingsPage.PLUGINS -> item {
+                InfoPluginSettings(model)
                 SwitchRow(stringResource(R.string.source_artist), null, settings.downloadAuthor, true, "download-author") { model.setDownloadMetadata(false, it) }
                 SwitchRow(stringResource(R.string.source_art), null, settings.downloadCover, true, "download-art") { model.setDownloadMetadata(true, it) }
                 SwitchRow(stringResource(R.string.youtube_name), stringResource(R.string.youtube_enable), settings.youtubeEnabled, true, "plugin-youtube", model::setYoutubeEnabled)
@@ -242,16 +263,16 @@ internal fun SettingsScene(
                     settings.lyricsEnabled, true, "setting-online-lyrics", model::setLyricsEnabled)
                 SwitchRow(stringResource(R.string.ai_enabled), null, aiEnabled, true, "setting-ai-tools", model::setAiEnabled)
                 SettingRow(stringResource(R.string.ai_tools), stringResource(R.string.ai_entry_hint),
-                    Glyph.Lightbulb, "settings-open-AI") { onOpen(SettingsPage.AI) }
+                    Glyph.AudioAI, "settings-open-AI") { onOpen(SettingsPage.AI) }
             }
             SettingsPage.ABOUT -> item {
                 SettingRow(stringResource(R.string.version_name, BuildConfig.VERSION_NAME),
                     null, Glyph.Tag, "setting-version", onClick = null)
-                SettingRow(stringResource(R.string.local_log), stringResource(R.string.local_log_hint), Glyph.Queue, "local-log") { onOpen(SettingsPage.LOGS) }
+                SettingRow(stringResource(R.string.local_log), stringResource(R.string.local_log_hint), Glyph.Log, "local-log") { onOpen(SettingsPage.LOGS) }
                 SwitchRow(stringResource(R.string.startup_updates), null, settings.startupUpdates, true,
                     "startup-updates", model::setStartupUpdates)
                 SettingRow(stringResource(R.string.update_title), stringResource(R.string.update_entry_detail),
-                    Glyph.Download, "settings-open-UPDATE") { onOpen(SettingsPage.UPDATE) }
+                    Glyph.Update, "settings-open-UPDATE") { onOpen(SettingsPage.UPDATE) }
                 SettingRow(stringResource(R.string.settings_licenses), stringResource(R.string.settings_licenses_summary),
                     Glyph.Book, "setting-licenses") { onOpen(SettingsPage.LICENSES) }
                 SettingRow(stringResource(R.string.settings_project), "GitHub", Glyph.GitHub, "setting-project") {
@@ -259,7 +280,7 @@ internal fun SettingsScene(
                         .onFailure { model.showMessage(R.string.action_failed) }
                 }
             }
-            SettingsPage.BACKUP, SettingsPage.STORAGE, SettingsPage.FONTS, SettingsPage.CARDS, SettingsPage.MINI, SettingsPage.PAGES, SettingsPage.LOGS, SettingsPage.UPDATE, SettingsPage.LICENSES, SettingsPage.FOLDERS, SettingsPage.BACKGROUND, SettingsPage.AI, SettingsPage.VISUALS, SettingsPage.PRESETS -> Unit
+            SettingsPage.PIXEL, SettingsPage.DESKTOP, SettingsPage.LIST_DENSITY, SettingsPage.LYRICS_STYLE, SettingsPage.BACKUP, SettingsPage.STORAGE, SettingsPage.FONTS, SettingsPage.CARDS, SettingsPage.MINI, SettingsPage.PAGES, SettingsPage.LOGS, SettingsPage.UPDATE, SettingsPage.LICENSES, SettingsPage.FOLDERS, SettingsPage.BACKGROUND, SettingsPage.AI, SettingsPage.VISUALS, SettingsPage.PRESETS -> Unit
         }
     }
 
@@ -338,13 +359,13 @@ internal fun SettingRow(
     title: String, detail: String?, icon: Glyph, tag: String, enabled: Boolean = true, onClick: (() -> Unit)?,
 ) {
     Row(
-        Modifier.fillMaxWidth().then(secondaryRow()).heightIn(min = if (detail == null) 56.dp else 68.dp)
+        Modifier.fillMaxWidth().heightIn(min = if (detail == null) 56.dp else 68.dp)
             .then(if (onClick == null) Modifier else Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick))
             .testTag(tag).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        GlyphIcon(icon, tint = MaterialTheme.colors.onSurface)
-        Column(Modifier.weight(1f).padding(start = 32.dp, end = 12.dp)) {
+        GlyphIcon(icon, tint = if (enabled) MaterialTheme.colors.onSurface else supportingColor(), size = 22.dp)
+        Column(Modifier.weight(1f).padding(start = 16.dp, end = 12.dp)) {
             Text(title, style = MaterialTheme.typography.body1)
             if (detail != null) Text(detail, color = supportingColor(), style = MaterialTheme.typography.body2)
         }
@@ -356,7 +377,7 @@ internal fun SettingRow(
 @Composable
 internal fun SwitchRow(title: String, detail: String?, checked: Boolean, enabled: Boolean, tag: String, change: (Boolean) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().then(secondaryRow()).heightIn(min = 68.dp)
+        Modifier.fillMaxWidth().heightIn(min = if (detail == null) 56.dp else 68.dp)
             .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = change)
             .testTag(tag).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -377,20 +398,21 @@ internal fun SwitchRow(title: String, detail: String?, checked: Boolean, enabled
 
 @Composable
 private fun SettingsGroup(title: Int, content: @Composable () -> Unit) {
-    var open by rememberSaveable { mutableStateOf(true) }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 3.dp)) {
-        Row(Modifier.fillMaxWidth().clickable { open = !open }.heightIn(min = 48.dp).padding(horizontal = 14.dp),
+    var open by rememberSaveable(title) { mutableStateOf(true) }
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { open = !open }.heightIn(min = 48.dp)
+            .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(title), Modifier.weight(1f), color = MaterialTheme.colors.primary, style = MaterialTheme.typography.subtitle2)
             GlyphIcon(if (open) Glyph.Up else Glyph.Down, stringResource(if (open) R.string.collapse_section else R.string.expand_section), size = 18.dp)
         }
-        if (open) content()
+        if (open) content() else SettingsDivider()
     }
 }
 
 @Composable
 private fun SettingsDivider() {
-    Divider(Modifier.padding(start = 16.dp), color = MaterialTheme.colors.onSurface.copy(alpha = .12f))
+    Divider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colors.onSurface.copy(alpha = .095f))
 }
 
 @Composable

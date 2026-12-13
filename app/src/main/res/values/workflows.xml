@@ -17,8 +17,9 @@
     <string name="workflow_finish">Close batch</string>
     <string name="workflow_cancel">Discard unfinished work</string>
     <string name="workflow_cancel_hint">Discard pending drafts? Already applied changes stay saved.</string>
-    <string name="workflow_audio">Send selected audio to OpenAI?</string>
-    <string name="workflow_audio_hint">Transcription and alignment can send the recordings for these %1$d songs to the configured OpenAI transcription service and may incur charges.</string>
+    <string name="workflow_audio">Confirm batch data sharing</string>
+    <string name="workflow_translation_offline">AI translation is unavailable. You can keep the translations already found and leave the remaining lines blank.</string>
+    <string name="workflow_audio_hint">Send up to %1$d recordings to %2$s for transcription or alignment? Charges may apply.</string>
     <string name="workflow_queued">Queued</string>
     <string name="workflow_review">Review changes</string>
     <string name="workflow_problem">Needs attention</string>

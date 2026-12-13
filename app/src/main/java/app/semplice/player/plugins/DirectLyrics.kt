@@ -2,6 +2,8 @@ package app.semplice.player.plugins
 
 import app.semplice.player.BuildConfig
 import app.semplice.player.playback.parseLyrics
+import app.semplice.player.playback.LyricLine
+import app.semplice.player.playback.portableLyrics
 import java.io.IOException
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
@@ -22,8 +24,9 @@ import okhttp3.Request
 internal enum class LyricSource(val label: String) { LRCLIB("LRCLIB"), KUGOU("KuGou"), QQ("QQ Music"), AMLL("AMLL") }
 
 internal data class LyricMatch(val id: String, val title: String, val artist: String, val source: LyricSource,
-    val key: String = "", val plain: String = "", val timed: String = "")
-internal data class LyricVersions(val plain: String, val timed: String)
+    val key: String = "", val plain: String = "", val timed: String = "", val durationMs: Long = 0,
+    val rows: List<LyricLine>? = null)
+internal data class LyricVersions(val plain: String, val timed: String, val rows: List<LyricLine>? = null)
 internal data class MatchedLyricVersions(val versions: LyricVersions, val verified: Boolean)
 internal class LyricsRateLimit : IOException()
 
@@ -42,11 +45,12 @@ internal class DirectLyrics(client: OkHttpClient = OkHttpClient()) {
             val raw = http.consume(Request.Builder().url(url).build()) {
                 if (it.code == 404) null else {
                     if (!it.isSuccessful || it.body.source().request(524289L)) throw IOException("AMLL unavailable")
-                    timedText(it.body.string())
+                    ttmlLines(it.body.string())
                 }
             } ?: continue
-            if (parseLyrics(raw).any { it.timeMs != null }) result.add(LyricMatch(id.toString(), row.field("trackName"),
-                row.field("artistName"), LyricSource.AMLL, timed = raw))
+            if (raw.any { it.timeMs != null }) result.add(LyricMatch(id.toString(), row.field("trackName"),
+                row.field("artistName"), LyricSource.AMLL, timed = portableLyrics(raw).decodeToString(),
+                durationMs = row.field("trackTimeMillis").toLongOrNull() ?: 0, rows = raw))
         }
         return result
     }
@@ -70,7 +74,7 @@ internal class DirectLyrics(client: OkHttpClient = OkHttpClient()) {
         return (song?.get("list") as? JsonArray).orEmpty().filterIsInstance<JsonObject>().mapNotNull {
             val mid = it.field("mid").takeIf { value -> value.matches(Regex("[A-Za-z0-9]{1,30}")) } ?: return@mapNotNull null
             val singer = (it["singer"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().joinToString(" / ") { s -> s.field("name") }
-            LyricMatch(mid, it.field("title").ifBlank { it.field("name") }, singer, LyricSource.QQ)
+            LyricMatch(mid, it.field("title").ifBlank { it.field("name") }, singer, LyricSource.QQ, durationMs = (it.field("interval").toLongOrNull() ?: 0) * 1000)
         }
     }
 
@@ -98,8 +102,8 @@ internal class DirectLyrics(client: OkHttpClient = OkHttpClient()) {
             val item = when (source) {
                 LyricSource.QQ, LyricSource.AMLL -> return@mapNotNull null
                 LyricSource.LRCLIB -> LyricMatch(id, row.field("trackName"), row.field("artistName"), source,
-                    plain = row.field("plainLyrics"), timed = row.field("syncedLyrics"))
-                LyricSource.KUGOU -> LyricMatch(id, row.field("song"), row.field("singer"), source, key = row.field("accesskey"))
+                    plain = row.field("plainLyrics"), timed = row.field("syncedLyrics"), durationMs = (row.field("duration").toDoubleOrNull()?.times(1000))?.toLong() ?: 0)
+                LyricSource.KUGOU -> LyricMatch(id, row.field("song"), row.field("singer"), source, key = row.field("accesskey"), durationMs = row.field("duration").toLongOrNull() ?: 0)
             }
             item.takeIf { it.title.isNotBlank() && (it.plain.isNotBlank() || it.timed.isNotBlank() || it.key.isNotBlank()) }
         }.distinctBy { it.id }
@@ -136,6 +140,7 @@ internal class DirectLyrics(client: OkHttpClient = OkHttpClient()) {
         }
 
     suspend fun read(match: LyricMatch): LyricVersions = withContext(Dispatchers.IO) {
+        var structured = match.rows
         val raw = if (match.source == LyricSource.KUGOU) {
             val url = "https://lyrics.kugou.com/download".toHttpUrl().newBuilder().addQueryParameter("client", "pc")
                 .addQueryParameter("ver", "1").addQueryParameter("id", match.id).addQueryParameter("accesskey", match.key)
@@ -146,12 +151,21 @@ internal class DirectLyrics(client: OkHttpClient = OkHttpClient()) {
         } else if (match.source == LyricSource.QQ) {
             val url = "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg".toHttpUrl().newBuilder()
                 .addQueryParameter("songmid", match.id).addQueryParameter("format", "json").addQueryParameter("nobase64", "1").build()
-            (json(url) as? JsonObject)?.field("lyric").orEmpty().replace("&#10;", "\n").replace("&amp;", "&")
+            val payload = json(url) as? JsonObject
+            fun lyrics(key: String) = payload?.field(key).orEmpty().replace("&#10;", "\n")
+                .replace("&#13;", "").replace("&apos;", "'").replace("&#39;", "'").replace("&amp;", "&")
+            val original = lyrics("lyric")
+            val translation = lyrics("trans")
+            if (translation.isBlank()) original else {
+                val pairs = attachTranslatedRows(parseLyrics(original), parseLyrics(translation))
+                structured = pairs
+                portableLyrics(pairs).decodeToString()
+            }
         } else match.timed
         val timed = raw.takeIf { it.toByteArray().size <= 512 * 1024 && parseLyrics(it).any { line -> line.timeMs != null } }.orEmpty()
         val plain = match.plain.ifBlank { parseLyrics(raw).joinToString("\n") { it.text } }
         if (plain.isBlank() || plain.toByteArray().size > 512 * 1024 || parseLyrics(plain).isEmpty()) throw IOException("Empty lyrics")
-        LyricVersions(plain, timed)
+        LyricVersions(plain, timed, structured)
     }
 
     private suspend fun json(url: HttpUrl): kotlinx.serialization.json.JsonElement {

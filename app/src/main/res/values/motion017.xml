@@ -1,0 +1,11 @@
+<resources>
+    <string name="motion_images">Images &amp; animation</string>
+    <string name="motion_video">MP4 video</string>
+    <string name="motion_gradient">Flowing colors</string>
+    <string name="motion_ocean">Ocean</string>
+    <string name="motion_dusk">Sunset</string>
+    <string name="motion_meadow">Meadow</string>
+    <string name="motion_orchid">Orchid</string>
+    <string name="motion_speed">Loop speed</string>
+    <string name="motion_hint">Images, GIF, animated WebP and MP4 up to 52 MB. Videos loop silently. Motion pauses in the background, in battery saver and when animations are off.</string>
+</resources>

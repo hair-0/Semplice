@@ -181,9 +181,10 @@ class LibraryWorkflowTest {
             profiles.save(profiles.draft(AiProtocol.OPENAI, "https://example.invalid/v1", "fixture", "fixture-only"))
             var requests = 0
             val transport = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
-                val result = if (requests++ == 0) listOf("first line", "second line") else listOf("軌道", "最初", "次")
+                val result = if (requests++ == 0) Json.encodeToString(listOf("first line", "second line"))
+                    else """[{"id":1,"text":"次"},{"id":-1,"text":"軌道"},{"id":0,"text":"最初"}]"""
                 val body = org.json.JSONObject().put("choices", org.json.JSONArray().put(org.json.JSONObject()
-                    .put("message", org.json.JSONObject().put("content", Json.encodeToString(result)))))
+                    .put("message", org.json.JSONObject().put("content", result))))
                 okhttp3.Response.Builder().request(chain.request()).code(200).message("OK").protocol(okhttp3.Protocol.HTTP_1_1)
                     .body(body.toString().toResponseBody("application/json".toMediaType())).build()
             }.build()
@@ -193,7 +194,16 @@ class LibraryWorkflowTest {
                 transcribe = { audioCalls++; heard })
             runner.visible(true)
             val steps = listOf(WorkflowStep.SEARCH, WorkflowStep.FORMAT, WorkflowStep.ALIGN, WorkflowStep.LANGUAGE, WorkflowStep.COVER)
-            runner.start(WorkflowRecipe("qa", "Aligned translation", steps, language = WorkflowLanguage.JAPANESE), listOf(track.id), true)
+            val destination = profiles.activeInfo().translationDestination
+            model.languages.rememberConsent(destination)
+            runner.start(WorkflowRecipe("qa", "Aligned translation", steps, language = WorkflowLanguage.JAPANESE,
+                translationDestination = destination), listOf(track.id), true)
+            idle(runner)
+            // Even a legacy grant and an old saved endpoint cannot authorize this song.
+            assertEquals("PROBLEM", dao.item(track.id)?.stage)
+            assertEquals("CONFIGURATION", dao.item(track.id)?.message)
+            assertEquals(1, requests)
+            runner.retry(track.id, destination)
             idle(runner)
             val draft = requireNotNull(dao.draft(track.id))
             assertEquals("REVIEW", dao.item(track.id)?.stage)
@@ -211,6 +221,16 @@ class LibraryWorkflowTest {
             assertEquals("軌道", graph.languages.title(track.id, track.title))
             assertEquals(heard, graph.lyrics.load(track.id, null).lines)
             assertEquals(listOf("最初", "次"), graph.languages.sheet(track.id, track.title, graph.lyrics.load(track.id, null)).lines.map { it.text })
+            profiles.save(profiles.draft(AiProtocol.OPENAI, "https://other.invalid/v1", "fixture", "other-key"))
+            // Cached and aligned text stays available offline, even when the service is different.
+            assertEquals(draft.translated, tools.translateForBatch(model.languages, track.id, track.title,
+                heard, TextLanguage.JAPANESE, null))
+            val changed = runCatching {
+                tools.translateForBatch(model.languages, track.id, track.title, heard + LyricLine(3100, "new"),
+                    TextLanguage.JAPANESE, destination)
+            }.exceptionOrNull()
+            assertEquals(AiIssue.CONFIGURATION, (changed as? AiFailure)?.issue)
+            assertEquals(2, requests)
         } finally {
             graph.languages.choose(track.id, null)
             app.deleteSharedPreferences(prefName)

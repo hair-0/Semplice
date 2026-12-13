@@ -238,6 +238,10 @@ internal class FileTags(private val context: Context, private val afterWrite: ()
             }
         }
         val after = read()
+        // An artwork-only repair must never silently drop other fields, including credits.
+        if (cover != null && textFields?.isEmpty() == true &&
+            updated.any { (field, values) -> !values.contentEquals(after[field]) })
+            throw TagWriteException(TagWriteFailure.WRITE_FAILED)
         if (expected.any { (key, text) -> after[key]?.firstOrNull().orEmpty() != text }) {
             throw TagWriteException(TagWriteFailure.WRITE_FAILED)
         }

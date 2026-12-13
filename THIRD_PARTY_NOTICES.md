@@ -27,3 +27,20 @@ The original license is included in `app/src/main/assets/licenses/OFL-Dancing-Sc
 
 - 公开 YouTube SABR 音轨读取使用 googlevideo 5.2.0（MIT）和 Protobuf-ES 2.17.0（Apache-2.0，含 BSD 声明）。本地 JavaScript 包可在 `tools/youtube` 运行 `npm ci && npm run build` 重建。[googlevideo](https://github.com/LuanRT/googlevideo) · [Protobuf-ES](https://github.com/bufbuild/protobuf-es)
 - 中文字体保留完整 OpenType 字形，使用 XZ for Java 1.10（0BSD）读取压缩资产。[XZ for Java](https://github.com/tukaani-project/xz-java)
+
+## v0.1.7-beta 设计及协议参考
+
+以下项目用于核对平台行为、交互模式或公开格式。此版本继续使用项目已有的 AndroidX、Media3、Backdrop、Haze 和 Miuix 依赖。新增的 `smp_*.xml` 图标和玻璃着色器在本项目中绘制、编写。
+
+- 列表手势、居中及折叠分组参考 [AndroidX Compose 与 Preference](https://github.com/androidx/androidx)、[Immich 缩放修复](https://github.com/immich-app/immich/pull/22237)。目录跳转参考 [Material Files](https://github.com/zhanghai/MaterialFiles) 与 [DocumentsUI](https://github.com/GrapheneOS/platform_packages_apps_DocumentsUI) 的目录 Intent。
+- 音乐库布局和统计参考 [PixelPlayer](https://github.com/PixelPlayerHQ/PixelPlayer)、[Metrolist](https://github.com/MetrolistGroup/Metrolist)、[Miuix](https://github.com/compose-miuix-ui/miuix)。悬浮歌词及同步歌词参考 [AirLyrics](https://github.com/AirLyrics/AirLyrics)、[AMLL TTML 规范](https://github.com/amll-dev/applemusic-like-lyrics/blob/main/packages/docs/src/content/docs/en/guides/lyric/ttml.md)、[AMLL Compose](https://github.com/RedSTARO/AMLL_Jetpack_Compose)。
+- 视频和音频播放参考 [Media3](https://github.com/androidx/media)，动图和渐变参考 [Coil](https://github.com/coil-kt/coil)、[HypnoticCanvas](https://github.com/mikepenz/HypnoticCanvas)。玻璃光照与形变参考 [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)、[Meniscus](https://github.com/zainbits/meniscus)。
+- 语音识别协议参考 [OpenAI](https://platform.openai.com/docs/guides/speech-to-text)、[通义千问](https://help.aliyun.com/zh/model-studio/qwen-asr-api-reference)、[硅基流动](https://docs.siliconflow.cn/docs/api/audio-transcriptions-post)、[Groq](https://console.groq.com/docs/speech-to-text) 及 [Groq API Cookbook](https://github.com/groq/groq-api-cookbook)。应用不捆绑外部模型、密钥或服务端代码。
+
+## v0.1.7-gamma 参考与许可
+
+- 本地索引和署名消歧参考 [MusicBrainz Picard](https://github.com/metabrainz/picard)、[Navidrome](https://github.com/navidrome/navidrome) 和 [MusicBrainz 查询字段](https://musicbrainz.org/doc/MusicBrainz_API/Search)。在线资料来源包括 [MusicBrainz](https://musicbrainz.org/doc/About/Data_License)、[Wikidata](https://www.wikidata.org/wiki/Wikidata:Licensing) 和 [Apple 搜索服务](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/index.html)。发行资料与外部链接在应用内标注来源。
+- 音频分流参考 [AndroidX Media3](https://github.com/androidx/media) 的 TeeAudioProcessor。频谱的基 2 FFT 改编自 [Project Nayuki](https://github.com/nayuki/Nayuki-web-published-code/tree/master/free-small-fft-in-multiple-languages)，MIT 许可和版权声明随应用收录于 [NOTICE](app/src/main/assets/licenses/NOTICE.txt)。下载封面与回读验证参考 [yt-dlp](https://github.com/yt-dlp/yt-dlp) 和 [TagLib](https://github.com/taglib/taglib)。
+- 双语歌词、拖动预览和跨应用显示参考 [AMLL 歌词规范](https://github.com/amll-dev/amll-ttml-db/blob/main/instructions/ttml-specification-en.md)、[LDDC](https://github.com/chenmozhijin/LDDC)、[LrcView](https://github.com/wangchenyan/LrcView)、[AirLyrics](https://github.com/AirLyrics/AirLyrics) 和 [QQ 歌词的翻译字段示例](https://github.com/kenmingwang/azusa-player/issues/14)。
+- 底栏效果对照 [FlClash](https://github.com/chen08209/FlClash)、[prism_ui](https://github.com/chen08209/prism_ui) 与 [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass)。Semplice 保留原生 Compose 和 Backdrop 实现，未打包 FlClash、prism_ui 的代码或素材。顶栏、按钮、进度指示和双指操作参考 [Now in Android](https://github.com/android/nowinandroid)、[AndroidX Compose](https://github.com/androidx/androidx/tree/androidx-main/compose) 和 [Immich 的缩放定位](https://github.com/immich-app/immich/pull/22237)。
+- 像素舞台的人物和场景由本项目用 Canvas 绘制。帧图组织参考 [Aseprite 的帧表导出](https://github.com/aseprite/api/blob/main/api/command/ExportSpriteSheet.md)，导入参数采用本项目的简化 JSON 格式。

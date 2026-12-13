@@ -2,7 +2,6 @@ package app.semplice.player.downloads
 
 import android.content.Context
 import androidx.room.withTransaction
-import app.semplice.player.data.PublishedDownload
 import android.net.Uri
 import android.os.SystemClock
 import androidx.work.CoroutineWorker
@@ -147,17 +146,22 @@ private suspend fun transferAudio(
 
     val audio = SharedAudio(context)
     var destination = task.pendingUri?.let(Uri::parse)
-    suspend fun commit(uri: Uri, bytes: Long, alreadyPublished: Boolean = false) {
+    suspend fun commit(uri: Uri, bytes: Long, alreadyPublished: Boolean = false, embedded: Boolean = false) {
         currentCoroutineContext().ensureActive()
         withContext(NonCancellable) {
             graph.downloads.serializePublication {
                 if (dao.finish(token) == 0) throw DownloadSuperseded()
                 if (!alreadyPublished) audio.publish(uri)
                 val track = graph.library.indexPublished(uri)
+                val publication = task.publication(track.id, embedded)
                 graph.db.withTransaction {
                     dao.complete(token, track.id, bytes.takeIf { it > 0 } ?: track.size)
-                    graph.db.organizing().savePublished(PublishedDownload(source, trackId, track.id))
+                    graph.db.organizing().savePublished(publication)
                 }
+                graph.covers.invalidate(track.id)
+                // A scheduler outage must not mark already published audio as failed.
+                // Startup reconciliation will find the durable PENDING row.
+                runCatching { CoverRepairWorker.schedule(context, publication) }
             }
         }
     }
@@ -219,16 +223,20 @@ private suspend fun transferAudio(
             }
             if (received == 0L || (expected >= 0 && received != expected)) throw DownloadFailure(DownloadError.TRANSFER)
             audio.validate(uri)
-            var retryCover = false
+            var embedded = false
             if (plugin) {
                 if (actualType == AudioType.WEBM) audio.prepareOpus(uri, task)
-                val artwork = task.artwork?.takeIf { task.sourceCover }?.let { graph.biliArtwork.load(it) }
+                val artwork = if (task.sourceCover) try {
+                    app.semplice.player.plugins.onlineMediaId("$source:$trackId")?.let {
+                        graph.sourcePicture(it, task.artwork, refresh = false)
+                    }
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { null } else null
                 val credit = response.request.tag(CommonsRecording::class.java)?.attribution
-                retryCover = !audio.embed(uri, task, artwork, credit) && task.sourceCover && task.artwork != null
+                embedded = audio.embed(uri, task, artwork, credit)
                 audio.validate(uri)
             }
-            commit(uri, if (plugin) 0 else received)
-            if (retryCover) CoverRepairWorker.schedule(context, task, uri)
+            commit(uri, if (plugin) 0 else received, embedded = embedded)
         }
         Result.success()
     } catch (_: DownloadSuperseded) {

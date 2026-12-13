@@ -121,8 +121,16 @@ class PlayerSmokeTest {
             try {
                 compose.onNodeWithTag("tab-Settings").performClick()
                 compose.onNodeWithTag("settings-open-THEME").performClick()
-                compose.onNodeWithTag("settings-THEME").performScrollToNode(hasTestTag("material-SOLID"))
-                compose.onNodeWithTag("material-SOLID").assertIsDisplayed().performClick()
+                val settings = compose.onNodeWithTag("settings-THEME")
+                settings.performScrollToNode(hasTestTag("material-SOLID"))
+                // The material picker is horizontal and the floating bottom bar overlays the
+                // outer list. Bring the actual touch target clear of both clipped edges.
+                val solid = compose.onNodeWithTag("material-SOLID").performScrollTo()
+                val viewport = settings.fetchSemanticsNode().boundsInRoot
+                val delta = solid.fetchSemanticsNode().boundsInRoot.center.y - viewport.center.y
+                if (delta > 0f) settings.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, delta) }
+                solid.assertIsDisplayed().performClick()
+                compose.onNodeWithTag("tab-Settings").assertIsSelected()
                 compose.waitUntil(10_000) {
                     runBlocking { graph.settings.settings.first().material == app.semplice.player.data.SurfaceMaterial.SOLID }
                 }
@@ -783,7 +791,11 @@ class PlayerSmokeTest {
 
         waitForTag("track-menu:$track")
         compose.onNodeWithTag("track-menu:$track").performClick()
-        compose.onNodeWithText(context.getString(R.string.add_to_playlist)).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.add_to_playlist)).performScrollTo().performClick()
+        compose.onNodeWithText(name).performClick()
+        compose.waitUntil(10_000) { runBlocking { graph.db.library().playlistTracksForQueue(playlist).singleOrNull()?.id == track } }
+        runBlocking { graph.library.removeFromPlaylist(playlist, track) }
+        compose.onNodeWithTag("track-menu:$track").performClick()
         compose.onNodeWithText(context.getString(R.string.add_to_queue)).performClick()
         compose.onNodeWithTag("tab-Library").performClick()
         compose.onNodeWithTag("library-category-strip").performScrollToNode(hasTestTag("library-PLAYLISTS"))

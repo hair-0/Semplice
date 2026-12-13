@@ -113,7 +113,7 @@ internal fun SearchScene(model: MainViewModel, bottom: Dp, onDownloads: () -> Un
     TopLine(stringResource(R.string.bili_name), onBack) {
         GlyphButton(Glyph.Clock, stringResource(R.string.search_history), { focus.clearFocus(); history = true },
             Modifier.testTag("search-history"))
-        GlyphButton(Glyph.Download, stringResource(R.string.download_manager), onDownloads, Modifier.testTag("search-downloads"))
+        GlyphButton(Glyph.DownloadManager, stringResource(R.string.download_manager), onDownloads, Modifier.testTag("search-downloads"))
         GlyphButton(Glyph.Puzzle, stringResource(R.string.plugin_management), onManagePlugins, Modifier.testTag("search-plugins"))
     }
     if (history) SearchHistoryDialog(model, BILI_ID, { history = false }, preferences.bilibiliEnabled) {

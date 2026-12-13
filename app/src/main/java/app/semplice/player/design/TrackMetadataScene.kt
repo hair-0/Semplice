@@ -50,7 +50,7 @@ internal fun TrackMetadataScene(model: MainViewModel, id: String, song: QueueSon
     val aiEnabled by model.aiEnabled.collectAsStateWithLifecycle()
     var findTags by rememberSaveable(id) { mutableStateOf(false) }
     TopLine(stringResource(R.string.metadata_title), onBack) {
-        if (aiEnabled && track != null) GlyphButton(Glyph.Lightbulb, stringResource(R.string.ai_fix_metadata),
+        if (aiEnabled && track != null) GlyphButton(Glyph.AudioAI, stringResource(R.string.ai_fix_metadata),
             { findTags = true }, Modifier.testTag("metadata-ai"))
     }
     if (aiEnabled && findTags && track != null) AiBatchDialog(model, setOf(id)) { findTags = false }

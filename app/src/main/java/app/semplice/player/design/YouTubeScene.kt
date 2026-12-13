@@ -40,7 +40,7 @@ internal fun YouTubeScene(model: MainViewModel, bottom: Dp, back: () -> Unit, ma
         browser.search(input)
     }
     TopLine(stringResource(R.string.youtube_name), back) {
-        GlyphButton(Glyph.Download, stringResource(R.string.download_manager), downloads)
+        GlyphButton(Glyph.DownloadManager, stringResource(R.string.download_manager), downloads)
         GlyphButton(Glyph.Clock, stringResource(R.string.search_history), { focus.clearFocus(); history = true })
     }
     if (history) SearchHistoryDialog(model, YOUTUBE_ID, { history = false }, enabled) { history = false; submit(it) }
@@ -86,10 +86,10 @@ internal fun YouTubeScene(model: MainViewModel, bottom: Dp, back: () -> Unit, ma
                 .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 SearchArtwork(model, row.artwork?.toString())
                 SearchTrackText(row.title, row.artist, row.durationMs, Modifier.weight(1f).padding(start = 12.dp))
-                GlyphButton(Glyph.Forward, stringResource(R.string.open_on_youtube), {
+                GlyphButton(Glyph.External, stringResource(R.string.open_on_youtube), {
                     runCatching { links.openUri(youtubePage(row.sourceId).toString()) }.onFailure { model.showMessage(R.string.action_failed) }
                 })
-                GlyphButton(Glyph.Download, stringResource(R.string.download_manager), { action(row.sourceId, BiliAction.DOWNLOAD) })
+                GlyphButton(Glyph.Download, stringResource(R.string.bili_track_download), { action(row.sourceId, BiliAction.DOWNLOAD) })
             }
         }
         if (view.nextPage != null && view.issue == null) item {

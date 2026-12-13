@@ -9,15 +9,19 @@ import androidx.room.Query
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
-private const val TRACKS_SQL = """
-    SELECT tracks.* FROM tracks LEFT JOIN list_ranks r ON r.scope = :scope AND r.itemId = tracks.id
+private const val TRACKS_FROM = """
+    FROM tracks LEFT JOIN list_ranks r ON r.scope = :scope AND r.itemId = tracks.id
     WHERE available = 1
-    AND (:kind != 'ALBUM' OR albumKey = :key)
-    AND (:kind != 'ARTIST' OR artist = :key)
+    AND (:kind != 'ALBUM' OR COALESCE((SELECT uid FROM info_links WHERE trackId=tracks.id AND kind='ALBUM'),albumKey) = :key)
+    AND (:kind != 'ARTIST' OR COALESCE((SELECT uid FROM info_links WHERE trackId=tracks.id AND kind='ARTIST'),artist) = :key)
     AND (:kind != 'FOLDER' OR folderKey = :key)
     AND (:kind != 'FAVORITES' OR id IN (SELECT trackId FROM favorites))
     AND (:pattern = '' OR title LIKE :pattern ESCAPE '\' OR artist LIKE :pattern ESCAPE '\'
-        OR searchKey LIKE :pattern ESCAPE '\' OR album LIKE :pattern ESCAPE '\')
+        OR searchKey LIKE :pattern ESCAPE '\' OR album LIKE :pattern ESCAPE '\'
+        OR EXISTS (SELECT 1 FROM info_links l JOIN info_entities i ON i.uid=l.uid
+            WHERE l.trackId=tracks.id AND i.aliases LIKE :pattern ESCAPE '\'))
+"""
+private const val TRACKS_SQL = "SELECT tracks.* " + TRACKS_FROM + """
     ORDER BY COALESCE(r.pinned, 0) DESC,
         CASE WHEN :sort = 'CUSTOM' AND r.position IS NULL THEN 1 ELSE 0 END,
         CASE WHEN :sort = 'CUSTOM' THEN r.position END,
@@ -25,14 +29,27 @@ private const val TRACKS_SQL = """
         CASE WHEN :sort = 'ARTIST' THEN artistSort END,
         titleSort, id
 """
-private const val PLAYLIST_SQL = """
-    SELECT t.* FROM playlist_entries AS e
+private const val PLAYLIST_FROM = """
+    FROM playlist_entries AS e
     INNER JOIN tracks AS t ON t.id = e.trackId
     LEFT JOIN list_ranks r ON r.scope = :scope AND r.itemId = t.id
-    WHERE e.playlistId = :playlistId AND (t.available = 1 OR t.id LIKE 'plugin:%') ORDER BY COALESCE(r.pinned, 0) DESC,
+    WHERE e.playlistId = :playlistId AND (t.available = 1 OR t.id LIKE 'plugin:%')
+    AND (:pattern = '' OR t.title LIKE :pattern ESCAPE '\' OR t.artist LIKE :pattern ESCAPE '\'
+        OR t.searchKey LIKE :pattern ESCAPE '\' OR t.album LIKE :pattern ESCAPE '\'
+        OR EXISTS (SELECT 1 FROM info_links l JOIN info_entities i ON i.uid=l.uid
+            WHERE l.trackId=t.id AND i.aliases LIKE :pattern ESCAPE '\'))
+"""
+private const val PLAYLIST_SQL = "SELECT t.* " + PLAYLIST_FROM + """
+    ORDER BY COALESCE(r.pinned, 0) DESC,
         CASE WHEN :sort = 'CUSTOM' AND r.position IS NULL THEN 1 ELSE 0 END,
         CASE WHEN :sort = 'CUSTOM' THEN COALESCE(r.position, e.position) END,
         t.titleSort, t.id
+"""
+
+// Pinned items form a prefix. Count them for offsets, without assigning them a letter.
+private const val COLLECTION_BUCKETS = """
+    SELECT CASE WHEN r.pinned = 1 THEN '-' ELSE substr(titleSort, 1, 1) END AS bucket,
+        COUNT(*) AS count
 """
 
 @Dao
@@ -45,8 +62,9 @@ interface LibraryDao {
     @Query("DELETE FROM published_downloads WHERE trackKey = :id") suspend fun clearPublication(id: String)
     @Query("DELETE FROM playlist_entries WHERE trackId = :id") suspend fun clearPlaylistRefs(id: String)
     @Query("DELETE FROM tracks WHERE id = :id") suspend fun deleteTrack(id: String)
-    @Query("SELECT * FROM folder_audio WHERE trackId = :id LIMIT 1")
-    suspend fun parentRef(id: String): FolderAudio?
+    @Query("""SELECT a.folderUri, COUNT(DISTINCT a.trackId) AS count FROM folder_audio a
+        JOIN tracks t ON t.id = a.trackId WHERE t.available = 1 GROUP BY a.folderUri""")
+    fun folderCounts(): Flow<List<FolderCount>>
     @Query("SELECT * FROM folder_audio WHERE folderUri = :folder")
     suspend fun folderContents(folder: String): List<FolderAudio>
     @Query("SELECT * FROM folder_audio WHERE documentKey = :key LIMIT 1")
@@ -59,6 +77,18 @@ interface LibraryDao {
     suspend fun hiddenSongs(): List<HiddenSong>
     @Query("SELECT * FROM hidden_songs ORDER BY title COLLATE NOCASE")
     fun hidden(): Flow<List<HiddenSong>>
+    @Query("SELECT COUNT(*) FROM hidden_songs")
+    fun hiddenCount(): Flow<Int>
+    @Query("""SELECT h.id, h.title, COALESCE(t.artist, '') AS artist, COALESCE(t.folder, '') AS folder
+        FROM hidden_songs h LEFT JOIN tracks t ON t.id = h.id
+        WHERE :pattern = '' OR h.title LIKE :pattern ESCAPE '\' OR t.searchKey LIKE :pattern ESCAPE '\'
+            OR t.folder LIKE :pattern ESCAPE '\'
+        ORDER BY t.titleSort, h.title COLLATE NOCASE, h.id""")
+    fun removedSongs(pattern: String): Flow<List<RemovedSong>>
+    @Query("SELECT t.* FROM tracks t INNER JOIN hidden_songs h ON t.id = h.id WHERE t.id IN (:ids)")
+    suspend fun removedTracks(ids: List<String>): List<Track>
+    @Query("DELETE FROM hidden_songs WHERE id IN (:ids)")
+    suspend fun clearRemoved(ids: List<String>)
     @Upsert suspend fun hide(song: HiddenSong)
     @Query("DELETE FROM hidden_songs WHERE id = :id OR (:key != '' AND documentKey = :key)")
     suspend fun unhide(id: String, key: String)
@@ -92,21 +122,29 @@ interface LibraryDao {
     suspend fun orderedIds(kind: String, key: String, pattern: String, sort: String, scope: String): List<String>
 
     @Query(PLAYLIST_SQL)
-    fun playlistTracks(playlistId: Long, sort: String, scope: String): PagingSource<Int, Track>
+    fun playlistTracks(playlistId: Long, sort: String, scope: String, pattern: String = ""): PagingSource<Int, Track>
+
+    @Query(COLLECTION_BUCKETS + TRACKS_FROM + "GROUP BY bucket ORDER BY bucket")
+    fun trackSections(kind: String, key: String, pattern: String, scope: String): Flow<List<AlphabetBucket>>
+
+    @Query(COLLECTION_BUCKETS + PLAYLIST_FROM + "GROUP BY bucket ORDER BY bucket")
+    fun playlistSections(playlistId: Long, pattern: String, scope: String): Flow<List<AlphabetBucket>>
 
     @Query("SELECT trackId FROM playlist_entries WHERE playlistId = :playlistId")
     fun playlistMemberIds(playlistId: Long): Flow<List<String>>
 
     @Query(PLAYLIST_SQL)
-    suspend fun playlistTracksForQueue(playlistId: Long, sort: String = "CUSTOM", scope: String = "track:PLAYLIST:$playlistId"): List<Track>
+    suspend fun playlistTracksForQueue(playlistId: Long, sort: String = "CUSTOM", scope: String = "track:PLAYLIST:$playlistId",
+        pattern: String = ""): List<Track>
 
     @Query("""
         SELECT
-            CASE :kind WHEN 'ALBUM' THEN albumKey WHEN 'ARTIST' THEN artist ELSE folderKey END AS id,
-            MIN(CASE :kind WHEN 'ALBUM' THEN album WHEN 'ARTIST' THEN artist ELSE folder END) AS name,
+            COALESCE(l.uid, CASE :kind WHEN 'ALBUM' THEN albumKey WHEN 'ARTIST' THEN artist ELSE folderKey END) AS id,
+            MIN(COALESCE(i.display, CASE :kind WHEN 'ALBUM' THEN album WHEN 'ARTIST' THEN artist ELSE folder END)) AS name,
             COUNT(*) AS count, MIN(tracks.id) AS sampleTrackId
-        FROM tracks WHERE available = 1
-        GROUP BY CASE :kind WHEN 'ALBUM' THEN albumKey WHEN 'ARTIST' THEN artist ELSE folderKey END
+        FROM tracks LEFT JOIN info_links l ON l.trackId=tracks.id AND l.kind=:kind
+        LEFT JOIN info_entities i ON i.uid=l.uid WHERE available = 1
+        GROUP BY 1
         ORDER BY name COLLATE NOCASE, id
     """)
     fun groups(kind: String): Flow<List<LibraryGroup>>
@@ -242,4 +280,7 @@ interface LibraryDao {
 
     @Query("DELETE FROM playlist_entries WHERE playlistId = :playlistId AND trackId = :trackId")
     suspend fun removeFromPlaylist(playlistId: Long, trackId: String)
+
+    @Query("DELETE FROM playlist_entries WHERE playlistId = :playlistId AND trackId IN (:trackIds)")
+    suspend fun removePlaylistMembers(playlistId: Long, trackIds: List<String>)
 }

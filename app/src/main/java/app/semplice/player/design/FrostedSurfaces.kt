@@ -5,10 +5,10 @@ import android.os.Build
 import android.view.View
 import android.view.WindowManager
 import androidx.annotation.RequiresApi
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,55 +20,119 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.material.AlertDialog
-import androidx.compose.material.DropdownMenu
+import androidx.compose.material.LocalContentColor
 import androidx.compose.material.MaterialTheme
+import androidx.compose.material.ProvideTextStyle
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import java.util.function.Consumer
+import app.semplice.player.data.SurfaceMaterial
 
 @Composable
 internal fun frostedSurface(windowBlur: Boolean = false): Color {
     val base = MaterialTheme.colors.surface
     if (!LocalGlassEnabled.current) return base
-    return base.copy(alpha = if (windowBlur) .78f else .93f)
+    val liquid = LocalStyleSettings.current.material == SurfaceMaterial.LIQUID
+    return base.copy(alpha = if (windowBlur) (if (liquid) .53f else .67f) else .87f)
 }
 
+// Never draw a Backdrop or Haze source owned by the Activity across a separate
+// window. System blur keeps sampling the actual playing scene, including video.
+private val detachedLayers = GlassLayers(null, null)
+
+@Composable
+private fun WindowPanel(blur: Boolean, shape: RoundedCornerShape, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val colors = MaterialTheme.colors
+    val glass = LocalGlassEnabled.current
+    val surface = frostedSurface(blur)
+    val edge = if (colors.isLight) Color.White.copy(alpha = .78f) else Color.White.copy(alpha = .28f)
+    val tint = LocalDecorativeAccent.current
+    val liquid = LocalStyleSettings.current.material == SurfaceMaterial.LIQUID
+    val material = if (glass) Modifier
+        .background(Brush.linearGradient(listOf(surface, surface.copy(alpha = (surface.alpha + .10f).coerceAtMost(1f)), surface)))
+        .background(Brush.linearGradient(listOf(Color.White.copy(alpha = .06f), Color.Transparent, tint.copy(alpha = .055f))))
+        .border(1.dp, Brush.linearGradient(listOf(edge, if (liquid) tint.copy(alpha = .35f) else edge.copy(alpha = .10f),
+            edge.copy(alpha = .09f), edge)), shape)
+    else Modifier.background(surface)
+    CompositionLocalProvider(LocalPageLayers provides detachedLayers, LocalWallpaperLayers provides detachedLayers,
+        LocalContentColor provides colors.onSurface) {
+        Column(modifier.clip(shape).then(material), content = content)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun GlassAlert(onDismissRequest: () -> Unit, confirmButton: @Composable () -> Unit,
     modifier: Modifier = Modifier, dismissButton: (@Composable () -> Unit)? = null,
     title: (@Composable () -> Unit)? = null, text: (@Composable () -> Unit)? = null,
     properties: DialogProperties = DialogProperties()) {
     val blur = isGlassBlurAvailable()
-    val corners = LocalCornerRadius.current
-    AlertDialog(onDismissRequest, confirmButton = {
-        ApplyWindowFrost(blur)
-        confirmButton()
-    }, modifier = modifier.imePadding(), dismissButton = dismissButton, title = title, text = text,
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(corners),
-        backgroundColor = frostedSurface(blur), contentColor = MaterialTheme.colors.onSurface,
-        properties = properties)
+    val corners = LocalCornerRadius.current.coerceIn(12.dp, 34.dp)
+    // Measure the host, since a wrap-content window may shrink with its own limits.
+    val screenHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+    Dialog(onDismissRequest, properties = properties) {
+        ApplyWindowFrost(blur, corners)
+        val compact = screenHeight < 420.dp || WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        val margin = if (compact) 8.dp else 16.dp
+        WindowPanel(blur, RoundedCornerShape(corners), modifier.imePadding().widthIn(max = 540.dp)
+            .fillMaxWidth().heightIn(max = screenHeight * .92f)) {
+            if (title != null) {
+                Box(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = margin, bottom = margin / 2)
+                    .heightIn(max = if (compact) 40.dp else screenHeight * .18f).verticalScroll(rememberScrollState())) {
+                    ProvideTextStyle(MaterialTheme.typography.h6, title)
+                }
+            }
+            if (text != null) {
+                BoxWithConstraints(Modifier.fillMaxWidth().weight(1f, fill = false)
+                    .padding(horizontal = 20.dp).padding(top = if (title == null) margin else 4.dp)) {
+                    // Nested lists, reorder controls and scrollable editors need a finite
+                    // height. The outer scroll absorbs overflow when the IME appears.
+                    val bodyLimit = maxOf(maxHeight, 560.dp)
+                    Box(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                        .heightIn(max = bodyLimit)) {
+                        ProvideTextStyle(MaterialTheme.typography.body1, text)
+                    }
+                }
+            }
+            val controls = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = margin / 2)
+            val spacing = Arrangement.spacedBy(8.dp, androidx.compose.ui.Alignment.End)
+            if (compact) {
+                Row(controls.horizontalScroll(rememberScrollState(), reverseScrolling = true), horizontalArrangement = spacing) {
+                    dismissButton?.invoke()
+                    confirmButton()
+                }
+            } else FlowRow(controls, horizontalArrangement = spacing) {
+                dismissButton?.invoke()
+                confirmButton()
+            }
+        }
+    }
 }
 
 @Composable
 internal fun GlassMenu(expanded: Boolean, onDismissRequest: () -> Unit, modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit) {
     if (!expanded) return
+    val sourceRoot = LocalView.current.rootView
+    val blur = isGlassBlurAvailable()
     val margin = with(LocalDensity.current) { 8.dp.roundToPx() }
     val anchor = remember(margin) {
         object : PopupPositionProvider {
@@ -84,12 +148,41 @@ internal fun GlassMenu(expanded: Boolean, onDismissRequest: () -> Unit, modifier
         }
     }
     val shape = RoundedCornerShape(LocalCornerRadius.current.coerceIn(8.dp, 32.dp))
+    val maxHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() - 64.dp }.coerceAtLeast(72.dp)
     Popup(anchor, onDismissRequest, properties = PopupProperties(focusable = true)) {
-        val maxHeight = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp - 64.dp).coerceAtLeast(72.dp)
-        Column(modifier.widthIn(min = 176.dp, max = 300.dp).heightIn(max = maxHeight)
-            .shadow(9.dp, shape).glassMaterial(shape, LocalStyleSettings.current.material, 1f, LocalPageLayers.current)
-            .verticalScroll(rememberScrollState()).padding(vertical = 6.dp), content = content)
+        val blurred = popupBlur(sourceRoot, blur)
+        WindowPanel(blurred, shape, modifier.widthIn(min = 176.dp, max = 300.dp).heightIn(max = maxHeight)
+            .shadow(9.dp, shape)) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 6.dp), content = content)
+        }
     }
+}
+
+@Composable
+private fun popupBlur(sourceRoot: View, enabled: Boolean): Boolean {
+    val root = LocalView.current.rootView
+    val manager = LocalContext.current.getSystemService(WindowManager::class.java)
+    val radius = with(LocalDensity.current) { 8.dp.roundToPx() }
+    var active by remember(root, enabled) { mutableStateOf(false) }
+    DisposableEffect(root, enabled, manager, radius) {
+        val params = root.layoutParams as? WindowManager.LayoutParams
+        if (enabled && Build.VERSION.SDK_INT >= 31 && manager != null && params != null &&
+            sourceRoot !== root && root.isAttachedToWindow) {
+            val flags = params.flags
+            val original = params.blurBehindRadius
+            active = runCatching {
+                params.flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+                params.blurBehindRadius = radius
+                manager.updateViewLayout(root, params)
+            }.isSuccess
+            onDispose {
+                params.flags = flags
+                params.blurBehindRadius = original
+                if (root.isAttachedToWindow) runCatching { manager.updateViewLayout(root, params) }
+            }
+        } else onDispose {}
+    }
+    return active
 }
 
 @Composable

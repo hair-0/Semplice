@@ -52,6 +52,8 @@ class LibraryUpgradeTest {
 
     @Test fun migratesVersionFiveAndAddsEmptyWorkflowTables() = checkUpgrade(5)
 
+    @Test fun migratesBetaKeepingAllLegacyGroupsAndPublication() = checkUpgrade(7)
+
     private fun checkUpgrade(version: Int) = runBlocking(Dispatchers.IO) {
         val name = "semplice-qa-${UUID.randomUUID()}.db"
         val path = context.getDatabasePath(name)
@@ -106,9 +108,10 @@ class LibraryUpgradeTest {
             legacy.version = version
         }
         val upgraded = Room.databaseBuilder(context, SempliceDatabase::class.java, name)
-            .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration, RecordingDetailsMigration, WorkflowMigration, app.semplice.player.data.ReliabilityMigration).build()
+            .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration, RecordingDetailsMigration, WorkflowMigration, app.semplice.player.data.ReliabilityMigration, app.semplice.player.data.InfoMigration).build()
         try {
             val key = "media:external_primary:9"
+            assertTrue(upgraded.info().manual().isEmpty())
             assertTrue(upgraded.workflows().items().first().isEmpty())
             assertTrue(upgraded.workflows().current() == null)
             if (version >= 5) assertEquals(1999, upgraded.organizing().recordingDetailsNow(key)?.releaseYear)

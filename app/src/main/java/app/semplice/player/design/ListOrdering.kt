@@ -114,7 +114,7 @@ private fun EditListOrder(initial: List<OrderRow>, ranks: Map<String, ListRank>,
                 items(draft, key = { it.id }) { row ->
                     Row(Modifier.height(52.dp), verticalAlignment = Alignment.CenterVertically) {
                         DragOrderHandle(row.id, 52.dp) { move(row, it) }
-                        if (ranks[row.id]?.pinned == true) GlyphIcon(Glyph.StarOn, size = 14.dp)
+                        if (ranks[row.id]?.pinned == true) GlyphIcon(Glyph.Pin, size = 14.dp)
                         Text(row.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         GlyphButton(Glyph.Up, stringResource(R.string.move_earlier), { move(row, -1) })
                         GlyphButton(Glyph.ArrowDown, stringResource(R.string.move_later), { move(row, 1) })

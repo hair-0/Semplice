@@ -9,16 +9,25 @@ internal data class MatchedLyrics(val lines: List<LyricLine>, val verified: Bool
 internal enum class WorkflowStep { METADATA, SEARCH, TRANSCRIBE, FORMAT, ALIGN, LANGUAGE, COVER, ONLINE_LYRICS }
 internal enum class WorkflowLanguage(val mode: SongTextMode) {
     SIMPLIFIED(SongTextMode(form = ChineseForm.SIMPLIFIED)), TRADITIONAL(SongTextMode(form = ChineseForm.TRADITIONAL)),
-    CHINESE(SongTextMode(TextLanguage.CHINESE)), JAPANESE(SongTextMode(TextLanguage.JAPANESE))
+    CHINESE(SongTextMode(TextLanguage.CHINESE)), JAPANESE(SongTextMode(TextLanguage.JAPANESE)),
+    BILINGUAL(SongTextMode(bilingual = true));
+    val target get() = if (mode.bilingual) TextLanguage.CHINESE else mode.language
 }
 
 @Serializable internal data class WorkflowRecipe(
     val id: String, val name: String, val steps: List<WorkflowStep> = listOf(WorkflowStep.METADATA, WorkflowStep.SEARCH, WorkflowStep.COVER),
     val manual: Boolean = true, val language: WorkflowLanguage = WorkflowLanguage.SIMPLIFIED,
+    val speechDestination: String? = null,
+    val translationDestination: String? = null,
 ) {
     fun available(ai: Boolean, online: Boolean) = steps.isNotEmpty() && steps.all {
-        if (it == WorkflowStep.ONLINE_LYRICS) online else ai
+        when (it) {
+            WorkflowStep.ONLINE_LYRICS -> online
+            WorkflowStep.LANGUAGE -> language.target == TextLanguage.ORIGINAL || ai || (online && language.target == TextLanguage.CHINESE)
+            else -> ai
+        }
     }
+    val needsTranslation get() = WorkflowStep.LANGUAGE in steps && language.target != TextLanguage.ORIGINAL
     val needsAudio get() = WorkflowStep.TRANSCRIBE in steps || WorkflowStep.ALIGN in steps
 }
 
@@ -41,6 +50,7 @@ internal enum class DraftField { TITLE, ARTIST, ALBUM, YEAR, NUMBER, LYRICS, COV
     val heard: List<LyricLine>? = null, val translated: List<String>? = null,
     val language: WorkflowLanguage? = null, val translationTitle: String? = null,
     val translationLines: List<LyricLine>? = null,
+    val pendingTranslations: List<String>? = null, val translationOrigin: String? = null,
     val expected: WorkflowSnapshot? = null, val approved: Set<DraftField>? = null, val localOnly: Boolean = false,
     val needsReview: Boolean = false, val notes: Set<WorkflowStep> = emptySet(),
 ) {

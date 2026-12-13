@@ -1,0 +1,26 @@
+<resources>
+    <string name="pixel_title">像素舞台</string>
+    <string name="pixel_summary">首页横幅、主角与场景动画</string>
+    <string name="pixel_show">歌曲首页显示横幅</string>
+    <string name="pixel_singer">音羽</string>
+    <string name="pixel_keeper">空枝</string>
+    <string name="pixel_wizard">榛果</string>
+    <string name="pixel_custom">已导入</string>
+    <string name="pixel_load">导入 PNG 和 JSON</string>
+    <string name="pixel_remove">移除导入的角色</string>
+    <string name="pixel_hint">同时选中 PNG 帧图与 JSON。横向逐帧，单行或按早午晚夜排成四行。单帧宽高各 8–256 像素。JSON 示例\n{\"version\":1,\"frames\":4,\"fps\":6,\"rows\":4}</string>
+    <string name="pixel_failed">角色导入失败，请检查 PNG 尺寸与 JSON 参数</string>
+    <string name="pixel_auto">跟随手机当地时间</string>
+    <string name="pixel_time">每天 05:00、11:00、17:00、20:00 切换</string>
+    <string name="pixel_morning">清晨</string>
+    <string name="pixel_day">午后</string>
+    <string name="pixel_evening">黄昏</string>
+    <string name="pixel_night">夜晚</string>
+    <string name="pixel_height">横幅高度</string>
+    <string name="pixel_corners">圆角半径</string>
+    <string name="pixel_tempo">动作速度</string>
+    <string name="library_pinch">双指缩放音乐库</string>
+    <string name="library_pinch_detail">各个栏目分别记住列表和网格的显示密度</string>
+    <string name="library_reset_zoom">重置音乐库显示密度</string>
+    <string name="tab_vibration">拖动切换底栏时轻震</string>
+</resources>

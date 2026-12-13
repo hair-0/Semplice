@@ -1,0 +1,11 @@
+<resources>
+    <string name="motion_images">图片与动图</string>
+    <string name="motion_video">MP4 视频</string>
+    <string name="motion_gradient">流动渐变</string>
+    <string name="motion_ocean">海蓝</string>
+    <string name="motion_dusk">晚霞</string>
+    <string name="motion_meadow">草木</string>
+    <string name="motion_orchid">兰紫</string>
+    <string name="motion_speed">循环速度</string>
+    <string name="motion_hint">支持图片、GIF、动态 WebP 和 MP4，单个文件最大 52 MB。视频默认静音循环，进入后台、开启省电模式或关闭动效时暂停。</string>
+</resources>

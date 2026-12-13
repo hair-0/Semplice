@@ -53,6 +53,6 @@ internal class ListeningMeter(private val save: (ListeningDay) -> Unit) {
         }
         if (player.duration > 0) limit = minOf(30_000L, (player.duration + 1) / 2) else limit = 30_000L
         enabled = record
-        previous = now.takeIf { record && player.isPlaying && row != null }
+        previous = now.takeIf { record && player.isPlaying && player.volume > 0f && row != null }
     }
 }

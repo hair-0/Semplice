@@ -1,0 +1,26 @@
+<resources>
+    <string name="shortcut_history">History</string>
+    <string name="shortcut_downloads">Downloads</string>
+    <string name="shortcut_idle">No activity yet</string>
+    <string name="shortcut_records">Records · %1$d</string>
+    <string name="song_density">Song list size</string>
+    <string name="pinch_song_rows">Pinch to resize songs</string>
+    <string name="pinch_song_rows_hint">Pinch to fit more songs or spread to enlarge them. Turning this off keeps your current size.</string>
+    <string name="song_preview_subtitle">Songs · Preview</string>
+    <string name="row_decrease">Fit more songs</string>
+    <string name="row_increase">Enlarge song rows</string>
+    <string name="song_size_tiny">Dense</string>
+    <string name="song_size_small">Compact</string>
+    <string name="song_size_normal">Standard</string>
+    <string name="song_size_large">Large</string>
+    <string name="song_size_largest">Extra large</string>
+    <string name="song_density_reset">Reset to standard</string>
+    <string name="playlist_header_style">Playlist cover layout</string>
+    <string name="playlist_header_side">Side by side</string>
+    <string name="playlist_header_center">Centered</string>
+    <string name="playlist_header_banner">Banner</string>
+    <string name="playlist_details">Playlist</string>
+    <string name="playlist_play_all">Play all</string>
+    <string name="search_playlist">Search this playlist</string>
+    <string name="playlist_remove_batch">Remove %1$d selected tracks from this playlist? Audio files and other playlists will stay intact.</string>
+</resources>

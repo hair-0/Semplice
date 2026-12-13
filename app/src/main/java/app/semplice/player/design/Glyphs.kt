@@ -2,6 +2,8 @@ package app.semplice.player.design
 
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.Alignment
 import androidx.compose.material.Icon
 import androidx.compose.material.IconButton
 import androidx.compose.material.LocalContentColor
@@ -14,6 +16,7 @@ import androidx.compose.ui.unit.dp
 import app.semplice.player.R
 
 internal enum class Glyph(@DrawableRes val image: Int) {
+    ArchiveMusic(R.drawable.smp_archive_music),
     Locate(R.drawable.lucide_locate),
     Grid(R.drawable.lucide_grid),
     Wallpaper(R.drawable.lucide_wallpaper),
@@ -68,7 +71,44 @@ internal enum class Glyph(@DrawableRes val image: Int) {
     MultiSelect(R.drawable.lucide_multiselect),
     Puzzle(R.drawable.lucide_puzzle),
     Palette(R.drawable.lucide_palette),
-    Lightbulb(R.drawable.lucide_lightbulb),
+    Translate(R.drawable.smp_translate),
+    AudioAI(R.drawable.smp_audioai),
+    Volume(R.drawable.smp_volume),
+    Speed(R.drawable.smp_speed),
+    Batch(R.drawable.smp_batch),
+    Chart(R.drawable.smp_chart),
+    Pages(R.drawable.smp_pages),
+    Storage(R.drawable.smp_storage),
+    Update(R.drawable.smp_update),
+    Log(R.drawable.smp_log),
+    Mini(R.drawable.smp_mini),
+    Controls(R.drawable.smp_controls),
+    Permission(R.drawable.smp_permission),
+    Archive(R.drawable.smp_archive),
+    Youtube(R.drawable.smp_youtube),
+    Bili(R.drawable.smp_bili),
+    Overlay(R.drawable.smp_overlay),
+    Pixel(R.drawable.smp_pixel),
+    Density(R.drawable.smp_density),
+    Restore(R.drawable.smp_restore),
+    Timer(R.drawable.smp_timer),
+    Install(R.drawable.smp_install),
+    Pin(R.drawable.smp_pin),
+    DownloadManager(R.drawable.smp_download_manager),
+    ListView(R.drawable.smp_list_view),
+    Font(R.drawable.smp_font),
+    LyricStyle(R.drawable.smp_lyric_style),
+    Launcher(R.drawable.smp_launcher),
+    Preferences(R.drawable.smp_preferences),
+    MediaAccess(R.drawable.smp_media_access),
+    Cards(R.drawable.smp_cards),
+    PlaylistAdd(R.drawable.smp_playlist_add),
+    PlaylistRemove(R.drawable.smp_playlist_remove),
+    Playlist(R.drawable.smp_playlist),
+    Artist(R.drawable.smp_artist),
+    ExportConfig(R.drawable.smp_export_config),
+    SongLanguage(R.drawable.smp_song_language),
+    External(R.drawable.smp_external),
     Discover(R.drawable.lucide_discover),
     Sequential(R.drawable.lucide_sequential),
     Lyrics(R.drawable.lucide_lyrics)
@@ -89,6 +129,8 @@ internal fun GlyphButton(
     enabled: Boolean = true,
 ) {
     IconButton(onClick, modifier = modifier, enabled = enabled) {
-        GlyphIcon(glyph, description, if (enabled) tint else tint.copy(alpha = .37f))
+        Box(Modifier.size(36.dp).controlContrast(tint), contentAlignment = Alignment.Center) {
+            GlyphIcon(glyph, description, if (enabled) tint else tint.copy(alpha = .37f))
+        }
     }
 }

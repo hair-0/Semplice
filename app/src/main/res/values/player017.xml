@@ -1,0 +1,27 @@
+<resources>
+    <string name="app_volume">App volume</string>
+    <string name="speed_setting">Playback speed</string>
+    <string name="mute_app">Mute</string>
+    <string name="unmute_app">Restore sound</string>
+    <string name="stats_duration">Listen time</string>
+    <string name="stats_count">Plays</string>
+    <string name="ai_local_hint">Add this track to your library to use file tools.</string>
+    <string name="ai_enable_hint">Enable AI library tools in Settings → Plugins.</string>
+    <string name="song_layout_title">Song list and library</string>
+    <string name="lyrics_personal">Lyric motion and display</string>
+    <string name="desktop_title">Floating lyrics</string>
+    <string name="speech_settings">Transcription service (beta)</string>
+    <string name="speech_detail">Separate from the text model. Connection tests send a short silent WAV and may incur charges.</string>
+    <string name="speech_no_result">Service responded without words. Check the model and input.</string>
+    <string name="gravity_glass">Liquid glass motion</string>
+    <string name="tilt_glass">Respond to device tilt</string>
+    <string name="tilt_detail">Refract the lower edge of the navigation pill and mini player as you tilt the screen.</string>
+    <string name="gravity_gain">Liquid depth</string>
+    <string name="glass_rebound">Rebound</string>
+    <string name="glass_dispersion">Colour dispersion</string>
+    <string name="efficient_glass">Reduce sensor and rendering work</string>
+    <string name="contrast_controls">Wallpaper contrast</string>
+    <string name="contrast_auto">Auto</string>
+    <string name="contrast_backed">Soft backing</string>
+    <string name="contrast_high">High contrast</string>
+</resources>

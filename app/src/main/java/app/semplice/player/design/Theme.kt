@@ -73,7 +73,6 @@ internal fun SempliceTheme(settings: AppSettings, normalSystemBars: Boolean, con
     SideEffect {
         if (normalSystemBars) updateSystemBars(context, !dark)
     }
-    val wallpaper = settings.background(if (dark) ThemePack.DARK else ThemePack.LIGHT)
     val fallback = when (settings.font) {
         FontChoice.SYSTEM -> FontFamily.Default
         FontChoice.SANS -> FontFamily.SansSerif
@@ -83,12 +82,13 @@ internal fun SempliceTheme(settings: AppSettings, normalSystemBars: Boolean, con
     val chinese = typeface(settings.visual.chinese, fallback)
     val numbers = typeface(settings.visual.numbers, fallback)
     val type = remember(english, settings.fontPercent) { themedTypography(english, settings.fontPercent) }
-    val card = settings.visual.card(null, settings.corners.radius, wallpaper?.surfaceOpacity ?: 100)
+    val card = settings.visual.card(null, settings.corners.radius, 100)
     val radius = requireNotNull(card.radius).dp
-    CompositionLocalProvider(LocalDecorativeAccent provides accent, LocalGlassEnabled provides (settings.material != app.semplice.player.data.SurfaceMaterial.SOLID),
+    CompositionLocalProvider(LocalWallpaperMotion provides remember { WallpaperMotion() },
+        LocalDecorativeAccent provides accent, LocalGlassEnabled provides (settings.material != app.semplice.player.data.SurfaceMaterial.SOLID),
         LocalStyleSettings provides settings, LocalNumberFont provides numbers,
         LocalChineseFont provides chinese.takeIf { settings.visual.chinese != "system" || settings.visual.english != "system" },
-        LocalCornerRadius provides radius, LocalCardOpacity provides (requireNotNull(card.opacity) / 100f)) {
+        LocalCornerRadius provides radius) {
         MaterialTheme(
             colors = base,
             shapes = Shapes(RoundedCornerShape(radius / 4), RoundedCornerShape(radius / 2), RoundedCornerShape(radius)),
@@ -121,7 +121,16 @@ internal val LocalGlassEnabled = staticCompositionLocalOf { true }
 internal val LocalCornerRadius = staticCompositionLocalOf<Dp> { 16.dp }
 @Composable internal fun favoriteInk() = if (MaterialTheme.colors.isLight) Color(0xFFC62845) else Color(0xFFFF647C)
 internal val LocalDecorativeAccent = staticCompositionLocalOf { fixedAccent(AccentMode.BLUE, false) }
-internal val LocalCardOpacity = staticCompositionLocalOf { 1f }
+// A page override is scoped below the app theme, including queue and lyric overlays.
+internal object LocalCardOpacity {
+    val current: Float
+        @Composable get() {
+            val settings = LocalStyleSettings.current
+            val pack = if (MaterialTheme.colors.isLight) ThemePack.LIGHT else ThemePack.DARK
+            val wallpaper = settings.background(pack, LocalStylePage.current)
+            return (settings.visual.cards.opacity ?: wallpaper?.surfaceOpacity ?: 100).coerceIn(0, 100) / 100f
+        }
+}
 internal fun themePalette(dark: Boolean) = if (dark) ariaDark else ariaLight
 
 internal fun updateSystemBars(context: Context, light: Boolean) {

@@ -82,7 +82,7 @@ internal fun EditLibraryCategories(initial: List<LibraryCategory>, initialHidden
                 items(draft, key = { it.name }) { item ->
                     val index = draft.indexOf(item)
                     val moveRow by rememberUpdatedState<(Int) -> Unit>({ move(item, it) })
-                    Row(Modifier.fillMaxWidth().glassCard().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                         androidx.compose.foundation.layout.Box(
                             Modifier.size(40.dp, 48.dp).testTag("category-drag-" + item.name).pointerInput(item) {
                                 var distance = 0f

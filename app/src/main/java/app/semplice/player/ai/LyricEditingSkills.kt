@@ -17,11 +17,12 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.MultipartBody
+
+import app.semplice.player.playback.shifted
+import app.semplice.player.playback.LyricWord
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.asRequestBody
+
 
 internal object LyricsFormattingSkill {
     suspend fun run(lines: List<LyricLine>, answer: suspend (String, String) -> String): List<LyricLine> {
@@ -51,7 +52,19 @@ internal fun formattedLyrics(original: List<LyricLine>, reply: String): List<Lyr
         if (original.size != result.size || original.indices.any {
             original[it].text.unspaced() != result[it].unspaced()
         }) throw AiFailure(AiIssue.PROTOCOL)
-        original.zip(result) { line, text -> line.copy(text = text) }
+        original.zip(result) { line, text ->
+            if (line.text == text || line.words.isEmpty()) line.copy(text = text) else {
+                val indices = text.indices.filterNot { text[it].isWhitespace() }
+                val offsets = IntArray(line.text.length + 1)
+                for (index in line.text.indices) offsets[index + 1] = offsets[index] + if (line.text[index].isWhitespace()) 0 else 1
+                val spans = line.words.mapNotNull { word ->
+                    val start = offsets[word.start]
+                    val end = offsets[word.end]
+                    if (start == end) null else word.copy(start = indices[start], end = indices[end - 1] + 1)
+                }
+                line.copy(text = text, words = spans)
+            }
+        }
     } else {
         if (original.joinToString("") { it.text.unspaced() } != result.joinToString("") { it.unspaced() }) {
             throw AiFailure(AiIssue.PROTOCOL)
@@ -62,7 +75,6 @@ internal fun formattedLyrics(original: List<LyricLine>, reply: String): List<Lyr
     return draft
 }
 
-private val transcriptionEndpoint = "https://api.openai.com/v1/audio/transcriptions"
 private const val AUDIO_LIMIT = 25_000_000L
 private const val TEMP_PREFIX = "transcribe-"
 private val supportedAudio = mapOf(
@@ -90,17 +102,40 @@ internal fun deleteInterruptedTranscriptions(context: Context, processStartMs: L
 }
 
 internal fun transcriptionLyrics(reply: String): List<LyricLine> {
-    val segments = runCatching { Json.parseToJsonElement(reply).objectValue()?.get("segments").objects() }.getOrDefault(emptyList())
+    val root = runCatching { Json.parseToJsonElement(reply).objectValue() }.getOrNull() ?: throw AiFailure(AiIssue.PROTOCOL)
+    val segments = root["segments"].objects()
+    val words = root["words"].objects()
+    fun kotlinx.serialization.json.JsonObject.ms(name: String) = text(name).toDoubleOrNull()
+        ?.takeIf { it.isFinite() && it in 0.0..86400.0 }?.let { (it * 1000).toLong() }
     if (segments.isNotEmpty()) {
         val timed = segments.mapNotNull { segment ->
-            val start = segment.text("start").toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 } ?: return@mapNotNull null
-            segment.text("text").trim().takeIf { it.isNotBlank() }?.let { LyricLine((start * 1000).toLong(), it) }
+            val text = segment.text("text").trim().takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val from = segment.ms("start") ?: return@mapNotNull LyricLine(null, text)
+            val until = segment.ms("end")?.takeIf { it > from }
+            var lastWord = from
+            var cursor = 0
+            val timedWords = if (until == null) emptyList() else words.mapNotNull word@{ item ->
+                val at = item.ms("start")?.takeIf { it >= lastWord && it < until } ?: return@word null
+                val token = item.text("word").trim().ifEmpty { return@word null }
+                val index = text.indexOf(token, cursor, ignoreCase = true)
+                if (index < 0) return@word null
+                cursor = index + token.length
+                lastWord = at
+                LyricWord(at, item.ms("end")?.takeIf { it > at }?.coerceAtMost(until), index, cursor)
+            }
+            // Providers may overlap adjacent word windows slightly. Preserve starts exactly and
+            // cap only the earlier end so a single overlap never loses an otherwise valid track.
+            val ordered = timedWords.mapIndexed { i, word ->
+                val next = timedWords.getOrNull(i + 1)?.startMs ?: until
+                if (next == null || word.endMs == null || word.endMs <= next) word else word.copy(endMs = next)
+            }
+            LyricLine(from, text, words = ordered, endMs = until)
         }
         if (!validLyricDraft(timed)) throw AiFailure(AiIssue.PROTOCOL)
         return timed
     }
     val result = runCatching {
-        (Json.parseToJsonElement(reply).objectValue()?.get("text") as? JsonPrimitive)?.takeIf { it.isString }?.content
+        ((root["text"] ?: root["choices"].objects().firstOrNull()?.get("message").objectValue()?.get("content")) as? JsonPrimitive)?.takeIf { it.isString }?.content
     }
         .getOrNull()?.trim()?.lineSequence()?.flatMap { it.trim().chunked(2_000).asSequence() }
         ?.map { LyricLine(null, it) }?.toList().orEmpty()
@@ -112,14 +147,53 @@ internal class AudioTranscriptionSkill(client: OkHttpClient = OkHttpClient()) {
     private val http = client.newBuilder().followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).callTimeout(3, TimeUnit.MINUTES).build()
 
-    // Called only after the playback UI has obtained consent for this individual track.
+    private suspend fun upload(request: Request): String {
+        repeat(2) { attempt ->
+            try {
+                return http.consume(request) { response ->
+                    when (response.code) {
+                        401, 403 -> throw AiFailure(AiIssue.AUTHENTICATION)
+                        413, 415 -> throw AiFailure(AiIssue.AUDIO)
+                        429 -> throw AiFailure(AiIssue.RATE_LIMIT)
+                        400, 404, 422 -> throw AiFailure(AiIssue.AUDIO_CONFIGURATION)
+                        502, 503, 504 -> throw IOException("Temporary failure")
+                        in 200..299 -> Unit
+                        else -> throw AiFailure(AiIssue.NETWORK)
+                    }
+                    val source = response.body.source()
+                    if (source.request(1_048_577L)) throw AiFailure(AiIssue.PROTOCOL)
+                    source.readUtf8()
+                }
+            } catch (e: AiFailure) { throw e }
+            catch (_: IOException) {
+                if (attempt > 0) throw AiFailure(AiIssue.NETWORK)
+                kotlinx.coroutines.delay(1200)
+            }
+        }
+        throw AiFailure(AiIssue.NETWORK)
+    }
+
+    suspend fun test(context: Context, profile: AiProfile) = withContext(Dispatchers.IO) {
+        val sample = File.createTempFile(TEMP_PREFIX, ".tmp", context.cacheDir)
+        try {
+            sample.writeBytes(waveHeader(32000) + ByteArray(32000))
+            val raw = upload(speechRequest(profile, sample, "wav", "audio/wav"))
+            val result = runCatching { Json.parseToJsonElement(raw).objectValue() }.getOrNull()
+            if (result == null || "text" !in result && "choices" !in result && "segments" !in result)
+                throw AiFailure(AiIssue.PROTOCOL)
+        } finally { sample.delete() }
+    }
+
     suspend fun run(context: Context, track: Track, profile: AiProfile): List<LyricLine> = withContext(Dispatchers.IO) {
-        if (profile.vendor != AiVendor.OPENAI || profile.protocol != AiProtocol.OPENAI ||
-            apiEndpoint(profile.base, profile.protocol) != apiEndpoint(AiVendor.OPENAI.endpoint, AiProtocol.OPENAI)
-        ) throw AiFailure(AiIssue.AUDIO)
-        if (track.id.startsWith("plugin:") || !track.available || track.size > AUDIO_LIMIT) throw AiFailure(AiIssue.AUDIO)
-        val uri = Uri.parse(track.uri).takeIf { it.scheme == "content" || it.scheme == "file" }
-            ?: throw AiFailure(AiIssue.AUDIO)
+        // Legacy profiles have no explicit speech destination. Never repurpose a custom text key.
+        val target = if (profile.speech != null) profile else {
+            if (profile.vendor != AiVendor.OPENAI || profile.protocol != AiProtocol.OPENAI ||
+                apiEndpoint(profile.base, profile.protocol) != apiEndpoint(AiVendor.OPENAI.endpoint, AiProtocol.OPENAI))
+                throw AiFailure(AiIssue.AUDIO)
+            profile.copy(base = SpeechService.OPENAI.url, speech = SpeechService.OPENAI, model = "whisper-1")
+        }
+        if (track.id.startsWith("plugin:") || !track.available || target.key.isBlank()) throw AiFailure(AiIssue.AUDIO)
+        val uri = Uri.parse(track.uri).takeIf { it.scheme == "content" || it.scheme == "file" } ?: throw AiFailure(AiIssue.AUDIO)
         val resolver = context.contentResolver
         val name = if (uri.scheme == "content") runCatching {
             resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
@@ -127,61 +201,46 @@ internal class AudioTranscriptionSkill(client: OkHttpClient = OkHttpClient()) {
             }
         }.getOrNull() else uri.lastPathSegment
         val ext = transcriptionAudioExtension(runCatching { resolver.getType(uri) }.getOrNull(), name)
-            ?: throw AiFailure(AiIssue.AUDIO)
-        val temp = try { File.createTempFile(TEMP_PREFIX, ".tmp", context.cacheDir) }
-            catch (_: IOException) { throw AiFailure(AiIssue.AUDIO) }
+        val temp = File.createTempFile(TEMP_PREFIX, ".tmp", context.cacheDir)
         try {
-            try {
+            val maxBytes = if (target.speech == SpeechService.QWEN) 6_000_000L else AUDIO_LIMIT
+            val direct = ext != null && track.durationMs <= 240000 && track.size <= maxBytes &&
+                (target.speech !in setOf(SpeechService.QWEN, SpeechService.SILICONFLOW) || ext in setOf("mp3", "wav"))
+            if (direct) {
                 resolver.openInputStream(uri)?.use { input ->
                     temp.outputStream().use { output ->
-                        val buffer = ByteArray(16_384)
-                        var size = 0L
-                        while (true) {
+                        val buffer = ByteArray(16384)
+                        var copied = 0L
+                        while (copied <= maxBytes) {
                             ensureActive()
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            size += count
-                            if (size > AUDIO_LIMIT) throw AiFailure(AiIssue.AUDIO)
-                            output.write(buffer, 0, count)
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            output.write(buffer, 0, n)
+                            copied += n
                         }
                     }
                 } ?: throw AiFailure(AiIssue.AUDIO)
-                if (temp.length() == 0L) throw AiFailure(AiIssue.AUDIO)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                throw AiFailure(AiIssue.AUDIO)
-            }
-            ensureActive()
-            val body = MultipartBody.Builder().setType(MultipartBody.FORM)
-                .addFormDataPart("model", "whisper-1")
-                .addFormDataPart("response_format", "verbose_json")
-                .addFormDataPart("timestamp_granularities[]", "segment")
-                // Never disclose the device's filename, storage path or library tags.
-                .addFormDataPart("file", "audio.$ext", temp.asRequestBody(supportedAudio.getValue(ext).toMediaType()))
-                .build()
-            val request = Request.Builder().url(transcriptionEndpoint)
-                .header("Authorization", "Bearer ${profile.key}").post(body).build()
-            try {
-                http.consume(request) { response ->
-                    when (response.code) {
-                        401, 403 -> throw AiFailure(AiIssue.AUTHENTICATION)
-                        413, 415 -> throw AiFailure(AiIssue.AUDIO)
-                        429 -> throw AiFailure(AiIssue.RATE_LIMIT)
-                        in 200..299 -> Unit
-                        else -> throw AiFailure(AiIssue.NETWORK)
-                    }
-                    val source = response.body.source()
-                    if (source.request(262_145L)) throw AiFailure(AiIssue.PROTOCOL)
-                    transcriptionLyrics(source.readUtf8())
+                if (temp.length() in 1..maxBytes) {
+                    val type = requireNotNull(ext)
+                    return@withContext transcriptionLyrics(upload(speechRequest(target, temp, type, supportedAudio.getValue(type))))
                 }
-            } catch (e: AiFailure) {
-                throw e
-            } catch (_: IOException) {
-                throw AiFailure(AiIssue.NETWORK)
             }
-        } finally {
-            temp.delete()
-        }
+            val lines = mutableListOf<LyricLine>()
+            splitSpeech(context, uri, temp) { offset ->
+                ensureActive()
+                val result = upload(speechRequest(target, temp, "wav", "audio/wav"))
+                val root = runCatching { Json.parseToJsonElement(result).objectValue() }.getOrNull()
+                val message = root?.get("choices").objects().firstOrNull()?.get("message").objectValue()?.get("content")
+                val plain = (root?.get("text") ?: message) as? JsonPrimitive
+                val silence = plain?.isString == true && plain.content.isBlank() && root?.get("segments").objects().isEmpty()
+                if (!silence) lines += transcriptionLyrics(result).map { it.shifted(offset) }
+                if (lines.size > 5000) throw AiFailure(AiIssue.PROTOCOL)
+            }
+            if (!validLyricDraft(lines)) throw AiFailure(AiIssue.PROTOCOL)
+            lines
+        } catch (e: CancellationException) { throw e }
+        catch (e: AiFailure) { throw e }
+        catch (_: Exception) { throw AiFailure(AiIssue.AUDIO) }
+        finally { temp.delete() }
     }
 }

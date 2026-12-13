@@ -1,0 +1,46 @@
+<resources>
+    <string name="bilingual_lyrics">Original + Chinese</string>
+    <string name="lyric_animation">Lyric motion</string>
+    <string name="lyric_translation_size">Translation size</string>
+    <string name="lyric_smooth">Smooth centering</string>
+    <string name="lyric_spring">Spring scrolling</string>
+    <string name="lyric_cascade">Stagger lines</string>
+    <string name="lyric_fade">Fade distant lines</string>
+    <string name="lyric_scale_fx">Magnify current line</string>
+    <string name="lyric_depth">Depth blur</string>
+    <string name="lyric_wave">Ripple</string>
+    <string name="lyric_karaoke">Karaoke with timed words</string>
+    <string name="lyric_break">Instrumental interlude dots</string>
+    <string name="lyric_strength">Motion intensity</string>
+    <string name="lyric_speed">Animation speed</string>
+    <string name="lyric_static">Turn off lyric effects</string>
+    <string name="lyric_changed">Lyrics changed or are no longer readable. Reopen the editor to check them.</string>
+    <string name="lyric_mode_each">Line by line</string>
+    <string name="lyric_mode_whole">Shift all lines</string>
+    <string name="lyric_reset_all">Reset</string>
+    <string name="lyric_shift_help">Drag left for earlier lyrics or right for later lyrics. Tap A–B at the start and B at the end to loop a passage.</string>
+    <string name="lyric_loop_short">Select an end point at least 0.3 s after A.</string>
+
+    <string name="desktop_lyrics">Desktop lyrics</string>
+    <string name="desktop_hint">Drag synced lyrics over other apps. Hidden on the lock screen.</string>
+    <string name="desktop_lock">Lock and pass touches through</string>
+    <string name="desktop_lock_hint">Return here to unlock or turn off. Android may limit opacity while locked.</string>
+    <string name="desktop_denied">Permission to display over other apps is unavailable.</string>
+    <string name="desktop_grant">Allow Semplice to display over other apps to show timed lyrics during playback. Select Semplice in system settings, then return here.</string>
+    <string name="desktop_allow">Open system settings</string>
+    <string name="desktop_pause">Hide while paused</string>
+    <string name="desktop_hide">Hide while Semplice is visible</string>
+    <string name="desktop_one">One line</string>
+    <string name="desktop_two">Two lines</string>
+    <string name="desktop_bilingual_hint">Show existing translations. Hold the language button on the lyrics page for more options.</string>
+    <string name="desktop_sans">Sans serif</string>
+    <string name="desktop_serif">Serif</string>
+    <string name="desktop_mono">Monospace</string>
+    <string name="desktop_round">Rounded</string>
+    <string name="desktop_size">Desktop text size</string>
+    <string name="desktop_outline">Outline width</string>
+    <string name="desktop_text_color">Lyric color</string>
+    <string name="desktop_opacity">Window opacity</string>
+    <string name="desktop_bg">Background color</string>
+    <string name="desktop_bg_opacity">Background opacity</string>
+</resources>

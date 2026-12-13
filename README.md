@@ -6,6 +6,8 @@
 
 [下载已发布的安装包](https://github.com/hair-0/Semplice/releases) · [更新日志](CHANGELOG.md) · [第三方许可与参考项目](THIRD_PARTY_NOTICES.md)
 
+**当前开发版本为 [v0.1.7-gamma](docs/releases/v0.1.7-gamma.md)**。正式版仍为 v0.1.6，应用内更新只检查正式发布。测试版沿用正式版签名，安装前建议先导出配置、保留原始音频和歌词。Android 通常不允许直接降级安装。
+
 ## 从自己的曲库开始
 
 1. 在「歌曲」轻点分划线右侧的曲库计数，或进入「设置 → 权限 → 音乐文件夹」。选择文件或文件夹后，Semplice 才会将这些音频加入曲库。通知音和系统铃声目录默认排除。
@@ -13,7 +15,9 @@
 3. 编辑元数据时，可选择仅保存在曲库或写入文件。对受 Android 管理的音频，系统有时会要求确认写入。授权音乐目录后，编辑器可在音频旁保存同名 `.lrc`。只读目录会保留应用内副本。
 4. 在「设置 → 外观与主题」调整液态玻璃、磨砂、字号、壁纸、封面与进度条，并保存日夜预设。设置与音乐库各页可以继承全局样式。播放队列支持独立背景和透明度。
 
-在播放详情的「更多 → 音效」中可以查看均衡器曲线，选择频段、预设或低音增强。可调项目取决于当前音频输出，设置随配置备份保存。
+在歌曲首页和音乐库，双指合拢可显示更多条目，分开可放大。长按或轻点「⋮ → 歌曲操作」可前往所在目录。移除的歌曲可从「设置 → 权限 → 音乐文件夹 → 已从曲库移除」恢复。删除本地文件会影响其他播放器。
+
+点击播放详情的音效图标，或在歌词页打开「更多 → 音效」，可以查看均衡器曲线，选择频段、预设或低音增强。可调项目取决于当前音频输出，设置随配置备份保存。
 
 ## 探索与歌词
 
@@ -24,6 +28,16 @@
 - **听歌统计**。按日期、曲目、艺人和专辑查看实际收听时长与播放次数。可在基本设置关闭播放记录。
 - **配置备份**。在设置中导出或恢复主题、字体、插件顺序和工作流方案。API 密钥和系统目录授权保留在本机。
 - **语言显示**。歌名与歌词共用简繁和中日切换设置，支持全局或单曲覆盖。歌词编辑器保留原文，显示版本可另存为 LRC。
+
+## 试用 v0.1.7-gamma
+
+- **资料库**。点播放页的艺人或专辑，或进入「探索 → 资料库」。首次使用默认查询本地资料。允许联网后可查近三年的发行记录、简介和外部链接。同名与译名可人工关联、拆分或撤销，保留原文件标签。
+- **播放与歌词**。点封面切换静态、黑胶或音频频谱。歌词页的语言按钮可切换简繁，日英歌曲可显示中文对照。长按可对比在线译文，仍有缺行时再决定是否使用 AI。底部的桌面歌词按钮可开启可调整大小的跨应用歌词。
+- **首页与音乐库**。在「外观与主题 → 像素舞台」更换主角或导入[角色帧图](docs/releases/v0.1.7-gamma.md#导入像素角色)。音乐库各栏目的列表和网格可分别双指缩放。
+- **下载封面**。开启保留下载源封面后，新下载自动补图。已下载歌曲可通过下载管理的「检查缺失封面」预览和勾选，保留已有封面。
+- **听写**。进入「设置 → 插件管理 → AI 曲库工具」，单独选择听写服务。文本翻译和音频听写分别确认。连接测试只发送生成的静音样本。
+- **外观**。可选择本地 MP4、GIF、动态 WebP 和内置流动渐变。支持按页面覆盖、背景对比度和玻璃倾斜响应。
+- **播放**。点击播放页音量按钮，调整独立音量或 0.5× 至 2× 倍速。点击准心可在歌曲和队列中定位当前曲目。
 
 ## 选择安装包
 
@@ -64,13 +78,13 @@ python3 tools/sign_release_apks.py \
   --expected-cert-sha256 b17603ab05ad28d5c7912af07764b8699747db4f064199bcbca788ece4744d6e
 ~~~
 
-签名包与 `SHA256SUMS` 位于 `build/deliverables/v<versionName>/`，本版的输出目录为 `build/deliverables/v0.1.6/`，对应 Git 标签 `v0.1.6`。应用内更新优先选择与设备 ABI 匹配的正式版安装包，再尝试通用包，并验证摘要、应用身份、证书与安装编号。
+签名包与 `SHA256SUMS` 位于 `build/deliverables/v<versionName>/`，本版的输出目录为 `build/deliverables/v0.1.7-gamma/`，安装编号为 `13`。应用内更新优先选择与设备 ABI 匹配的正式版安装包，再尝试通用包，并验证摘要、应用身份、证书与安装编号。
 
 ## 开发
 
 - **本地曲库**通过系统选择器接收入库授权。Room 保留分页索引和旧关联，MediaStore 只用于已选音频的标识、元数据和应用下载。
 - **播放**由后台 Media3 会话管理。切换页面不重建播放队列，悬浮播放栏和全屏播放器共用播放进度，离开可见界面后暂停刷新。
 - **插件**以 `PluginSearchProvider` 为扩展点，区分检索和播放解析。bilibili 用 BV 号与 CID 标识音轨。YouTube 解析公开直链与 SABR，协议读取器随 APK 提供。旧版的 [音源格式](docs/sources.md) 仅用于维护兼容数据。
-- **AI** 由独立的元数据、歌词、封面、歌词排版和听写模块处理不同任务。密钥按厂商用 Android Keystore 加密保存，关闭总开关会停止正在进行的 model 请求。服务说明见 [OpenCode 厂商配置](https://opencode.ai/docs/providers/) 和 [OpenAI 听写文档](https://developers.openai.com/api/docs/guides/speech-to-text)。
+- **AI** 由独立的元数据、歌词、封面、歌词排版和听写模块处理不同任务。密钥按厂商用 Android Keystore 加密保存，关闭总开关会停止正在进行的模型请求。服务说明见 [OpenCode 厂商配置](https://opencode.ai/docs/providers/) 和 [OpenAI 听写文档](https://developers.openai.com/api/docs/guides/speech-to-text)。
 
-参见 [本轮改进清单与验证记录](docs/verification-player-reliability.md)、[外观、音源与 AI 测试包](docs/verification-theme-ai-lyrics.md)、[播放界面回归](docs/verification-player-refresh.md)、[本地体验与 B 站联调](docs/verification-integration.md) 和 [第三方来源与图标](THIRD_PARTY_NOTICES.md)。
+参见 [v0.1.7-gamma 验证记录](docs/verification-v0.1.7-gamma.md)、[v0.1.7-beta 验证记录](docs/verification-v0.1.7-beta.md)、[v0.1.6 改进清单与验证记录](docs/verification-player-reliability.md)、[外观、音源与 AI 测试包](docs/verification-theme-ai-lyrics.md)、[播放界面回归](docs/verification-player-refresh.md)、[本地体验与 B 站联调](docs/verification-integration.md) 和 [第三方来源与图标](THIRD_PARTY_NOTICES.md)。

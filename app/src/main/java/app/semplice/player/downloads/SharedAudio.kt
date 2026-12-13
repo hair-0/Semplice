@@ -127,7 +127,7 @@ internal class SharedAudio(private val context: Context) {
         } finally { ex.release(); temp.delete() }
     }
 
-    fun embed(uri: Uri, task: DownloadTask, cover: android.graphics.Bitmap?, credit: String? = null): Boolean {
+    fun embed(uri: Uri, task: DownloadTask, cover: ByteArray?, credit: String? = null): Boolean {
         fun fd(mode: String) = requireNotNull(resolver.openFileDescriptor(uri, mode)).detachFd()
         val fields = com.kyant.taglib.TagLib.getMetadata(fd("r"), false)?.propertyMap ?: if (credit != null) throw DownloadFailure(DownloadError.INVALID_AUDIO) else return false
         val tags = HashMap(fields)
@@ -135,18 +135,43 @@ internal class SharedAudio(private val context: Context) {
         tags["TITLE"] = arrayOf(task.title)
         if (task.sourceAuthor && task.artist.isNotBlank()) tags["ARTIST"] = arrayOf(task.artist) else tags.remove("ARTIST")
         check(com.kyant.taglib.TagLib.savePropertyMap(fd("rw"), tags))
-        val verify = com.kyant.taglib.TagLib.getMetadata(fd("r"), false)?.propertyMap
-        check(verify?.get("TITLE")?.firstOrNull() == task.title && verify["ARTIST"]?.firstOrNull().orEmpty() == if (task.sourceAuthor) task.artist else "")
-        if (credit != null) check(verify?.get("COMMENT")?.contains(credit) == true)
-        if (!task.sourceCover || task.artwork == null) return true
-        val art = cover ?: return false
-        val bytes = java.io.ByteArrayOutputStream().use { out ->
-            if (!art.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out)) return false
-            out.toByteArray()
-        }
+        val verify = checkNotNull(com.kyant.taglib.TagLib.getMetadata(fd("r"), false)).propertyMap
+        check(verify["TITLE"]?.firstOrNull() == task.title &&
+            verify["ARTIST"]?.firstOrNull().orEmpty() == if (task.sourceAuthor) task.artist else "")
+        if (credit != null) check(verify["COMMENT"]?.contains(credit) == true)
+        if (!task.sourceCover) return true
+        if (hasPicture(uri)) return true
+        val bytes = cover ?: return false
         val picture = com.kyant.taglib.Picture(bytes, "", "Front Cover", "image/jpeg")
-        return com.kyant.taglib.TagLib.savePictures(fd("rw"), arrayOf(picture)) &&
+        val saved = runCatching {
+            com.kyant.taglib.TagLib.savePictures(fd("rw"), arrayOf(picture))
+        }.getOrDefault(false)
+        // A container writer can rebuild more than the image atom. Retain the complete
+        // metadata map, particularly author and attribution, before publishing the file.
+        fun retainsTags(): Boolean {
+            val after = com.kyant.taglib.TagLib.getMetadata(fd("r"), false)?.propertyMap ?: return false
+            return verify.all { (key, values) -> values.contentEquals(after[key]) }
+        }
+        if (!retainsTags()) check(com.kyant.taglib.TagLib.savePropertyMap(fd("rw"), verify) && retainsTags())
+        return saved && runCatching {
             com.kyant.taglib.TagLib.getPictures(fd("r")).orEmpty().any { it.data.contentEquals(bytes) }
+        }.getOrDefault(false)
+    }
+
+    fun hasPicture(uri: Uri): Boolean {
+        val fd = requireNotNull(resolver.openFileDescriptor(uri, "r")).detachFd()
+        if (com.kyant.taglib.TagLib.getPictures(fd).orEmpty().isNotEmpty()) return true
+        // Some audio formats expose embedded artwork only through Android's extractor.
+        // Album-wide MediaStore thumbnails may come from a different song and do not count.
+        val reader = android.media.MediaMetadataRetriever()
+        return try {
+            reader.setDataSource(context, uri)
+            reader.embeddedPicture?.isNotEmpty() == true
+        } catch (_: RuntimeException) {
+            false
+        } finally {
+            runCatching { reader.release() }
+        }
     }
 
     fun publish(uri: Uri) {

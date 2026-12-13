@@ -1,7 +1,9 @@
 package app.semplice.player
 
 import app.semplice.player.data.FontPrefetch
+import app.semplice.player.info.MusicInfoRepository
 import android.app.Application
+import app.semplice.player.playback.DesktopLyricPreferences
 import android.content.Context
 import androidx.room.Room
 import app.semplice.player.ai.AiPlaylistAdvisor
@@ -15,6 +17,7 @@ import app.semplice.player.data.LibraryMigration
 import app.semplice.player.data.HistoryAndFavoritesMigration
 import app.semplice.player.data.ManualLibraryMigration
 import app.semplice.player.data.ReliabilityMigration
+import app.semplice.player.data.InfoMigration
 import app.semplice.player.data.WorkflowMigration
 import app.semplice.player.data.RecordingDetailsMigration
 import app.semplice.player.data.ConfigArchive
@@ -58,6 +61,11 @@ import okhttp3.OkHttpClient
 
 class SempliceApplication : Application() {
     val graph by lazy { AppGraph(this) }
+
+    override fun onCreate() {
+        super.onCreate()
+        registerActivityLifecycleCallbacks(app.semplice.player.playback.DesktopVisibility)
+    }
 }
 
 val Context.sempliceGraph: AppGraph get() = (applicationContext as SempliceApplication).graph
@@ -70,7 +78,7 @@ class AppGraph(private val app: Application) {
         scope.launch { deleteInterruptedTranscriptions(app, processStartMs) }
     }
     val db = Room.databaseBuilder(app, SempliceDatabase::class.java, "semplice.db")
-        .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration, RecordingDetailsMigration, WorkflowMigration, ReliabilityMigration).build()
+        .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration, RecordingDetailsMigration, WorkflowMigration, ReliabilityMigration, InfoMigration).build()
     internal val diagnostics = LocalLog(app)
     val settings = SettingsRepository(app)
     internal val themeImages = ThemeImages(app, settings)
@@ -90,7 +98,10 @@ class AppGraph(private val app: Application) {
     internal fun recordListening(row: app.semplice.player.data.ListeningDay) { listeningWrites.trySend(row) }
     val resume = ResumeStore(db.resume(), scope)
     internal val history by lazy { PlaybackHistory(db.history(), scope) { settings.settings.first().recordHistory } }
-    internal val lyrics = LyricsStore(app, library::grantedTreeDocument)
+    internal val desktopLyrics = DesktopLyricPreferences(app)
+    internal val lyrics = LyricsStore(app, library::grantedTreeDocument) { id ->
+        library.track(id)?.uri?.let(android.net.Uri::parse)
+    }
     internal val languages = SongLanguages(app, lyrics::companionLanguage)
     val http by lazy {
         OkHttpClient.Builder()
@@ -123,7 +134,9 @@ class AppGraph(private val app: Application) {
     val pluginSearch = PluginSearchRegistry(listOf(bilibili, youtube))
     internal val lyricLookup by lazy { DirectLyrics() }
     internal val aiTools by lazy { AiLibraryTools(AiProfiles(app), PublicMusicLookup()) }
-    internal val archive by lazy { ConfigArchive(app, settings, themeImages, aiTools.profiles, effects) }
+    internal val musicInfo by lazy { MusicInfoRepository(app, db, settings) }
+    internal val archive by lazy { ConfigArchive(app, settings, themeImages, aiTools.profiles, effects, musicInfo) }
+    init { musicInfo.indexIn(scope) }
     private val recoveryGate = kotlinx.coroutines.sync.Mutex()
     internal fun recoverPendingWrites() {
         scope.launch {

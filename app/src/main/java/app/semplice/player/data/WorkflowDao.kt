@@ -30,6 +30,7 @@ internal abstract class WorkflowDao {
     @Insert abstract suspend fun insert(batch: WorkflowBatch)
     @Insert abstract suspend fun insertItems(items: List<WorkflowItem>)
     @Update abstract suspend fun update(item: WorkflowItem)
+    @Update abstract suspend fun updateBatch(batch: WorkflowBatch)
     @Insert abstract suspend fun parts(parts: List<WorkflowPart>)
     @Query("SELECT data FROM workflow_drafts WHERE trackId = :id ORDER BY part") abstract suspend fun chunks(id: String): List<ByteArray>
     @Query("DELETE FROM workflow_drafts WHERE trackId = :id") abstract suspend fun deleteDraft(id: String)

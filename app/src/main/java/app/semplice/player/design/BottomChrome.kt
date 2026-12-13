@@ -107,6 +107,8 @@ internal fun BottomChrome(
     onOpenQueue: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val visualEffects = LocalStyleSettings.current.visual
+    val gravity = rememberGlassGravity(backdrop != null && animate && visualEffects.glassGravity && !visualEffects.efficientGlass)
     Column(
         modifier.navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 12.dp)
             .widthIn(max = 544.dp).fillMaxWidth(),
@@ -126,7 +128,7 @@ internal fun BottomChrome(
             val position = playerClock(model.playback, now)
             BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 val miniWidth = (maxWidth * (visual.miniWidth.coerceIn(70, 100) / 100f)).coerceIn(minOf(maxWidth, 292.dp), maxWidth)
-                MiniPlayerFrame(backdrop, { playbackFraction(position.value, now.durationMs) }, Modifier.width(miniWidth).testTag("mini-player")) {
+                MiniPlayerFrame(backdrop, gravity, { playbackFraction(position.value, now.durationMs) }, Modifier.width(miniWidth).testTag("mini-player")) {
                     Row(
                         Modifier.fillMaxWidth().height(height).padding(start = 8.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -169,22 +171,28 @@ internal fun BottomChrome(
                 }
             }
         }
-        LiquidTabBar(activeTab, backdrop, pagePosition, animate, onTab)
+        LiquidTabBar(activeTab, backdrop, gravity, pagePosition, animate, onTab)
     }
 }
 
 @Composable
-private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, pagePosition: () -> Float, animate: Boolean, onTab: (Tab, Boolean) -> Unit) {
+private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, gravity: androidx.compose.runtime.State<Offset>, pagePosition: () -> Float, animate: Boolean, onTab: (Tab, Boolean) -> Unit) {
     val direction = LocalLayoutDirection.current
     val scope = rememberCoroutineScope()
     val latestPosition = rememberUpdatedState(pagePosition)
-    val motion = remember(scope, animate) { DampedNavPill(scope, { latestPosition.value() }, animate) }
+    val style = LocalStyleSettings.current.visual
+    val motion = remember(scope, animate, style.rebound) {
+        DampedNavPill(scope, { latestPosition.value() }, animate, style.rebound.coerceIn(0, 100))
+    }
+    val host = androidx.compose.ui.platform.LocalView.current
+    val tick = rememberUpdatedState<() -> Unit> {
+        if (style.tabHaptics) host.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+    }
     val latestSelection = rememberUpdatedState(selected)
     val latestCallback = rememberUpdatedState<(Tab) -> Unit> { onTab(it, false) }
 
     val glass = pageBackdrop != null
     val colors = MaterialTheme.colors
-    val neutral = androidx.compose.ui.graphics.lerp(colors.surface, LocalDecorativeAccent.current, if (colors.isLight) .075f else .035f)
     val bubble = LocalStyleSettings.current.visual.pillColor?.let(::Color)
     val dark = !colors.isLight
     val shape = RoundedCornerShape(percent = 50)
@@ -201,12 +209,16 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, pagePosition: (
             sceneBloom(.48f)
             colorControls(saturation = if (dark) 1.925f else 2.1f)
             blur(15.6.dp.toPx())
-            lens(19.dp.toPx(), 25.dp.toPx(), depthEffect = true, chromaticAberration = true)
+            lens(19.dp.toPx(), 25.dp.toPx(), depthEffect = true, chromaticAberration = style.dispersion > 0 && !style.efficientGlass)
         },
         highlight = { Highlight.Default.copy(alpha = .75f) },
         exportedBackdrop = exportedBar,
         onDrawSurface = {
-            drawRect(neutral.copy(alpha = if (dark) .35f else .23f))
+            drawRect(if (dark) Color(0xff242427).copy(alpha = .48f) else Color(0xfff4f4f4).copy(alpha = .576f))
+            val rim = .35.dp.toPx().coerceAtLeast(1f)
+            drawRoundRect(Color.White.copy(alpha = if (dark) .19f else .62f),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2 * rim))
             val pressure = motion.pressProgress
             val point = motion.contactPoint
             if (point != null && pressure > .001f) {
@@ -225,7 +237,7 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, pagePosition: (
             .graphicsLayer { translationX = motion.panelOffset * 4.dp.toPx() }.then(body))
         BoxWithConstraints(
             Modifier.fillMaxWidth().padding(4.dp)
-                .dragLiquidPill(motion, direction, latestSelection, latestCallback)
+                .dragLiquidPill(motion, direction, latestSelection, latestCallback, tick)
                 .testTag("bottom-tab-strip"),
         ) {
             val segment = maxWidth / Tab.entries.size
@@ -237,7 +249,13 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, pagePosition: (
                         val pressure = motion.pressProgress
                         sceneBloom(.42f + .32f * pressure)
                         lens((5.dp + 8.dp * pressure).toPx(), (6.dp + 12.dp * pressure).toPx(),
-                            depthEffect = true, chromaticAberration = true)
+                            depthEffect = true, chromaticAberration = style.dispersion > 0 && !style.efficientGlass)
+                        if (!style.efficientGlass) {
+                            val down = gravity.value * (style.gravityPower.coerceIn(0, 100) / 60f)
+                            val drag = motion.panelOffset * if (direction == LayoutDirection.Ltr) 1f else -1f
+                            prismaticRim(down + Offset(drag + motion.impulse * .52f, 0f),
+                                style.dispersion / 70f * (.65f + .4f * pressure + .45f * kotlin.math.abs(motion.impulse)))
+                        }
                     },
                     highlight = { Highlight.Default.copy(alpha = .32f + .68f * motion.pressProgress) },
                     shadow = null,
@@ -299,15 +317,19 @@ internal fun playbackFraction(position: Long, duration: Long): Float =
     if (duration > 0) (position.toDouble() / duration).toFloat().coerceIn(0f, 1f) else 0f
 
 @Composable
-private fun MiniPlayerFrame(backdrop: Backdrop?, progress: () -> Float, modifier: Modifier, content: @Composable () -> Unit) {
+private fun MiniPlayerFrame(backdrop: Backdrop?, gravity: androidx.compose.runtime.State<Offset>, progress: () -> Float, modifier: Modifier, content: @Composable () -> Unit) {
     val shape = RoundedCornerShape(34.dp)
     val colors = MaterialTheme.colors
     val base = colors.surface
     val tint = base.copy(alpha = if (colors.isLight) .56f else .66f)
     val edge = if (colors.isLight) Color.Black.copy(alpha = .12f) else Color.White.copy(alpha = .16f)
+    val style = LocalStyleSettings.current.visual
     val material = if (backdrop == null) Modifier.glassMaterial(shape, LocalStyleSettings.current.material, 1f, LocalPageLayers.current) else Modifier.drawBackdrop(
         backdrop = backdrop, shape = { shape },
-        effects = { sceneBloom(); vibrancy(); blur(4.dp.toPx()); lens(20.dp.toPx(), 24.dp.toPx()) },
+        effects = {
+            sceneBloom(); vibrancy(); blur(4.dp.toPx()); lens(20.dp.toPx(), 24.dp.toPx())
+            if (!style.efficientGlass) prismaticRim(gravity.value * (style.gravityPower.coerceIn(0,100) / 60f), style.dispersion / 85f)
+        },
         onDrawSurface = { drawRect(tint) },
     )
     val fill = LocalDecorativeAccent.current.copy(alpha = if (colors.isLight) .24f else .30f)

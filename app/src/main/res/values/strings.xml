@@ -9,8 +9,8 @@
     <string name="import_audio">Add audio</string>
     <string name="library_eyebrow">ON THIS DEVICE</string>
     <plurals name="library_count">
-        <item quantity="one">%1$d track on this device</item>
-        <item quantity="other">%1$d tracks on this device</item>
+        <item quantity="one">%1$d local track</item>
+        <item quantity="other">%1$d local tracks</item>
     </plurals>
     <string name="category_songs">Songs</string>
     <string name="category_albums">Albums</string>
@@ -240,7 +240,7 @@
     <string name="bili_track_download">Download audio</string>
     <string name="bili_downloaded">Downloaded</string>
     <string name="bili_download_queued">Audio download queued.</string>
-    <string name="bili_disabled">Enable bilibili in Plugin management to search.</string>
+    <string name="bili_disabled">Enable this audio source in Plugin management to continue.</string>
     <string name="bili_download_failed">Could not download audio.</string>
     <string name="download_empty">No audio downloads</string>
     <string name="download_queued">Waiting for network</string>
@@ -386,7 +386,7 @@
     <string name="ai_enabled">Enable AI library tools (beta)</string>
     <string name="ai_disabled">AI tools are turned off.</string>
     <string name="ai_audio_unavailable">This audio file or transcription service is not supported.</string>
-    <string name="ai_audio_configure">Save an OpenAI key with the official OpenAI address in Settings → Plugins → AI library tools to use transcription.</string>
+    <string name="ai_audio_configure">Configure a transcription service, model and key in Settings → Plugins → AI library tools.</string>
     <string name="lyric_edit">Edit lyrics</string>
     <string name="lyric_help">Play or seek, then stamp each line. Preview it and nudge its time in steps of 0.1 seconds.</string>
     <string name="lyric_line">Line %1$d</string>
@@ -399,7 +399,7 @@
     <string name="lyric_invalid_draft">Enter at least one line. Time cues must be in playback order.</string>
     <string name="lyric_ai_format">Format lyrics (beta)</string>
     <string name="lyric_ai_transcribe">Transcribe song (beta)</string>
-    <string name="lyric_transcribe_consent">Send “%1$s” to OpenAI for transcription? This sends the whole audio file (up to 25 MB) using your saved key and may incur charges. Review the words and available timestamps before saving.</string>
+    <string name="lyric_transcribe_consent">Send “%1$s” to %2$s for transcription? Long recordings are sent in parts. Charges may apply. Review words and timing before saving.</string>
     <string name="lyric_upload">Upload this song</string>
     <string name="ai_release_year">Release year · %1$d</string>
     <string name="ai_track_number">Track number · %1$d</string>
@@ -492,7 +492,7 @@
     <string name="tint_teal">Teal</string>
     <string name="choose_recording">Choose recording or release</string>
     <string name="song_language">Title and lyric language</string>
-    <string name="linked_language_hint">A shared display setting for the title and each lyric line. Translation uses AI.</string>
+    <string name="linked_language_hint">Chinese script applies to the title and lyrics. Bilingual lyrics use local and online translations first. AI asks before filling gaps.</string>
     <string name="original_text">Original</string>
     <string name="language_chinese_text">中文</string>
     <string name="language_japanese_text">日本語</string>

@@ -32,6 +32,7 @@ internal class DampedNavPill(
     private val scope: CoroutineScope,
     private val pagePosition: () -> Float,
     private val animate: Boolean,
+    private val rebound: Int = 45,
 ) {
     private val pressure = Animatable(0f)
     private val settleSpec = androidx.compose.animation.core.tween<Float>(105)
@@ -41,16 +42,21 @@ internal class DampedNavPill(
     private var releaseJob: Job? = null
     private var pressJob: Job? = null
 
+    var impulse by mutableFloatStateOf(0f)
+        private set
+    private var lastMove = 0L
     val value get() = previewPosition ?: pagePosition()
     val pressProgress get() = pressure.value
     val contactPoint get() = contact
     val panelOffset get() = band
-    val stretchX get() = 1f + .14f * pressProgress
-    val stretchY get() = 1f + .09f * pressProgress
+    val stretchX get() = 1f + .12f * pressProgress + .105f * kotlin.math.abs(impulse)
+    val stretchY get() = 1f + .085f * pressProgress - .075f * kotlin.math.abs(impulse)
 
     fun followPage() {
         releaseJob?.cancel()
         previewPosition = null
+        impulse = 0f
+        lastMove = 0L
         band = 0f
     }
 
@@ -63,6 +69,12 @@ internal class DampedNavPill(
 
     fun preview(value: Float, dragFraction: Float, point: Offset) {
         contact = point
+        val now = android.os.SystemClock.uptimeMillis()
+        if (lastMove != 0L && animate) {
+            val velocity = (value - this.value) * 75f / (now - lastMove).coerceAtLeast(1L)
+            impulse = impulse * .38f + velocity.coerceIn(-1f, 1f) * .62f
+        }
+        lastMove = now
         previewPosition = value
         band = if (animate) dragFraction.coerceIn(-1f, 1f) else 0f
     }
@@ -72,8 +84,22 @@ internal class DampedNavPill(
         val originalBand = band
         pressJob?.cancel()
         releaseJob?.cancel()
+        // The tab's click can cancel position settling on the same up event.
+        // Keep pressure release independent so a tap cannot leave the lens stuck.
+        pressJob = scope.launch {
+            if (animate) pressure.animateTo(0f, settleSpec)
+            contact = null
+        }
         releaseJob = scope.launch {
-            launch { if (animate) pressure.animateTo(0f, settleSpec) }
+            launch {
+                if (animate && rebound > 0 && kotlin.math.abs(impulse) > .01f) {
+                    androidx.compose.animation.core.animate(impulse, 0f, animationSpec =
+                        androidx.compose.animation.core.spring(dampingRatio = 1f - rebound * .006f, stiffness = 590f)) { value, _ ->
+                        impulse = value
+                    }
+                }
+                impulse = 0f
+            }
             if (animate && from != null) {
                 androidx.compose.animation.core.animate(0f, 1f, animationSpec = settleSpec) { fraction, _ ->
                     previewPosition = from + (tab.ordinal - from) * fraction
@@ -82,7 +108,6 @@ internal class DampedNavPill(
             }
             previewPosition = null
             band = 0f
-            contact = null
         }
     }
 }
@@ -92,12 +117,17 @@ internal fun pillPreview(origin: Int, displacement: Float, tabWidth: Float, coun
 
 internal fun pillDestination(preview: Float, count: Int): Int = preview.roundToInt().coerceIn(0, count - 1)
 
+// Hysteresis prevents repeated ticks when a finger hovers on a boundary.
+internal fun pillHapticIndex(position: Float, last: Int, count: Int): Int =
+    if (abs(position - last) < .54f) last else pillDestination(position, count)
+
 /** Observe the selected tab's press without stealing either a regular tap or its semantics. */
 internal fun Modifier.dragLiquidPill(
     pill: DampedNavPill,
     direction: LayoutDirection,
     active: State<Tab>,
     onTab: State<(Tab) -> Unit>,
+    haptic: State<() -> Unit>,
 ): Modifier = pointerInput(pill, direction) {
     val logicalDirection = if (direction == LayoutDirection.Ltr) 1f else -1f
     awaitEachGesture {
@@ -111,6 +141,8 @@ internal fun Modifier.dragLiquidPill(
 
         pill.press(Offset(down.position.x / size.width, down.position.y / size.height))
         var lastPreview = origin.ordinal.toFloat()
+        var lastTick = origin.ordinal
+        var lastEvent = -100L
         var committed: Tab? = null
         var dragging = false
         try {
@@ -145,6 +177,14 @@ internal fun Modifier.dragLiquidPill(
                     dragging = true
                     change.consume()
                     lastPreview = pillPreview(origin.ordinal, delta.x * logicalDirection, tabWidth, count)
+                    val next = pillHapticIndex(lastPreview, lastTick, count)
+                    if (next != lastTick) {
+                        if (change.uptimeMillis - lastEvent >= 45L) {
+                            haptic.value()
+                            lastEvent = change.uptimeMillis
+                        }
+                        lastTick = next
+                    }
                     pill.preview(lastPreview, delta.x / size.width,
                         Offset(change.position.x / size.width, change.position.y / size.height))
                 }

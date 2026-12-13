@@ -76,7 +76,10 @@ internal fun PlaylistsSection(model: MainViewModel, bottom: Dp, starred: Boolean
             }
         }) { entries.map { OrderRow(it.id.toString(), it.name) } }
     }
-    PlaylistList(starred, entries, model, bottom, scope, ranks, open)
+    val sections = remember(entries, ranks, order) {
+        collectionSections(entries, ranks, order, { it.id.toString() }, { it.name })
+    }
+    PlaylistList(starred, entries, model, bottom, scope, ranks, sections, open)
     if (create) InputDialog(stringResource(R.string.new_playlist), stringResource(R.string.playlist_name), stringResource(R.string.save),
         onClose = { create = false },
         onSubmit = { name -> model.createPlaylist(name, onCreated = { selectStarred(false); create = false }) })
@@ -88,10 +91,10 @@ internal fun PlaylistsSection(model: MainViewModel, bottom: Dp, starred: Boolean
 
 @Composable
 private fun PlaylistList(starred: Boolean, entries: List<PlaylistSummary>, model: MainViewModel, bottom: Dp,
-    scope: String, ranks: Map<String, ListRank>, open: (Long, String) -> Unit) {
+    scope: String, ranks: Map<String, ListRank>, sections: Map<String, Int>, open: (Long, String) -> Unit) {
     val holder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     holder.SaveableStateProvider(if (starred) "starred" else "local") {
-        LibraryItems(entries, bottom, { it.id }, Modifier.testTag("playlist-overview"), empty = { EmptyScene(if (starred) Glyph.Star else Glyph.Queue,
+        LibraryItems(entries, bottom, { it.id }, Modifier.testTag("playlist-overview"), alphabet = sections, empty = { EmptyScene(if (starred) Glyph.Star else Glyph.Playlist,
                 stringResource(if (starred) R.string.empty_starred_playlists else R.string.empty_playlists),
                 stringResource(if (starred) R.string.empty_starred_playlists_hint else R.string.empty_playlists_detail)) }) { value ->
                 val flow = remember(value.coverTrackId) { value.coverTrackId?.let(model.library::observeTrack) ?: flowOf<Track?>(null) }
@@ -100,20 +103,21 @@ private fun PlaylistList(starred: Boolean, entries: List<PlaylistSummary>, model
                 var rename by rememberSaveable(value.id) { mutableStateOf(false) }
                 val cover = coverPicker(model, playlistCoverId(value.id))
                 val tile = LocalCollectionGrid.current
+                val metrics = LocalCollectionMetrics.current
                 Column {
-                if (tile) Box(Modifier.fillMaxWidth().clickable { open(value.id, value.name) }.padding(horizontal = 12.dp)) {
-                    Artwork(track, model.covers, 76.dp, coverId = playlistCoverId(value.id))
+                if (tile) androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().clickable { open(value.id, value.name) }.padding(horizontal = 6.dp)) {
+                    Artwork(track, model.covers, maxWidth, coverId = playlistCoverId(value.id))
                 }
-                Row(Modifier.fillMaxWidth().heightIn(min = 62.dp).rowActions(active = menu, open = { open(value.id, value.name) }) { menu = true }
-                    .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (!tile) Artwork(track, model.covers, 44.dp, coverId = playlistCoverId(value.id))
-                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Row(Modifier.fillMaxWidth().heightIn(min = if (tile) 48.dp else metrics.height.dp).rowActions(active = menu, open = { open(value.id, value.name) }) { menu = true }
+                    .padding(start = if (tile) 0.dp else 16.dp, end = if (tile) 0.dp else 8.dp, top = metrics.inset, bottom = metrics.inset), verticalAlignment = Alignment.CenterVertically) {
+                    if (!tile) Artwork(track, model.covers, (metrics.cover + 6).dp, coverId = playlistCoverId(value.id))
+                    Column(Modifier.weight(1f).padding(horizontal = if (tile) 4.dp else 12.dp)) {
                         Text(value.name, style = MaterialTheme.typography.subtitle1, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(pluralStringResource(R.plurals.library_count, value.count, value.count),
                             style = MaterialTheme.typography.caption, color = supportingColor())
                     }
                     val pinned = ranks[value.id.toString()]?.pinned == true
-                    if (pinned) GlyphIcon(Glyph.StarOn, tint = LocalDecorativeAccent.current, size = 15.dp)
+                    if (pinned) GlyphIcon(Glyph.Pin, tint = LocalDecorativeAccent.current, size = 15.dp)
                     if (!tile) GlyphButton(if (value.starred) Glyph.StarOn else Glyph.Star,
                         stringResource(if (value.starred) R.string.unstar_playlist else R.string.star_playlist),
                         { model.setPlaylistStar(value.id, !value.starred) }, Modifier.testTag("star-playlist-" + value.id),

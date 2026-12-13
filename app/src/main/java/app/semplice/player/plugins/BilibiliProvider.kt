@@ -90,9 +90,9 @@ internal fun biliSharedLink(input: String): HttpUrl? {
 
 internal fun biliArtwork(raw: String): HttpUrl? =
     (if (raw.startsWith("//")) "https:$raw" else raw).toHttpUrlOrNull()?.takeIf {
-        it.isHttps && it.port == 443 && it.username.isEmpty() && it.password.isEmpty() &&
+        it.port == (if (it.isHttps) 443 else 80) && it.username.isEmpty() && it.password.isEmpty() &&
             (it.host == "hdslb.com" || it.host.endsWith(".hdslb.com"))
-    }
+    }?.let { if (it.isHttps) it else it.newBuilder().scheme("https").port(443).build() }
 
 internal fun biliTrackId(source: String, track: String): PluginTrackId? =
     if (videoId.matches(source) && track.toLongOrNull()?.let { it > 0 && it.toString() == track } == true) {

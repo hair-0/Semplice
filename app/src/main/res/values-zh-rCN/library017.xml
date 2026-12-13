@@ -1,0 +1,26 @@
+<resources>
+    <string name="shortcut_history">最近播放</string>
+    <string name="shortcut_downloads">下载管理</string>
+    <string name="shortcut_idle">暂无记录</string>
+    <string name="shortcut_records">%1$d 条记录</string>
+    <string name="song_density">歌曲列表大小</string>
+    <string name="pinch_song_rows">双指缩放歌曲列表</string>
+    <string name="pinch_song_rows_hint">双指合拢可以看到更多歌曲，分开即可放大。关闭手势后保留当前大小。</string>
+    <string name="song_preview_subtitle">歌曲 · 预览</string>
+    <string name="row_decrease">显示更多歌曲</string>
+    <string name="row_increase">放大歌曲条目</string>
+    <string name="song_size_tiny">密集</string>
+    <string name="song_size_small">紧凑</string>
+    <string name="song_size_normal">标准</string>
+    <string name="song_size_large">宽松</string>
+    <string name="song_size_largest">特大</string>
+    <string name="song_density_reset">恢复标准大小</string>
+    <string name="playlist_header_style">歌单封面布局</string>
+    <string name="playlist_header_side">左图右文</string>
+    <string name="playlist_header_center">居中大图</string>
+    <string name="playlist_header_banner">全宽背景</string>
+    <string name="playlist_details">歌单详情</string>
+    <string name="playlist_play_all">全部播放</string>
+    <string name="search_playlist">搜索此歌单</string>
+    <string name="playlist_remove_batch">确认从此歌单移出选中的 %1$d 首歌曲？本地音频和其他歌单都会保留。</string>
+</resources>

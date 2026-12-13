@@ -26,7 +26,11 @@ data class OnlineFavorite(val provider: String, val video: String, val part: Str
 data class SearchRecord(val provider: String, val key: String, val text: String, val searchedAt: Long)
 
 @Entity(tableName = "published_downloads", primaryKeys = ["sourceId", "trackId"])
-data class PublishedDownload(val sourceId: String, val trackId: String, val trackKey: String)
+data class PublishedDownload(
+    val sourceId: String, val trackId: String, val trackKey: String,
+    @androidx.room.ColumnInfo(defaultValue = "'UNKNOWN'") val coverState: String = "UNKNOWN",
+    val coverUrl: String? = null, val coverToken: String? = null,
+)
 
 @Entity(tableName = "recording_details")
 data class RecordingDetails(@PrimaryKey val trackId: String, val releaseYear: Int?, val trackNumber: Int?,
@@ -72,4 +76,19 @@ interface OrganizingDao {
     @Query("SELECT trackKey FROM published_downloads WHERE sourceId = :source AND trackId = :id")
     suspend fun publishedTrack(source: String, id: String): String?
     @Upsert suspend fun savePublished(item: PublishedDownload)
+    // Optimistic update: scanning must never recreate a publication deleted in another screen.
+    @Query("""UPDATE published_downloads SET coverState=:state, coverUrl=:url, coverToken=:token
+        WHERE sourceId=:source AND trackId=:id AND trackKey=:local AND coverState=:previous
+        AND coverToken IS :oldToken""")
+    suspend fun updateCover(source: String, id: String, local: String, previous: String, oldToken: String?,
+        state: String, url: String?, token: String?): Int
+    @Query("SELECT * FROM published_downloads WHERE sourceId=:source AND trackId=:id")
+    suspend fun publication(source: String, id: String): PublishedDownload?
+    @Query("SELECT * FROM published_downloads WHERE sourceId IN ('plugin:bilibili','plugin:youtube')")
+    fun coverPublications(): Flow<List<PublishedDownload>>
+    @Query("SELECT * FROM published_downloads WHERE coverState='PENDING' AND coverToken IS NOT NULL")
+    suspend fun pendingCovers(): List<PublishedDownload>
+    @Query("""UPDATE published_downloads SET coverState=:state, coverToken=NULL
+        WHERE coverToken=:token AND coverState='PENDING'""")
+    suspend fun finishCover(token: String, state: String)
 }

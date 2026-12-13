@@ -1,0 +1,46 @@
+<resources>
+    <string name="bilingual_lyrics">原文与中文对照</string>
+    <string name="lyric_animation">歌词动效</string>
+    <string name="lyric_translation_size">译文字号</string>
+    <string name="lyric_smooth">平滑居中</string>
+    <string name="lyric_spring">弹性滚动</string>
+    <string name="lyric_cascade">层叠滚动</string>
+    <string name="lyric_fade">渐隐聚焦</string>
+    <string name="lyric_scale_fx">放大当前歌词</string>
+    <string name="lyric_depth">景深模糊</string>
+    <string name="lyric_wave">涟漪动效</string>
+    <string name="lyric_karaoke">卡拉 OK 逐字高亮</string>
+    <string name="lyric_break">间奏提示动画</string>
+    <string name="lyric_strength">动效强度</string>
+    <string name="lyric_speed">动效速度</string>
+    <string name="lyric_static">关闭所有歌词动效</string>
+    <string name="lyric_changed">歌词已变更或无法读取，请重新打开编辑器核对。</string>
+    <string name="lyric_mode_each">逐句校准</string>
+    <string name="lyric_mode_whole">整体校准</string>
+    <string name="lyric_reset_all">重置</string>
+    <string name="lyric_shift_help">向左拖动提前歌词，向右拖动延后。点 A–B 设置起点，再点 B 设置终点，循环试听。</string>
+    <string name="lyric_loop_short">终点应在 A 点至少 0.3 秒后。</string>
+
+    <string name="desktop_lyrics">桌面歌词</string>
+    <string name="desktop_hint">在其他应用上方显示同步歌词，可拖动位置，锁屏时自动隐藏。</string>
+    <string name="desktop_lock">锁定并穿透触摸</string>
+    <string name="desktop_lock_hint">返回此处可解锁或关闭。锁定时系统可能限制窗口不透明度。</string>
+    <string name="desktop_denied">尚未获得悬浮窗权限。</string>
+    <string name="desktop_grant">播放同步歌词需要悬浮窗权限。请在系统设置中选择 Semplice 并允许显示在其他应用上层，然后返回此处。</string>
+    <string name="desktop_allow">前往系统设置</string>
+    <string name="desktop_pause">暂停时隐藏</string>
+    <string name="desktop_hide">应用前台时隐藏</string>
+    <string name="desktop_one">单行</string>
+    <string name="desktop_two">双行</string>
+    <string name="desktop_bilingual_hint">使用已有译文。长按歌词页语言按钮可查找或更换译文。</string>
+    <string name="desktop_sans">无衬线</string>
+    <string name="desktop_serif">衬线</string>
+    <string name="desktop_mono">等宽</string>
+    <string name="desktop_round">圆体</string>
+    <string name="desktop_size">悬浮字号</string>
+    <string name="desktop_outline">描边宽度</string>
+    <string name="desktop_text_color">歌词颜色</string>
+    <string name="desktop_opacity">悬浮窗不透明度</string>
+    <string name="desktop_bg">背景颜色</string>
+    <string name="desktop_bg_opacity">背景不透明度</string>
+</resources>

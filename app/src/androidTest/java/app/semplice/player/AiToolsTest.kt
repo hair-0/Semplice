@@ -73,6 +73,13 @@ class AiToolsTest {
             profiles.clear(AiProtocol.OPENAI)
             assertFalse(profiles.info(AiVendor.OPENAI).configured)
             assertEquals("separate-key", profiles.active()?.key)
+            val backup = profiles.publicSettings()
+            val changed = "https://other.invalid/v1"
+            profiles.restorePublic(backup.copy(profiles = backup.profiles.map { it.copy(endpoint = changed) }))
+            assertEquals(changed, profiles.activeInfo().base)
+            assertFalse(profiles.activeInfo().configured)
+            assertNull(profiles.active())
+            assertNull(profiles.audioProfile())
         } finally {
             context.deleteSharedPreferences(name)
         }

@@ -99,6 +99,7 @@ internal fun VisualOptionsScene(model: MainViewModel, settings: AppSettings, bot
             }
         }
         if (section == SettingsPage.VISUALS) {
+            item { GlassControls(model, settings.visual) }
             item { SwitchRow(stringResource(R.string.page_motion), null, style.pageMotion, true, "page_motion") { enabled ->
                 model.editVisual { it.copy(pageMotion = enabled) }
             } }
@@ -109,6 +110,7 @@ internal fun VisualOptionsScene(model: MainViewModel, settings: AppSettings, bot
             } }
         }
         if (section == SettingsPage.VISUALS) {
+            item { CoverPresentationOptions(model) }
             item { SwitchRow(stringResource(R.string.round_cover), null, style.roundCover, true, "round_cover") { enabled ->
                 model.editVisual { it.copy(roundCover = enabled) }
             } }
@@ -327,7 +329,7 @@ internal fun PresetSample(model: MainViewModel, style: ThemeAppearance, dark: Bo
         val layers = rememberWallpaperLayers(background, setOfNotNull(sample.material, style.visual.cards.material, style.visual.history?.material))
         CompositionLocalProvider(LocalWallpaperLayers provides layers) {
             Box(modifier.height(if (small) 126.dp else 232.dp).clip(RoundedCornerShape(14.dp))) {
-                Wallpaper(model.themeImages, background, dark, Modifier.matchParentSize().then(layers.source()))
+                Wallpaper(model.themeImages, background, dark, Modifier.matchParentSize().then(layers.source()), posterOnly = true)
                 Column(Modifier.fillMaxSize().padding(if (small) 7.dp else 14.dp),
                     verticalArrangement = Arrangement.SpaceBetween) {
                     Text("Semplice", style = if (small) MaterialTheme.typography.subtitle1 else MaterialTheme.typography.h5)

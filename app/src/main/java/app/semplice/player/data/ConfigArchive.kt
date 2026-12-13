@@ -3,6 +3,8 @@ package app.semplice.player.data
 import android.content.Context
 import android.net.Uri
 import app.semplice.player.ai.AiProfiles
+import app.semplice.player.info.InfoBackup
+import app.semplice.player.info.MusicInfoRepository
 import app.semplice.player.ai.ProfileSettings
 import app.semplice.player.playback.EffectSettings
 import app.semplice.player.playback.SessionAudioEffects
@@ -19,21 +21,22 @@ import java.util.zip.*
 
 @Serializable private data class ConfigManifest(val version: Int, val settings: Map<String, String>,
     val models: ProfileSettings, val assets: Map<String, String>, val locale: String? = null,
-    val effects: EffectSettings? = null)
+    val effects: EffectSettings? = null, val associations: InfoBackup? = null)
 
 private const val maxEntries = 256
-private const val maxManifestBytes = 2_000_000L
-private const val maxAssetBytes = 52_000_000L
+private const val maxManifestBytes = 8_000_000L
+private const val maxAssetBytes = maxThemeAssetBytes
 private const val maxUnpackedBytes = 256L * 1024 * 1024
 // Also allow uncompressed ZIP blocks, entry headers and the central directory.
 private const val maxArchiveBytes = maxUnpackedBytes + 4L * 1024 * 1024
 
 internal class ConfigArchive(private val context: Context, private val settings: SettingsRepository,
-    private val images: ThemeImages, private val models: AiProfiles, private val effects: SessionAudioEffects) {
+    private val images: ThemeImages, private val models: AiProfiles, private val effects: SessionAudioEffects,
+    private val info: MusicInfoRepository) {
     private val gate = Mutex()
-    private val allowed = Regex("(?:[0-9a-f]{32}\\.png|[0-9a-f]{64}\\.font)")
+    private fun allowed(name: String) = backgroundFile.matches(name) || spriteFile.matches(name) || fontFile(context, name) != null
     private fun path(name: String): File {
-        require(allowed.matches(name))
+        require(allowed(name))
         return if (name.endsWith(".font")) requireNotNull(fontFile(context, name))
             else File(File(context.filesDir, "theme-backgrounds"), name)
     }
@@ -52,8 +55,8 @@ internal class ConfigArchive(private val context: Context, private val settings:
             "zh" -> "zh-CN"
             else -> ""
         }
-        val manifest = Json.encodeToString(ConfigManifest(2, data, models.publicSettings(), assets, locale,
-            effects.snapshot())).encodeToByteArray()
+        val manifest = Json.encodeToString(ConfigManifest(4, data, models.publicSettings(), assets, locale,
+            effects.snapshot(), info.backup())).encodeToByteArray()
         val sizes = assets.keys.map { path(it).length() }
         require(assets.size < maxEntries && manifest.size <= maxManifestBytes &&
             sizes.all { it <= maxAssetBytes } && sizes.sum() + manifest.size <= maxUnpackedBytes)
@@ -90,7 +93,7 @@ internal class ConfigArchive(private val context: Context, private val settings:
                     val name = entry.name
                     require(!entry.isDirectory && seen.add(name))
                     val manifest = name == "manifest.json"
-                    require(manifest || name.startsWith("assets/") && allowed.matches(name.removePrefix("assets/")))
+                    require(manifest || name.startsWith("assets/") && allowed(name.removePrefix("assets/")))
                     val dest = File(staging, name.substringAfterLast('/'))
                     val limit = minOf(maxUnpackedBytes - total, if (manifest) maxManifestBytes else maxAssetBytes)
                     require(entry.size in 0..limit)
@@ -103,7 +106,9 @@ internal class ConfigArchive(private val context: Context, private val settings:
                 }
             }
             val spec = Json.decodeFromString<ConfigManifest>(File(staging, "manifest.json").readText())
-            require(spec.version in 1..2 && settings.assetsFor(spec.settings) == spec.assets.keys)
+            require(spec.version in 1..4 && settings.assetsFor(spec.settings) == spec.assets.keys)
+            require((spec.version == 4) == (spec.associations != null))
+            spec.associations?.validate()
             spec.effects?.validate()
             require(seen == spec.assets.keys.mapTo(mutableSetOf("manifest.json")) { "assets/$it" })
             require(spec.locale == null || spec.locale in setOf("", "en", "zh-CN"))
@@ -112,10 +117,17 @@ internal class ConfigArchive(private val context: Context, private val settings:
                 val src = File(staging, name)
                 require(digest(src) == expected && (!name.endsWith(".font") || name == "$expected.font"))
                 if (name.endsWith(".font")) android.graphics.fonts.Font.Builder(src).build()
+                else if (spriteFile.matches(name)) {
+                    require(spec.version >= 4 && name == "$expected.sprite")
+                    decodeSprite(src).bitmap.recycle()
+                }
                 else {
-                    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    android.graphics.BitmapFactory.decodeFile(src.path, bounds)
-                    require(bounds.outMimeType == "image/png" && bounds.outWidth in 1..4096 && bounds.outHeight in 1..4096)
+                    require(spec.version >= 3 || src.extension == "png")
+                    val probe = probeWallpaper(src)
+                    try {
+                        require(probe.format == src.extension)
+                        if (src.extension != "png") require(name.substringBefore('.') == expected.take(32))
+                    } finally { probe.bitmap.recycle() }
                 }
                 val target = path(name)
                 if (target.exists()) { require(digest(target) == expected); continue }
@@ -125,7 +137,7 @@ internal class ConfigArchive(private val context: Context, private val settings:
             }
             withContext(NonCancellable) {
                 settings.restoreValues(spec.settings, Json.encodeToString(spec.models), spec.locale,
-                    spec.effects?.let { Json.encodeToString(it) })
+                    spec.effects?.let { Json.encodeToString(it) }, spec.associations?.let { Json.encodeToString(it) })
                 committed = true
                 applyPending()
                 images.cleanInactive(previousAssets)
@@ -162,6 +174,7 @@ internal class ConfigArchive(private val context: Context, private val settings:
                         androidx.appcompat.app.AppCompatDelegate.setApplicationLocales(target)
                 }
             }
+            settings.pendingInfo()?.let { saved -> info.restore(Json.decodeFromString<InfoBackup>(saved)) }
             settings.finishRestore()
         }
     }

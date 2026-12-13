@@ -9,7 +9,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -83,10 +82,11 @@ internal fun Modifier.glassMaterial(shape: Shape, mode: SurfaceMaterial, opacity
     val luminous = if (colors.isLight) .35f else .44f
     val edge = (if (colors.isLight) Color.White else colors.onSurface).copy(alpha = if (colors.isLight) .56f else .21f)
     val amount = opacity.coerceIn(0f, 1f)
+    val style = LocalStyleSettings.current.visual
     val paint = when {
         mode == SurfaceMaterial.SOLID -> Modifier.background(surface.copy(alpha = amount), shape)
         mode == SurfaceMaterial.LIQUID && layers.liquid != null -> Modifier.drawBackdrop(layers.liquid, { shape },
-            effects = { sceneBloom(); vibrancy(); blur(9.dp.toPx()); lens(14.dp.toPx(), 18.dp.toPx()) },
+            effects = { sceneBloom(); vibrancy(); blur(9.dp.toPx()); lens(14.dp.toPx(), 18.dp.toPx(), chromaticAberration = style.dispersion > 0 && !style.efficientGlass) },
             onDrawSurface = { drawRect(surface.copy(alpha = luminous * amount)) })
         layers.android12Blur != null -> Modifier.drawBackdrop(layers.android12Blur, { shape },
             effects = { padding = 20.dp.toPx(); blur(20.dp.toPx()) }, highlight = null, shadow = null,
@@ -124,32 +124,17 @@ internal fun Modifier.rowActions(enabled: Boolean = true, active: Boolean = fals
         onLongClick = if (enabled && LocalStyleSettings.current.longPress) menu else null)
 }
 
-internal val LocalPageExpansion = compositionLocalOf<Float?> { null }
-
 @Composable
-internal fun PageColumn(secondary: Boolean, modifier: Modifier, route: Any? = null,
+internal fun PageColumn(secondary: Boolean, modifier: Modifier,
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
-    val distance = with(androidx.compose.ui.platform.LocalDensity.current) { 56.dp.toPx() }
-    var offset by remember(secondary, route) { mutableFloatStateOf(0f) }
-    val scroll = remember(distance, secondary, route) {
-        object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
-            override fun onPreScroll(available: androidx.compose.ui.geometry.Offset,
-                source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
-                offset = (offset - available.y).coerceIn(0f, distance)
-                return androidx.compose.ui.geometry.Offset.Zero
-            }
-        }
-    }
-    CompositionLocalProvider(LocalPageExpansion provides if (secondary) 1f - offset / distance else null) {
-        androidx.compose.foundation.layout.Column(
-            modifier.then(if (secondary) Modifier.nestedScroll(scroll) else Modifier), content = content)
-    }
-}
-
-@Composable
-internal fun secondaryRow(): Modifier {
-    if (LocalPageExpansion.current == null) return Modifier
-    return Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
-        .glassMaterial(RoundedCornerShape(LocalCornerRadius.current), LocalStyleSettings.current.material,
-            LocalCardOpacity.current, LocalWallpaperLayers.current)
+    // The wallpaper is recorded by a sibling. Sample it once for the entire
+    // page instead of blurring a separate off-screen layer for every row.
+    val sheet = if (secondary && LocalGlassEnabled.current) {
+        val shape = RoundedCornerShape(topStart = LocalCornerRadius.current, topEnd = LocalCornerRadius.current)
+        Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            .glassMaterial(shape, LocalStyleSettings.current.material, LocalCardOpacity.current, LocalWallpaperLayers.current)
+            .background(MaterialTheme.colors.surface.copy(alpha = .16f * LocalCardOpacity.current))
+    } else Modifier
+    androidx.compose.foundation.layout.Column(
+        modifier.then(sheet), content = content)
 }

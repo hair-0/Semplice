@@ -3,6 +3,13 @@ package app.semplice.player
 import android.app.Application
 import app.semplice.player.ai.WorkflowRunner
 import app.semplice.player.ai.MatchedLyrics
+import app.semplice.player.ai.TranslationLine
+import app.semplice.player.ai.translateMissing
+import app.semplice.player.plugins.published
+import app.semplice.player.plugins.PublishedResult
+import app.semplice.player.plugins.PublishedTranslation
+import app.semplice.player.plugins.LyricSource
+import app.semplice.player.playback.TextLanguage
 import app.semplice.player.ai.AiChange
 import app.semplice.player.ai.AiFailure
 import app.semplice.player.ai.AiIssue
@@ -28,6 +35,7 @@ import app.semplice.player.data.LauncherIconMode
 import app.semplice.player.data.SystemThemeSlot
 import app.semplice.player.data.ThemePack
 import app.semplice.player.downloads.DownloadTask
+import app.semplice.player.downloads.DownloadCovers
 import app.semplice.player.downloads.DownloadStage
 import app.semplice.player.library.LibraryCategory
 import app.semplice.player.library.Track
@@ -43,6 +51,7 @@ import app.semplice.player.playback.HistoryEntry
 import app.semplice.player.playback.LyricLine
 import app.semplice.player.playback.QueueSong
 import app.semplice.player.library.SongFiles
+import app.semplice.player.library.RestoreState
 import app.semplice.player.playback.asMediaItem
 import app.semplice.player.plugins.BiliAction
 import app.semplice.player.plugins.SourceBrowser
@@ -91,6 +100,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     internal val updates = graph.updates
     internal val diagnostics = graph.diagnostics
     internal val effects = graph.effects
+    internal val musicInfo = graph.musicInfo
+    internal fun setInfoEnabled(value: Boolean) = runAction { graph.settings.setInfoEnabled(value) }
+    internal fun allowInfoNetwork(value: Boolean) = runAction { graph.settings.setInfoNetwork(value) }
+    internal fun clearInfoCache() = runAction { musicInfo.clear(); showMessage(R.string.info_cleared) }
     internal val aiTools = graph.aiTools
     internal val aiEnabled = aiTools.profiles.enabled
     internal val workflow by lazy { WorkflowRunner(this, graph.db, graph.settings, viewModelScope) }
@@ -183,6 +196,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     internal val sharedBiliLink = MutableStateFlow<String?>(null)
     internal val searchHistoryCount = graph.db.organizing().searchHistoryCount()
     internal val downloadHistoryCount = graph.db.downloads().historyCount()
+    internal val coverPublications = graph.db.organizing().coverPublications()
+    internal val downloadCovers = DownloadCovers(app)
+    internal fun repairDownloadCovers(rows: List<app.semplice.player.downloads.CoverCandidate>) = runAction {
+        downloadCovers.enqueue(rows)
+    }
     internal fun searchHistory(source: String) = graph.db.organizing().searchHistory(source)
     internal suspend fun clearSearchHistory() {
         graph.biliPacer.forget()
@@ -253,6 +271,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (start < 0) listOf(playableItem(track)) else rows.map { playableItem(it) }
             }
             if (!playback.play(items, start.coerceAtLeast(0))) messageBus.trySend(R.string.player_connecting)
+        }
+    }
+
+    internal fun playCollection(selection: TrackSelection, shuffled: Boolean) {
+        startPlayback?.cancel()
+        startPlayback = runAction(R.string.failed_playback) {
+            val rows = library.queueTracks(selection)
+            if (rows.isEmpty()) showMessage(R.string.empty_playlist)
+            else {
+                val items = withContext(Dispatchers.Default) { rows.map { playableItem(it) } }
+                if (!playback.play(items, if (shuffled) items.indices.random() else 0, shuffled))
+                    showMessage(R.string.player_connecting)
+            }
         }
     }
 
@@ -342,9 +373,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         lyrics.clear(id)
         lyricChanges.value++
     }
-    internal suspend fun saveLyricDraft(song: QueueSong, draft: List<LyricLine>) {
+    internal suspend fun saveLyricDraft(song: QueueSong, draft: List<LyricLine>, baseline: app.semplice.player.playback.LyricBaseline) {
         if (playback.now.value.song?.entryId != song.entryId) throw AiFailure(AiIssue.CHANGED)
-        if (!lyrics.saveDraft(song.id, draft)) showMessage(R.string.lyrics_app_only)
+        if (draft.map { it.timeMs } != baseline.lines.map { it.timeMs }) {
+            languages.equivalents(song.id, song.title, baseline.lines, TextLanguage.CHINESE)
+            if (playback.now.value.song?.entryId != song.entryId) throw AiFailure(AiIssue.CHANGED)
+        }
+        if (!lyrics.saveDraft(song.id, draft, baseline)) showMessage(R.string.lyrics_app_only)
         lyricChanges.value++
     }
 
@@ -357,7 +392,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (sources.isEmpty()) return null
         val match = lyricLookup.bestMatch(app.semplice.player.ai.lookupTitle(track), app.semplice.player.ai.lookupArtist(track),
             track.durationMs, sources) ?: return null
-        val lines = app.semplice.player.playback.parseLyrics(match.versions.timed.ifBlank { match.versions.plain })
+        val lines = match.versions.rows ?: app.semplice.player.playback.parseLyrics(match.versions.timed.ifBlank { match.versions.plain })
         return lines.takeIf { it.isNotEmpty() }?.let { MatchedLyrics(it, match.verified) }
     }
 
@@ -378,7 +413,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         val result = found ?: return@enabledCall null
-        val lines = app.semplice.player.playback.parseLyrics(result.versions.timed.ifBlank { result.versions.plain })
+        val lines = result.versions.rows ?: app.semplice.player.playback.parseLyrics(result.versions.timed.ifBlank { result.versions.plain })
         lines.takeIf { it.isNotEmpty() }?.let { MatchedLyrics(it, verifiedIdentity && result.verified) }
     }
 
@@ -390,12 +425,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return portable
     }
 
-    internal suspend fun transcribeTrack(track: Track) = aiTools.transcribe(getApplication<Application>(), track)
+    internal suspend fun transcribeTrack(track: Track, destination: String) = aiTools.transcribe(getApplication<Application>(), track, destination)
 
-    internal suspend fun transcribePlaying(song: QueueSong): List<LyricLine> {
+    internal suspend fun transcribePlaying(song: QueueSong, destination: String): List<LyricLine> {
         if (playback.now.value.song?.entryId != song.entryId) throw AiFailure(AiIssue.CHANGED)
         val track = library.availableByIds(listOf(song.id))[song.id] ?: throw AiFailure(AiIssue.AUDIO)
-        return aiTools.transcribe(getApplication<Application>(), track)
+        return aiTools.transcribe(getApplication<Application>(), track, destination)
     }
 
     fun importAudio(uri: Uri) = importAudio(listOf(uri))
@@ -562,12 +597,54 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun bindTheme(slot: SystemThemeSlot, value: ThemePack) = runAction { graph.settings.bindTheme(slot, value) }
     fun setAccent(value: AccentMode) = runAction { graph.settings.setAccent(value) }
     internal val languages = graph.languages
-    internal suspend fun translateSong(id: String, title: String, target: app.semplice.player.playback.TextLanguage) {
+    internal suspend fun publishedLyrics(id: String, title: String, source: List<LyricLine>,
+        track: Track? = null): PublishedResult {
+        val prefs = graph.settings.settings.first()
+        if (!prefs.lyricsEnabled) return PublishedResult(disabled = true)
+        val allowed = LyricSource.entries.filter { it.name !in prefs.hiddenLyricSources }
+        val local = track ?: library.track(id)
+        val current = playback.now.value.takeIf { it.song?.id == id }
+        val result = lyricLookup.published(local?.let { app.semplice.player.ai.lookupTitle(it) } ?: title,
+            local?.let { app.semplice.player.ai.lookupArtist(it) } ?: current?.song?.artist.orEmpty(),
+            local?.durationMs ?: current?.durationMs ?: 0L, source, allowed)
+        val latest = graph.settings.settings.first()
+        if (!latest.lyricsEnabled) return PublishedResult(disabled = true)
+        return result.copy(candidates = result.candidates.filter { it.source.name !in latest.hiddenLyricSources })
+    }
+
+    internal suspend fun applyPublishedTranslation(id: String, title: String, source: List<LyricLine>,
+        existing: List<String>, candidate: PublishedTranslation, replace: Set<Int>): List<String> {
+        val prefs = graph.settings.settings.first()
+        if (!prefs.lyricsEnabled || candidate.references.values.any { it.name in prefs.hiddenLyricSources }) throw AiFailure(AiIssue.DISABLED)
+        if (lyrics.load(id, library.grantedTreeDocument(id)).lines != source ||
+            languages.equivalents(id, title, source, TextLanguage.CHINESE) != existing) throw AiFailure(AiIssue.CHANGED)
+        val name = languages.title(id, title, app.semplice.player.playback.SongTextMode(TextLanguage.CHINESE))
+        val merged = existing.mapIndexed { index, value ->
+            if (index in replace || value.isBlank() && replace.isEmpty()) candidate.lines[index].ifBlank { value } else value
+        }
+        if (merged != existing) languages.save(id, title, source, TextLanguage.CHINESE, listOf(name) + merged,
+            origin = candidate.references.keys.joinToString("+"), replace = replace, expected = existing)
+        return merged
+    }
+
+    internal suspend fun translateSong(id: String, title: String, target: TextLanguage, destination: String,
+        includeTitle: Boolean, original: List<LyricLine>, existing: List<String>) {
         val document = library.grantedTreeDocument(id)
         val sheet = lyrics.load(id, document)
-        val translation = aiTools.translate(title, sheet.lines, if (target == app.semplice.player.playback.TextLanguage.JAPANESE) "Japanese" else "Chinese")
+        val values = languages.equivalents(id, title, sheet.lines, target)
+        if (sheet.lines != original || values != existing) throw AiFailure(AiIssue.CHANGED)
+        val inputs = buildList {
+            if (includeTitle && !languages.available(id, title, target) && title.isNotBlank()) add(TranslationLine(-1, title))
+            sheet.lines.forEachIndexed { i, line ->
+                if (line.text.isNotBlank() && values[i].isBlank()) add(TranslationLine(i, line.text))
+            }
+        }
+        if (inputs.isEmpty()) return
+        val translated = aiTools.translateMissing(inputs, if (target == TextLanguage.JAPANESE) "Japanese" else "Chinese", destination)
         if (lyrics.load(id, document).lines != sheet.lines) throw AiFailure(AiIssue.CHANGED)
-        languages.save(id, title, sheet.lines, target, translation)
+        val name = translated[-1] ?: languages.title(id, title, app.semplice.player.playback.SongTextMode(target))
+        languages.save(id, title, sheet.lines, target, listOf(name) + values.mapIndexed { i, value -> translated[i] ?: value },
+            expected = values)
     }
 
     internal suspend fun exportSongLanguage(id: String, title: String, mode: app.semplice.player.playback.SongTextMode, out: Uri? = null): Boolean {
@@ -575,6 +652,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val visible = languages.sheet(id, title, source, mode)
         check(languages.available(id, title, mode.language))
         val suffix = when {
+            mode.bilingual -> if (app.semplice.player.playback.lyricLanguage(source.lines, title) ==
+                app.semplice.player.playback.OriginalLanguage.ENGLISH) "en-zh" else "ja-zh"
             mode.language == app.semplice.player.playback.TextLanguage.JAPANESE -> "ja"
             mode.form == app.semplice.player.playback.ChineseForm.TRADITIONAL -> "zh-Hant"
             mode.form == app.semplice.player.playback.ChineseForm.SIMPLIFIED -> "zh-Hans"
@@ -592,6 +671,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         lyricChanges.value++
     }
     internal fun editVisual(change: (VisualStyle) -> VisualStyle) = runAction { themeImages.editVisual(change) }
+    internal fun importSprite(uris: List<Uri>) = runAction(R.string.pixel_failed) { themeImages.importSprite(uris) }
     internal fun importFont(slot: FontSlot, uri: Uri) = runAction(R.string.font_failed) { themeImages.importFont(slot, uri) }
     internal fun setLyricSource(source: String, enabled: Boolean) = runAction { graph.settings.setLyricSource(source, enabled) }
     internal fun setLyricsEnabled(value: Boolean) = runAction { graph.settings.setLyricsEnabled(value) }
@@ -607,7 +687,35 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     internal fun restoreConfig(uri: Uri) = runAction { graph.archive.restore(uri); graph.launcherIcons.reconcile(); showMessage(R.string.restore_ok) }
     internal val songFiles = SongFiles(getApplication<Application>(), library)
     internal fun hideTrack(track: Track) = runAction { library.hideTrack(track) }
-    internal fun restoreHidden(song: app.semplice.player.library.HiddenSong) = runAction { library.restoreHidden(song) }
+    private val restoringFiles = MutableStateFlow(RestoreState())
+    internal val fileRestoration = restoringFiles.asStateFlow()
+    internal fun restoreRemoved(ids: Set<String>) {
+        if (ids.isEmpty() || restoringFiles.value.busy) return
+        restoringFiles.value = restoringFiles.value.copy(busy = true)
+        runAction {
+            try {
+                val failures = library.restoreHidden(ids)
+                restoringFiles.value = restoringFiles.value.copy(failures = (restoringFiles.value.failures - ids) + failures)
+                showText(getApplication<Application>().getString(R.string.files_restore_summary, ids.size - failures.size, failures.size))
+            } finally {
+                restoringFiles.value = restoringFiles.value.copy(busy = false)
+            }
+        }
+    }
+    internal fun renewFileAccess(id: String, uri: Uri) = runAction(R.string.failed_audio_import) {
+        try {
+            library.importDocument(uri, id)
+            restoringFiles.value = restoringFiles.value.copy(failures = restoringFiles.value.failures - id)
+            showMessage(R.string.files_reopened)
+        } catch (_: app.semplice.player.library.WrongAudio) {
+            showMessage(R.string.files_wrong_audio)
+        } catch (_: app.semplice.player.library.ExcludedAudio) {
+            showMessage(R.string.files_excluded)
+        }
+    }
+    internal fun finishFileDeletion(track: Track, retry: Boolean) = runAction(R.string.delete_denied) {
+        if (retry) check(songFiles.delete(track) == null) else library.deletedFile(track)
+    }
     internal val listening get() = graph.db.listening()
     internal val sleep get() = graph.sleep
     internal fun setDownloadMetadata(cover: Boolean, enabled: Boolean) = runAction { graph.settings.setDownloadMetadata(cover, enabled) }
@@ -617,8 +725,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setDownloadsShortcut(value: Boolean) = runAction { graph.settings.setDownloadsShortcut(value) }
     fun replaceWallpaper(pack: ThemePack, uri: Uri, page: StylePage = StylePage.GLOBAL) = runAction(R.string.wallpaper_failed) { themeImages.replace(pack, uri, page) }
     fun removeWallpaper(pack: ThemePack, page: StylePage = StylePage.GLOBAL) = runAction(R.string.wallpaper_failed) { themeImages.remove(pack, page) }
-    internal fun tuneWallpaper(pack: ThemePack, file: String, blur: Int? = null, visibility: Int? = null, opacity: Int? = null, page: StylePage = StylePage.GLOBAL) =
-        runAction(R.string.wallpaper_failed) { graph.settings.tuneBackground(pack, file, blur, visibility, opacity, page) }
+    internal fun gradientWallpaper(pack: ThemePack, page: StylePage, key: String) =
+        runAction(R.string.wallpaper_failed) { themeImages.gradient(pack, page, key) }
+    internal fun tuneWallpaper(pack: ThemePack, file: String, blur: Int? = null, visibility: Int? = null,
+        opacity: Int? = null, page: StylePage = StylePage.GLOBAL, speed: Int? = null) =
+        runAction(R.string.wallpaper_failed) { graph.settings.tuneBackground(pack, file, blur, visibility, opacity, page, speed) }
     fun setWriteFileTags(value: Boolean) = runAction { graph.settings.setWriteFileTags(value) }
     fun setBilibiliEnabled(value: Boolean) = runAction {
         graph.settings.setBilibiliEnabled(value)

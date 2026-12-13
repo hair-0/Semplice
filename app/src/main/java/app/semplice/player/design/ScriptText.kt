@@ -77,7 +77,7 @@ internal fun styledScripts(text: String, chinese: FontFamily, size: TextUnit = T
 internal fun ScriptText(text: String, modifier: Modifier = Modifier, color: Color = Color.Unspecified,
     fontSize: TextUnit = TextUnit.Unspecified, fontWeight: FontWeight? = null, textAlign: TextAlign? = null,
     lineHeight: TextUnit = TextUnit.Unspecified, overflow: TextOverflow = TextOverflow.Clip, maxLines: Int = Int.MAX_VALUE,
-    style: TextStyle = LocalTextStyle.current) {
+    style: TextStyle = LocalTextStyle.current, onTextLayout: (androidx.compose.ui.text.TextLayoutResult) -> Unit = {}) {
     val page = LocalStylePage.current
     val typography = androidx.compose.material.MaterialTheme.typography
     val role = when {
@@ -96,7 +96,7 @@ internal fun ScriptText(text: String, modifier: Modifier = Modifier, color: Colo
     val annotated = remember(text, chinese, hanSize) {
         if (chinese == null && !hanSize.isSp) AnnotatedString(text) else styledScripts(text, chinese ?: FontFamily.Default, hanSize)
     }
-    MaterialText(annotated, modifier, color = color,
+    MaterialText(annotated, modifier, color = color, onTextLayout = onTextLayout,
         fontSize = if (choice != null && baseSize.isSp) baseSize * (choice.englishSize / 100f) else fontSize,
         fontWeight = layers.firstNotNullOfOrNull { it.weight }?.let { FontWeight(it.coerceIn(1, 1000)) } ?: fontWeight,
         textAlign = textAlign, lineHeight = lineHeight, overflow = overflow, maxLines = maxLines,

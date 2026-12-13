@@ -76,21 +76,56 @@ internal class AiProfiles(context: Context) {
         lock.withLock { migrate(); describe(activeVendor()) }
     }
     suspend fun active(): AiProfile? = withContext(Dispatchers.IO) {
-        lock.withLock { migrate(); load(slot(activeVendor())) }
+        lock.withLock { migrate(); load(slot(activeVendor()))?.takeIf { it.key.isNotBlank() } }
+    }
+    private fun audioSlot(service: SpeechService) = "transcription:" + service.name
+    private fun selectedSpeech() = SpeechService.entries.firstOrNull { it.name == store.getString("asr", null) } ?: SpeechService.OPENAI
+    private fun readSpeech(service: SpeechService): AiProfile? {
+        load(audioSlot(service))?.let { return it }
+        if (service != SpeechService.OPENAI || store.contains("asr")) return null
+        return load(slot(AiVendor.OPENAI))?.takeIf {
+            apiEndpoint(it.base, it.protocol) == apiEndpoint(AiVendor.OPENAI.endpoint, AiProtocol.OPENAI)
+        }?.copy(base = service.url, model = service.defaultModel, speech = service)
     }
     internal suspend fun audioProfile(): AiProfile? = withContext(Dispatchers.IO) {
+        lock.withLock { migrate(); readSpeech(selectedSpeech())?.takeIf { it.key.isNotBlank() } }
+    }
+    suspend fun audioInfo(service: SpeechService? = null) = withContext(Dispatchers.IO) {
         lock.withLock {
             migrate()
-            load(slot(AiVendor.OPENAI))?.takeIf {
-                apiEndpoint(it.base, it.protocol) == apiEndpoint(AiVendor.OPENAI.endpoint, AiProtocol.OPENAI)
-            }
+            val type = service ?: selectedSpeech()
+            val value = readSpeech(type)
+            SpeechConfig(type, value?.base ?: type.url, value?.model ?: type.defaultModel, value?.key?.isNotBlank() == true)
         }
     }
-
+    suspend fun draftAudio(service: SpeechService, base: String, model: String, secret: String) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            migrate()
+            val url = service.resolve(base)
+            val key = secret.trim().ifEmpty { readSpeech(service)?.takeIf { it.base == url }?.key.orEmpty() }
+            if (key.isEmpty() || key.length > 4096 || key.any { it.code !in 33..126 } ||
+                model.isBlank() || model.length > 200) throw AiFailure(AiIssue.CONFIGURATION)
+            AiProfile(AiProtocol.OPENAI, url, model.trim(), key, speech = service)
+        }
+    }
+    suspend fun saveAudio(profile: AiProfile) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val type = requireNotNull(profile.speech)
+            val name = audioSlot(type)
+            check(store.edit().putString(name, seal(profile, name)).putString("asr", type.name).commit())
+        }
+    }
+    suspend fun clearAudio(service: SpeechService) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val edit = store.edit().remove(audioSlot(service))
+            if (service == selectedSpeech()) edit.putString("asr", service.name)
+            check(edit.commit())
+        }
+    }
     private fun describe(vendor: AiVendor): AiProfileInfo {
         val stored = load(slot(vendor))
         return AiProfileInfo(vendor.protocol, stored?.base ?: vendor.endpoint, stored?.model.orEmpty(),
-            stored != null, activeVendor() == vendor, vendor)
+            stored?.key?.isNotBlank() == true, activeVendor() == vendor, vendor)
     }
 
     suspend fun draft(protocol: AiProtocol, base: String, model: String, secret: String): AiProfile =

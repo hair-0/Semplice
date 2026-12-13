@@ -67,7 +67,11 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
     }
     var expandedPlayer by rememberSaveable { mutableStateOf(false) }
     var metadataId by rememberSaveable { mutableStateOf<String?>(null) }
-    val immersivePlayer = expandedPlayer && metadataId == null
+    val infoRoutes = rememberInfoRoutes()
+    val infoRoute = infoRoutes.current?.takeIf { preferences.infoEnabled }
+    val infoVisible = infoRoute != null
+    val immersivePlayer = expandedPlayer && metadataId == null && !infoVisible
+    LaunchedEffect(preferences.infoEnabled) { if (!preferences.infoEnabled) infoRoutes.clear() }
     SempliceTheme(preferences, normalSystemBars = !immersivePlayer) {
         val context = LocalContext.current
         val resources = LocalResources.current
@@ -110,12 +114,12 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
         val playerRequest by playerRequests.collectAsStateWithLifecycle()
         val keyboard = WindowInsets.ime.getBottom(density) > 0
         var chromePx by remember { mutableIntStateOf(0) }
-        val showChrome = !expandedPlayer && metadataId == null && !keyboard
+        val showChrome = !expandedPlayer && !infoVisible && metadataId == null && !keyboard
         val bottomSpace = if (showChrome) with(density) { chromePx.toDp() }.coerceAtLeast(82.dp) else 0.dp
         val pageLayers = rememberGlassLayers(if (showChrome) setOf(preferences.material) else emptySet())
         val dark = !MaterialTheme.colors.isLight
         val stylePage = when {
-            metadataId != null -> StylePage.TOOLS
+            infoVisible || metadataId != null -> StylePage.TOOLS
             expandedPlayer -> StylePage.PLAYER
             tab == Tab.Search && discoverPage != null -> StylePage.TOOLS
             else -> when (tab) { Tab.Songs -> StylePage.SONGS; Tab.Library -> StylePage.LIBRARY; Tab.Search -> StylePage.EXPLORE; Tab.Settings -> StylePage.SETTINGS }
@@ -146,6 +150,7 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
         }
         val onBack: () -> Unit = {
             when {
+                infoVisible -> infoRoutes.back()
                 metadataId != null -> metadataId = null
                 expandedQueue -> expandedQueue = false
                 expandedPlayer -> expandedPlayer = false
@@ -153,7 +158,7 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                 tab == Tab.Settings && settingsPage in setOf(SettingsPage.UPDATE, SettingsPage.LICENSES, SettingsPage.LOGS) -> settingsPage = SettingsPage.ABOUT
                 tab == Tab.Settings && settingsPage == SettingsPage.AI -> settingsPage = SettingsPage.PLUGINS
                 tab == Tab.Settings && settingsPage == SettingsPage.FOLDERS -> settingsPage = SettingsPage.PERMISSIONS
-                tab == Tab.Settings && settingsPage in visualPages + listOf(SettingsPage.BACKGROUND, SettingsPage.PRESETS) ->
+                tab == Tab.Settings && settingsPage in visualPages + listOf(SettingsPage.BACKGROUND, SettingsPage.PRESETS, SettingsPage.PIXEL, SettingsPage.DESKTOP, SettingsPage.LIST_DENSITY, SettingsPage.LYRICS_STYLE) ->
                     settingsPage = SettingsPage.THEME
                 tab == Tab.Settings && settingsPage != null -> {
                     if (pluginsOpenedFromSearch) selectTab(Tab.Search)
@@ -167,11 +172,12 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                 else -> selectTab(Tab.Songs)
             }
         }
-        BackHandler(metadataId != null || expandedQueue || expandedPlayer || tab != Tab.Songs || songsPage != null, onBack)
+        BackHandler(infoVisible || metadataId != null || expandedQueue || expandedPlayer || tab != Tab.Songs || songsPage != null, onBack)
 
         val sharedBiliLink by model.sharedBiliLink.collectAsStateWithLifecycle()
         LaunchedEffect(sharedBiliLink) {
             if (sharedBiliLink != null) {
+                infoRoutes.clear()
                 expandedQueue = false
                 expandedPlayer = false
                 metadataId = null
@@ -183,20 +189,20 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
             }
         }
         LaunchedEffect(playerRequest) {
-            if (playerRequest > 0) { expandedQueue = false; metadataId = null; expandedPlayer = true }
+            if (playerRequest > 0) { infoRoutes.clear(); expandedQueue = false; metadataId = null; expandedPlayer = true }
         }
         LaunchedEffect(model, resources, configuration) { model.messages.collect { snackbar.showSnackbar(resources.getString(it)) } }
 
         LaunchedEffect(model) { model.textMessages.collect { snackbar.showSnackbar(it) } }
 
         val capturedLayer = pageLayers.source()
-        val nestedPage = if (expandedPlayer) metadataId != null else when (tab) {
+        val nestedPage = if (infoVisible) true else if (expandedPlayer) metadataId != null else when (tab) {
             Tab.Library -> libraryPage != null
             Tab.Settings -> settingsPage != null
             Tab.Search -> searchDownloads || discoverPage != null
             Tab.Songs -> songsPage != null
         }
-        CompositionLocalProvider(LocalLocateSong provides locate, LocalStylePage provides stylePage, LocalPageLayers provides pageLayers, LocalWallpaperLayers provides wallpaperLayers,
+        CompositionLocalProvider(LocalInfoRoutes provides infoRoutes, LocalLocateSong provides locate, LocalStylePage provides stylePage, LocalPageLayers provides pageLayers, LocalWallpaperLayers provides wallpaperLayers,
             LocalEditTrack provides { id -> metadataId = id; expandedQueue = false }) {
             Box(Modifier.fillMaxSize().imePadding().windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))) {
                 Box(Modifier.fillMaxSize().then(capturedLayer)) {
@@ -204,8 +210,10 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                     if (nestedPage && LocalGlassEnabled.current) {
                         Box(Modifier.matchParentSize().background(MaterialTheme.colors.surface.copy(alpha = .17f)))
                     }
-                    PageColumn(nestedPage || metadataId != null, Modifier.fillMaxSize().then(if (immersivePlayer) Modifier else Modifier.statusBarsPadding()), metadataId ?: settingsPage ?: libraryPage ?: discoverPage ?: songsPage) {
-                        if (expandedPlayer || metadataId != null) {
+                    PageColumn(nestedPage || metadataId != null, Modifier.fillMaxSize().then(if (immersivePlayer) Modifier else Modifier.statusBarsPadding())) {
+                        if (infoRoute != null) {
+                            InfoDetailScene(model, infoRoute)
+                        } else if (expandedPlayer || metadataId != null) {
                             val focused = metadataId
                             if (focused == null) FullPlayer(model, now, { expandedQueue = true }, onBack) { metadataId = it.id }
                             else TrackMetadataScene(model, focused, now.song?.takeIf { it.id == focused }, onBack)
@@ -222,13 +230,14 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                             var previous by remember(shown) { mutableStateOf(screenKey) }
                             var direction by remember(shown) { mutableIntStateOf(1) }
                             LaunchedEffect(screenKey, motion) {
-                                if (motion && previous != screenKey) {
+                                val changed = previous != screenKey
+                                // A quick back gesture can cancel the animation at either suspension point.
+                                previous = screenKey
+                                if (motion && changed) {
                                     direction = if (nestedPage) 1 else -1
                                     entrance.snapTo(0f)
                                     entrance.animateTo(1f, tween(130))
-                                }
-                                if (!motion) entrance.snapTo(1f)
-                                previous = screenKey
+                                } else entrance.snapTo(1f)
                             }
                             Column(Modifier.fillMaxSize().graphicsLayer {
                                 translationX = (1f - entrance.value) * 24.dp.toPx() * direction
@@ -273,6 +282,7 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                                         DiscoverModule.YOUTUBE -> YouTubeScene(model, bottomSpace, onBack, managePlugins) { searchDownloads = true }
                                         DiscoverModule.BILIBILI -> SearchScene(model, bottomSpace, { searchDownloads = true }, onBack, managePlugins)
                                         DiscoverModule.BATCH -> WorkflowScene(model, bottomSpace, onBack)
+                                        DiscoverModule.INFO -> MusicInfoDirectory(model, bottomSpace, onBack)
                                         DiscoverModule.STATS -> StatisticsScene(model, bottomSpace, onBack)
                                         DiscoverModule.LYRICS, DiscoverModule.AI -> TrackToolScene(module, model, now, bottomSpace, onBack, managePlugins)
                                     }
