@@ -24,19 +24,38 @@ import kotlinx.coroutines.withContext
 
 class CoverCache(private val context: Context) {
     private val io = Dispatchers.IO.limitedParallelism(2)
-    private val images = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
+    private val memoryBudget = (Runtime.getRuntime().maxMemory() / 18).coerceIn(4L shl 20, 16L shl 20).toInt()
+    private val images = object : LruCache<String, Bitmap>(memoryBudget) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
     }
     private val misses = LruCache<String, Boolean>(512)
+    private val writers = Array(32) { Mutex() }
+    private val decoders = Array(16) { Mutex() }
+
+    internal fun trimMemory() {
+        images.trimToSize(images.size() / 2)
+        misses.evictAll()
+    }
+    internal suspend fun <T> editCover(id: String, operation: suspend () -> T): T =
+        writers[id.hashCode() and 31].withLock { operation() }
+
+    // Refreshing a thumbnail after inspecting downloads does not invalidate a user's review.
+    // Actual embedded changes are guarded separately by FileTags.pictureStamp.
+    internal fun version(id: String) = revisions.value[id]?.edit ?: 0L
+    private fun imageVersion(id: String) = revisions.value[id]?.image ?: 0L
 
     private val edits = Mutex()
-    private val revisions = MutableStateFlow<Map<String, Long>>(emptyMap())
+    private data class Revision(val edit: Long = 0L, val image: Long = 0L)
+    private val revisions = MutableStateFlow<Map<String, Revision>>(emptyMap())
     private fun file(id: String) = File(File(context.filesDir, "custom-covers"), MessageDigest.getInstance("SHA-256")
-        .digest(id.toByteArray()).joinToString("") { "%02x".format(it) } + ".png")
-    internal fun revision(id: String) = revisions.map { it[id] ?: 0L }.distinctUntilChanged()
-    private fun changed(id: String) = revisions.update { it + (id to ((it[id] ?: 0L) + 1)) }
+        .digest(id.toByteArray()).toHexString() + ".png")
+    internal fun revision(id: String) = revisions.map { it[id]?.image ?: 0L }.distinctUntilChanged()
+    private fun changed(id: String, edit: Boolean = true) = revisions.update { all ->
+        val old = all[id] ?: Revision()
+        all + (id to Revision(if (edit) old.edit + 1 else old.edit, old.image + 1))
+    }
 
-    internal fun invalidate(id: String) = changed(id)
+    internal fun invalidate(id: String) = changed(id, edit = false)
 
     private fun sourceFile(id: String) = File(File(context.filesDir, "source-covers"), file(id).nameWithoutExtension + ".jpg")
     internal suspend fun hasSource(id: String) = withContext(io) { sourceFile(id).isFile }
@@ -100,24 +119,28 @@ class CoverCache(private val context: Context) {
 
     internal suspend fun loadOverride(id: String, sizePx: Int): Bitmap? = withContext(io) {
         val size = sizePx.coerceIn(64, 1024)
-        val key = "override:$id:${revisions.value[id] ?: 0L}:$size"
+        val key = "override:$id:${imageVersion(id)}:$size"
         images.get(key)?.let { return@withContext it }
         val path = file(id).path
+        if (!File(path).isFile) return@withContext null
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(path, options)
         val longest = maxOf(options.outWidth, options.outHeight)
         if (longest < 1) return@withContext null
         var sample = 1
-        while (longest / sample > size * 2) sample *= 2
+        while (longest / (sample * 2) >= size) sample *= 2
         options.inJustDecodeBounds = false
         options.inSampleSize = sample
         BitmapFactory.decodeFile(path, options)?.also { images.put(key, it) }
     }
 
-    suspend fun load(track: Track, sizePx: Int): Bitmap? {
+    suspend fun load(track: Track, sizePx: Int): Bitmap? =
+        decoders[track.id.hashCode() and 15].withLock { loadOnce(track, sizePx) }
+
+    private suspend fun loadOnce(track: Track, sizePx: Int): Bitmap? {
         loadOverride(track.id, sizePx)?.let { return it }
         val size = sizePx.coerceIn(64, 640)
-        val key = track.id + ":" + track.uri + ":" + track.dateModified + ":" + track.size + ":" + size + ":" + (revisions.value[track.id] ?: 0L)
+        val key = track.id + ":" + track.uri + ":" + track.dateModified + ":" + track.size + ":" + size + ":" + imageVersion(track.id)
         images.get(key)?.let { return it }
         if (misses.get(key) == true) return null
         return withContext(io) {
@@ -132,7 +155,7 @@ class CoverCache(private val context: Context) {
                 embedded(uri, size, useTagLib = true) ?: source.takeIf { it.isFile }?.let {
                     runCatching { decode(AtomicFile(it).readFully(), size) }.getOrNull()
                 } ?: thumbnail()
-            } else thumbnail() ?: embedded(uri, size)
+            } else embedded(uri, size) ?: thumbnail()
             if (cover == null) misses.put(key, true) else images.put(key, cover)
             cover
         }
@@ -142,7 +165,9 @@ class CoverCache(private val context: Context) {
         if (useTagLib) {
             val artwork = runCatching {
                 val fd = requireNotNull(context.contentResolver.openFileDescriptor(uri, "r"))
-                com.kyant.taglib.TagLib.getPictures(fd.detachFd()).orEmpty().firstOrNull()?.data?.let { decode(it, size) }
+                val pictures = com.kyant.taglib.TagLib.getPictures(fd.detachFd()).orEmpty()
+                (pictures.firstOrNull { it.pictureType.equals("Front Cover", true) } ?: pictures.firstOrNull())
+                    ?.data?.let { decode(it, size) }
             }.getOrNull()
             if (artwork != null) return artwork
         }
@@ -166,7 +191,7 @@ class CoverCache(private val context: Context) {
         val dimension = maxOf(options.outWidth, options.outHeight)
         if (dimension < 1 || dimension > 32768) return@runCatching null
         var sample = 1
-        while (dimension / sample > size * 2) sample *= 2
+        while (dimension / (sample * 2) >= size) sample *= 2
         options.inSampleSize = sample
         options.inJustDecodeBounds = false
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)

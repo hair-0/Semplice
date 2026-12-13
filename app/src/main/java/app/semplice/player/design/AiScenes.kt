@@ -66,6 +66,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withLock
 
 @Composable
 internal fun AiSettingsScene(model: MainViewModel, bottom: Dp) {
@@ -152,6 +153,7 @@ internal fun AiSettingsScene(model: MainViewModel, bottom: Dp) {
             if (working) LinearProgressIndicator(Modifier.fillMaxWidth())
             status?.let { Text(stringResource(it), Modifier.padding(bottom = 8.dp), color = supportingColor()) }
         }
+        item { PromptSettings(tools.profiles.prompts) }
         item { SpeechOptions(model) }
         if (info?.configured == true) item {
             TextButton(onClick = {
@@ -169,7 +171,30 @@ internal fun AiSettingsScene(model: MainViewModel, bottom: Dp) {
     }
 }
 
-private data class AiRow(val candidate: MusicCandidate? = null, val message: Int? = null, val applied: Boolean = false, val alternatives: List<MusicCandidate> = emptyList())
+private data class AiRow(val candidate: MusicCandidate? = null, val message: Int? = null, val applied: Boolean = false,
+    val alternatives: List<MusicCandidate> = emptyList(), val replacement: MainViewModel.CoverTarget? = null)
+
+/** Reuse exactly the selected image. Long reviews may evict bytes, so compare the original digest on a refetch. */
+internal class CoverPreviews(private val fetch: suspend (String) -> ByteArray) {
+    private val cache = object : android.util.LruCache<String, ByteArray>(4 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ByteArray) = value.size
+    }
+    private val stamps = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val locks = Array(4) { kotlinx.coroutines.sync.Mutex() }
+
+    suspend fun bytes(release: String, preview: Boolean): ByteArray =
+        locks[release.hashCode() and 3].withLock {
+            cache.get(release)?.let { return@withLock it }
+            val image = fetch(release)
+            val stamp = withContext(Dispatchers.Default) {
+                java.security.MessageDigest.getInstance("SHA-256").digest(image).toHexString()
+            }
+            if (preview) stamps[release] = stamp
+            else if (stamps[release]?.let { it != stamp } == true) throw AiFailure(AiIssue.CHANGED)
+            cache.put(release, image)
+            image
+        }
+}
 
 @Composable
 internal fun AiBatchDialog(model: MainViewModel, ids: Set<String>, initialTask: AiTask = AiTask.METADATA, fixedTask: Boolean = false,
@@ -190,6 +215,7 @@ internal fun AiBatchDialog(model: MainViewModel, ids: Set<String>, initialTask: 
     val appSettings by model.settings.collectAsStateWithLifecycle()
     val enabled by model.aiEnabled.collectAsStateWithLifecycle()
     var writeOffer by remember { mutableStateOf(false) }
+    val covers = remember(task, ids) { CoverPreviews(tools::cover) }
     val authorize = rememberAiWriteAuthorization()
     LaunchedEffect(enabled) { if (!enabled) { job?.cancel(); onClose() } }
 
@@ -197,14 +223,15 @@ internal fun AiBatchDialog(model: MainViewModel, ids: Set<String>, initialTask: 
         if (running || targets.isEmpty()) return
         running = true
         generalError = null
-        job = scope.launch {
+        job = scope.launch(tools.profiles.prompts.snapshot()) {
             try {
                 val profile = if (applying) null else tools.profiles.active()
                 for (track in targets) {
                     val outcome = try {
                         if (applying) {
                             val candidate = requireNotNull(outcomes[track.id]?.candidate)
-                            val result = model.applyAiChange(track, candidate, write, authorize)
+                            val result = model.applyAiChange(track, candidate, write, authorize, coverBytes = { covers.bytes(it, false) },
+                                replacement = outcomes[track.id]?.replacement)
                             selected = selected - track.id
                             val message = when (result) {
                                 MainViewModel.AiApplied.LOCAL -> R.string.ai_applied
@@ -213,15 +240,17 @@ internal fun AiBatchDialog(model: MainViewModel, ids: Set<String>, initialTask: 
                             }
                             AiRow(candidate, message, applied = true)
                         } else {
+                            val replacement = if (task == AiTask.COVER) model.coverTarget(track.id) else null
                             val choices = tools.choices(track, task, profile)
                             val exact = app.semplice.player.ai.reliableMatch(track, choices)
                             AiRow(exact ?: choices.firstOrNull(), if (choices.isEmpty()) R.string.ai_no_match else null,
-                                alternatives = choices)
+                                alternatives = choices, replacement = replacement)
                         }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        if (applying) AiRow(outcomes[track.id]?.candidate, e.aiMessage)
+                        if (applying && e.aiMessage != R.string.ai_changed)
+                            outcomes.getValue(track.id).copy(message = e.aiMessage)
                         else AiRow(message = e.aiMessage)
                     }
                     outcomes = outcomes + (track.id to outcome)
@@ -237,7 +266,19 @@ internal fun AiBatchDialog(model: MainViewModel, ids: Set<String>, initialTask: 
 
     val canApply = selected.any { outcomes[it]?.candidate != null && outcomes[it]?.applied != true }
     val pending = tracks.filter { it.id in selected && outcomes[it.id]?.applied != true }
-    if (writeOffer) GlassAlert(onDismissRequest = { writeOffer = false },
+    if (writeOffer && task == AiTask.COVER) {
+        var toFile by remember { mutableStateOf(appSettings.writeFileTags) }
+        GlassAlert(onDismissRequest = { writeOffer = false },
+            title = { Text(stringResource(R.string.cover_replace_confirm)) },
+            text = { Column {
+                Text(stringResource(R.string.cover_replace_note))
+                CoverDestination(toFile) { toFile = it }
+            } },
+            confirmButton = { MatchAction({ writeOffer = false; execute(pending, true, toFile) }) {
+                Text(stringResource(if (toFile) R.string.metadata_save_file else R.string.metadata_save_local))
+            } },
+            dismissButton = { PillAction({ writeOffer = false }) { Text(stringResource(R.string.cancel)) } })
+    } else if (writeOffer) GlassAlert(onDismissRequest = { writeOffer = false },
         title = { Text(stringResource(R.string.ai_write_confirm)) },
         text = { Text(stringResource(R.string.ai_write_scope)) },
         confirmButton = { MatchAction({ writeOffer = false; execute(pending, true, true) }) { Text(stringResource(R.string.metadata_save_file)) } },
@@ -287,7 +328,7 @@ internal fun AiBatchDialog(model: MainViewModel, ids: Set<String>, initialTask: 
                                     }) { Text(display(candidate.tags.title, candidate.tags.artist, candidate.tags.album)) } }
                                 }
                             }
-                            row?.candidate?.let { AiPreview(model, track, it) }
+                            row?.candidate?.let { AiPreview(model, track, it, covers) }
                             row?.message?.let { message ->
                                 Text(stringResource(message), color = supportingColor(), style = MaterialTheme.typography.caption)
                                 if (row.candidate == null && !running) PillAction({ execute(listOf(track), false) }) {
@@ -301,7 +342,8 @@ internal fun AiBatchDialog(model: MainViewModel, ids: Set<String>, initialTask: 
             }
         },
         confirmButton = { MatchAction({
-            if (task != AiTask.LYRICS && appSettings.writeFileTags) writeOffer = true else execute(pending, true)
+            if (task == AiTask.COVER || task == AiTask.METADATA && appSettings.writeFileTags)
+                writeOffer = true else execute(pending, true)
         },
             enabled = !running && canApply, modifier = Modifier.testTag("ai-apply-selected")) {
             Text(stringResource(R.string.ai_apply_selected))
@@ -319,7 +361,7 @@ private fun MatchAction(onClick: () -> Unit, modifier: Modifier = Modifier, enab
 }
 
 @Composable
-internal fun AiPreview(model: MainViewModel, track: Track, candidate: MusicCandidate) {
+internal fun AiPreview(model: MainViewModel, track: Track, candidate: MusicCandidate, previews: CoverPreviews? = null) {
     val handler = LocalUriHandler.current
     when (val change = candidate.change) {
         is AiChange.Metadata -> {
@@ -333,9 +375,10 @@ internal fun AiPreview(model: MainViewModel, track: Track, candidate: MusicCandi
         is AiChange.Lyrics -> Text(remember(change.text) { parseLyrics(change.text).take(3).joinToString("\n") { it.text } },
             style = MaterialTheme.typography.body2)
         is AiChange.Cover -> {
-            val preview by produceState<Bitmap?>(null, change.release) {
+            val preview by produceState<Bitmap?>(null, change.release, previews) {
+                value = null
                 value = try {
-                    val bytes = model.aiTools.cover(change.release)
+                    val bytes = previews?.bytes(change.release, true) ?: model.aiTools.cover(change.release)
                     withContext(Dispatchers.Default) {
                         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)

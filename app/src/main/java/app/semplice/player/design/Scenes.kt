@@ -76,11 +76,13 @@ internal fun TopLine(
         )
         actions()
     }
-    if (onBack != null) PageHairline()
+    PageHairline()
 }
 
-@Composable private fun PageHairline() = androidx.compose.material.Divider(
+@Composable internal fun PageHairline() {
+    if (LocalStyleSettings.current.visual.showHeaderDivider) androidx.compose.material.Divider(
     Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colors.onSurface.copy(alpha = .15f))
+}
 
 @Composable
 internal fun BackOnly(back: () -> Unit) {

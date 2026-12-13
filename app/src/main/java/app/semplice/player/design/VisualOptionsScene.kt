@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.DropdownMenuItem
 import androidx.compose.material.MaterialTheme
@@ -111,6 +111,17 @@ internal fun VisualOptionsScene(model: MainViewModel, settings: AppSettings, bot
         }
         if (section == SettingsPage.VISUALS) {
             item { CoverPresentationOptions(model) }
+            item { SwitchRow(stringResource(R.string.delta_divider), null, style.showHeaderDivider, true, "header-divider") { value ->
+                model.editVisual { it.copy(showHeaderDivider = value) }
+            } }
+            item { SwitchRow(stringResource(R.string.delta_zoom), null, style.pinchSections, true, "pinch-sections") { value ->
+                model.editVisual { it.copy(pinchSections = value) }
+            } }
+            if (style.settingsDensity != 2 || style.exploreDensity != 2) item {
+                TextButton({ model.editVisual { it.copy(settingsDensity = 2, exploreDensity = 2) } }) {
+                    Text(stringResource(R.string.delta_zoom_reset))
+                }
+            }
             item { SwitchRow(stringResource(R.string.round_cover), null, style.roundCover, true, "round_cover") { enabled ->
                 model.editVisual { it.copy(roundCover = enabled) }
             } }
@@ -136,12 +147,12 @@ internal fun VisualOptionsScene(model: MainViewModel, settings: AppSettings, bot
             item { ValueSlider(stringResource(R.string.scroll_thickness), style.scrollThumb, 1..8, " dp",
                 { value -> model.editVisual { it.copy(scrollThumb = value) } }, "scroll_thickness") }
             item { AppearanceHeading(stringResource(R.string.seek_style))
-                Row { listOf(R.string.seek_line, R.string.seek_capsule, R.string.seek_wave).forEachIndexed { index, label ->
+                FlowRow { listOf(R.string.seek_line, R.string.seek_capsule, R.string.seek_wave).forEachIndexed { index, label ->
                     ChoicePill(stringResource(label), style.seekStyle == index, { model.editVisual { it.copy(seekStyle = index) } })
                 } }
             }
             item { AppearanceHeading(stringResource(R.string.bubble_tint))
-                Row { listOf(null, 0xff2674e8.toInt(), 0xffab5ac7.toInt(), 0xff169982.toInt()).forEachIndexed { index, value ->
+                FlowRow { listOf(null, 0xff2674e8.toInt(), 0xffab5ac7.toInt(), 0xff169982.toInt()).forEachIndexed { index, value ->
                     val label = listOf(R.string.follow_material, R.string.tint_blue, R.string.tint_purple, R.string.tint_teal)[index]
                     ChoicePill(stringResource(label), style.pillColor == value, { model.editVisual { it.copy(pillColor = value) } })
                 } }
@@ -181,15 +192,15 @@ private fun FontOptions(model: MainViewModel, slot: FontSlot, selected: String) 
     val label = choices.find { it.first == selected }?.second ?: app.semplice.player.data.catalogFonts.find { it.digest + ".font" == selected }?.label
         ?: stringResource(if (selected == "system") R.string.font_system else R.string.local_font)
     FoldPill(label, expanded, { expanded = !expanded })
-    if (expanded) LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        items(listOf("system" to "") + choices) { (key, label) ->
+    if (expanded) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        (listOf("system" to "") + choices).forEach { (key, label) ->
             ChoicePill(if (key == "system") stringResource(R.string.font_system) else label, selected == key,
                 { model.editVisual { it.withFont(slot, key) } }, Modifier.testTag("font-" + slot.name + "-" + key))
         }
-        items(app.semplice.player.data.catalogFonts.filter { it.slot == slot || slot == FontSlot.NUMBERS && it.slot == FontSlot.ENGLISH }) { font ->
+        app.semplice.player.data.catalogFonts.filter { it.slot == slot || slot == FontSlot.NUMBERS && it.slot == FontSlot.ENGLISH }.forEach { font ->
             CatalogFontChoice(model, font, selected) { style, name -> style.withFont(slot, name) }
         }
-        if (selected.endsWith(".font") && app.semplice.player.data.catalogFonts.none { it.digest + ".font" == selected }) item { ChoicePill(stringResource(R.string.local_font), true, {}) }
+        if (selected.endsWith(".font") && app.semplice.player.data.catalogFonts.none { it.digest + ".font" == selected }) { ChoicePill(stringResource(R.string.local_font), true, {}) }
     }
 }
 
@@ -211,8 +222,8 @@ internal fun CatalogFontChoice(model: MainViewModel, font: app.semplice.player.d
 
 @Composable
 internal fun MaterialChoices(selected: SurfaceMaterial, change: (SurfaceMaterial) -> Unit) {
-    LazyRow(contentPadding = PaddingValues(horizontal = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        items(SurfaceMaterial.entries) { mode ->
+    FlowRow(Modifier.padding(horizontal = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        SurfaceMaterial.entries.forEach { mode ->
             ChoicePill(stringResource(when (mode) {
                 SurfaceMaterial.LIQUID -> R.string.material_liquid
                 SurfaceMaterial.FROSTED -> R.string.material_frost

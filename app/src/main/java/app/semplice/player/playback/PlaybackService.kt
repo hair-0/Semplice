@@ -66,7 +66,7 @@ class PlaybackService : MediaSessionService() {
                 checkNotNull(graph.pluginSearch.providerFor(id.providerId)).resolveAudio(id)
             }
         }
-        player = ExoPlayer.Builder(this, SpectrumRenderers(this)).setMediaSourceFactory(DefaultMediaSourceFactory(source)).build().apply {
+        player = ExoPlayer.Builder(this, SpectrumRenderers(this)).setMediaSourceFactory(DefaultMediaSourceFactory(source).setLoadErrorHandlingPolicy(PluginLoadPolicy())).build().apply {
             setAudioAttributes(AudioAttributes.DEFAULT, true)
             setHandleAudioBecomingNoisy(true)
             volume = getSharedPreferences("playback", MODE_PRIVATE).getFloat("volume", 1f).coerceIn(0f, 1f)
@@ -78,6 +78,7 @@ class PlaybackService : MediaSessionService() {
             }
         })
         graph.effects.attach(player.audioSessionId)
+        observeSessionArtwork(scope, graph, player)
         desktopLyrics = DesktopLyricsController(this, player, scope)
         scope.launch {
             graph.settings.settings.map { it.recordHistory }.distinctUntilChanged().collect { meter.sample(player, record = it) }

@@ -61,6 +61,13 @@ internal fun StatisticsScene(model: MainViewModel, bottom: Dp, back: () -> Unit)
     }
     fun metric(row: ListeningTotal) = if (count) row.plays.toLong() else row.elapsed
     val largest = rows.maxOfOrNull(::metric)?.coerceAtLeast(1L) ?: 1L
+    val showArtwork = LocalStyleSettings.current.visual.statisticsArtwork
+    // Share a single Room subscription across visible streaming rows.
+    val onlineArtwork = if (showArtwork && (group == "track" || group == "album") &&
+        remember(rows) { rows.any { row -> row.sampleTrackId?.startsWith("plugin:") == true } }) {
+        val favorites by model.library.onlineFavorites.collectAsStateWithLifecycle(emptyList())
+        remember(favorites) { favorites.associate { "plugin:" + it.key to it.artwork } }
+    } else emptyMap()
     TopLine(stringResource(R.string.statistics), back)
     LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         items(listOf(1 to R.string.stats_today, 7 to R.string.stats_week, 30 to R.string.stats_month, 0 to R.string.stats_all)) { (n, label) ->
@@ -107,9 +114,22 @@ internal fun StatisticsScene(model: MainViewModel, bottom: Dp, back: () -> Unit)
             ScriptText(stringResource(if (focus == null) R.string.stats_empty else R.string.stats_none_here),
                 Modifier.padding(vertical = 20.dp))
         }
-        items(rows) { row ->
+        item {
+            SwitchRow(stringResource(R.string.statistics_artwork), null, showArtwork, true, "statistics-artwork") { enabled ->
+                model.editVisual { it.copy(statisticsArtwork = enabled) }
+            }
+        }
+        items(rows, key = { it.groupKey }) { row ->
             val label = if (group == "day") LocalDate.ofEpochDay(row.label.toLong()).toString() else row.label.ifBlank { "—" }
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (showArtwork && group != "day") {
+                    when (group) {
+                        "artist" -> ArtistPortrait(model, row.groupKey, label, row.sampleTrackId, Modifier.size(40.dp)
+                            .clip(RoundedCornerShape(10.dp)), 120)
+                        else -> RankingArtwork(model, row.sampleTrackId, row.sampleTrackId?.let(onlineArtwork::get))
+                    }
+                    Spacer(Modifier.width(10.dp))
+                }
                 ScriptText(label, Modifier.weight(1f).padding(end = 10.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
                 ScriptText(statsSummary(row.elapsed, row.plays.toLong()), style = MaterialTheme.typography.caption)
             }
@@ -119,6 +139,20 @@ internal fun StatisticsScene(model: MainViewModel, bottom: Dp, back: () -> Unit)
                 Box(Modifier.fillMaxWidth((metric(row).toFloat() / largest).coerceIn(0f, 1f)).fillMaxHeight().background(track))
             }
         }
+    }
+}
+
+@Composable
+private fun RankingArtwork(model: MainViewModel, id: String?, url: String?) {
+    val online = id?.let { app.semplice.player.plugins.onlineMediaId(it) }
+    if (online != null) {
+        val settings = LocalStyleSettings.current
+        val enabled = if (online.providerId == "youtube") settings.youtubeEnabled else settings.bilibiliEnabled
+        SearchArtwork(model, url.takeIf { enabled }, Modifier.size(40.dp))
+    } else {
+        val track by remember(id) { id?.let(model.library::observeTrack) ?: kotlinx.coroutines.flow.flowOf(null) }
+            .collectAsStateWithLifecycle(null)
+        Artwork(track?.takeIf { it.available }, model.covers, 40.dp)
     }
 }
 

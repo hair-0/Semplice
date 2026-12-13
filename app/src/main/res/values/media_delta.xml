@@ -1,0 +1,14 @@
+<resources>
+    <string name="cover_replace_confirm">Replace selected covers?</string>
+    <string name="cover_replace_note">Only the front artwork changes. Other tags and artwork are preserved. If the file cannot be updated, the image will be saved in Semplice.</string>
+    <string name="cover_crop">Crop artwork</string>
+    <string name="crop_reset">Reset</string>
+    <string name="crop_turn">Rotate</string>
+    <string name="crop_square">Square</string>
+    <string name="crop_circle">Circle</string>
+    <string name="cover_custom_saved">Custom artwork saved</string>
+    <string name="statistics_artwork">Show artwork in rankings</string>
+    <string name="artist_photo_change">Choose artist photo</string>
+    <string name="artist_photo_reset">Reset artist photo</string>
+    <string name="artist_photo_credit">Photo credit</string>
+</resources>

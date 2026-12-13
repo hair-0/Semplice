@@ -10,6 +10,7 @@ internal enum class WorkflowStep { METADATA, SEARCH, TRANSCRIBE, FORMAT, ALIGN, 
 internal enum class WorkflowLanguage(val mode: SongTextMode) {
     SIMPLIFIED(SongTextMode(form = ChineseForm.SIMPLIFIED)), TRADITIONAL(SongTextMode(form = ChineseForm.TRADITIONAL)),
     CHINESE(SongTextMode(TextLanguage.CHINESE)), JAPANESE(SongTextMode(TextLanguage.JAPANESE)),
+    ENGLISH(SongTextMode(TextLanguage.ENGLISH)), KOREAN(SongTextMode(TextLanguage.KOREAN)),
     BILINGUAL(SongTextMode(bilingual = true));
     val target get() = if (mode.bilingual) TextLanguage.CHINESE else mode.language
 }
@@ -19,6 +20,7 @@ internal enum class WorkflowLanguage(val mode: SongTextMode) {
     val manual: Boolean = true, val language: WorkflowLanguage = WorkflowLanguage.SIMPLIFIED,
     val speechDestination: String? = null,
     val translationDestination: String? = null,
+    val promptSnapshot: Map<String, String>? = null,
 ) {
     fun available(ai: Boolean, online: Boolean) = steps.isNotEmpty() && steps.all {
         when (it) {

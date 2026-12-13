@@ -131,6 +131,11 @@ internal class DownloadCovers(
         if (!allowLocalWhenBusy && PlaybackService.activeTrackId == track.id) throw IOException("Song in use")
         val bytes = fetch(media, row.coverUrl) ?: throw IOException("Cover unavailable")
         currentCoroutineContext().ensureActive()
+        return graph.covers.editCover(track.id) { commit(row, track, media, bytes, allowLocalWhenBusy) }
+    }
+
+    private suspend fun commit(row: PublishedDownload, track: Track, media: PluginTrackId, bytes: ByteArray,
+        allowLocalWhenBusy: Boolean): CoverStatus? {
         if (dao.publication(row.sourceId, row.trackId) != row) return null
         val current = stillPresent(row)?.takeIf { it.uri == track.uri } ?: return CoverStatus.FAILED
         existing(current)?.let { return it }

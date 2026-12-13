@@ -5,6 +5,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.MaterialTheme
+import androidx.compose.material.LinearProgressIndicator
+import androidx.compose.ui.Alignment
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -27,7 +30,14 @@ import java.io.File
         { pending = null }, { pending?.let { model.restoreConfig(Uri.parse(it)) }; pending = null }, R.string.restore_config)
     var revision by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
-    val sizes by produceState(listOf(0L, 0L, 0L), revision, backup) {
+    val scheduler = remember(context) { WorkManager.getInstance(context) }
+    val jobs by remember(scheduler, backup) {
+        if (backup) kotlinx.coroutines.flow.flowOf(emptyList<WorkInfo>()) else scheduler.getWorkInfosForUniqueWorkFlow("offline-fonts-v1")
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val running = jobs.firstOrNull { !it.state.isFinished }
+    val progress = running?.progress ?: jobs.firstOrNull()?.outputData
+    var cleaning by remember { mutableStateOf(false) }
+    val sizes by produceState(listOf(0L, 0L, 0L), revision, backup, running?.state) {
         if (!backup) value = withContext(Dispatchers.IO) {
             fun size(file: File) = file.walkTopDown().filter(File::isFile).sumOf(File::length)
             val assets = size(File(context.filesDir, "typefaces")) + size(File(context.filesDir, "theme-backgrounds"))
@@ -52,13 +62,45 @@ import java.io.File
                     ScriptText(android.text.format.Formatter.formatFileSize(context, sizes[i]), style = MaterialTheme.typography.caption)
                 }
             }
-            item { PillAction({ scope.launch {
-                model.themeImages.cleanCatalogCache()
-                model.clearAudioCache()
-                revision++
-            } }) { ScriptText(stringResource(R.string.clean_cache)) } }
-            item { PillAction({ FontPrefetch.request(context) }) { ScriptText(stringResource(R.string.font_prefetch)) } }
-            item { PillAction({ WorkManager.getInstance(context).cancelUniqueWork("offline-fonts-v1") }) { ScriptText(stringResource(R.string.stop_prefetch)) } }
+            item {
+                PrimaryAction(stringResource(R.string.clean_cache), !cleaning, Modifier.padding(vertical = 10.dp), busy = cleaning) {
+                    cleaning = true
+                    scope.launch {
+                        try {
+                            model.themeImages.cleanCatalogCache()
+                            model.clearAudioCache()
+                            revision++
+                            model.showMessage(R.string.delta_cleared)
+                        } catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { model.showMessage(R.string.action_failed) }
+                        finally { cleaning = false }
+                    }
+                }
+            }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 16.dp)) {
+                    ScriptText(stringResource(R.string.delta_prefetch), style = MaterialTheme.typography.subtitle1)
+                    val total = progress?.getInt("total", 0) ?: 0
+                    val done = progress?.getInt("done", 0) ?: 0
+                    if (running != null) {
+                        if (total > 0) {
+                            LinearProgressIndicator(done.toFloat() / total, Modifier.fillMaxWidth())
+                            ScriptText(stringResource(R.string.delta_font_progress, done, total))
+                        } else LinearProgressIndicator(Modifier.fillMaxWidth())
+                    } else if (jobs.firstOrNull()?.state == WorkInfo.State.FAILED) {
+                        ScriptText(stringResource(R.string.action_failed), color = MaterialTheme.colors.error)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        PillAction({ FontPrefetch.request(context) }, Modifier.weight(1f), enabled = running == null) {
+                            ScriptText(stringResource(R.string.font_prefetch))
+                        }
+                        PillAction({ scheduler.cancelUniqueWork("offline-fonts-v1") }, Modifier.weight(1f), enabled = running != null) {
+                            ScriptText(stringResource(R.string.stop_prefetch))
+                        }
+                    }
+                }
+            }
         }
     }
 }

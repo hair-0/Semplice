@@ -18,6 +18,8 @@ import app.semplice.player.data.HistoryAndFavoritesMigration
 import app.semplice.player.data.ManualLibraryMigration
 import app.semplice.player.data.ReliabilityMigration
 import app.semplice.player.data.InfoMigration
+import app.semplice.player.data.LanguageMigration
+import app.semplice.player.library.LanguageIndex
 import app.semplice.player.data.WorkflowMigration
 import app.semplice.player.data.RecordingDetailsMigration
 import app.semplice.player.data.ConfigArchive
@@ -60,7 +62,16 @@ import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
 class SempliceApplication : Application() {
-    val graph by lazy { AppGraph(this) }
+    private val lazyGraph = lazy { AppGraph(this) }
+    val graph by lazyGraph
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW && lazyGraph.isInitialized()) {
+            graph.themeImages.trimMemory()
+            graph.covers.trimMemory()
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -78,7 +89,7 @@ class AppGraph(private val app: Application) {
         scope.launch { deleteInterruptedTranscriptions(app, processStartMs) }
     }
     val db = Room.databaseBuilder(app, SempliceDatabase::class.java, "semplice.db")
-        .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration, RecordingDetailsMigration, WorkflowMigration, ReliabilityMigration, InfoMigration).build()
+        .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration, RecordingDetailsMigration, WorkflowMigration, ReliabilityMigration, InfoMigration, LanguageMigration).build()
     internal val diagnostics = LocalLog(app)
     val settings = SettingsRepository(app)
     internal val themeImages = ThemeImages(app, settings)
@@ -103,6 +114,7 @@ class AppGraph(private val app: Application) {
         library.track(id)?.uri?.let(android.net.Uri::parse)
     }
     internal val languages = SongLanguages(app, lyrics::companionLanguage)
+    internal val languageIndex = LanguageIndex(db, library, languages, lyrics).also { it.start(scope) }
     val http by lazy {
         OkHttpClient.Builder()
             .followSslRedirects(false)

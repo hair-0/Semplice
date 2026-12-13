@@ -112,10 +112,67 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     internal data class WriteGrant(val uri: Uri? = null)
     internal enum class AiApplied { LOCAL, FILE, LOCAL_ONLY }
+    @kotlinx.serialization.Serializable
+    internal data class CoverTarget(val id: String, val uri: String?, val revision: Long, val artwork: String?)
+
+    /** Capture before opening a picker or matching images. Never use the currently playing ID on return. */
+    internal suspend fun coverTarget(id: String): CoverTarget {
+        val revision = covers.version(id)
+        if (id.startsWith("playlist-cover:") || id.startsWith("artist-cover:"))
+            return CoverTarget(id, null, revision, null)
+        val track = library.track(id)?.takeIf { it.available } ?: throw AiFailure(AiIssue.CHANGED)
+        return CoverTarget(id, track.uri, revision, fileTags.pictureStamp(track))
+    }
+
+    internal suspend fun savePickedCover(target: CoverTarget, image: ByteArray, write: Boolean,
+        authorize: suspend (MetadataResult) -> WriteGrant?, automatic: Boolean = false,
+        validate: suspend () -> Unit = {}): AiApplied = covers.editCover(target.id) {
+        suspend fun checkedTrack(): Track {
+            validate()
+            val track = library.track(target.id)?.takeIf { it.available && it.uri == target.uri }
+                ?: throw AiFailure(AiIssue.CHANGED)
+            if (target.revision != covers.version(target.id)) throw AiFailure(AiIssue.CHANGED)
+            if (automatic && (covers.hasOverride(track.id) || covers.load(track, 128) != null))
+                throw AiFailure(AiIssue.CHANGED)
+            if (target.artwork != fileTags.pictureStamp(track)) throw AiFailure(AiIssue.CHANGED)
+            return track
+        }
+        if (target.uri == null) {
+            if (target.revision != covers.version(target.id)) throw AiFailure(AiIssue.CHANGED)
+            covers.setOverride(target.id, image)
+            return@editCover AiApplied.LOCAL
+        }
+        val track = checkedTrack()
+        val writeFile = write && (!automatic || graph.settings.settings.first().writeFileTags)
+        if (writeFile && (automatic || target.artwork != null)) {
+            suspend fun attempt(grant: WriteGrant?) =
+                writeMetadata(track.id, TrackTags(track.title, track.artist, track.album), grant?.uri, grant == null,
+                    restoring = false, cover = image, textFields = emptySet(),
+                    replacement = target.takeUnless { automatic }, expectedUri = track.uri)
+            var result = attempt(null)
+            if (result is MetadataResult.Consent || result == MetadataResult.ChooseDocument) {
+                val grant = authorize(result)
+                if (grant == null && !automatic) throw CancellationException("Cover authorization cancelled")
+                checkedTrack()
+                if (grant != null) result = attempt(grant)
+            }
+            if (result.aiSaved()) {
+                withContext(kotlinx.coroutines.NonCancellable) {
+                    covers.clearOverride(track.id)
+                    covers.updateSource(track.id, null)
+                    try { library.refreshEmbeddedCover(track) } catch (_: Exception) { diagnostics.event("cover", "rescan") }
+                }
+                return@editCover AiApplied.FILE
+            }
+        }
+        covers.setOverride(target.id, image)
+        if (write) AiApplied.LOCAL_ONLY else AiApplied.LOCAL
+    }
+
     internal suspend fun applyAiChange(original: Track, candidate: MusicCandidate, writeBack: Boolean = false,
         authorize: suspend (MetadataResult) -> WriteGrant? = { null },
         coverBytes: suspend (String) -> ByteArray = aiTools::cover, textFields: Set<String>? = null,
-        validate: suspend () -> Unit = {}): AiApplied {
+        validate: suspend () -> Unit = {}, replacement: CoverTarget? = null): AiApplied {
         if (!aiEnabled.value) throw AiFailure(AiIssue.DISABLED)
         val current = library.availableByIds(listOf(original.id))[original.id] ?: throw AiFailure(AiIssue.CHANGED)
         if (original.title != current.title || original.artist != current.artist ||
@@ -128,23 +185,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 AiApplied.LOCAL
             }
             is AiChange.Cover -> {
-                if (covers.hasOverride(current.id) || covers.load(current, 128) != null) throw AiFailure(AiIssue.CHANGED)
+                if (replacement != null && (replacement.id != current.id || replacement.uri != current.uri))
+                    throw AiFailure(AiIssue.CHANGED)
+                val target = replacement ?: coverTarget(current.id)
                 val image = coverBytes(change.release)
-                validate()
-                if (covers.hasOverride(current.id) || covers.load(current, 128) != null) throw AiFailure(AiIssue.CHANGED)
-                val tags = TrackTags(current.title, current.artist, current.album)
-                var saved = false
-                if (writeBack && graph.settings.settings.first().writeFileTags) {
-                    val initial = writeMetadata(current.id, tags, null, true, false, cover = image, textFields = emptySet())
-                    saved = initial.aiSaved()
-                    if (initial is MetadataResult.Consent || initial == MetadataResult.ChooseDocument) {
-                        val grant = authorize(initial)
-                        validate()
-                        if (grant != null) saved = writeMetadata(current.id, tags, grant.uri, false, false, cover = image, textFields = emptySet()).aiSaved()
-                    }
+                savePickedCover(target, image, writeBack, authorize, automatic = replacement == null) {
+                    if (!aiEnabled.value) throw AiFailure(AiIssue.DISABLED)
+                    validate()
                 }
-                covers.setOverride(current.id, image)
-                if (saved) AiApplied.FILE else if (writeBack) AiApplied.LOCAL_ONLY else AiApplied.LOCAL
             }
             is AiChange.Metadata -> {
                 var written = false
@@ -493,9 +541,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     internal suspend fun writeMetadata(
         id: String, tags: TrackTags, permissionUri: Uri?, mayAsk: Boolean, restoring: Boolean,
         year: Int? = null, trackNumber: Int? = null, cover: ByteArray? = null, textFields: Set<String>? = null,
+        replacement: CoverTarget? = null, expectedUri: String? = null,
     ): MetadataResult {
         val track = library.track(id)?.takeIf { it.available } ?: return MetadataResult.Error(R.string.metadata_no_track)
-        if (!restoring && !graph.settings.settings.first().writeFileTags) {
+        if (expectedUri != null && expectedUri != track.uri) return MetadataResult.Error(R.string.metadata_file_changed)
+        val explicitPicture = replacement != null && replacement.id == id && replacement.uri == track.uri &&
+            cover != null && textFields?.isEmpty() == true && year == null && trackNumber == null
+        if (!restoring && !explicitPicture && !graph.settings.settings.first().writeFileTags) {
             return MetadataResult.Error(R.string.metadata_unwritable)
         }
         val value = tags.normalized()
@@ -504,12 +556,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         var resume: () -> Unit = {}
         val pause: suspend () -> Unit = {
             withContext(Dispatchers.Main.immediate) { resume = playback.holdFileForTagWrite(id) }
+            if (expectedUri != null && library.track(id)?.takeIf { it.available }?.uri != expectedUri)
+                throw TagWriteException(TagWriteFailure.FILE_CHANGED)
         }
         return try {
             if (restoring) {
                 fileTags.restore(track, uri, pause)
             } else {
-                fileTags.write(track, uri, value, year, trackNumber, cover, textFields, pause)
+                fileTags.write(track, uri, value, year, trackNumber, cover, textFields, replacement?.artwork, pause)
             }
             diagnostics.event("tags", if (restoring) "restored" else "written")
             MetadataResult.Saved
@@ -542,7 +596,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         } catch (_: LinkageError) {
             MetadataResult.Error(R.string.metadata_unwritable)
         } finally {
-            resume()
+            // Session methods always run on the controller's looper, even when a batch
+            // write was dispatched from a worker or cancelled during the disk operation.
+            withContext(NonCancellable + Dispatchers.Main.immediate) { resume() }
         }
     }
 
@@ -628,39 +684,44 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     internal suspend fun translateSong(id: String, title: String, target: TextLanguage, destination: String,
-        includeTitle: Boolean, original: List<LyricLine>, existing: List<String>) {
+        includeTitle: Boolean, original: List<LyricLine>, existing: List<String>, includeLyrics: Boolean = true) {
         val document = library.grantedTreeDocument(id)
         val sheet = lyrics.load(id, document)
-        val values = languages.equivalents(id, title, sheet.lines, target)
-        if (sheet.lines != original || values != existing) throw AiFailure(AiIssue.CHANGED)
+        val values = if (includeLyrics) languages.equivalents(id, title, sheet.lines, target) else emptyList()
+        if (includeLyrics && (sheet.lines != original || values != existing)) throw AiFailure(AiIssue.CHANGED)
         val inputs = buildList {
             if (includeTitle && !languages.available(id, title, target) && title.isNotBlank()) add(TranslationLine(-1, title))
-            sheet.lines.forEachIndexed { i, line ->
+            if (includeLyrics) sheet.lines.forEachIndexed { i, line ->
                 if (line.text.isNotBlank() && values[i].isBlank()) add(TranslationLine(i, line.text))
             }
         }
         if (inputs.isEmpty()) return
-        val translated = aiTools.translateMissing(inputs, if (target == TextLanguage.JAPANESE) "Japanese" else "Chinese", destination)
+        val translated = aiTools.translateMissing(inputs, target.modelName, destination)
+        if (library.track(id)?.title?.let { it != title } == true) throw AiFailure(AiIssue.CHANGED)
+        if (!includeLyrics) {
+            translated[-1]?.let { languages.saveTitle(id, title, target, it) }
+            return
+        }
         if (lyrics.load(id, document).lines != sheet.lines) throw AiFailure(AiIssue.CHANGED)
         val name = translated[-1] ?: languages.title(id, title, app.semplice.player.playback.SongTextMode(target))
         languages.save(id, title, sheet.lines, target, listOf(name) + values.mapIndexed { i, value -> translated[i] ?: value },
-            expected = values)
+            expected = values, confirmedTitle = -1 in translated)
     }
 
     internal suspend fun exportSongLanguage(id: String, title: String, mode: app.semplice.player.playback.SongTextMode, out: Uri? = null): Boolean {
         val source = lyrics.load(id, library.grantedTreeDocument(id))
         val visible = languages.sheet(id, title, source, mode)
-        check(languages.available(id, title, mode.language))
-        val suffix = when {
-            mode.bilingual -> if (app.semplice.player.playback.lyricLanguage(source.lines, title) ==
-                app.semplice.player.playback.OriginalLanguage.ENGLISH) "en-zh" else "ja-zh"
-            mode.language == app.semplice.player.playback.TextLanguage.JAPANESE -> "ja"
-            mode.form == app.semplice.player.playback.ChineseForm.TRADITIONAL -> "zh-Hant"
-            mode.form == app.semplice.player.playback.ChineseForm.SIMPLIFIED -> "zh-Hans"
-            mode.language == app.semplice.player.playback.TextLanguage.CHINESE -> "zh"
-            else -> "original"
-        }
-        return lyrics.exportVersion(id, visible.lines, suffix, languages.title(id, title, mode), out)
+        val sourceTag = app.semplice.player.playback.sourceLyricsTag(source.lines)
+        val target = TextLanguage.from(mode.options.main)
+        val singleTranslation = mode.options.sub == null && !app.semplice.player.playback.isSource(target, sourceTag)
+        val rows = if (singleTranslation) {
+            // A standalone translated LRC must not silently contain original fallback lines.
+            val local = languages.equivalents(id, title, source.lines, target)
+            visible.lines.filterIndexed { index, _ -> local[index].isNotBlank() }
+        } else visible.lines
+        require(rows.isNotEmpty())
+        val suffix = mode.options.suffix(sourceTag)
+        return lyrics.exportVersion(id, rows, suffix, languages.title(id, title, mode), out)
     }
 
     internal val lyricLookup = graph.lyricLookup
@@ -750,7 +811,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         done()
     }
     internal fun changeCover(id: String, uri: Uri?) = runAction(R.string.cover_failed) {
-        if (uri == null) covers.clearOverride(id) else covers.setOverride(id, uri)
+        covers.editCover(id) { if (uri == null) covers.clearOverride(id) else covers.setOverride(id, uri) }
     }
     fun setLauncherIcon(value: LauncherIconMode) = runAction(R.string.launcher_icon_failed) { graph.launcherIcons.choose(value) }
     fun showMessage(message: Int) { messageBus.trySend(message) }

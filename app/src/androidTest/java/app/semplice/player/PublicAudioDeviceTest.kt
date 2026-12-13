@@ -9,6 +9,12 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.workDataOf
 import app.semplice.player.downloads.*
+import app.semplice.player.playback.asMediaItem
+import app.semplice.player.playback.PluginAudioSource
+import app.semplice.player.playback.PluginLoadPolicy
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import app.semplice.player.plugins.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -25,6 +31,47 @@ class PublicAudioDeviceTest {
 
     @Test fun bigBuckBunny() = verify("YE7VzlLtp-4")
     @Test fun sintel() = verify("eRsGyueVLvQ")
+    @Test fun playBigBuckBunny() = verifyOnlinePlayback("YE7VzlLtp-4")
+    @Test fun playSintel() = verifyOnlinePlayback("eRsGyueVLvQ")
+
+    // Only remove this fixture's transient download on the opted-in isolated test device.
+    private fun coldStart(video: String) {
+        java.io.File(context.cacheDir, "youtube-audio").listFiles().orEmpty()
+            .filter { it.name.startsWith("$video-") && it.extension in setOf("m4a", "webm") }.forEach { check(it.delete()) }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun verifyOnlinePlayback(video: String) = runBlocking(Dispatchers.IO) {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("publicPlayback") == "true")
+        val previous = graph.settings.settings.first().youtubeEnabled
+        try {
+            graph.settings.setYoutubeEnabled(true)
+            coldStart(video)
+            val track = graph.youtube.tracks(video).single()
+            val factory = OkHttpDataSource.Factory(graph.pluginHttp).setUserAgent("Mozilla/5.0")
+            withContext(Dispatchers.Main) {
+                val sources = androidx.media3.datasource.DataSource.Factory {
+                    PluginAudioSource(factory.createDataSource(), { graph.settings.settings.first().youtubeEnabled }, graph.youtube::resolveAudio)
+                }
+                val player = ExoPlayer.Builder(context).setMediaSourceFactory(DefaultMediaSourceFactory(sources).setLoadErrorHandlingPolicy(PluginLoadPolicy())).build()
+                try {
+                    player.volume = 0f
+                    player.setMediaItem(track.asMediaItem())
+                    player.prepare()
+                    player.play()
+                    withTimeout(9 * 60_000L) {
+                        while (player.currentPosition < 1_000) {
+                            if (player.playerError != null) break
+                            delay(200)
+                        }
+                    }
+                    assertTrue("Playback failed: " + player.playerError?.errorCodeName + " / " +
+                        graph.diagnostics.read().lineSequence().lastOrNull { "youtube_audio" in it }, player.currentPosition >= 1_000)
+                } finally { player.release() }
+            }
+        } finally { graph.settings.setYoutubeEnabled(previous) }
+    }
+
     @Test fun commonsBigBuckBunny() = verify("YE7VzlLtp-4", true)
     @Test fun commonsSintel() = verify("eRsGyueVLvQ", true)
 
@@ -80,6 +127,7 @@ class PublicAudioDeviceTest {
         val source = "plugin:youtube"
         val token = UUID.randomUUID().toString()
         try {
+            if (!commons) coldStart(video)
             val row = graph.youtube.tracks(video).single()
             val copy = if (commons) graph.commonsAudio.find(video).first() else null
             val task = DownloadTask(source, key, row.title, row.artist, copy?.page ?: row.sourceUrl.toString(), "audio/mp4", token,
@@ -99,6 +147,11 @@ class PublicAudioDeviceTest {
             }
             val file = requireNotNull(graph.library.track(requireNotNull(saved.trackKey)))
             assertTrue(file.durationMs > 4 * 60_000L && file.size > 64_000)
+            if (!commons) {
+                assertEquals(row.artist, file.artist)
+                val picture = requireNotNull(context.contentResolver.openFileDescriptor(uri, "r"))
+                assertTrue("No embedded source cover", com.kyant.taglib.TagLib.getPictures(picture.detachFd()).orEmpty().isNotEmpty())
+            }
             for (ms in listOf(0L, file.durationMs / 2, file.durationMs - 10000L)) decodeLocal(uri, ms)
         } finally {
             graph.settings.setYoutubeEnabled(old)

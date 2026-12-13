@@ -7,10 +7,14 @@ import kotlinx.coroutines.CancellationException
 
 class FontPrefetch(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = try {
-        for (font in catalogFonts.filter { it.label in setOf("Lora", "霞鹜文楷") }) {
+        val selected = catalogFonts.filter { it.label in setOf("Lora", "霞鹜文楷") }
+        fun progress(n: Int) = workDataOf("done" to n, "total" to selected.size)
+        setProgress(progress(0))
+        for ((index, font) in selected.withIndex()) {
             applicationContext.sempliceGraph.themeImages.prefetchFont(font)
+            setProgress(progress(index + 1))
         }
-        Result.success()
+        Result.success(progress(selected.size))
     } catch (e: CancellationException) { throw e }
     catch (_: Exception) { if (runAttemptCount < 3) Result.retry() else Result.failure() }
 

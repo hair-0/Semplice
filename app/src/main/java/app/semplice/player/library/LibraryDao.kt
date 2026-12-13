@@ -21,7 +21,7 @@ private const val TRACKS_FROM = """
         OR EXISTS (SELECT 1 FROM info_links l JOIN info_entities i ON i.uid=l.uid
             WHERE l.trackId=tracks.id AND i.aliases LIKE :pattern ESCAPE '\'))
 """
-private const val TRACKS_SQL = "SELECT tracks.* " + TRACKS_FROM + """
+private const val TRACK_ORDER = """
     ORDER BY COALESCE(r.pinned, 0) DESC,
         CASE WHEN :sort = 'CUSTOM' AND r.position IS NULL THEN 1 ELSE 0 END,
         CASE WHEN :sort = 'CUSTOM' THEN r.position END,
@@ -29,6 +29,14 @@ private const val TRACKS_SQL = "SELECT tracks.* " + TRACKS_FROM + """
         CASE WHEN :sort = 'ARTIST' THEN artistSort END,
         titleSort, id
 """
+private const val TRACKS_SQL = "SELECT tracks.* " + TRACKS_FROM + TRACK_ORDER
+private const val BY_LANGUAGE = """
+    AND tracks.id IN (SELECT trackId FROM track_languages
+        WHERE (:titles = '' OR instr(:titles, '|' || titleTag || '|') > 0 OR instr(:titles, '|' || extraTag || '|') > 0)
+        AND (:mains = '' OR instr(:mains, '|' || lyricTag || '|') > 0)
+        AND (:subs = '' OR instr(:subs, '|' || subTag || '|') > 0))
+"""
+private const val LANGUAGE_SQL = "SELECT tracks.* " + TRACKS_FROM + BY_LANGUAGE + TRACK_ORDER
 private const val PLAYLIST_FROM = """
     FROM playlist_entries AS e
     INNER JOIN tracks AS t ON t.id = e.trackId
@@ -111,6 +119,25 @@ interface LibraryDao {
     @Query("""SELECT substr(artistSort, 1, 1) AS bucket, COUNT(*) AS count FROM tracks
         WHERE available = 1 GROUP BY bucket ORDER BY bucket""")
     fun artistBuckets(): Flow<List<AlphabetBucket>>
+
+    @Query(LANGUAGE_SQL)
+    fun languageTracks(kind: String, key: String, pattern: String, sort: String, scope: String,
+        titles: String, mains: String, subs: String): PagingSource<Int, Track>
+
+    @Query(LANGUAGE_SQL)
+    suspend fun languageQueue(kind: String, key: String, pattern: String, sort: String, scope: String,
+        titles: String, mains: String, subs: String): List<Track>
+
+    @Query("SELECT id FROM (" + LANGUAGE_SQL + ")")
+    suspend fun languageOrder(kind: String, key: String, pattern: String, sort: String, scope: String,
+        titles: String, mains: String, subs: String): List<String>
+
+    @Query("SELECT COUNT(*) " + TRACKS_FROM + BY_LANGUAGE)
+    fun languageCount(kind: String, key: String, pattern: String, scope: String,
+        titles: String, mains: String, subs: String): Flow<Int>
+
+    @Query("SELECT COUNT(*) " + TRACKS_FROM)
+    fun matches(kind: String, key: String, pattern: String, scope: String): Flow<Int>
 
     @Query(TRACKS_SQL)
     fun tracks(kind: String, key: String, pattern: String, sort: String, scope: String): PagingSource<Int, Track>

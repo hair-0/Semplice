@@ -37,7 +37,7 @@ internal data class SpeechConfig(val service: SpeechService, val endpoint: Strin
 }
 internal val AiProfile.audioDestination: String get() = base + "#" + model
 
-internal fun speechRequest(profile: AiProfile, file: File, ext: String, mime: String): Request {
+internal fun speechRequest(profile: AiProfile, file: File, ext: String, mime: String, hint: String = ""): Request {
     val type = profile.speech ?: SpeechService.OPENAI
     val url = type.resolve(profile.base)
     val body = if (type == SpeechService.QWEN) {
@@ -59,6 +59,8 @@ internal fun speechRequest(profile: AiProfile, file: File, ext: String, mime: St
     } else {
         MultipartBody.Builder().setType(MultipartBody.FORM).apply {
             addFormDataPart("model", profile.model)
+            if (hint.isNotBlank() && type in setOf(SpeechService.OPENAI, SpeechService.GROQ, SpeechService.CUSTOM))
+                addFormDataPart("prompt", hint)
             if (type == SpeechService.GROQ || type == SpeechService.OPENAI && profile.model == "whisper-1") {
                 addFormDataPart("response_format", "verbose_json")
                 addFormDataPart("timestamp_granularities[]", "segment")

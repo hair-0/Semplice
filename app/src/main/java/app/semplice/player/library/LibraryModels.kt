@@ -112,7 +112,17 @@ data class TrackSelection(
     val key: String = "",
     val query: String = "",
     val order: TrackOrder = if (filter == TrackFilter.PLAYLIST) TrackOrder.CUSTOM else TrackOrder.TITLE,
+    val titleLanguages: List<String> = emptyList(),
+    val mainLanguages: List<String> = emptyList(),
+    val subLanguages: List<String> = emptyList(),
 ) {
+    internal val byLanguage get() = titleLanguages.isNotEmpty() || mainLanguages.isNotEmpty() || subLanguages.isNotEmpty()
+    // Repeating three large IN lists for the four columns can exceed Android SQLite's
+    // binding limit. Each set uses one delimited string so e.g. "zh" never matches "zh-Hant".
+    private fun List<String>.filterCodes() = if (isEmpty()) "" else joinToString("|", prefix = "|", postfix = "|")
+    internal val titles get() = titleLanguages.filterCodes()
+    internal val mains get() = mainLanguages.filterCodes()
+    internal val subs get() = subLanguages.filterCodes()
     internal val scope get() = if (filter == TrackFilter.ALL) "" else "track:${filter.name}:$key"
 }
 

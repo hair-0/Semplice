@@ -1,0 +1,25 @@
+<resources>
+    <string name="player_cover_shape">Shape</string>
+    <string name="player_cover_radius">Large cover radius</string>
+    <string name="player_circle">Circle</string>
+    <string name="player_square">Square</string>
+    <string name="player_spectrum_type">Style</string>
+    <string name="player_spectrum_dots">Dotted wave</string>
+    <string name="player_spectrum_wave">Smooth wave</string>
+    <string name="player_spectrum_bars">Slim bars</string>
+    <string name="player_spectrum_opacity">Spectrum opacity</string>
+    <string name="player_tool_ai">AI</string>
+    <string name="player_tool_volume">Volume</string>
+    <string name="player_tool_desktop">Float</string>
+    <string name="player_tool_timer">Timer</string>
+    <string name="player_tool_search">Find</string>
+    <string name="player_tool_edit">Edit</string>
+    <string name="player_tool_language">Text</string>
+    <string name="player_tool_download">Save</string>
+    <string name="player_timer_end">At end</string>
+    <string name="player_timer_minutes">%1$dm</string>
+    <string name="desktop_menu_lock">Lock</string>
+    <string name="desktop_menu_hide">Off</string>
+    <string name="desktop_menu_size">%1$d sp</string>
+    <string name="desktop_menu_open">Adjust floating lyrics</string>
+</resources>

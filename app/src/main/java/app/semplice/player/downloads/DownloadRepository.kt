@@ -127,6 +127,7 @@ class DownloadRepository(private val context: Context, private val db: SempliceD
     internal suspend fun reconcilePluginDownloads() = withContext(Dispatchers.IO) {
         gate.withLock {
             reconcilePublications()
+            ResumableAudio.clean(java.io.File(context.cacheDir, "stream-parts"), dao.unfinished().map { it.token }.toSet())
             for (row in db.organizing().pendingCovers()) {
                 attemptRetirement { CoverRepairWorker.schedule(context, row) }
             }
@@ -207,6 +208,7 @@ class DownloadRepository(private val context: Context, private val db: SempliceD
     internal suspend fun cancel(task: DownloadTask) = withContext(Dispatchers.IO) {
         gate.withLock {
             if (dao.cancel(task.token) == 0) return@withLock
+            ResumableAudio(java.io.File(context.cacheDir, "stream-parts"), task.token).discard()
             val current = dao.get(task.sourceId, task.trackId)
             work.cancelUniqueWork(downloadWorkName(task.sourceId, task.trackId)).result.get()
             current?.pendingUri?.let { runCatching { audio.deletePending(Uri.parse(it)) } }

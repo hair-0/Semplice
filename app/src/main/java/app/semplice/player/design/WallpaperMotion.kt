@@ -47,10 +47,29 @@ internal val LocalWallpaperMotion = staticCompositionLocalOf<WallpaperMotion?> {
 /** A queue sheet, a lyrics override or an editor preview can cover the main wallpaper. */
 internal class WallpaperMotion {
     private val visible = mutableStateMapOf<Any, Int>()
+    private var videoKey: Any? = null
+    private var stopVideo: (() -> Unit)? = null
 
     fun show(key: Any, priority: Int) { visible[key] = priority }
     fun hide(key: Any) { visible.remove(key) }
     fun isCurrent(key: Any) = visible.maxByOrNull { it.value }?.key === key
+
+    // AndroidView can attach the next texture before disposing the previous one.
+    // Transfer decoder ownership synchronously so a queue or preview cannot overlap it.
+    fun acquireVideo(key: Any, stop: () -> Unit) {
+        if (videoKey === key) return
+        stopVideo?.invoke()
+        videoKey = key
+        stopVideo = stop
+    }
+
+    fun releaseVideo(key: Any) {
+        if (videoKey !== key) return
+        val stop = stopVideo
+        videoKey = null
+        stopVideo = null
+        stop?.invoke()
+    }
 }
 
 @Composable
@@ -130,12 +149,14 @@ internal fun AnimatedWallpaper(store: ThemeImages, prefs: ThemeBackground, modif
 @Composable
 internal fun MovieWallpaper(file: File, speed: Int, modifier: Modifier) {
     var failed by remember(file) { mutableStateOf(false) }
+    val owners = LocalWallpaperMotion.current ?: remember { WallpaperMotion() }
     if (!failed) AndroidView(factory = { context ->
         MovieTexture(context).apply {
+            owners.acquireVideo(this, this::releaseMovie)
             try { playMovie(file) { failed = true } }
-            catch (_: Exception) { releaseMovie(); failed = true }
+            catch (_: Exception) { owners.releaseVideo(this); failed = true }
         }
-    }, modifier = modifier, update = { it.rate(speed) }, onRelease = { it.releaseMovie() })
+    }, modifier = modifier, update = { it.rate(speed) }, onRelease = { owners.releaseVideo(it) })
 }
 
 /** No MediaSession, focus request, audible track or connection to the music service. */
@@ -161,7 +182,9 @@ private class MovieTexture(context: Context) : TextureView(context) {
                     crop()
                 }
             }
-            override fun onRenderedFirstFrame() { alpha = 1f }
+            override fun onRenderedFirstFrame() {
+                if (alpha == 0f) animate().alpha(1f).setDuration(120L).start()
+            }
             override fun onPlayerError(error: PlaybackException) { failed() }
         })
         exo.setVideoTextureView(this)
@@ -190,6 +213,7 @@ private class MovieTexture(context: Context) : TextureView(context) {
     }
 
     fun releaseMovie() {
+        animate().cancel()
         player?.clearVideoTextureView(this)
         player?.release()
         player = null

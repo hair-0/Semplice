@@ -1,0 +1,14 @@
+<resources>
+    <string name="cover_replace_confirm">替换所选歌曲的封面？</string>
+    <string name="cover_replace_note">只替换正面封面，保留其他图片和标签。文件无法写入时，仅保存在 Semplice 中。</string>
+    <string name="cover_crop">裁剪图片</string>
+    <string name="crop_reset">重置</string>
+    <string name="crop_turn">旋转</string>
+    <string name="crop_square">方形预览</string>
+    <string name="crop_circle">圆形预览</string>
+    <string name="cover_custom_saved">已保存自选图片</string>
+    <string name="statistics_artwork">排行榜显示图片</string>
+    <string name="artist_photo_change">设置艺人头像</string>
+    <string name="artist_photo_reset">恢复默认头像</string>
+    <string name="artist_photo_credit">头像来源</string>
+</resources>

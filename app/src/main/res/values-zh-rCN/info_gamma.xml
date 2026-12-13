@@ -2,8 +2,8 @@
     <string name="info_title">资料库</string>
     <string name="info_summary">艺人及专辑详情、新作动态和多语言关联。</string>
     <string name="info_network">联网查询音乐资料</string>
-    <string name="info_grant_hint">只查询你打开的对象，关闭即撤销授权。</string>
-    <string name="info_consent">打开或刷新资料页时，Semplice 会将当前艺人名、专辑名或资料编号发送至 MusicBrainz、Wikidata 和 Apple Music。音频、路径及其他曲库内容均保留在本机。查询结果在 24 小时内复用。可以随时在插件管理中撤销授权。</string>
+    <string name="info_grant_hint">按需查询你打开的资料和当前可见的已关联艺人头像，关闭即撤销授权。</string>
+    <string name="info_consent">打开资料页时，Semplice 会向 MusicBrainz、Wikidata 和 Apple Music 查询当前艺人名、专辑名或资料编号。对于屏幕上已关联的艺人，还可按资料编号查询维基共享资源中的头像。音频和文件路径均保留在本机。查询结果在 24 小时内复用，可在插件管理中撤销授权。</string>
     <string name="info_allow">允许查询</string>
     <string name="info_offline">仅用本地</string>
     <string name="info_offline_action">当前离线 · 开启联网查询</string>

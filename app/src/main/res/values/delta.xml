@@ -1,0 +1,27 @@
+<resources>
+    <string name="prompt_settings">AI prompts</string>
+    <string name="prompt_tags">Recording match</string>
+    <string name="prompt_cover">Cover match</string>
+    <string name="prompt_lyrics">Lyrics match</string>
+    <string name="prompt_search">Web search</string>
+    <string name="prompt_query">Catalogue query for compatible providers</string>
+    <string name="prompt_format">Lyrics formatting</string>
+    <string name="prompt_title">Title translation</string>
+    <string name="prompt_translate">Lyrics translation</string>
+    <string name="prompt_speech">Audio transcription</string>
+    <string name="prompt_test">Connection check</string>
+    <string name="prompt_restore">Reset to default</string>
+    <string name="prompt_instructions">Instructions</string>
+    <string name="prompt_constraints">Fixed response rules</string>
+    <string name="prompt_asr_help">Optional context for OpenAI, Groq and custom compatible services. Qwen and SiliconFlow receive audio only.</string>
+    <string name="prompt_help">Instructions apply across models and are included in configuration backups. Do not enter API keys.</string>
+    <string name="delta_search_lyrics">Search lyrics</string>
+    <string name="delta_divider">Show dividers below page titles</string>
+    <string name="delta_zoom">Pinch to resize Explore and Settings</string>
+    <string name="delta_zoom_reset">Reset both page sizes</string>
+    <string name="delta_prefetch">Offline fonts</string>
+    <string name="delta_font_progress">Downloaded %1$d of %2$d fonts</string>
+    <string name="delta_cleared">Cache cleared</string>
+    <string name="delta_page">Page</string>
+    <string name="delta_role">Text group</string>
+</resources>

@@ -135,8 +135,16 @@ class LibraryRepository(
         }
     }
 
+    internal fun selectionCount(selection: TrackSelection) = with(selection) {
+        when {
+            byLanguage -> dao.languageCount(filter.name, key, searchPattern(query), scope, titles, mains, subs)
+            query.isEmpty() && filter == TrackFilter.ALL -> count
+            else -> dao.matches(filter.name, key, searchPattern(query), scope)
+        }
+    }
+
     fun tracks(selection: TrackSelection, initialOffset: Int? = null): Flow<PagingData<Track>> {
-        val indexable = selection.filter == TrackFilter.ALL && selection.query.isEmpty() && selection.order in setOf(TrackOrder.TITLE, TrackOrder.ARTIST, TrackOrder.RECENT)
+        val indexable = !selection.byLanguage && selection.filter == TrackFilter.ALL && selection.query.isEmpty() && selection.order in setOf(TrackOrder.TITLE, TrackOrder.ARTIST, TrackOrder.RECENT)
         // Room can seek to an absolute row in filtered results and playlists too. A
         // rail/locate jump needs placeholders or an offset past the first page is lost.
         val seekable = indexable || initialOffset != null
@@ -147,6 +155,8 @@ class LibraryRepository(
                 indexable -> dao.indexedArtist()
                 selection.filter == TrackFilter.PLAYLIST -> dao.playlistTracks(selection.key.toLong(), selection.order.name,
                     selection.scope, searchPattern(selection.query))
+                selection.byLanguage -> with(selection) { dao.languageTracks(filter.name, key, searchPattern(query),
+                    order.name, scope, titles, mains, subs) }
                 else -> dao.tracks(selection.filter.name, selection.key, searchPattern(selection.query), selection.order.name, selection.scope)
             }
         }.flow
@@ -168,10 +178,16 @@ class LibraryRepository(
     suspend fun queueTracks(selection: TrackSelection): List<Track> =
         if (selection.filter == TrackFilter.PLAYLIST) dao.playlistTracksForQueue(selection.key.toLong(), selection.order.name,
             selection.scope, searchPattern(selection.query))
+        else if (selection.byLanguage) with(selection) { dao.languageQueue(filter.name, key, searchPattern(query),
+            order.name, scope, titles, mains, subs) }
         else dao.tracksForQueue(selection.filter.name, selection.key, searchPattern(selection.query), selection.order.name, selection.scope)
 
-    suspend fun rankOf(id: String, selection: TrackSelection): Int =
-        dao.orderedIds(selection.filter.name, selection.key, searchPattern(selection.query), selection.order.name, selection.scope).indexOf(id)
+    internal suspend fun selectionIds(selection: TrackSelection): List<String> = with(selection) {
+        if (byLanguage) dao.languageOrder(filter.name, key, searchPattern(query), order.name, scope, titles, mains, subs)
+        else dao.orderedIds(filter.name, key, searchPattern(query), order.name, scope)
+    }
+
+    suspend fun rankOf(id: String, selection: TrackSelection): Int = selectionIds(selection).indexOf(id)
 
     suspend fun availableByIds(ids: List<String>): Map<String, Track> =
         ids.distinct().chunked(500).flatMap { dao.availableTracks(it) }.associateBy { it.id }

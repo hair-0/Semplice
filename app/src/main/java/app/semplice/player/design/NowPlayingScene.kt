@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -49,8 +51,6 @@ import app.semplice.player.design.ScriptText as Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.LaunchedEffect
@@ -96,6 +96,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -266,6 +267,11 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
     val position = playerClock(model.playback, now)
     val animatePages = LocalStyleSettings.current.visual.pageMotion && miniMarqueeEnabled()
     val duration = now.durationMs.takeIf { it > 0 } ?: track?.durationMs ?: 0L
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val movement = lifecycle == androidx.lifecycle.Lifecycle.State.RESUMED &&
+        (appearance.coverPresentation == app.semplice.player.data.CoverPresentation.VINYL || appearance.spectrumEnabled) &&
+        allowWallpaperMotion()
+    val playing = now.showPause && !now.buffering && !now.error
     val installControls: @Composable (Dp, Boolean) -> Unit = { size, hideMode ->
         PlayerTransport(model.playback, now, palette, size, hideMode) { onQueue() }
     }
@@ -274,11 +280,11 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
     val tools: @Composable (Boolean, Boolean) -> Unit = { compact, lyricPage ->
         PlayerTools(palette, compact, lyricPage, track != null, media != null, canComment, song.id in favoriteIds, lyrics.imported,
             favorite = { model.toggleFavorite(song.id) }, download = { model.downloadPlaying(song) },
-            sleep = { timer = true }, addPlaylist = { addPlaylist = true }, locate = { locateSong(song.id) }, language = { choosingLanguage = true }, showInfo = { onMetadata(song) }, share = share, pick = chooseLyrics, reset = { model.clearLyrics(song.id) },
+            addPlaylist = { addPlaylist = true }, locate = { locateSong(song.id) }, language = { choosingLanguage = true }, showInfo = { onMetadata(song) }, share = share, pick = chooseLyrics, reset = { model.clearLyrics(song.id) },
             effects = { showEffects = true }, comments = comments, changeCover = chooseCover,
             resetCover = { model.changeCover(song.id, null) }, lyricAction = openEditor,
             onlineLyrics = if (useLyrics) ({ lookup = true }) else null, lyricReady = loadedLyrics != null,
-            languageButton = { BilingualButton(model, song.id, song.title, palette.ink) },
+            timerButton = { SleepTool(model, palette.ink, palette.accent) { timer = true } },
             desktopButton = { DesktopLyricButton(model, palette.ink) },
             extras = {
                 PlaybackAdjustments(model, now, palette.ink)
@@ -287,86 +293,100 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
             })
     }
     CompositionLocalProvider(LocalLyricPreview provides { preview = it }) {
-        BoxWithConstraints(Modifier.fillMaxSize().testTag("full-player")) {
+        Box(Modifier.fillMaxSize().testTag("full-player")) {
             if (artBackdrop) CoverBackdrop(cover, Modifier.matchParentSize())
-            val availableWidth = maxWidth
-            val availableHeight = maxHeight
-            val wide = availableWidth > availableHeight && availableWidth >= 444.dp
-            val compact = availableHeight < 534.dp
-            val gutter = if (compact) 12.dp else 16.dp
-            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
-                horizontalAlignment = Alignment.CenterHorizontally) {
-                PlayerNav(palette, if (wide) null else pager, compact, onClose, share,
-                    switchPage = { page -> scope.launch {
-                        if (animatePages) pager.animateScrollToPage(page, animationSpec = androidx.compose.animation.core.tween(150))
-                        else pager.scrollToPage(page)
-                    } })
-                if (wide) {
-                    Row(Modifier.weight(1f).widthIn(max = 1100.dp).fillMaxWidth().padding(horizontal = gutter),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Column(Modifier.weight(1f).fillMaxHeight()) {
-                            CoverSquare(model, now, cover, ink, Modifier.fillMaxWidth().weight(1f), wide = true)
-                            PlayerSeek(model.playback, song.entryId, duration, position, palette, preview)
-                        }
-                        Column(Modifier.weight(1.15f).fillMaxHeight().testTag("player-controls")) {
-                            PlayerIdentity(song, source, palette, compact = true)
-                            LyricsPane(model, song, lyrics, position, palette, chooseLyrics, { model.playback.seekTo(it) }, Modifier.weight(1f))
-                            tools(true, true)
-                            installControls(if (availableHeight < 315.dp) 48.dp else 56.dp, availableWidth < 545.dp)
-                            Spacer(Modifier.height(8.dp))
-                        }
-                    }
-                } else {
-                    HorizontalPager(pager, Modifier.weight(1f).widthIn(max = 560.dp).fillMaxWidth()
-                        .padding(horizontal = gutter).testTag("player-pager"),
-                        verticalAlignment = Alignment.Top) { page ->
-                        Column(Modifier.fillMaxSize()) {
-                            if (page == 0) {
-                                CoverSquare(model, now, cover, ink, Modifier.fillMaxWidth().weight(1f), visible = pager.currentPage == 0)
-                                PlayerIdentity(song, source, palette, compact)
-                            } else {
+            BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                val availableWidth = maxWidth
+                val availableHeight = maxHeight
+                val wide = availableWidth > availableHeight && availableWidth >= 444.dp
+                // A short landscape window cannot fit identity, two rows of tools,
+                // transport and lyrics in the right column. Reuse the empty header
+                // and let the tools span both columns while retaining 48dp targets.
+                val shortLandscape = wide && availableHeight < 370.dp
+                val compact = availableHeight < 534.dp
+                val gutter = if (compact) 12.dp else 16.dp
+                Column(Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    PlayerNav(palette, if (wide) null else pager, compact, gutter, onClose, share,
+                        header = {
+                            if (shortLandscape) PlayerIdentity(song, source, palette, true, movement, playing && now.volume > 0f)
+                        },
+                        switchPage = { page -> scope.launch {
+                            if (animatePages) pager.animateScrollToPage(page, animationSpec = androidx.compose.animation.core.tween(150))
+                            else pager.scrollToPage(page)
+                        } })
+                    if (wide) {
+                        Row(Modifier.weight(1f).widthIn(max = 1100.dp).fillMaxWidth().padding(horizontal = gutter),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                            Column(Modifier.weight(1f).fillMaxHeight()) {
+                                CoverSquare(model, song.entryId, cover, ink, movement, playing, position, duration,
+                                    Modifier.fillMaxWidth().weight(1f), wide = true)
+                                PlayerSeek(model.playback, song.entryId, duration, position, palette, preview)
+                            }
+                            Column(Modifier.weight(1.15f).fillMaxHeight().testTag("player-controls")) {
+                                if (!shortLandscape) PlayerIdentity(song, source, palette, true, movement, playing && now.volume > 0f)
                                 LyricsPane(model, song, lyrics, position, palette, chooseLyrics, { model.playback.seekTo(it) }, Modifier.weight(1f))
+                                if (!shortLandscape) tools(true, true)
+                                installControls(if (availableHeight < 315.dp) 48.dp else 56.dp, availableWidth < 545.dp)
+                                Spacer(Modifier.height(8.dp))
                             }
                         }
-                    }
-                    Column(Modifier.widthIn(max = 560.dp).fillMaxWidth().testTag("player-controls")
-                        .padding(bottom = if (compact) 8.dp else 24.dp)) {
-                        val toolInset = ((availableWidth - 336.dp) / 2).coerceIn(0.dp, gutter)
-                        Box(Modifier.padding(horizontal = toolInset)) { tools(compact, pager.currentPage == 1) }
-                        Column(Modifier.padding(horizontal = gutter)) {
-                            if (now.error) Text(stringResource(R.string.failed_playback), color = MaterialTheme.colors.error,
-                                style = MaterialTheme.typography.caption)
-                            PlayerSeek(model.playback, song.entryId, duration, position, palette, preview)
-                            Spacer(Modifier.height(if (compact) 4.dp else 12.dp))
-                            installControls(if (compact) 56.dp else 64.dp, availableWidth < 284.dp)
+                        if (shortLandscape) Box(Modifier.widthIn(max = 680.dp).padding(horizontal = gutter, vertical = 2.dp)) {
+                            tools(true, true)
+                        }
+                    } else {
+                        HorizontalPager(pager, Modifier.weight(1f).widthIn(max = 560.dp).fillMaxWidth()
+                            .padding(horizontal = gutter).testTag("player-pager"),
+                            verticalAlignment = Alignment.Top) { page ->
+                            Column(Modifier.fillMaxSize()) {
+                                if (page == 0) {
+                                    val visible = movement && pager.currentPage == 0
+                                    CoverSquare(model, song.entryId, cover, ink, visible, playing, position, duration, Modifier.fillMaxWidth().weight(1f))
+                                    PlayerIdentity(song, source, palette, compact, visible, playing && now.volume > 0f)
+                                } else {
+                                    LyricsPane(model, song, lyrics, position, palette, chooseLyrics, { model.playback.seekTo(it) }, Modifier.weight(1f))
+                                }
+                            }
+                        }
+                        Column(Modifier.widthIn(max = 560.dp).fillMaxWidth().testTag("player-controls")
+                            .padding(bottom = if (compact) 8.dp else 24.dp)) {
+                            val toolInset = ((availableWidth - 384.dp) / 2).coerceIn(0.dp, gutter)
+                            Box(Modifier.padding(horizontal = toolInset)) { tools(compact, pager.currentPage == 1) }
+                            Column(Modifier.padding(horizontal = gutter)) {
+                                if (now.error) Text(stringResource(R.string.failed_playback), color = MaterialTheme.colors.error,
+                                    style = MaterialTheme.typography.caption)
+                                PlayerSeek(model.playback, song.entryId, duration, position, palette, preview)
+                                Spacer(Modifier.height(if (compact) 4.dp else 12.dp))
+                                installControls(if (compact) 56.dp else 64.dp, availableWidth < 284.dp)
+                            }
                         }
                     }
                 }
             }
         }
-        }
-        if (showEffects) AudioEffectsDialog(model.effects) { showEffects = false }
-        editor?.let { action -> loadedLyrics?.let {
-            val localTrack = track
-            if (action == LyricAction.EDIT || localTrack == null) {
-                LyricsEditor(model, now, song, localTrack, it, position, duration, action) { editor = null }
-            } else {
-                ExploreLyricTool(model, localTrack, if (action == LyricAction.TRANSCRIBE) LibraryTask.TRANSCRIBE else LibraryTask.SEARCH,
-                    formatOnly = action == LyricAction.FORMAT) { editor = null }
-            }
-        } }
-        fallback?.let { BilibiliFallback(model, it) { fallback = null } }
     }
+    if (showEffects) AudioEffectsDialog(model.effects) { showEffects = false }
+    editor?.let { action -> loadedLyrics?.let {
+        val localTrack = track
+        if (action == LyricAction.EDIT || localTrack == null) {
+            LyricsEditor(model, now, song, localTrack, it, position, duration, action) { editor = null }
+        } else {
+            ExploreLyricTool(model, localTrack, if (action == LyricAction.TRANSCRIBE) LibraryTask.TRANSCRIBE else LibraryTask.SEARCH,
+                formatOnly = action == LyricAction.FORMAT) { editor = null }
+        }
+    } }
+    fallback?.let { BilibiliFallback(model, it) { fallback = null } }
+}
 
-    @Composable
-    internal fun playerArtwork(model: MainViewModel, song: QueueSong, track: Track?, pixels: Int = 640): Bitmap? {
-        val local = track?.takeIf { it.id == song.id }
-        val revision by remember(song.id) { model.covers.revision(song.id) }.collectAsStateWithLifecycle(0L)
-        return key(song.id, song.artwork, local?.uri, local?.dateModified, local?.size, revision, pixels) {
-            val cover by produceState<Bitmap?>(null) {
-                value = local?.let { model.covers.load(it, pixels) } ?: song.artwork?.let { model.biliArtwork.load(it) }
-            }
-            cover
+@Composable
+internal fun playerArtwork(model: MainViewModel, song: QueueSong, track: Track?, pixels: Int = 640): Bitmap? {
+    val local = track?.takeIf { it.id == song.id }
+    val revision by remember(song.id) { model.covers.revision(song.id) }.collectAsStateWithLifecycle(0L)
+    return key(song.id, song.artwork, local?.uri, local?.dateModified, local?.size, revision, pixels) {
+        val cover by produceState<Bitmap?>(null) {
+            value = local?.let { model.covers.load(it, pixels) } ?: song.artwork?.let { model.biliArtwork.load(it) }
+        }
+        cover
     }
 }
 
@@ -392,50 +412,58 @@ private fun CoverBackdrop(cover: Bitmap, modifier: Modifier) {
 }
 
 @Composable
-private fun CoverSquare(model: MainViewModel, now: NowPlaying, art: Bitmap?, ink: Color, modifier: Modifier, wide: Boolean = false, visible: Boolean = true) {
+private fun CoverSquare(model: MainViewModel, entry: String, art: Bitmap?, ink: Color, visible: Boolean,
+    playing: Boolean, position: State<Long>, durationMs: Long, modifier: Modifier, wide: Boolean = false) {
     BoxWithConstraints(modifier.padding(vertical = 3.dp), contentAlignment = Alignment.Center) {
         val size = minOf(if (wide) maxWidth else maxWidth * .9f, maxHeight, 560.dp)
-        PlayerCoverPresentation(model, now, art, ink, visible, Modifier.size(size).testTag("player-cover"))
+        PlayerCoverPresentation(model, entry, art, ink, visible, playing, position, durationMs, Modifier.size(size).testTag("player-cover"))
     }
 }
 
 @Composable
-private fun PlayerIdentity(song: QueueSong, source: String, colors: PlayerPalette, compact: Boolean) {
-    Column(Modifier.fillMaxWidth().heightIn(min = if (compact) 45.dp else 91.dp).padding(top = 4.dp)) {
-        Text(songTitle(song.id, song.title).ifBlank { stringResource(R.string.unknown_title) }, color = colors.ink,
-            style = if (compact) MaterialTheme.typography.h6 else MaterialTheme.typography.h5,
-            fontWeight = FontWeight.Bold, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
-        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            val routes = LocalInfoRoutes.current
-            val info = LocalStyleSettings.current.infoEnabled
-            Text(song.artist.ifBlank { stringResource(R.string.unknown_artist) }, Modifier.weight(1f, fill = false)
-                .then(if (!info || song.artist.isBlank()) Modifier else Modifier.testTag("player-artist-info")
-                    .clickable { routes.open(InfoRoute("ARTIST", song.artist, song.artist, trackId = song.id)) }),
-                style = MaterialTheme.typography.body2, color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (info && song.album.isNotBlank()) {
-                Text(" · ", color = colors.secondary)
-                Text(song.album, Modifier.weight(1f, fill = false).testTag("player-album-info").clickable {
-                    routes.open(InfoRoute("ALBUM", app.semplice.player.library.albumKey(song.album, song.artist),
-                        song.album, song.artist, song.id))
-                }, style = MaterialTheme.typography.body2, color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+private fun PlayerIdentity(song: QueueSong, source: String, colors: PlayerPalette, compact: Boolean,
+    visible: Boolean, audible: Boolean) {
+    val style = LocalStyleSettings.current.visual
+    Box(Modifier.fillMaxWidth()) {
+        if (visible && style.spectrumEnabled) key(song.entryId) {
+            SpectrumBackdrop(audible, style.spectrumStyle, style.spectrumOpacity, colors.ink, colors.accent, Modifier.matchParentSize())
+        }
+        Column(Modifier.fillMaxWidth().heightIn(min = if (compact) 45.dp else 91.dp).padding(top = 4.dp)) {
+            Text(songTitle(song.id, song.title).ifBlank { stringResource(R.string.unknown_title) }, color = colors.ink,
+                style = if (compact) MaterialTheme.typography.h6 else MaterialTheme.typography.h5,
+                fontWeight = FontWeight.Bold, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                val routes = LocalInfoRoutes.current
+                val info = LocalStyleSettings.current.infoEnabled
+                Text(song.artist.ifBlank { stringResource(R.string.unknown_artist) }, Modifier.weight(1f, fill = false)
+                    .then(if (!info || song.artist.isBlank()) Modifier else Modifier.testTag("player-artist-info")
+                        .clickable { routes.open(InfoRoute("ARTIST", song.artist, song.artist, trackId = song.id)) }),
+                    style = MaterialTheme.typography.body2, color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (info && song.album.isNotBlank()) {
+                    Text(" · ", color = colors.secondary)
+                    Text(song.album, Modifier.weight(1f, fill = false).testTag("player-album-info").clickable {
+                        routes.open(InfoRoute("ALBUM", app.semplice.player.library.albumKey(song.album, song.artist),
+                            song.album, song.artist, song.id))
+                    }, style = MaterialTheme.typography.body2, color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Text(source, Modifier.padding(start = 6.dp).clip(RoundedCornerShape(6.dp))
+                    .background(colors.ink.copy(alpha = .12f)).padding(horizontal = 6.dp, vertical = 1.dp),
+                    color = colors.ink, style = MaterialTheme.typography.caption, maxLines = 1)
             }
-            Text(source, Modifier.padding(start = 6.dp).clip(RoundedCornerShape(6.dp))
-                .background(colors.ink.copy(alpha = .12f)).padding(horizontal = 6.dp, vertical = 1.dp),
-                color = colors.ink, style = MaterialTheme.typography.caption, maxLines = 1)
         }
     }
 }
 
 @Composable
-private fun PlayerNav(colors: PlayerPalette, pager: PagerState?, compact: Boolean, back: () -> Unit,
-    share: () -> Unit, switchPage: (Int) -> Unit) {
-    Row(Modifier.widthIn(max = 560.dp).fillMaxWidth().heightIn(min = if (compact) 44.dp else 52.dp)
-        .padding(horizontal = 2.dp),
+private fun PlayerNav(colors: PlayerPalette, pager: PagerState?, compact: Boolean, gutter: Dp, back: () -> Unit,
+    share: () -> Unit, header: @Composable () -> Unit, switchPage: (Int) -> Unit) {
+    Row(Modifier.widthIn(max = if (pager == null) 1100.dp else 560.dp).fillMaxWidth().heightIn(min = if (compact) 44.dp else 52.dp)
+        .padding(horizontal = gutter),
         verticalAlignment = Alignment.CenterVertically) {
         GlyphButton(Glyph.Forward, stringResource(R.string.close_player), back,
             modifier = Modifier.rotate(180f).testTag("close-full-player"), tint = colors.ink)
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-            if (pager != null) {
+            if (pager == null) header() else {
                 val form = if (compact) 54.dp else 58.dp
                 val labels = listOf(R.string.player_cover, R.string.player_lyrics)
                 Box(Modifier.width(form * 2 + 1.dp).height(44.dp)) {
@@ -459,87 +487,93 @@ private fun PlayerNav(colors: PlayerPalette, pager: PagerState?, compact: Boolea
                 }
             }
         }
-        GlyphButton(Glyph.Share, stringResource(R.string.player_share), share, tint = colors.ink)
+        GlyphButton(Glyph.Share, stringResource(R.string.player_share), share, Modifier.size(48.dp).testTag("player-share"), tint = colors.ink)
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PlayerTools(colors: PlayerPalette, compact: Boolean, lyric: Boolean, local: Boolean, online: Boolean, canComment: Boolean,
-    starred: Boolean, imported: Boolean, favorite: () -> Unit, download: () -> Unit, sleep: () -> Unit, addPlaylist: () -> Unit, language: () -> Unit, locate: () -> Unit, showInfo: () -> Unit, share: () -> Unit,
+    starred: Boolean, imported: Boolean, favorite: () -> Unit, download: () -> Unit, addPlaylist: () -> Unit, language: () -> Unit, locate: () -> Unit, showInfo: () -> Unit, share: () -> Unit,
     pick: () -> Unit, reset: () -> Unit, effects: () -> Unit, comments: () -> Unit, changeCover: () -> Unit,
     resetCover: () -> Unit, lyricAction: (LyricAction) -> Unit, onlineLyrics: (() -> Unit)?, lyricReady: Boolean,
-    languageButton: @Composable () -> Unit, desktopButton: @Composable () -> Unit, extras: @Composable () -> Unit) {
+    timerButton: @Composable () -> Unit, desktopButton: @Composable () -> Unit, extras: @Composable () -> Unit) {
     var menu by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().heightIn(min = if (compact) 48.dp else 58.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween) {
-        // Keep volume, AI and overflow on screen even in a narrow landscape column.
-        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-            if (lyric) GlyphButton(Glyph.Edit, stringResource(R.string.lyric_edit), { lyricAction(LyricAction.EDIT) },
-                Modifier.testTag("player-edit-lyrics"), colors.ink, enabled = lyricReady)
+    val count = 5 + if (lyric) (if (onlineLyrics == null) 2 else 3)
+        else 1 + listOf(local, online, canComment).count { it }
+    BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = if (compact) 48.dp else 58.dp),
+        contentAlignment = Alignment.Center) {
+        // Keep short rows balanced. A lone More button on a third row costs valuable lyric space.
+        val slots = (maxWidth / 48.dp).toInt().coerceAtLeast(1)
+        val perRow = if (slots >= count) count else minOf(slots, (count + 1) / 2)
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, maxItemsInEachRow = perRow) {
+            if (lyric) PlayerToolButton(Glyph.Edit, stringResource(R.string.player_tool_edit),
+                stringResource(R.string.lyric_edit), colors.ink, colors.secondary, { lyricAction(LyricAction.EDIT) },
+                Modifier.testTag("player-edit-lyrics"), enabled = lyricReady)
             if (!lyric && local) PlayerToolButton(if (starred) Glyph.HeartOn else Glyph.Heart,
                 stringResource(R.string.player_tool_favorite),
                 stringResource(if (starred) R.string.favorite_remove else R.string.favorite_add),
                 if (starred) Color(0xFFFF7286) else colors.ink, colors.secondary, favorite)
-            if (!lyric && online) PlayerToolButton(Glyph.Download, stringResource(R.string.category_downloads),
+            if (!lyric && online) PlayerToolButton(Glyph.Download, stringResource(R.string.player_tool_download),
                 stringResource(R.string.bili_track_download), colors.ink, colors.secondary, download)
-            if (lyric && onlineLyrics != null) GlyphButton(Glyph.Search, stringResource(R.string.online_lyrics), onlineLyrics, tint = colors.ink)
-            if (lyric) languageButton()
+            if (lyric && onlineLyrics != null) PlayerToolButton(Glyph.Search, stringResource(R.string.player_tool_search),
+                stringResource(R.string.online_lyrics), colors.ink, colors.secondary, onlineLyrics)
+            if (lyric) PlayerToolButton(Glyph.Translate, stringResource(R.string.player_tool_language),
+                stringResource(R.string.song_language), colors.ink, colors.secondary, language, Modifier.testTag("lyric-bilingual"))
             if (!lyric) PlayerToolButton(Glyph.Equalizer, stringResource(R.string.player_audio_effects_short),
                 stringResource(R.string.player_audio_effects), colors.ink, colors.secondary, effects, Modifier.testTag("player-audio-effects"))
             if (!lyric && canComment) PlayerToolButton(Glyph.Comment, stringResource(R.string.player_comments_short),
                 stringResource(R.string.player_comments), colors.ink, colors.secondary, comments, Modifier.testTag("player-comments"))
-        }
-        desktopButton()
-        extras()
-        Box {
-            if (compact) GlyphButton(Glyph.More, stringResource(R.string.more), { menu = true },
-                Modifier.testTag("player-more"), tint = colors.ink)
-            else PlayerToolButton(Glyph.More, stringResource(R.string.player_tool_more), stringResource(R.string.more),
-                colors.ink, colors.secondary, { menu = true }, Modifier.testTag("player-more"))
-            GlassMenu(menu, { menu = false }) {
-                if (compact) DropdownMenuItem({ menu = false; share() }) { Text(stringResource(R.string.player_share)) }
-                if ((compact || lyric) && local) DropdownMenuItem({ menu = false; favorite() }) {
-                    Text(stringResource(if (starred) R.string.favorite_remove else R.string.favorite_add))
-                }
-                DropdownMenuItem({ menu = false; addPlaylist() }) { Text(stringResource(R.string.add_to_playlist)) }
-                DropdownMenuItem({ menu = false; sleep() }) { Text(stringResource(R.string.sleep_timer)) }
-                if ((compact || lyric) && online) DropdownMenuItem({ menu = false; download() }) { Text(stringResource(R.string.bili_track_download)) }
-                if (compact || lyric) {
-                    DropdownMenuItem({ menu = false; effects() }, modifier = Modifier.testTag("player-audio-effects")) {
-                        Text(stringResource(R.string.player_audio_effects))
+            timerButton()
+            desktopButton()
+            extras()
+            Box {
+                PlayerToolButton(Glyph.More, stringResource(R.string.player_tool_more), stringResource(R.string.more),
+                    colors.ink, colors.secondary, { menu = true }, Modifier.testTag("player-more"))
+                GlassMenu(menu, { menu = false }) {
+                    if (compact) DropdownMenuItem({ menu = false; share() }) { Text(stringResource(R.string.player_share)) }
+                    if ((compact || lyric) && local) DropdownMenuItem({ menu = false; favorite() }) {
+                        Text(stringResource(if (starred) R.string.favorite_remove else R.string.favorite_add))
                     }
-                    if (canComment) DropdownMenuItem({ menu = false; comments() }, modifier = Modifier.testTag("player-comments")) {
-                        Text(stringResource(R.string.player_comments))
+                    DropdownMenuItem({ menu = false; addPlaylist() }) { Text(stringResource(R.string.add_to_playlist)) }
+                    if ((compact || lyric) && online) DropdownMenuItem({ menu = false; download() }) { Text(stringResource(R.string.bili_track_download)) }
+                    if (lyric) {
+                        DropdownMenuItem({ menu = false; effects() }, modifier = Modifier.testTag("player-audio-effects")) {
+                            Text(stringResource(R.string.player_audio_effects))
+                        }
+                        if (canComment) DropdownMenuItem({ menu = false; comments() }, modifier = Modifier.testTag("player-comments")) {
+                            Text(stringResource(R.string.player_comments))
+                        }
                     }
+                    if (local) {
+                        DropdownMenuItem({ menu = false; locate() }) { Text(stringResource(R.string.locate_song)) }
+                        DropdownMenuItem({ menu = false; changeCover() }) { Text(stringResource(R.string.cover_change)) }
+                        DropdownMenuItem({ menu = false; resetCover() }) { Text(stringResource(R.string.cover_reset)) }
+                    }
+                    DropdownMenuItem({ menu = false; language() }) { Text(stringResource(R.string.song_language)) }
+                    DropdownMenuItem({ menu = false; showInfo() }, modifier = Modifier.testTag("show-metadata")) {
+                        Text(stringResource(R.string.metadata_title))
+                    }
+                    if (onlineLyrics != null) DropdownMenuItem({ menu = false; onlineLyrics() }) { Text(stringResource(R.string.online_lyrics)) }
+                    DropdownMenuItem({ menu = false; pick() }) { Text(stringResource(R.string.player_pick_lyrics)) }
+                    DropdownMenuItem({ menu = false; lyricAction(LyricAction.EDIT) }, enabled = lyricReady,
+                        modifier = Modifier.testTag("player-edit-lyrics-menu")) { Text(stringResource(R.string.lyric_edit)) }
+                    if (imported) DropdownMenuItem({ menu = false; reset() }) { Text(stringResource(R.string.player_reset_lyrics)) }
                 }
-                if (local) {
-                    DropdownMenuItem({ menu = false; locate() }) { Text(stringResource(R.string.locate_song)) }
-                    DropdownMenuItem({ menu = false; changeCover() }) { Text(stringResource(R.string.cover_change)) }
-                    DropdownMenuItem({ menu = false; resetCover() }) { Text(stringResource(R.string.cover_reset)) }
-                }
-                DropdownMenuItem({ menu = false; language() }) { Text(stringResource(R.string.song_language)) }
-                DropdownMenuItem({ menu = false; showInfo() }, modifier = Modifier.testTag("show-metadata")) {
-                    Text(stringResource(R.string.metadata_title))
-                }
-                if (onlineLyrics != null) DropdownMenuItem({ menu = false; onlineLyrics() }) { Text(stringResource(R.string.online_lyrics)) }
-                DropdownMenuItem({ menu = false; pick() }) { Text(stringResource(R.string.player_pick_lyrics)) }
-                DropdownMenuItem({ menu = false; lyricAction(LyricAction.EDIT) }, enabled = lyricReady,
-                    modifier = Modifier.testTag("player-edit-lyrics-menu")) { Text(stringResource(R.string.lyric_edit)) }
-                if (imported) DropdownMenuItem({ menu = false; reset() }) { Text(stringResource(R.string.player_reset_lyrics)) }
             }
         }
     }
 }
 
 @Composable
-private fun PlayerToolButton(glyph: Glyph, label: String, description: String, tint: Color,
-    caption: Color, click: () -> Unit, modifier: Modifier = Modifier) {
+internal fun PlayerToolButton(glyph: Glyph, label: String, description: String, tint: Color,
+    caption: Color, click: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     Column(modifier.width(48.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(8.dp))
-        .clickable(onClickLabel = description, role = Role.Button, onClick = click),
+        .semantics { contentDescription = description }
+        .clickable(enabled = enabled, role = Role.Button, onClick = click),
         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        GlyphIcon(glyph, tint = tint, size = 22.dp)
-        if (!LocalStyleSettings.current.visual.iconOnly) Text(label, Modifier.padding(top = 4.dp), color = caption, maxLines = 1,
+        GlyphIcon(glyph, tint = if (enabled) tint else tint.copy(alpha = .37f), size = 22.dp)
+        if (!LocalStyleSettings.current.visual.iconOnly) Text(label, Modifier.padding(top = 4.dp), color = if (enabled) caption else caption.copy(alpha = .37f), maxLines = 1,
             overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.caption)
     }
 }

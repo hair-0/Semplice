@@ -3,7 +3,6 @@
     <string name="cover_still">静态</string>
     <string name="cover_vinyl">黑胶唱片</string>
     <string name="cover_spectrum">音频频谱</string>
-    <string name="cover_mode_hint">点按封面可切换模式。设备无法提供解码音频时，频谱模式显示静态封面。</string>
     <string name="cover_rescan">检查缺失封面</string>
     <string name="cover_review_count">正在检查 %1$d / %2$d</string>
     <string name="cover_review_title">补全下载源封面</string>

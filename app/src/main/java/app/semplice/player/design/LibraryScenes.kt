@@ -2,7 +2,6 @@ package app.semplice.player.design
 
 import androidx.compose.foundation.layout.aspectRatio
 
-import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Divider
 import androidx.compose.material.Checkbox
@@ -83,11 +83,15 @@ import kotlinx.coroutines.CancellationException
 @Composable
 internal fun SongsScene(model: MainViewModel, playingId: String?, bottom: Dp, onHistory: () -> Unit, onDownloads: () -> Unit, onFolders: () -> Unit = {},
     locateId: String? = null, onLocated: () -> Unit = {}) {
-    val count by model.library.count.collectAsStateWithLifecycle(0)
     val preferences by model.settings.collectAsStateWithLifecycle()
     var order by rememberSaveable { mutableStateOf(TrackOrder.TITLE) }
     var selecting by rememberSaveable { mutableStateOf(false) }
-    var selected by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    // Large selections belong to the live screen. Do not put thousands of IDs into a saved-state Binder transaction.
+    var selected by rememberSaveable(stateSaver = androidx.compose.runtime.saveable.Saver<List<String>, ArrayList<String>>(
+        save = { if (it.sumOf(String::length) <= 24_000) ArrayList(it) else arrayListOf() },
+        restore = { it },
+    )) { mutableStateOf(emptyList<String>()) }
+    var selectMatching by remember { mutableStateOf(false) }
     var batchPlaylist by rememberSaveable { mutableStateOf(false) }
     var newPlaylist by rememberSaveable { mutableStateOf(false) }
     var aiTools by rememberSaveable { mutableStateOf(false) }
@@ -95,7 +99,16 @@ internal fun SongsScene(model: MainViewModel, playingId: String?, bottom: Dp, on
     var filtering by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var favoritesOnly by rememberSaveable { mutableStateOf(false) }
-    val selection = TrackSelection(filter = if (favoritesOnly) TrackFilter.FAVORITES else TrackFilter.ALL, query = query, order = order)
+    var titleLanguages by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var mainLanguages by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var subLanguages by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    fun clearFilters() {
+        query = ""; favoritesOnly = false
+        titleLanguages = emptyList(); mainLanguages = emptyList(); subLanguages = emptyList()
+    }
+    val selection = TrackSelection(filter = if (favoritesOnly) TrackFilter.FAVORITES else TrackFilter.ALL, query = query, order = order,
+        titleLanguages = titleLanguages, mainLanguages = mainLanguages, subLanguages = subLanguages)
+    val count by remember(selection) { model.library.selectionCount(selection) }.collectAsStateWithLifecycle(0)
     var pendingRank by remember { mutableIntStateOf(-1) }
     var pendingId by remember { mutableStateOf<String?>(null) }
     var clearForLocate by remember { mutableStateOf(false) }
@@ -103,16 +116,24 @@ internal fun SongsScene(model: MainViewModel, playingId: String?, bottom: Dp, on
         val id = locateId ?: return@LaunchedEffect
         val rank = model.library.rankOf(id, selection)
         if (rank >= 0) { pendingRank = rank; pendingId = id; onLocated() }
-        else if (query.isNotBlank() || favoritesOnly) clearForLocate = true
+        else if (query.isNotBlank() || favoritesOnly || selection.byLanguage) clearForLocate = true
         else { model.showMessage(R.string.metadata_no_track); onLocated() }
     }
     if (clearForLocate) ConfirmDialog(stringResource(R.string.locate_song), stringResource(R.string.locate_clear),
-        { clearForLocate = false; onLocated() }, { clearForLocate = false; favoritesOnly = false; query = "" }, R.string.locate_song)
+        { clearForLocate = false; onLocated() }, { clearForLocate = false; clearFilters() }, R.string.locate_song)
     val entryIds = remember(selected) { selected.toSet() }
-    val closeSelection = { selecting = false; selected = emptyList<String>() }
+    LaunchedEffect(selection, selecting, selectMatching) {
+        if (selecting && selectMatching) {
+            try { selected = model.library.selectionIds(selection) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { model.showMessage(R.string.metadata_no_track) }
+            finally { selectMatching = false }
+        }
+    }
+    val closeSelection = { selecting = false; selectMatching = false; selected = emptyList<String>() }
     val listStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     val closeSearch = {
-        filtering = false; query = ""; favoritesOnly = false
+        filtering = false; clearFilters()
         listStates.removeState("search")
     }
     BackHandler(filtering && !selecting, onBack = closeSearch)
@@ -120,6 +141,11 @@ internal fun SongsScene(model: MainViewModel, playingId: String?, bottom: Dp, on
     TopLine(if (selecting) stringResource(R.string.selected_count, selected.size) else stringResource(R.string.app_name),
         onBack = closeSelection.takeIf { selecting }, wordmark = !selecting) {
         if (selecting) {
+            val all = count > 0 && selected.size == count
+            TextButton({ if (all) selected = emptyList() else selectMatching = true },
+                Modifier.testTag("songs-select-all"), enabled = count > 0 && !selectMatching) {
+                Text(stringResource(if (all) R.string.language_deselect_all else R.string.language_select_all))
+            }
             GlyphButton(Glyph.PlaylistAdd, stringResource(R.string.add_to_playlist), { batchPlaylist = true },
                 Modifier.testTag("batch-add-to-playlist"), enabled = selected.isNotEmpty())
             if (aiEnabled) GlyphButton(Glyph.AudioAI, stringResource(R.string.ai_tools), { aiTools = true },
@@ -129,7 +155,7 @@ internal fun SongsScene(model: MainViewModel, playingId: String?, bottom: Dp, on
                 Modifier.testTag("songs-multiselect"), enabled = count > 0)
         }
     }
-    if (filtering) {
+    if (filtering && !selecting) {
         val focus = remember { FocusRequester() }
         OutlinedTextField(query, { query = it.take(250) },
             Modifier.fillMaxWidth().padding(horizontal = 16.dp).focusRequester(focus).testTag("songs-search-input"),
@@ -137,6 +163,10 @@ internal fun SongsScene(model: MainViewModel, playingId: String?, bottom: Dp, on
             leadingIcon = { GlyphIcon(Glyph.Search) },
             trailingIcon = { GlyphButton(Glyph.Close, stringResource(R.string.clear_search), closeSearch) })
         SwitchRow(stringResource(R.string.filter_favorites), null, favoritesOnly, true, "songs-favorites-filter") { favoritesOnly = it }
+        LanguageFilterButton(titleLanguages, mainLanguages, subLanguages) { titles, main, sub ->
+            titleLanguages = titles; mainLanguages = main; subLanguages = sub
+            selected = emptyList()
+        }
         LaunchedEffect(Unit) { focus.requestFocus() }
     }
     val alphabetFlow = remember(order) { model.library.alphabet(order) }
@@ -179,7 +209,7 @@ internal fun SongsScene(model: MainViewModel, playingId: String?, bottom: Dp, on
                             GlyphButton(Glyph.Locate, stringResource(R.string.locate_song), { playingId?.let(locate) },
                                 Modifier.testTag("songs-locate"), enabled = playingId != null && !playingId.startsWith("plugin:"))
                             GlyphButton(Glyph.Search, stringResource(R.string.nav_search), { if (filtering) closeSearch() else filtering = true },
-                                Modifier.testTag("songs-search"))
+                                Modifier.testTag("songs-search"), enabled = !selecting)
                             SortMenu(order) { order = it }
                         }
                         Divider()
@@ -242,20 +272,12 @@ internal fun LibraryScene(
                 val online by model.library.onlineFavorites.collectAsStateWithLifecycle(emptyList())
                 val ranks = listRanks(model, scope)
                 val ordered = remember(online, ranks, order) { orderItems(online, ranks, order, OnlineFavorite::key, OnlineFavorite::title) }
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    androidx.compose.material.TabRow(if (onlineFavorites) 1 else 0, Modifier.weight(1f),
-                        backgroundColor = androidx.compose.ui.graphics.Color.Transparent, contentColor = LocalDecorativeAccent.current) {
-                        listOf(R.string.local_favorites_tab, R.string.online_favorites_tab).forEachIndexed { i, title ->
-                            val selected = onlineFavorites == (i == 1)
-                            val outline = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
-                            val accent = LocalDecorativeAccent.current
-                            androidx.compose.material.Tab(selected = selected, onClick = { onlineFavorites = i == 1 },
-                                modifier = Modifier.padding(horizontal = 1.dp).clip(outline)
-                                    .background(accent.copy(alpha = if (selected) .14f else .035f))
-                                    .border(1.dp, accent.copy(alpha = if (selected) .34f else .12f), outline),
-                                text = { Text(stringResource(title), maxLines = 1) })
-                        }
-                    }
+                Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp)
+                    .selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
+                    PlaylistTab(stringResource(R.string.local_favorites_tab), !onlineFavorites,
+                        Modifier.weight(1f).testTag("favorite-local-tab")) { onlineFavorites = false }
+                    PlaylistTab(stringResource(R.string.online_favorites_tab), onlineFavorites,
+                        Modifier.weight(1f).testTag("favorite-online-tab")) { onlineFavorites = true }
                     ListOrderButton(model, scope, order) {
                         if (onlineFavorites) ordered.map { OrderRow(it.key, it.title) }
                         else model.library.queueTracks(selection).map { OrderRow(it.id, it.title) }
@@ -357,8 +379,13 @@ private fun GroupList(
     }
     val sections = remember(sorted, ranks, order) { collectionSections(sorted, ranks, order, { it.id }, { it.name }) }
     val albums = group == TrackFilter.ALBUM
-    LibraryItems(sorted, bottom, { it.id }, alphabet = sections, albumTiles = albums,
+    LibraryItems(sorted, bottom, { it.id }, alphabet = sections, albumTiles = albums || group == TrackFilter.ARTIST,
         empty = { EmptyScene(Glyph.Library, stringResource(R.string.empty_library)) }) { item ->
+        if (group == TrackFilter.ARTIST) {
+            ArtistRow(model, item.id, names.getValue(item.id), item.sampleTrackId, item.count, ranks[item.id]?.pinned == true,
+                { model.togglePin(scope, item.id) }) { onGroup(group, item.id, item.name) }
+            return@LibraryItems
+        }
         if (albums && LocalCollectionGrid.current) {
             val track by remember(item.sampleTrackId) { model.library.observeTrack(item.sampleTrackId) }
                 .collectAsStateWithLifecycle(null)

@@ -1,9 +1,12 @@
 package app.semplice.player.ai
 
 import app.semplice.player.playback.LyricLine
+import app.semplice.player.playback.LyricSheet
 import app.semplice.player.playback.SongLanguages
 import app.semplice.player.playback.SongTextMode
 import app.semplice.player.playback.TextLanguage
+import app.semplice.player.playback.isSource
+import app.semplice.player.playback.sourceLyricsTag
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -31,7 +34,7 @@ internal suspend fun AiLibraryTools.translateMissing(lines: List<TranslationLine
         while (first < lines.size) {
             var end = first
             var chars = 0
-            while (end < lines.size && end - first < 28 && chars + lines[end].text.length <= 5500) {
+            while (end < lines.size && (lines[end].id == -1) == (lines[first].id == -1) && end - first < 28 && chars + lines[end].text.length <= 5500) {
                 chars += lines[end++].text.length
             }
             if (first == end) throw AiFailure(AiIssue.SOURCE)
@@ -39,7 +42,7 @@ internal suspend fun AiLibraryTools.translateMissing(lines: List<TranslationLine
             // The user can switch providers while a long song is still translating.
             val profile = profiles.active()?.takeIf { it.translationDestination == destination }
                 ?: throw AiFailure(AiIssue.CONFIGURATION)
-            val reply = translateBatch(profile, target, Json.encodeToString(chunk))
+            val reply = translateBatch(profile, target, Json.encodeToString(chunk), isTitle = chunk.first().id == -1)
             result.putAll(readTranslation(reply, chunk))
             first = end
         }
@@ -54,9 +57,12 @@ internal suspend fun AiLibraryTools.translateForBatch(
 ): List<String> {
     require(target != TextLanguage.ORIGINAL)
     val hasTitle = languages.available(id, title, target)
-    val previous = languages.equivalents(id, title, lines, target).mapIndexed { index, text ->
-        text.ifBlank { published?.getOrNull(index).orEmpty() }
-    }
+    val previous = if (isSource(target, sourceLyricsTag(lines))) {
+        // Match the single-song panel. Do not send a native lyric to the model merely
+        // because the title still needs translation.
+        languages.sheet(id, title, LyricSheet(lines), SongTextMode(target), rememberSource = false).lines.map { it.text }
+    } else languages.equivalents(id, title, lines, target, rememberAlignment = false)
+        .mapIndexed { index, text -> text.ifBlank { published?.getOrNull(index).orEmpty() } }
     val missing = buildList {
         if (includeTitle && !hasTitle && title.isNotBlank()) add(TranslationLine(-1, title))
         lines.forEachIndexed { index, line ->
@@ -65,7 +71,7 @@ internal suspend fun AiLibraryTools.translateForBatch(
     }
     val additions = if (missing.isEmpty() || useExistingOnly) emptyMap() else {
         if (destination == null) throw AiFailure(AiIssue.CONFIGURATION)
-        translateMissing(missing, if (target == TextLanguage.JAPANESE) "Japanese" else "Chinese", destination)
+        translateMissing(missing, target.modelName, destination)
     }
     val name = additions[-1] ?: languages.title(id, title, SongTextMode(target))
     return listOf(name) + previous.mapIndexed { i, value -> additions[i] ?: value }

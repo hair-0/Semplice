@@ -14,6 +14,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
+internal const val YOUTUBE_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
 internal const val YOUTUBE_ID = "youtube"
 private val videoId = Regex("[A-Za-z0-9_-]{11}")
 internal fun youtubeTrackId(source: String, track: String) = if (source == track && videoId.matches(source))
@@ -27,6 +28,19 @@ internal fun expiredYoutubeMedia(url: HttpUrl, nowMs: Long = System.currentTimeM
     youtubeMedia(url) && url.queryParameter("expire")?.toLongOrNull()?.let { it > 0 && it <= nowMs / 1000 } == true
 
 private fun JsonObject.value(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull.orEmpty()
+internal data class PublicStreamConfig(val endpoint: HttpUrl, val request: String)
+
+internal fun JsonObject.publicStreamConfig(): PublicStreamConfig? {
+    val stream = this["streamingData"] as? JsonObject ?: return null
+    val endpoint = stream.value("serverAbrStreamingUrl").toHttpUrlOrNull()
+        ?.takeIf { youtubeMedia(it) && !expiredYoutubeMedia(it) } ?: return null
+    val player = this["playerConfig"] as? JsonObject ?: return null
+    val media = player["mediaCommonConfig"] as? JsonObject ?: return null
+    val config = media["mediaUstreamerRequestConfig"] as? JsonObject ?: return null
+    val request = config.value("videoPlaybackUstreamerConfig").takeIf(String::isNotBlank) ?: return null
+    return PublicStreamConfig(endpoint, request)
+}
+
 private fun JsonObject.rich(key: String): String {
     val obj = get(key) as? JsonObject ?: return ""
     return obj.value("simpleText").ifBlank {
@@ -48,7 +62,7 @@ internal class YouTubeProvider(private val enabled: suspend () -> Boolean, clien
     private suspend fun body(request: Request): String {
         if (!enabled()) throw PluginFailure(PluginIssue.DISABLED)
         val query = request.newBuilder().header("Accept-Language", "en-US,en;q=0.8")
-            .header("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36").build()
+            .header("User-Agent", YOUTUBE_USER_AGENT).build()
         return http.consume(query) { response ->
             when (response.code) {
                 429 -> throw PluginFailure(PluginIssue.LIMIT, retryAfterMs = retryAfterMillis(response.header("Retry-After")))
@@ -143,7 +157,7 @@ internal class YouTubeProvider(private val enabled: suspend () -> Boolean, clien
 
     private suspend fun publicPlayer(html: String, id: String, first: JsonObject): JsonObject {
         val status = (first["playabilityStatus"] as? JsonObject)?.value("status")
-        if (status != "OK" || audioUrls(first).isNotEmpty()) return first
+        if (status != "OK" || audioUrls(first).any { !expiredYoutubeMedia(it) }) return first
         val version = Regex(""""INNERTUBE_CLIENT_VERSION"\s*:\s*"([^"]+)"""").find(html)?.groupValues?.get(1) ?: return first
         val data = buildJsonObject {
             put("videoId", id)
@@ -163,13 +177,17 @@ internal class YouTubeProvider(private val enabled: suspend () -> Boolean, clien
             catch (e: PluginFailure) { diagnostics?.event("youtube_audio", "watch_" + e.issue.name); throw e }
         val first = embeddedYoutubeObject(html, "ytInitialPlayerResponse") ?: throw PluginFailure(PluginIssue.UNAVAILABLE)
         val advertised = first["streamingData"] as? JsonObject
-        val reply = if (sabr != null && advertised?.containsKey("serverAbrStreamingUrl") == true) first else publicPlayer(html, id.sourceId, first)
+        val reply = if (sabr != null && first.publicStreamConfig() != null &&
+            advertised?.preferredAudioFormats()?.isNotEmpty() == true) first else publicPlayer(html, id.sourceId, first)
         val status = (reply["playabilityStatus"] as? JsonObject)?.value("status")
         if (status != "OK") {
             diagnostics?.event("youtube_audio", if (status == "LOGIN_REQUIRED") "source_login_required" else "not_playable")
             throw PluginFailure(if (status == "LOGIN_REQUIRED") PluginIssue.RESTRICTED else PluginIssue.UNAVAILABLE)
         }
-        val urls = audioUrls(reply)
+        val details = reply["videoDetails"] as? JsonObject
+        if (details?.value("videoId")?.takeIf(String::isNotBlank)?.let { it != id.sourceId } == true)
+            throw PluginFailure(PluginIssue.PROTOCOL)
+        val urls = audioUrls(reply).filterNot { expiredYoutubeMedia(it) }
         if (urls.isEmpty()) {
             val version = Regex(""""INNERTUBE_CLIENT_VERSION"\s*:\s*"([^"]+)"""").find(html)?.groupValues?.get(1)
             if (sabr != null && !version.isNullOrBlank()) return sabr.audio(id.sourceId, reply, version)

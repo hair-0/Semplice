@@ -179,10 +179,17 @@ class LibraryWorkflowTest {
         try {
             profiles.setEnabled(true)
             profiles.save(profiles.draft(AiProtocol.OPENAI, "https://example.invalid/v1", "fixture", "fixture-only"))
+            profiles.prompts.set(PromptKind.TITLE, "QA title instructions")
+            profiles.prompts.set(PromptKind.TRANSLATE, "QA lyric instructions")
+            val payloads = mutableListOf<String>()
             var requests = 0
             val transport = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+                val buffer = okio.Buffer()
+                requireNotNull(chain.request().body).writeTo(buffer)
+                payloads += buffer.readUtf8()
                 val result = if (requests++ == 0) Json.encodeToString(listOf("first line", "second line"))
-                    else """[{"id":1,"text":"次"},{"id":-1,"text":"軌道"},{"id":0,"text":"最初"}]"""
+                    else if (requests == 2) """[{"id":-1,"text":"軌道"}]"""
+                    else """[{"id":1,"text":"次"},{"id":0,"text":"最初"}]"""
                 val body = org.json.JSONObject().put("choices", org.json.JSONArray().put(org.json.JSONObject()
                     .put("message", org.json.JSONObject().put("content", result))))
                 okhttp3.Response.Builder().request(chain.request()).code(200).message("OK").protocol(okhttp3.Protocol.HTTP_1_1)
@@ -203,6 +210,7 @@ class LibraryWorkflowTest {
             assertEquals("PROBLEM", dao.item(track.id)?.stage)
             assertEquals("CONFIGURATION", dao.item(track.id)?.message)
             assertEquals(1, requests)
+            profiles.prompts.set(PromptKind.TITLE, "Modified after start")
             runner.retry(track.id, destination)
             idle(runner)
             val draft = requireNotNull(dao.draft(track.id))
@@ -212,7 +220,11 @@ class LibraryWorkflowTest {
             assertNotNull(draft.cover)
             assertFalse(graph.covers.hasOverride(track.id))
             assertNull(graph.languages.own(track.id))
-            assertEquals(2, requests)
+            assertEquals(3, requests)
+            assertTrue(payloads[1].contains("QA title instructions"))
+            assertFalse(payloads[1].contains("QA lyric instructions"))
+            assertTrue(payloads[2].contains("QA lyric instructions"))
+            assertFalse(payloads[2].contains("QA title instructions"))
             assertEquals(1, audioCalls)
             runner.approve(track.id, draft.fields())
             idle(runner)
@@ -225,12 +237,14 @@ class LibraryWorkflowTest {
             // Cached and aligned text stays available offline, even when the service is different.
             assertEquals(draft.translated, tools.translateForBatch(model.languages, track.id, track.title,
                 heard, TextLanguage.JAPANESE, null))
+            assertEquals(listOf("空の色", "あおい"), tools.translateForBatch(model.languages, "local-native", "空の色",
+                listOf(LyricLine(0, "あおい")), TextLanguage.JAPANESE, null))
             val changed = runCatching {
                 tools.translateForBatch(model.languages, track.id, track.title, heard + LyricLine(3100, "new"),
                     TextLanguage.JAPANESE, destination)
             }.exceptionOrNull()
             assertEquals(AiIssue.CONFIGURATION, (changed as? AiFailure)?.issue)
-            assertEquals(2, requests)
+            assertEquals(3, requests)
         } finally {
             graph.languages.choose(track.id, null)
             app.deleteSharedPreferences(prefName)

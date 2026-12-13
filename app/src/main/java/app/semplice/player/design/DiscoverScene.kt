@@ -1,6 +1,9 @@
 package app.semplice.player.design
 
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -199,38 +202,67 @@ internal fun DirectLyricsDialog(model: MainViewModel, id: String, title: String,
     var results by remember(id, source, name, singer) { mutableStateOf(emptyList<LyricMatch>()) }
     var lyrics by remember(selected) { mutableStateOf<LyricVersions?>(null) }
     var synced by remember(selected) { mutableStateOf(false) }
+    val resultsState = rememberLazyListState()
+    val previewState = rememberLazyListState()
     var busy by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val text = lyrics?.let { if (synced) it.timed else it.plain }
     val previewLines = remember(text) { text.orEmpty().lines() }
-    LaunchedEffect(id, source, name, singer, request, selected) {
+    LaunchedEffect(id, source, name, singer, request) {
         error = 0
         busy = request > 0
         if (!busy) return@LaunchedEffect
         try {
-            val match = selected
-            if (match == null) results = model.lyricLookup.search(source, name, singer, duration)
-            else { lyrics = model.lyricLookup.read(match); synced = !lyrics?.timed.isNullOrBlank() }
+            results = emptyList()
+            resultsState.scrollToItem(0)
+            results = model.lyricLookup.search(source, name, singer, duration)
+        } catch (e: CancellationException) { throw e }
+        catch (_: LyricsRateLimit) { error = R.string.lyrics_limit }
+        catch (_: Exception) { error = R.string.lyrics_unavailable }
+        finally { busy = false }
+    }
+    LaunchedEffect(selected) {
+        val match = selected ?: return@LaunchedEffect
+        busy = true
+        error = 0
+        try {
+            previewState.scrollToItem(0)
+            lyrics = model.lyricLookup.read(match)
+            synced = !lyrics?.timed.isNullOrBlank()
         } catch (e: CancellationException) { throw e }
         catch (_: LyricsRateLimit) { error = R.string.lyrics_limit }
         catch (_: Exception) { error = R.string.lyrics_unavailable }
         finally { busy = false }
     }
     GlassAlert(dismiss, title = { Text(stringResource(R.string.online_lyrics)) }, text = {
-        TrackedColumn(Modifier.fillMaxWidth().heightIn(max = 440.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        TrackedColumn(Modifier.fillMaxWidth().heightIn(max = 440.dp), state = if (selected == null) resultsState else previewState,
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
             item {
                 OutlinedTextField(name, { name = it.take(250) }, Modifier.fillMaxWidth(), singleLine = true,
                     label = { Text(stringResource(R.string.metadata_track_title)) }, visualTransformation = scriptInput())
                 OutlinedTextField(singer, { singer = it.take(250) }, Modifier.fillMaxWidth(), singleLine = true,
                     label = { Text(stringResource(R.string.metadata_artist)) }, visualTransformation = scriptInput())
-                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) { item { Row {
-                    enabledSources.forEach { ChoicePill(if (it == LyricSource.KUGOU) stringResource(R.string.kugou) else it.label,
-                        it == source, { source = it }) }
-                } } }
-                PillAction({ selected = null; request++ }, enabled = name.isNotBlank() && !busy) { Text(stringResource(R.string.nav_search)) }
-                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                FlowRow(Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    enabledSources.forEach { item ->
+                        val chosen = source == item
+                        val accent = LocalDecorativeAccent.current
+                        val shape = RoundedCornerShape(24.dp)
+                        Surface(Modifier.heightIn(min = 48.dp).glassMaterial(shape, app.semplice.player.data.SurfaceMaterial.LIQUID,
+                            .5f, LocalWallpaperLayers.current).selectable(chosen, enabled = !saving, role = Role.RadioButton) { source = item },
+                            shape, color = if (chosen) accent.copy(alpha = .14f) else Color.Transparent,
+                            border = if (chosen) androidx.compose.foundation.BorderStroke(1.5.dp, accent) else null) {
+                            Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                                Text(if (item == LyricSource.KUGOU) stringResource(R.string.kugou) else item.label,
+                                    style = MaterialTheme.typography.button, color = MaterialTheme.colors.onSurface)
+                            }
+                        }
+                    }
+                }
+                PrimaryAction(stringResource(R.string.delta_search_lyrics), name.isNotBlank() && !saving,
+                    Modifier.testTag("lyric-search"), busy = busy, icon = Glyph.Search) { selected = null; request++ }
                 if (error != 0) Text(stringResource(error), color = MaterialTheme.colors.error)
             }
             if (selected == null) {
@@ -241,7 +273,7 @@ internal fun DirectLyricsDialog(model: MainViewModel, id: String, title: String,
             } else { item {
                 Text(listOfNotNull(selected?.title, selected?.artist, source.label).joinToString(" · "), style = MaterialTheme.typography.subtitle2)
                 if (lyrics?.timed?.isNotBlank() == true) SwitchRow(stringResource(R.string.timed_lyrics), null, synced, true, "lyrics-timed") { synced = it }
-                TextButton({ selected = null }) { Text(stringResource(R.string.back)) }
+                TextButton({ selected = null; error = 0 }, enabled = !saving) { Text(stringResource(R.string.back)) }
                 }
                 items(previewLines.size) { i -> Text(previewLines[i], Modifier.fillMaxWidth().padding(vertical = 3.dp), style = MaterialTheme.typography.body2) }
             }

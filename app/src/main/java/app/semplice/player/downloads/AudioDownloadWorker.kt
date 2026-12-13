@@ -83,12 +83,20 @@ class PluginAudioDownloadWorker internal constructor(
                 }
                 return@transferAudio
             }
+            val youtube = id.providerId == "youtube"
+            val elapsedStart = SystemClock.elapsedRealtime()
+            val report = app.semplice.player.plugins.AudioTransferProgress { bytes, total ->
+                if (!graph.db.downloads().isTransferring(task.token)) throw DownloadSuperseded()
+                graph.db.downloads().progress(task.token, bytes, total)
+            }
+            val partial = ResumableAudio(java.io.File(applicationContext.cacheDir, "stream-parts"), task.token)
             var denied = false
             for (refresh in 0..1) {
                 if (testProvider == null && !graph.settings.settings.first().sourceEnabled(id.providerId)) {
                     throw PluginFailure(PluginIssue.DISABLED)
                 }
-                val audio = provider.resolveAudio(id)
+                val audio = withContext(report) { provider.resolveAudio(id) }
+                if (youtube) graph.diagnostics.event("youtube_audio", if (audio.localAudio != null) "sabr_ready" else "direct_ready")
                 audio.localAudio?.let { file ->
                     val mime = if (file.extension == "m4a") "audio/mp4" else "audio/webm"
                     val body = file.source().buffer().asResponseBody(mime.toMediaType(), file.length())
@@ -97,8 +105,35 @@ class PluginAudioDownloadWorker internal constructor(
                     return@transferAudio
                 }
                 var expired = false
+                var failure: IOException? = null
                 for (url in audio.urls.take(3)) {
                     val request = Request.Builder().url(url).biliAudioHeaders(audio).build()
+                    if (youtube) {
+                        val ready = try {
+                            partial.fetch(client, request, report.update)
+                        } catch (e: AudioHttpError) {
+                            graph.diagnostics.event("youtube_audio", "direct_http_" + e.status)
+                            when (e.status) {
+                                429 -> throw PluginFailure(PluginIssue.LIMIT, retryAfterMs = e.waitMillis)
+                                401,403 -> {
+                                    if (!app.semplice.player.plugins.expiredYoutubeMedia(url)) throw PluginFailure(PluginIssue.RESTRICTED)
+                                    expired = true
+                                }
+                                404,410 -> expired = true
+                            }
+                            continue
+                        } catch (e: IOException) {
+                            currentCoroutineContext().ensureActive()
+                            if (e is DownloadFailure && e.kind in setOf(DownloadError.STORAGE, DownloadError.FILE_LIMIT)) throw e
+                            failure = e
+                            continue
+                        }
+                        try {
+                            graph.diagnostics.event("youtube_audio", "direct_received_ms_" + (SystemClock.elapsedRealtime() - elapsedStart))
+                            ready.use { consume(it) }
+                        } finally { partial.discard() }
+                        return@transferAudio
+                    }
                     val done = client.newCall(request).withResponse { response ->
                         when (response.code) {
                             401, 403, 410 -> {
@@ -113,7 +148,7 @@ class PluginAudioDownloadWorker internal constructor(
                     }
                     if (done) return@transferAudio
                 }
-                if (!expired) throw DownloadFailure(DownloadError.SERVER)
+                if (!expired) throw (failure ?: DownloadFailure(DownloadError.SERVER))
             }
             throw DownloadFailure(if (denied) DownloadError.SOURCE_RESTRICTED else DownloadError.SOURCE_UNAVAILABLE)
         }
@@ -201,7 +236,7 @@ private suspend fun transferAudio(
             }
             var received = 0L
             var lastProgress = 0L
-            val reportBodyProgress = response.request.tag(CommonsRecording::class.java) == null
+            val reportBodyProgress = source != "plugin:youtube" && response.request.tag(CommonsRecording::class.java) == null
             if (reportBodyProgress) dao.progress(token, received, expected)
             body.byteStream().use { stream ->
                 audio.open(uri).buffered().use { output ->
@@ -237,6 +272,7 @@ private suspend fun transferAudio(
                 audio.validate(uri)
             }
             commit(uri, if (plugin) 0 else received, embedded = embedded)
+            if (source == "plugin:youtube") runCatching { graph.diagnostics.event("youtube_audio", "verified_and_indexed") }
         }
         Result.success()
     } catch (_: DownloadSuperseded) {
@@ -263,10 +299,15 @@ private suspend fun transferAudio(
             is IOException -> DownloadError.TRANSFER
             else -> DownloadError.STORAGE
         }
+        if (source == "plugin:youtube") {
+            val wait = (e as? PluginFailure)?.retryAfterMs
+            graph.diagnostics.event("youtube_audio", "transfer_" + reason.name + (wait?.let { "_retry_ms_" + it } ?: ""))
+        }
         if (plugin && attempts < 3 && reason in setOf(DownloadError.TRANSFER, DownloadError.SERVER)) {
             dao.requeue(token)
             return@withContext Result.retry()
         }
+        if (source == "plugin:youtube") ResumableAudio(java.io.File(context.cacheDir, "stream-parts"), token).discard()
         dao.fail(token, reason.name)
         Result.failure()
     } finally {

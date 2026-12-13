@@ -4,6 +4,9 @@ import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semplice.player.data.*
+import app.semplice.player.ai.PromptKind
+import app.semplice.player.playback.DisplayLanguages
+import app.semplice.player.playback.SongTextMode
 import java.io.File
 import java.util.zip.ZipFile
 import kotlinx.coroutines.Dispatchers
@@ -56,10 +59,19 @@ class WallpaperBackupTest {
             source.writeText("not an animation")
             assertTrue(runCatching { themes.replace(ThemePack.LIGHT, Uri.fromFile(source)) }.isFailure)
             assertEquals(expected, graph.settings.settings.first().snapshot())
+            val languages = SongTextMode(display = DisplayLanguages("ja", "en", "original", "zh-Hant"))
+            val prompts = graph.aiTools.profiles.prompts
+            val overrideText = "QA title preference"
+            graph.languages.choose(null, languages)
+            prompts.set(PromptKind.TITLE, overrideText)
             graph.archive.export(Uri.fromFile(archive))
             ZipFile(archive).use { zip ->
                 val manifest = zip.getInputStream(zip.getEntry("manifest.json")).bufferedReader().use { JSONObject(it.readText()) }
-                assertEquals(4, manifest.getInt("version"))
+                assertEquals(5, manifest.getInt("version"))
+                val prefs = manifest.getJSONObject("userPreferences")
+                assertEquals(overrideText, prefs.getJSONObject("prompts").getString("TITLE"))
+                assertEquals("zh-Hant", prefs.getJSONObject("songLanguage").getJSONObject("display").getString("sub"))
+                assertFalse(manifest.getJSONObject("models").has("key"))
                 assertFalse(manifest.getJSONObject("settings").has("info_network"))
                 assertTrue(manifest.has("associations"))
                 assertArrayEquals(data, zip.getInputStream(zip.getEntry("assets/" + saved.file)).use { it.readBytes() })
@@ -69,7 +81,11 @@ class WallpaperBackupTest {
             themes.editVisual { it.copy(banner = PixelSceneOptions()) }
             assertFalse(file.exists())
             graph.settings.setInfoNetwork(true)
+            graph.languages.choose(null, null)
+            prompts.set(PromptKind.TITLE, "")
             graph.archive.restore(Uri.fromFile(archive))
+            assertEquals(languages, graph.languages.own(null))
+            assertEquals(overrideText, prompts.snapshot().values["TITLE"])
             assertEquals("ASK",graph.settings.settings.first().infoNetwork)
             assertEquals(expected, graph.settings.settings.first().snapshot())
             assertNotNull(themes.load(saved))

@@ -57,7 +57,7 @@ internal class WorkflowRunner(
             val found = model.library.availableByIds(chunk)
             chunk.mapNotNull(found::get)
         }
-        dao.start(WorkflowBatch(recipe = Json.encodeToString(recipe.copy(translationDestination = null)), audioConsent = consent),
+        dao.start(WorkflowBatch(recipe = Json.encodeToString(recipe.copy(translationDestination = null, promptSnapshot = tools.profiles.prompts.snapshot().values)), audioConsent = consent),
             tracks.mapIndexed { i, track -> WorkflowItem(track.id, i, track.title) })
         proceed = true
         work()
@@ -186,6 +186,12 @@ internal class WorkflowRunner(
 
     private suspend fun prepare(row: WorkflowItem, recipe: WorkflowRecipe, consent: Boolean,
         confirmedDestination: String? = null, useExistingOnly: Boolean = false) {
+        val snapshot = recipe.promptSnapshot?.let(::PromptSnapshot) ?: tools.profiles.prompts.snapshot()
+        withContext(snapshot) { prepareStep(row, recipe, consent, confirmedDestination, useExistingOnly) }
+    }
+
+    private suspend fun prepareStep(row: WorkflowItem, recipe: WorkflowRecipe, consent: Boolean,
+        confirmedDestination: String?, useExistingOnly: Boolean) {
         val original = track(row.trackId)
         val draft = dao.draft(row.trackId) ?: SongDraft(snapshot(original)).also { dao.checkpoint(row, it) }
         if (row.step < recipe.steps.size) {
@@ -196,11 +202,13 @@ internal class WorkflowRunner(
             val updated = if (step == WorkflowStep.LANGUAGE && recipe.needsTranslation) {
                 val mode = recipe.language
                 val lang = mode.target
-                val existing = model.languages.equivalents(original.id, draft.tags.title, draft.lines, lang)
                 val choice = if (lang == TextLanguage.CHINESE && draft.pendingTranslations == null &&
-                    draft.lines.indices.any { draft.lines[it].text.isNotBlank() && existing[it].isBlank() })
-                    model.publishedLyrics(original.id, draft.tags.title, draft.lines, staged)
-                        .verifiedFill(existing) else null
+                    !isSource(lang, sourceLyricsTag(draft.lines))) {
+                    val existing = model.languages.equivalents(original.id, draft.tags.title, draft.lines, lang, rememberAlignment = false)
+                    if (draft.lines.indices.any { draft.lines[it].text.isNotBlank() && existing[it].isBlank() })
+                        model.publishedLyrics(original.id, draft.tags.title, draft.lines, staged).verifiedFill(existing)
+                    else null
+                } else null
                 val published = draft.pendingTranslations ?: choice?.lines ?: emptyList()
                 val source = draft.translationOrigin ?: choice?.references?.keys?.joinToString("+")
                 val pending = draft.copy(pendingTranslations = published, translationOrigin = source)

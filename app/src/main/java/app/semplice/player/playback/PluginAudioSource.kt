@@ -3,7 +3,10 @@ package app.semplice.player.playback
 import android.net.Uri
 import android.os.Bundle
 import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
@@ -42,6 +45,24 @@ internal fun PluginTrack.asMediaItem(): MediaItem {
         .build()
 }
 
+// The provider has already considered all usable formats. ExoPlayer must not launch
+// a second renderer or repeat a rejected request after the provider has stopped.
+internal fun needsUserRetry(error: Throwable): Boolean =
+    generateSequence(error) { it.cause }.take(10).any { cause ->
+        when (cause) {
+            is PluginFailure -> cause.issue != PluginIssue.NETWORK
+            is HttpDataSource.InvalidResponseCodeException -> cause.responseCode in setOf(401, 403, 412, 429)
+            else -> false
+        }
+    }
+
+@OptIn(UnstableApi::class)
+internal class PluginLoadPolicy : DefaultLoadErrorHandlingPolicy() {
+    override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorInfo): Long =
+        if (needsUserRetry(loadErrorInfo.exception)) C.TIME_UNSET
+        else super.getRetryDelayMsFor(loadErrorInfo)
+}
+
 /** Runs on Media3's loader. It never hands a CDN URL to a controller or persists it. */
 @OptIn(UnstableApi::class)
 internal class PluginAudioSource(
@@ -66,7 +87,7 @@ internal class PluginAudioSource(
         val length = try {
             openAudio(dataSpec, audio)
         } catch (error: HttpDataSource.InvalidResponseCodeException) {
-            if (previous == null || error.responseCode !in listOf(401, 403, 410)) throw error
+            if (error.responseCode !in listOf(401, 403, 410) || (previous == null && id.providerId != "youtube")) throw error
             val renewed = runBlocking { resolve(id) }
             cached = id to renewed
             openAudio(dataSpec, renewed)

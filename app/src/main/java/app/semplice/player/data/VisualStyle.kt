@@ -2,7 +2,9 @@ package app.semplice.player.data
 
 import kotlinx.serialization.Serializable
 
+// SPECTRUM is a decoding value for gamma presets and backups.
 @Serializable enum class CoverPresentation { STATIC, VINYL, SPECTRUM }
+@Serializable enum class SpectrumStyle { DOTS, WAVE, BARS }
 @Serializable enum class ContrastMode { AUTO, BACKED, HIGH }
 @Serializable enum class SurfaceMaterial { LIQUID, FROSTED, SOLID }
 @Serializable enum class PlaylistHeader { SIDE, CENTER, BANNER }
@@ -34,6 +36,10 @@ data class VisualStyle(
     val songRowHeight: Int = 65,
     val playlistHeader: PlaylistHeader = PlaylistHeader.SIDE,
     val pageMotion: Boolean = true,
+    val showHeaderDivider: Boolean = true,
+    val pinchSections: Boolean = true,
+    val settingsDensity: Int = 2,
+    val exploreDensity: Int = 2,
     val glassGravity: Boolean = true,
     val gravityPower: Int = 55,
     val dispersion: Int = 55,
@@ -45,8 +51,15 @@ data class VisualStyle(
     val coverRadius: Int = 20,
     val roundCover: Boolean = false,
     val coverPresentation: CoverPresentation = CoverPresentation.STATIC,
+    val playerRoundCover: Boolean? = null,
+    val playerCoverRadius: Int? = null,
+    val staticSpectrum: Boolean = false,
+    val vinylSpectrum: Boolean = false,
+    val spectrumStyle: SpectrumStyle = SpectrumStyle.DOTS,
+    val spectrumOpacity: Int = 18,
     val artworkPalette: Boolean = false,
     val iconOnly: Boolean = false,
+    val statisticsArtwork: Boolean = true,
     val lyricsScale: Int = 100,
     val translationScale: Int = 80,
     val lyricEffects: Set<String> = setOf("SMOOTH", "FADE", "SCALE"),
@@ -63,6 +76,14 @@ data class VisualStyle(
     val miniHeight: Int = 60,
     val miniWidth: Int = 100,
 ) {
+    val spectrumEnabled: Boolean get() = if (coverPresentation == CoverPresentation.VINYL)
+        vinylSpectrum else staticSpectrum
+    val playerCoverIsRound: Boolean get() = playerRoundCover ?: roundCover
+    val playerRadius: Int get() = (playerCoverRadius ?: coverRadius).coerceIn(0, 40)
+
+    fun normalizedCoverStyle() = if (coverPresentation == CoverPresentation.SPECTRUM)
+        copy(coverPresentation = CoverPresentation.STATIC, staticSpectrum = true) else this
+
     fun font(slot: FontSlot) = when (slot) {
         FontSlot.ENGLISH -> english
         FontSlot.CHINESE -> chinese

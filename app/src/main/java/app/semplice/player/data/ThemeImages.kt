@@ -25,7 +25,10 @@ internal data class WallpaperImage(val bitmap: Bitmap, val darkest: Int, val lig
 internal class ThemeImages(private val context: Context, private val settings: SettingsRepository) {
     private val folder get() = File(context.filesDir, "theme-backgrounds")
     private val edits = Mutex()
-    private val images = object : LruCache<String, WallpaperImage>(24 * 1024 * 1024) {
+    private val decoders = Array(4) { Mutex() }
+    private val budget = (Runtime.getRuntime().maxMemory() / 10).coerceIn(6L shl 20, 24L shl 20).toInt()
+    internal fun trimMemory() = images.trimToSize(budget / 4)
+    private val images = object : LruCache<String, WallpaperImage>(budget) {
         override fun sizeOf(key: String, value: WallpaperImage) = value.bitmap.allocationByteCount
     }
 
@@ -193,11 +196,14 @@ internal class ThemeImages(private val context: Context, private val settings: S
         if (settings.asset == null) return@withContext null
         val softwareRadius = if (Build.VERSION.SDK_INT < 31) settings.blur else 0
         val key = "${settings.file}:$softwareRadius:$thumbnail"
-        images.get(key) ?: runCatching { probeWallpaper(File(folder, settings.file), thumbnail).bitmap }.getOrNull()?.let { original ->
-            val bitmap = if (softwareRadius > 0) withContext(Dispatchers.Default) { softwareBlur(original, softwareRadius) }
-                else original
-            val result = withContext(Dispatchers.Default) { measureWallpaper(bitmap) }
-            images.put(key, result)
+        images.get(key) ?: decoders[key.hashCode() and 3].withLock {
+            images.get(key)?.let { return@withLock it }
+            val original = runCatching { probeWallpaper(File(folder, settings.file), thumbnail).bitmap }.getOrNull()
+                ?: return@withLock null
+            val result = withContext(Dispatchers.Default) {
+                measureWallpaper(if (softwareRadius > 0) softwareBlur(original, softwareRadius) else original)
+            }
+            if (result.bitmap.allocationByteCount <= budget) images.put(key, result)
             result
         }
     }

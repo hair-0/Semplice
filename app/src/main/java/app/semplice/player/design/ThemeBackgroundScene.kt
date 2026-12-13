@@ -62,15 +62,17 @@ import kotlin.math.roundToInt
 
 @Composable
 internal fun Wallpaper(store: ThemeImages, prefs: ThemeBackground?, dark: Boolean, modifier: Modifier = Modifier,
-    editorPreview: Boolean = false, posterOnly: Boolean = false) {
+    editorPreview: Boolean = false, posterOnly: Boolean = false, prepared: WallpaperImage? = null,
+    holdMotion: Boolean = false) {
     val palette = themePalette(dark)
-    WallpaperMotionLayer(prefs, editorPreview, posterOnly) { visibility, moving ->
+    WallpaperMotionLayer(prefs, editorPreview, posterOnly || holdMotion) { visibility, moving ->
         Box(modifier.then(visibility).background(palette.background)) {
             if (prefs == null) return@Box
             key(prefs.file) {
-                val image by produceState<WallpaperImage?>(null, posterOnly, if (Build.VERSION.SDK_INT < 31) prefs.blur else 0) {
-                    value = store.load(prefs, thumbnail = posterOnly)
-                }
+                val image = prepared ?: if (prefs.asset != null && prefs.visibility > 0)
+                    produceState<WallpaperImage?>(null, posterOnly, if (Build.VERSION.SDK_INT < 31) prefs.blur else 0) {
+                        value = store.load(prefs, thumbnail = posterOnly)
+                    }.value else null
                 val wanted = prefs.visibility / 100f
                 val guard = wallpaperContrast(palette.background, dark, wanted, posterOnly)
                 val high = LocalStyleSettings.current.visual.contrastMode == app.semplice.player.data.ContrastMode.HIGH

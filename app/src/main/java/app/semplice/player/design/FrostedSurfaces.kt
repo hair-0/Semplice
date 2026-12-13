@@ -51,7 +51,8 @@ internal fun frostedSurface(windowBlur: Boolean = false): Color {
     val base = MaterialTheme.colors.surface
     if (!LocalGlassEnabled.current) return base
     val liquid = LocalStyleSettings.current.material == SurfaceMaterial.LIQUID
-    return base.copy(alpha = if (windowBlur) (if (liquid) .53f else .67f) else .87f)
+    // Text behind an unblurred dialog must remain faint even on high-contrast artwork.
+    return base.copy(alpha = if (windowBlur) (if (liquid) .64f else .74f) else .94f)
 }
 
 // Never draw a Backdrop or Haze source owned by the Activity across a separate
@@ -89,6 +90,7 @@ internal fun GlassAlert(onDismissRequest: () -> Unit, confirmButton: @Composable
     // Measure the host, since a wrap-content window may shrink with its own limits.
     val screenHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
     Dialog(onDismissRequest, properties = properties) {
+        DialogDensity {
         ApplyWindowFrost(blur, corners)
         val compact = screenHeight < 420.dp || WindowInsets.ime.getBottom(LocalDensity.current) > 0
         val margin = if (compact) 8.dp else 16.dp
@@ -123,6 +125,7 @@ internal fun GlassAlert(onDismissRequest: () -> Unit, confirmButton: @Composable
                 dismissButton?.invoke()
                 confirmButton()
             }
+        }
         }
     }
 }

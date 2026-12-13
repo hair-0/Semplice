@@ -3,7 +3,6 @@
     <string name="cover_still">Static</string>
     <string name="cover_vinyl">Vinyl</string>
     <string name="cover_spectrum">Spectrum</string>
-    <string name="cover_mode_hint">Tap the cover to switch modes. Spectrum shows the cover when decoded audio is unavailable.</string>
     <string name="cover_rescan">Check for missing covers</string>
     <string name="cover_review_count">Checking %1$d of %2$d</string>
     <string name="cover_review_title">Restore source covers</string>

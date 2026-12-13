@@ -44,6 +44,8 @@ private val WorkflowLanguage.label get() = when (this) {
     WorkflowLanguage.BILINGUAL -> R.string.bilingual_lyrics
     WorkflowLanguage.CHINESE -> R.string.language_chinese_text
     WorkflowLanguage.JAPANESE -> R.string.language_japanese_text
+    WorkflowLanguage.ENGLISH -> R.string.language_english_text
+    WorkflowLanguage.KOREAN -> R.string.language_korean_text
 }
 private val DraftField.label get() = when (this) {
     DraftField.TITLE -> R.string.metadata_track_title

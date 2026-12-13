@@ -2,6 +2,7 @@
   "name": "semplice-public-audio",
   "private": true,
   "scripts": {
+    "test": "node verify.mjs",
     "build": "esbuild sabr.js --bundle --minify --target=chrome87 --outfile=../../app/src/main/assets/youtube/sabr.js"
   },
   "dependencies": {

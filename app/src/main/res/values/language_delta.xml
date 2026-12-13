@@ -1,0 +1,31 @@
+<resources>
+    <string name="independent_language_hint">Choose the title and lyric languages separately. Saved translations work offline.</string>
+    <string name="language_english_text">English</string>
+    <string name="language_korean_text">Korean</string>
+    <string name="language_default">Global</string>
+    <string name="language_one">This song</string>
+    <string name="language_title_2">Second title</string>
+    <string name="language_lyrics_1">Main lyric line</string>
+    <string name="language_lyrics_2">Second lyric line</string>
+    <string name="language_off">Off</string>
+    <string name="language_none">No lyrics</string>
+    <string name="language_unknown">Unknown</string>
+    <string name="language_any">Any</string>
+    <string name="language_fill">Fill missing translations</string>
+    <string name="language_ready">Saved on this device</string>
+    <string name="language_filter">Filter by language</string>
+    <string name="language_clear">Reset filters</string>
+    <string name="language_indexing">Indexing local languages…</string>
+    <string name="language_find">Find a language</string>
+    <string name="language_local">Local preview</string>
+    <string name="language_fallback">Original text is shown where a translation is missing.</string>
+    <string name="language_no_online">The enabled lyric sources supply Chinese translations only.</string>
+    <string name="language_export_main">Export main line only</string>
+    <string name="language_export_sub">Export second line only</string>
+    <string name="language_export_missing">No text in the requested language is available yet.</string>
+    <string name="language_same">Choose different primary and secondary languages.</string>
+    <string name="language_confirm_named">%1$s · %2$s</string>
+    <string name="language_detect_hint">Originals are estimated from the writing system. Within each field, any selected language matches.</string>
+    <string name="language_select_all">Select all</string>
+    <string name="language_deselect_all">Clear</string>
+</resources>

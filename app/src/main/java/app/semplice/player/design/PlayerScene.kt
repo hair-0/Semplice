@@ -173,7 +173,7 @@ private fun QueueRow(model: MainViewModel, song: QueueSong, rank: Int?, numberWi
             Text(song.artist.ifBlank { stringResource(R.string.unknown_artist) },
                 style = MaterialTheme.typography.caption, color = supportingColor(), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (editing) DragOrderHandle(song.entryId, 61.dp, drag)
+        if (editing) DragOrderHandle(song.entryId, 61.dp, moveUp != null, moveDown != null, drag)
         else Box {
             GlyphButton(Glyph.More, stringResource(R.string.more), { menu = true })
             GlassMenu(menu, { menu = false }) {

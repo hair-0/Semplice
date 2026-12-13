@@ -1,7 +1,7 @@
 package app.semplice.player.design
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.ui.Modifier
 import androidx.compose.material.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -26,9 +26,17 @@ private val StylePage.label get() = when (this) {
 
 @Composable
 internal fun PageChoices(selected: StylePage, change: (StylePage) -> Unit) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        items(StylePage.entries.size) { i -> val page = StylePage.entries[i]
-            ChoicePill(stringResource(page.label), page == selected, { change(page) })
+    SelectionFold(stringResource(R.string.delta_page), StylePage.entries, selected, { stringResource(it.label) }, change)
+}
+
+@Composable
+private fun <T> SelectionFold(title: String, options: List<T>, current: T, label: @Composable (T) -> String, choose: (T) -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
+        FoldPill(title + "  ·  " + label(current), open, { open = !open }, Modifier.fillMaxWidth())
+        if (open) FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            options.forEach { choice -> ChoicePill(label(choice), current == choice, { open = false; choose(choice) }) }
         }
     }
 }
@@ -44,10 +52,9 @@ internal fun TextOverrides(model: MainViewModel, settings: AppSettings, page: St
     }
     Column {
         AppearanceHeading(stringResource(R.string.font_settings))
-        LazyRow { items(TextRole.entries.size) { i ->
-            val label = listOf(R.string.scope_all, R.string.scope_title, R.string.scope_body, R.string.scope_controls, R.string.player_lyrics)[i]
-            ChoicePill(stringResource(label), role == TextRole.entries[i], { role = TextRole.entries[i] })
-        } }
+        SelectionFold(stringResource(R.string.delta_role), TextRole.entries, role, {
+            stringResource(listOf(R.string.scope_all, R.string.scope_title, R.string.scope_body, R.string.scope_controls, R.string.player_lyrics)[it.ordinal])
+        }) { role = it }
         SwitchRow(stringResource(R.string.use_global), null, own == null, true, "font-inherit") { inherit ->
             if (inherit) model.editVisual { it.copy(typeOverrides = it.typeOverrides - key) } else adjust { it }
         }
@@ -62,17 +69,17 @@ internal fun TextOverrides(model: MainViewModel, settings: AppSettings, page: St
                 var expanded by rememberSaveable(key, latin) { mutableStateOf(false) }
                 FoldPill(choices.find { it.first == selected }?.second ?: catalogFonts.find { it.digest + ".font" == selected }?.label
                     ?: stringResource(R.string.font_system), expanded, { expanded = !expanded })
-                if (expanded) LazyRow { items(choices.size) { i ->
+                if (expanded) FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) { choices.indices.forEach { i ->
                     val (name, label) = choices[i]
                     ChoicePill(label, name == (if (latin) own.english else own.chinese), {
                         adjust { if (latin) it.copy(english = name) else it.copy(chinese = name) }
                     })
                 }
                     app.semplice.player.data.catalogFonts.filter { (it.slot == FontSlot.ENGLISH) == latin }.forEach { font ->
-                        item { CatalogFontChoice(model, font, if (latin) own.english else own.chinese) { style, name ->
+                        CatalogFontChoice(model, font, if (latin) own.english else own.chinese) { style, name ->
                             val tuning = style.typeOverrides[key] ?: TextTuning()
                             style.copy(typeOverrides = style.typeOverrides + (key to if (latin) tuning.copy(english = name) else tuning.copy(chinese = name)))
-                        } }
+                        }
                     }
                 }
             }

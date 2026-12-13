@@ -38,6 +38,7 @@ import okhttp3.Request
 internal interface MusicInfoProvider {
     suspend fun search(kind: String, name: String, artist: String): InfoPage
     suspend fun details(item: InfoEntry): InfoPage
+    suspend fun portrait(uid: String): PortraitBytes? = null
 }
 
 internal object BrainzGate {
@@ -63,6 +64,15 @@ internal fun InfoEntry.sourceUrl(): String = when {
 }
 
 private fun JsonObject.sub(key: String) = this[key].objectValue() ?: JsonObject(emptyMap())
+internal fun wikidataPortrait(wiki: JsonObject): String? = wiki.sub("claims")["P18"].objects()
+    .filter { it.text("rank") != "deprecated" }.sortedByDescending { it.text("rank") == "preferred" }
+    .firstNotNullOfOrNull { claim ->
+        val snap = claim.sub("mainsnak")
+        snap.sub("datavalue").text("value").takeIf {
+            snap.text("datatype") == "commonsMedia" && it.length in 1..220 &&
+                it.none { ch -> ch in "|/#" || ch.isISOControl() }
+        }
+    }
 private fun JsonObject.aliases() = this["aliases"].objects().map { it.text("name").trim().take(200) }
     .filter(String::isNotEmpty).distinct().take(80)
 private fun JsonObject.credits() = this["artist-credit"].objects().joinToString("") {
@@ -175,6 +185,39 @@ internal class PublicMusicInfo(private val client: OkHttpClient = OkHttpClient()
         val other = apple.await()
         if (brainz == null && other == null) throw IOException("No catalogues")
         InfoPage(rows = (brainz.orEmpty()+other.orEmpty()).distinctBy { it.uid }, partial = brainz == null || other == null)
+    }
+
+    override suspend fun portrait(uid: String): PortraitBytes? {
+        if (!uid.startsWith("artist:mb:") || !musicId.matches(uid)) return null
+        val data = mb("artist/" + uid.substringAfterLast(':'), "inc" to "url-rels")
+        val id = data.related("wikidata").substringAfterLast('/').takeIf { it.matches(Regex("Q[1-9][0-9]*")) } ?: return null
+        // A full artist entity can contain thousands of unrelated statements and localizations.
+        val wiki = get("https://www.wikidata.org/w/api.php", "action" to "wbgetclaims", "format" to "json",
+            "entity" to id, "property" to "P18")
+        val filename = wikidataPortrait(wiki) ?: return null
+        val reply = get("https://commons.wikimedia.org/w/api.php", "action" to "query", "format" to "json",
+            "formatversion" to "2", "titles" to "File:$filename", "prop" to "imageinfo", "iiprop" to "url|extmetadata",
+            "iiurlwidth" to "500", "iiextmetadatafilter" to "Artist|LicenseShortName")
+        val file = reply.sub("query")["pages"].objects().singleOrNull() ?: return null
+        val image = file["imageinfo"].objects().firstOrNull() ?: return null
+        val source = image.text("descriptionurl").toHttpUrlOrNull()?.takeIf { it.isHttps && it.host == "commons.wikimedia.org" }
+            ?: return null
+        val thumb = image.text("thumburl").ifBlank { image.text("url") }.toHttpUrlOrNull()
+            ?.takeIf { it.isHttps && it.port == 443 && it.host == "upload.wikimedia.org" && it.encodedPath.startsWith("/wikipedia/commons/") }
+            ?: return null
+        val fields = image.sub("extmetadata")
+        val author = android.text.Html.fromHtml(fields.sub("Artist").text("value").take(4096),
+            android.text.Html.FROM_HTML_MODE_COMPACT).toString().trim().take(256)
+        val license = fields.sub("LicenseShortName").text("value").take(80)
+        if (license.isBlank()) return null
+        if (!allowed()) throw CancellationException("Offline")
+        val bytes = http.consume(Request.Builder().url(thumb)
+            .header("User-Agent", "Semplice/" + BuildConfig.VERSION_NAME + " (https://github.com/hair-0/Semplice)").build()) {
+            if (!it.isSuccessful || it.body.contentType()?.type != "image" || it.body.source().request(1_048_577))
+                throw IOException("Portrait unavailable")
+            it.body.bytes()
+        }
+        return PortraitBytes(bytes, PhotoCredit(author, license, source.toString()))
     }
 
     override suspend fun details(item: InfoEntry): InfoPage {

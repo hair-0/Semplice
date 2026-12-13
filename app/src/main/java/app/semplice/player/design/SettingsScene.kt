@@ -183,7 +183,7 @@ internal fun SettingsScene(
                     Glyph.Language, "setting-language") { choosingLanguage = true }
                 SettingRow(stringResource(R.string.import_audio), stringResource(R.string.settings_import_summary),
                     Glyph.Import, "setting-import", onClick = onImport)
-                SettingRow(stringResource(R.string.song_language), stringResource(R.string.linked_language_hint), Glyph.SongLanguage, "song-languages") { choosingText = true }
+                SettingRow(stringResource(R.string.song_language), stringResource(R.string.independent_language_hint), Glyph.SongLanguage, "song-languages") { choosingText = true }
                 SettingsGroup(R.string.sharing_playback) {
                 AppearanceHeading(stringResource(R.string.share_default))
                 Row { app.semplice.player.data.ShareMode.entries.forEach { mode ->
@@ -359,12 +359,12 @@ internal fun SettingRow(
     title: String, detail: String?, icon: Glyph, tag: String, enabled: Boolean = true, onClick: (() -> Unit)?,
 ) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = if (detail == null) 56.dp else 68.dp)
+        Modifier.fillMaxWidth().heightIn(min = ((if (detail == null) 56.dp else 68.dp) * LocalSectionScale.current).coerceAtLeast(48.dp))
             .then(if (onClick == null) Modifier else Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick))
-            .testTag(tag).padding(horizontal = 16.dp, vertical = 8.dp),
+            .testTag(tag).padding(horizontal = 16.dp, vertical = 8.dp * LocalSectionScale.current),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        GlyphIcon(icon, tint = if (enabled) MaterialTheme.colors.onSurface else supportingColor(), size = 22.dp)
+        GlyphIcon(icon, tint = if (enabled) MaterialTheme.colors.onSurface else supportingColor(), size = 22.dp * LocalSectionScale.current)
         Column(Modifier.weight(1f).padding(start = 16.dp, end = 12.dp)) {
             Text(title, style = MaterialTheme.typography.body1)
             if (detail != null) Text(detail, color = supportingColor(), style = MaterialTheme.typography.body2)
@@ -377,9 +377,9 @@ internal fun SettingRow(
 @Composable
 internal fun SwitchRow(title: String, detail: String?, checked: Boolean, enabled: Boolean, tag: String, change: (Boolean) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = if (detail == null) 56.dp else 68.dp)
+        Modifier.fillMaxWidth().heightIn(min = ((if (detail == null) 56.dp else 68.dp) * LocalSectionScale.current).coerceAtLeast(48.dp))
             .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = change)
-            .testTag(tag).padding(horizontal = 16.dp, vertical = 8.dp),
+            .testTag(tag).padding(horizontal = 16.dp, vertical = 8.dp * LocalSectionScale.current),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) {

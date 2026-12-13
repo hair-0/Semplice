@@ -217,7 +217,10 @@ class ReliabilityDeviceTest {
             "playerConfig":{"mediaCommonConfig":{"mediaUstreamerRequestConfig":{"videoPlaybackUstreamerConfig":"AA=="}}}}""").jsonObject
         try {
             val source = PublicSabr(context, graph.diagnostics, http)
-            val received = withTimeout(30000) { source.audio(id, player, "1.0") }
+            // Software-only emulators can spend over 30 s starting Chromium on a cold system.
+            val timeoutMs = InstrumentationRegistry.getArguments().getString("sabrTestTimeoutMs")
+                ?.toLongOrNull()?.coerceIn(30_000L, 180_000L) ?: 30_000L
+            val received = withTimeout(timeoutMs) { source.audio(id, player, "1.0") }
             assertEquals(2, requests)
             val expected = instrumentation.context.assets.open("audio/qa.m4a").use { it.readBytes() }
             assertArrayEquals(expected, requireNotNull(received.localAudio).readBytes())
@@ -242,7 +245,7 @@ class ReliabilityDeviceTest {
                         .header("Location", location).body("".toResponseBody()).build()
                 }.build()
                 val error = runCatching {
-                    withTimeout(30_000) { PublicSabr(context, graph.diagnostics, reject).audio(id, player, "1.0") }
+                    withTimeout(timeoutMs) { PublicSabr(context, graph.diagnostics, reject).audio(id, player, "1.0") }
                 }.exceptionOrNull()
                 assertEquals(expectedIssue, (error as PluginFailure).issue)
                 assertEquals(1, attempts)

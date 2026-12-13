@@ -298,6 +298,26 @@ class PlayerSmokeTest {
         } finally { compose.mainClock.autoAdvance = true }
     }
 
+    @Test fun draggingFromAnUnselectedTabCommitsTheFingerDestinationOnlyOnRelease() {
+        waitForTag("bottom-tab-strip")
+        val strip = compose.onNodeWithTag("bottom-tab-strip")
+        strip.performTouchInput {
+            val segment = width / 4f
+            down(Offset(segment * 1.8f, height / 2f))
+            moveTo(Offset(segment * 2.25f, height / 2f))
+        }
+        compose.onNodeWithTag("tab-Songs").assertIsSelected()
+        strip.performTouchInput { up() }
+        compose.onNodeWithTag("tab-Search").assertIsSelected()
+        strip.performTouchInput {
+            val segment = width / 4f
+            down(Offset(segment * 3.5f, height / 2f))
+            moveTo(Offset(segment * .5f, height / 2f))
+            cancel()
+        }
+        compose.onNodeWithTag("tab-Search").assertIsSelected()
+    }
+
     private fun dragFromSongsToSearch() {
         val strip = compose.onNodeWithTag("bottom-tab-strip")
         strip.performTouchInput {
@@ -429,7 +449,12 @@ class PlayerSmokeTest {
             }
             assertEquals(LibraryCategory.ALBUMS, runBlocking { graph.settings.settings.first().libraryOrder.first() })
             compose.onNodeWithTag("library-edit-tabs").performClick()
-            compose.onNodeWithTag("category-up-ARTISTS").performClick()
+            compose.onNodeWithTag("category-up-ARTISTS").assertDoesNotExist()
+            compose.onNodeWithTag("category-down-ARTISTS").assertDoesNotExist()
+            val actions = compose.onNodeWithTag("category-drag-ARTISTS").fetchSemanticsNode()
+                .config[SemanticsActions.CustomActions]
+            val moveUp = actions.single { it.label == context.getString(R.string.move_up) }
+            compose.runOnIdle { assertTrue(moveUp.action()) }
             assertEquals(LibraryCategory.ALBUMS, runBlocking { graph.settings.settings.first().libraryOrder.first() })
             compose.onNodeWithText(context.getString(R.string.cancel)).performClick()
             assertEquals(LibraryCategory.ALBUMS, runBlocking { graph.settings.settings.first().libraryOrder.first() })
@@ -878,6 +903,46 @@ class PlayerSmokeTest {
                 graph.settings.editVisual { it.copy(inlineShortcuts = previousLayout) }
                 graph.db.history().remove(id)
             }
+        }
+    }
+
+    @Test fun coverShapeSpectrumAndTimerRemainIndependent() {
+        val player = connect()
+        val saved = runBlocking { graph.settings.settings.first().visual }
+        fun visual() = runBlocking { graph.settings.settings.first().visual }
+        val id = trackId(fixture("qa.wav", "audio/wav"))
+        try {
+            runBlocking {
+                graph.settings.editVisual {
+                    it.copy(coverPresentation = app.semplice.player.data.CoverPresentation.STATIC,
+                        playerRoundCover = false, roundCover = false, staticSpectrum = false, vinylSpectrum = false)
+                }
+            }
+            waitForTag("track:$id")
+            compose.onNodeWithTag("track:$id").performClick()
+            waitPlaying(player, id)
+            compose.runOnIdle { player.pause() }
+            waitForTag("open-full-player")
+            compose.onNodeWithTag("open-full-player").performClick()
+            waitForTag("player-cover")
+            compose.onNodeWithTag("player-cover").performClick()
+            waitForTag("large-cover-round-true")
+            compose.onNodeWithTag("cover-mode-SPECTRUM").assertDoesNotExist()
+            compose.onNodeWithTag("large-cover-round-true").performClick()
+            compose.waitUntil(5000) { visual().playerCoverIsRound }
+            assertTrue(!visual().roundCover)
+            compose.onNodeWithTag("cover-spectrum").performClick()
+            waitForTag("spectrum-options")
+            compose.onNodeWithTag("cover-mode-VINYL").performClick()
+            compose.waitUntil(5000) { visual().coverPresentation == app.semplice.player.data.CoverPresentation.VINYL }
+            assertTrue(visual().staticSpectrum && !visual().vinylSpectrum)
+            compose.onNodeWithTag("cover-done").performClick()
+            // The whole cover is one accessibility action. The tonearm is drawn inside it.
+            compose.onNodeWithTag("vinyl-tonearm", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithTag("player-timer").assertIsDisplayed().performClick()
+            compose.onNodeWithText(context.getString(R.string.sleep_end)).assertIsDisplayed()
+        } finally {
+            runBlocking { graph.settings.editVisual { saved } }
         }
     }
 

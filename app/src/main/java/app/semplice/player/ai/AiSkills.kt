@@ -8,7 +8,11 @@ import kotlinx.serialization.json.putJsonArray
 
 internal sealed class CatalogSkill(val task: AiTask, val instruction: String) {
     suspend fun run(track: Track, lookup: MusicLookup, answer: suspend (String, String) -> String): MusicCandidate? {
-        val candidates = lookup.candidates(track, task).take(12)
+        return select(track, lookup.candidates(track, task), answer)
+    }
+
+    suspend fun select(track: Track, found: List<MusicCandidate>, answer: suspend (String, String) -> String): MusicCandidate? {
+        val candidates = found.take(12)
         if (candidates.isEmpty()) return null
         val payload = buildJsonObject {
             put("track", fields(TrackTags(track.title, track.artist, track.album), track.durationMs))

@@ -135,6 +135,11 @@ internal class LyricsChanged : IOException("Lyrics changed since preview")
 internal class LyricsStore(private val app: Context, private val documentFor: suspend (String) -> Uri? = { null },
     private val audioFor: suspend (String) -> Uri? = { null }) {
     val revision = MutableStateFlow(0)
+    internal var onLanguageChanged: (String) -> Unit = {}
+    private fun changed(id: String) {
+        onLanguageChanged(id)
+        revision.update { it + 1 }
+    }
     private val writes = kotlinx.coroutines.sync.Mutex()
     private val resolver get() = app.contentResolver
     private val directory get() = File(app.filesDir, "track-lyrics")
@@ -218,23 +223,24 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { false }
         }
-        revision.update { it + 1 }
+        changed(id)
         mirrored
     }
 
     suspend fun companionLanguage(id: String, target: TextLanguage): Pair<String, List<LyricLine>>? = withContext(Dispatchers.IO) {
         val doc = documentFor(id) ?: return@withContext null
         val names = when (target) {
-            TextLanguage.CHINESE -> listOf("zh", "zh-Hans", "zh-Hant", "ja-zh", "en-zh")
-            TextLanguage.JAPANESE -> listOf("ja")
+            TextLanguage.CHINESE -> listOf("zh", "zh-Hans", "zh-Hant", "ja-zh", "en-zh", "ko-zh",
+                "ja-zh-Hans", "ja-zh-Hant", "en-zh-Hans", "en-zh-Hant", "ko-zh-Hans", "ko-zh-Hant")
             TextLanguage.ORIGINAL -> return@withContext null
+            else -> listOf(target.code)
         }
         for ((name, version) in lyricVersions(doc, names)) {
             val bytes = try { resolver.openInputStream(version)?.use(::readBounded) }
                 catch (_: IOException) { null } ?: continue
             val lines = parseBytes(bytes)
             // Never mistake the original half of an exported bilingual edition for its translation.
-            if (name?.endsWith("-zh") == true && lines.none { !it.translation.isNullOrBlank() }) continue
+            if (name?.contains("-zh") == true && lines.none { !it.translation.isNullOrBlank() }) continue
             if (lines.isNotEmpty()) {
                 val title = Regex("""(?im)^\[ti:([^\]\r\n]{1,250})]""").find(bytes.decodeToString())?.groupValues?.get(1).orEmpty()
                 return@withContext title to lines
@@ -244,7 +250,8 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
     }
 
     suspend fun exportVersion(id: String, lines: List<LyricLine>, suffix: String, title: String, fallback: Uri? = null): Boolean = withContext(Dispatchers.IO) {
-        require(suffix in setOf("ja", "ja-zh", "en-zh", "zh", "zh-Hans", "zh-Hant", "original") && validLyricDraft(lines))
+        require(Regex("(?:original|[a-z]{2,3}(?:-Hans|-Hant)?)(?:-(?:original|[a-z]{2,3}(?:-Hans|-Hant)?))?")
+            .matches(suffix) && validLyricDraft(lines))
         val safeTitle = title.filter { it != ']' && !it.isISOControl() }.take(250)
         val bytes = "[ti:$safeTitle]\n".encodeToByteArray() + portableLyrics(lines)
         require(bytes.size <= MAX_LRC)
@@ -253,7 +260,7 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
             val out = fallback ?: doc?.let { siblingLyrics(it, true, suffix) } ?: return@withLock false
             val previous = resolver.openInputStream(out)?.use(::readBounded) ?: return@withLock false
             replaceSidecar(out, previous, bytes)
-            revision.update { it + 1 }
+            changed(id)
             true
         }
     }
@@ -319,7 +326,7 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
         }
     }
 
-    suspend fun clear(id: String) = withContext(Dispatchers.IO) { writes.withLock { file(id).delete(); revision.update { it + 1 } } }
+    suspend fun clear(id: String) = withContext(Dispatchers.IO) { writes.withLock { file(id).delete(); changed(id) } }
 
     private fun file(id: String) = AtomicFile(File(directory, MessageDigest.getInstance("SHA-256")
         .digest(id.toByteArray()).joinToString("") { "%02x".format(it) } + ".lrc"))

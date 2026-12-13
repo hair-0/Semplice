@@ -12,6 +12,7 @@ import android.system.Os
 import android.system.OsConstants
 import android.util.AtomicFile
 import com.kyant.taglib.TagLib
+import com.kyant.taglib.Picture
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
@@ -33,11 +34,37 @@ internal data class FileTagInfo(val name: String, val format: String, val size: 
 internal enum class TagWriteFailure { UNSUPPORTED, WRONG_FILE, FILE_CHANGED, WRITE_FAILED, RECOVERY }
 internal class TagWriteException(val failure: TagWriteFailure, cause: Throwable? = null) : IOException(failure.name, cause)
 
+/** A change to the actual picture set invalidates an open replacement preview. */
+private fun artworkStamp(pictures: Array<out Picture>): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    for (picture in pictures) {
+        digest.update(picture.pictureType.toByteArray())
+        digest.update(MessageDigest.getInstance("SHA-256").digest(picture.data))
+    }
+    return digest.digest().toHexString()
+}
+
+internal fun replaceFront(pictures: Array<out Picture>, front: Picture): Array<Picture> {
+    // MP4 covr can return an untyped picture. Preserve named back covers, leaflets and other images.
+    val old = pictures.indexOfFirst { it.pictureType.equals("Front Cover", true) }.takeIf { it >= 0 }
+        ?: pictures.indexOfFirst { it.pictureType.isBlank() || it.pictureType.equals("Other", true) }
+    return (listOf(front) + pictures.filterIndexed { i, _ -> i != old }).toTypedArray()
+}
+
 /** Only touches an audio file after the user explicitly requests a tag write. */
 internal class FileTags(private val context: Context, private val afterWrite: () -> Unit = {}) {
     private val resolver: ContentResolver get() = context.contentResolver
     private val lock = Mutex()
     var onCommitted: (suspend (String, TrackTags, Set<String>?) -> Unit)? = null
+
+    internal suspend fun pictureStamp(track: Track): String? = withContext(Dispatchers.IO) {
+        try {
+            val source = resolver.openFileDescriptor(Uri.parse(track.uri), "r") ?: return@withContext null
+            artworkStamp(TagLib.getPictures(source.detachFd()).orEmpty())
+        } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+        catch (_: Exception) { null }
+        catch (_: LinkageError) { null }
+    }
 
     suspend fun discardPreparations() = withContext(Dispatchers.IO) { lock.withLock {
         File(context.filesDir, "tag-writes").listFiles().orEmpty().forEach { dir ->
@@ -99,7 +126,7 @@ internal class FileTags(private val context: Context, private val afterWrite: ()
     }
 
     suspend fun write(track: Track, target: Uri, tags: TrackTags, year: Int? = null, trackNumber: Int? = null, cover: ByteArray? = null,
-        textFields: Set<String>? = null, holdPlayback: suspend () -> Unit) =
+        textFields: Set<String>? = null, replaceArtwork: String? = null, holdPlayback: suspend () -> Unit) =
         withContext(Dispatchers.IO) {
             lock.withLock {
                 if (!sameFile(track, target)) throw TagWriteException(TagWriteFailure.WRONG_FILE)
@@ -121,7 +148,7 @@ internal class FileTags(private val context: Context, private val afterWrite: ()
                     journal.write(PendingWrite(ext, "", "", preparing = true, target = target.toString()))
                     val originalHash = copySource(target, original)
                     original.copyTo(candidate, overwrite = true)
-                    updateCandidate(candidate, tags, year, trackNumber, cover, textFields)
+                    updateCandidate(candidate, tags, year, trackNumber, cover, textFields, replaceArtwork)
                     val candidateHash = candidate.inputStream().use { it.sha256() }
                     currentCoroutineContext().ensureActive()
                     withContext(NonCancellable) {
@@ -210,7 +237,8 @@ internal class FileTags(private val context: Context, private val afterWrite: ()
         }
     }
 
-    private fun updateCandidate(file: File, tags: TrackTags, year: Int?, trackNumber: Int?, cover: ByteArray?, textFields: Set<String>?) {
+    private fun updateCandidate(file: File, tags: TrackTags, year: Int?, trackNumber: Int?, cover: ByteArray?, textFields: Set<String>?,
+        replaceArtwork: String?) {
         fun read() = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).let {
             TagLib.getMetadata(it.detachFd(), false)?.propertyMap
         } ?: throw TagWriteException(TagWriteFailure.UNSUPPORTED)
@@ -228,13 +256,24 @@ internal class FileTags(private val context: Context, private val afterWrite: ()
         }
         if (cover != null) {
             fun pictures() = TagLib.getPictures(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).detachFd()).orEmpty()
-            if (pictures().isEmpty()) {
-                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                android.graphics.BitmapFactory.decodeByteArray(cover, 0, cover.size, bounds)
-                val mime = bounds.outMimeType ?: throw TagWriteException(TagWriteFailure.UNSUPPORTED)
-                val picture = com.kyant.taglib.Picture(cover, "", "Front Cover", mime)
-                if (!TagLib.savePictures(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_WRITE).detachFd(), arrayOf(picture)) ||
-                    pictures().none { it.data.contentEquals(cover) }) throw TagWriteException(TagWriteFailure.WRITE_FAILED)
+            val original = pictures()
+            if (if (replaceArtwork == null) original.isNotEmpty() else artworkStamp(original) != replaceArtwork)
+                throw TagWriteException(TagWriteFailure.FILE_CHANGED)
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeByteArray(cover, 0, cover.size, bounds)
+            val mime = bounds.outMimeType ?: throw TagWriteException(TagWriteFailure.UNSUPPORTED)
+            val next = replaceFront(original, Picture(cover, "", "Front Cover", mime))
+            if (!TagLib.savePictures(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_WRITE).detachFd(), next))
+                throw TagWriteException(TagWriteFailure.WRITE_FAILED)
+            val verified = pictures()
+            val primary = verified.firstOrNull { it.pictureType.equals("Front Cover", true) } ?: verified.firstOrNull()
+            if (verified.size != next.size || primary?.data?.contentEquals(cover) != true)
+                throw TagWriteException(TagWriteFailure.WRITE_FAILED)
+            val remaining = verified.toMutableList()
+            next.forEach { picture ->
+                val match = remaining.indexOfFirst { it.data.contentEquals(picture.data) }
+                if (match < 0) throw TagWriteException(TagWriteFailure.WRITE_FAILED)
+                remaining.removeAt(match)
             }
         }
         val after = read()

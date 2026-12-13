@@ -207,6 +207,8 @@ class SettingsRepository(context: Context) {
     private val backupFlags get() = listOf(glassKey, dynamicKey, alphabetKey, writeTagsKey, youtubeKey, bilibiliKey, recordHistoryKey, startupUpdatesKey, historyShortcutKey, downloadsShortcutKey, authorKey, coverKey, infoEnabledKey, lookupKey, longPressKey, queueNumbersKey)
     private val backupStrings get() = listOf(themeKey, dayKey, nightKey, accentKey, launcherIconKey, fontKey, cornersKey, presetsKey, workflowKey, visualKey, defaultKey, hiddenLyricsKey, modulesKey, hiddenModulesKey, orderKey, hiddenLibraryKey, shareKey, lightBackgroundKey, darkBackgroundKey)
     private val backupNumber get() = listOf(scaleKey)
+    private val restoreUserKey = stringPreferencesKey("pending_delta_restore")
+    internal suspend fun pendingUserPreferences() = store.data.first()[restoreUserKey]
     private val pendingProfiles = stringPreferencesKey("pending_profile_restore")
     internal suspend fun pendingProfiles() = store.data.first()[pendingProfiles]
     private val restoreLocaleKey = stringPreferencesKey("pending_locale_restore")
@@ -214,7 +216,7 @@ class SettingsRepository(context: Context) {
     private val restoreEffectsKey = stringPreferencesKey("pending_effects_restore")
     internal suspend fun pendingEffects() = store.data.first()[restoreEffectsKey]
     internal suspend fun finishRestore() {
-        store.edit { it.remove(pendingProfiles); it.remove(restoreLocaleKey); it.remove(restoreEffectsKey); it.remove(restoreInfoKey) }
+        store.edit { it.remove(pendingProfiles); it.remove(restoreUserKey); it.remove(restoreLocaleKey); it.remove(restoreEffectsKey); it.remove(restoreInfoKey) }
     }
 
     internal suspend fun exportValues(): Map<String, String> {
@@ -244,9 +246,10 @@ class SettingsRepository(context: Context) {
         val value = decode(temp)
         return value.snapshot().files + value.themePresets.flatMap { it.style.files }
     }
-    internal suspend fun restoreValues(data: Map<String, String>, profiles: String, locale: String?, effects: String? = null, associations: String? = null) {
+    internal suspend fun restoreValues(data: Map<String, String>, profiles: String, locale: String?, effects: String? = null, associations: String? = null, userPreferences: String? = null) {
         store.edit {
             putBackup(it, data); it[pendingProfiles] = profiles
+            if (userPreferences == null) it.remove(restoreUserKey) else it[restoreUserKey] = userPreferences
             if (associations == null) it.remove(restoreInfoKey) else it[restoreInfoKey] = associations
             // Network grants are device-local. A restore never grants consent.
             it.remove(infoNetworkKey)
@@ -285,13 +288,18 @@ class SettingsRepository(context: Context) {
         fontPercent = (values[scaleKey] ?: 100).coerceIn(80, 150),
         corners = CornerChoice.entries.firstOrNull { it.name == values[cornersKey] } ?: CornerChoice.STANDARD,
         themePresets = decodePresets(values[presetsKey]),
-        visual = (values[visualKey]?.let { runCatching { themeJson.decodeFromString<VisualStyle>(it) }.getOrNull() } ?: VisualStyle()).let {
+        visual = (values[visualKey]?.let { runCatching { themeJson.decodeFromString<VisualStyle>(it) }.getOrNull() } ?: VisualStyle()).normalizedCoverStyle().let {
             if (it.material == null && values[glassKey] == false) it.copy(material = SurfaceMaterial.SOLID) else it
         },
         hiddenLyricSources = (values[hiddenLyricsKey] ?: "QQ").split(',').filter(String::isNotEmpty).toSet(),
         lyricsEnabled = values[lookupKey] ?: false,
         infoEnabled = values[infoEnabledKey] ?: true,
-        infoNetwork = values[infoNetworkKey] ?: "ASK",
+        // The earlier permission covered manually opened profiles only, not visible artist photos.
+        infoNetwork = when (values[infoNetworkKey]) {
+            "ALLOW_IMAGES" -> "ALLOW"
+            "DENY" -> "DENY"
+            else -> "ASK"
+        },
         longPress = values[longPressKey] ?: true,
         queueNumbers = values[queueNumbersKey] ?: true,
         defaultLibrary = LibraryCategory.entries.find { it.name == values[defaultKey] } ?: LibraryCategory.PLAYLISTS,
@@ -374,7 +382,7 @@ class SettingsRepository(context: Context) {
             rows.map { encoded ->
                 val row = themeJson.decodeFromJsonElement(ThemePreset.serializer(), encoded)
                 val saved = encoded.jsonObject["style"]?.jsonObject?.get("visual")?.jsonObject
-                val style = row.style.visual
+                val style = row.style.visual.normalizedCoverStyle()
                 row.copy(style = row.style.copy(visual = style.copy(
                     inlineShortcuts = if (saved?.containsKey("inlineShortcuts") == true) style.inlineShortcuts else false,
                     cards = if (saved?.get("cards")?.jsonObject?.containsKey("material") == true) style.cards
@@ -407,7 +415,7 @@ class SettingsRepository(context: Context) {
         }
     }
     internal suspend fun setInfoEnabled(value: Boolean) { store.edit { it[infoEnabledKey] = value } }
-    internal suspend fun setInfoNetwork(value: Boolean) { store.edit { it[infoNetworkKey] = if (value) "ALLOW" else "DENY" } }
+    internal suspend fun setInfoNetwork(value: Boolean) { store.edit { it[infoNetworkKey] = if (value) "ALLOW_IMAGES" else "DENY" } }
     suspend fun setLyricsEnabled(value: Boolean) { store.edit { it[lookupKey] = value } }
     suspend fun setLongPress(value: Boolean) { store.edit { it[longPressKey] = value } }
     suspend fun setQueueNumbers(value: Boolean) { store.edit { it[queueNumbersKey] = value } }

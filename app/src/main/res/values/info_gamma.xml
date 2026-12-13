@@ -2,8 +2,8 @@
     <string name="info_title">Music encyclopedia</string>
     <string name="info_summary">Artist profiles, new releases and multilingual library links.</string>
     <string name="info_network">Online music profiles</string>
-    <string name="info_grant_hint">Only fetch the profile you open. Turn off to revoke access.</string>
-    <string name="info_consent">When you open or refresh a profile, Semplice can send its artist name, album name or identifier to MusicBrainz, Wikidata and Apple Music. Audio, paths and the rest of your library stay on this device. Results are cached for 24 hours. You can revoke access in Plugin management.</string>
+    <string name="info_grant_hint">Fetch opened profiles and photos of identified artists on screen. Turn off to revoke access.</string>
+    <string name="info_consent">Semplice can send artist names, album names and identifiers to MusicBrainz, Wikidata and Apple Music for the profiles you open. For identified artists on screen it can also use IDs to look up photos from Wikimedia Commons. Your audio and file paths stay on this device. Results are cached for 24 hours. You can revoke access in Plugin management.</string>
     <string name="info_allow">Allow lookups</string>
     <string name="info_offline">Stay offline</string>
     <string name="info_offline_action">Offline · Enable online lookups</string>

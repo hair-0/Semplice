@@ -1,17 +1,13 @@
 package app.semplice.player.design
 
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.DropdownMenuItem
 import androidx.compose.material.MaterialTheme
 import app.semplice.player.design.ScriptText as Text
@@ -28,6 +24,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -100,27 +99,14 @@ internal fun ListOrderButton(model: MainViewModel, scope: String, order: TrackOr
 private fun EditListOrder(initial: List<OrderRow>, ranks: Map<String, ListRank>, close: () -> Unit,
     apply: (List<String>) -> Unit) {
     var draft by remember(initial) { mutableStateOf(initial) }
-    fun move(row: OrderRow, steps: Int) {
-        val from = draft.indexOf(row)
-        if (from < 0) return
-        val pinned = ranks[row.id]?.pinned == true
-        val sameGroup = draft.indices.filter { (ranks[draft[it].id]?.pinned == true) == pinned }
-        val wanted = sameGroup[(sameGroup.indexOf(from) + steps).coerceIn(sameGroup.indices)]
-        if (from != wanted) draft = draft.toMutableList().apply { removeAt(from); add(wanted, row) }
-    }
     GlassAlert(onDismissRequest = close, title = { Text(stringResource(R.string.sort_edit_order)) },
         text = {
-            TrackedColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp)) {
-                items(draft, key = { it.id }) { row ->
-                    Row(Modifier.height(52.dp), verticalAlignment = Alignment.CenterVertically) {
-                        DragOrderHandle(row.id, 52.dp) { move(row, it) }
-                        if (ranks[row.id]?.pinned == true) GlyphIcon(Glyph.Pin, size = 14.dp)
-                        Text(row.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        GlyphButton(Glyph.Up, stringResource(R.string.move_earlier), { move(row, -1) })
-                        GlyphButton(Glyph.ArrowDown, stringResource(R.string.move_later), { move(row, 1) })
-                    }
-                }
-                if (draft.isEmpty()) item { Text(stringResource(R.string.empty_library)) }
+            if (draft.isEmpty()) Text(stringResource(R.string.empty_library))
+            else ReorderList(draft, { draft = it }, Modifier.fillMaxWidth().heightIn(max = 380.dp),
+                PaddingValues(0.dp), label = { it.title }, itemKey = { it.id }, handlePrefix = "drag-order:",
+                allowed = { a, b -> (ranks[a.id]?.pinned == true) == (ranks[b.id]?.pinned == true) }) { row ->
+                if (ranks[row.id]?.pinned == true) GlyphIcon(Glyph.Pin, size = 14.dp)
+                Text(row.title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         },
         confirmButton = { TextButton({ apply(draft.map { it.id }) }, enabled = draft.isNotEmpty()) {
@@ -130,10 +116,17 @@ private fun EditListOrder(initial: List<OrderRow>, ranks: Map<String, ListRank>,
 }
 
 @Composable
-internal fun DragOrderHandle(key: String, rowHeight: Dp, onDrop: (Int) -> Unit) {
+internal fun DragOrderHandle(key: String, rowHeight: Dp, canMoveUp: Boolean, canMoveDown: Boolean, onDrop: (Int) -> Unit) {
     val drop by rememberUpdatedState(onDrop)
     var dragging by remember(key) { mutableStateOf(false) }
-    Box(Modifier.size(40.dp, 48.dp).testTag("drag-order:$key").pointerInput(key, rowHeight) {
+    val up = stringResource(R.string.move_up)
+    val down = stringResource(R.string.move_down)
+    Box(Modifier.size(48.dp).testTag("drag-order:$key").semantics(mergeDescendants = true) {
+        customActions = buildList {
+            if (canMoveUp) add(CustomAccessibilityAction(up) { drop(-1); true })
+            if (canMoveDown) add(CustomAccessibilityAction(down) { drop(1); true })
+        }
+    }.focusable().pointerInput(key, rowHeight) {
         var delta = 0f
         detectDragGestures(onDragStart = { dragging = true; delta = 0f },
             onDragEnd = { dragging = false; drop((delta / rowHeight.toPx()).roundToInt()) },
@@ -147,15 +140,6 @@ internal fun DragOrderHandle(key: String, rowHeight: Dp, onDrop: (Int) -> Unit) 
 @Composable
 internal fun PinMenuItem(pinned: Boolean, click: () -> Unit) {
     DropdownMenuItem(click) { Text(stringResource(if (pinned) R.string.unpin_item else R.string.pin_item)) }
-}
-
-@Composable
-internal fun coverPicker(model: MainViewModel, id: String): () -> Unit {
-    val latest by rememberUpdatedState(id)
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) model.changeCover(latest, uri)
-    }
-    return { picker.launch(arrayOf("image/*")) }
 }
 
 @Composable

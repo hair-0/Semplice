@@ -124,8 +124,20 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
             tab == Tab.Search && discoverPage != null -> StylePage.TOOLS
             else -> when (tab) { Tab.Songs -> StylePage.SONGS; Tab.Library -> StylePage.LIBRARY; Tab.Search -> StylePage.EXPLORE; Tab.Settings -> StylePage.SETTINGS }
         }
-        val wallpaper = preferences.background(if (dark) ThemePack.DARK else ThemePack.LIGHT, stylePage)
-        val wallpaperLayers = rememberWallpaperLayers(wallpaper, setOfNotNull(app.semplice.player.data.SurfaceMaterial.LIQUID, preferences.material, preferences.visual.cards.material,
+        val pack = if (dark) ThemePack.DARK else ThemePack.LIGHT
+        val wallpaper = preferences.background(pack, stylePage)
+        val pageWallpapers = remember(pack, preferences.lightBackground, preferences.darkBackground,
+            preferences.visual.wallpapers, discoverPage != null) {
+            Tab.entries.map { destination ->
+                preferences.background(pack, when (destination) {
+                    Tab.Songs -> StylePage.SONGS
+                    Tab.Library -> StylePage.LIBRARY
+                    Tab.Search -> if (discoverPage == null) StylePage.EXPLORE else StylePage.TOOLS
+                    Tab.Settings -> StylePage.SETTINGS
+                })
+            }
+        }
+        val wallpaperLayers = rememberWallpaperLayers(wallpaper ?: pageWallpapers.firstOrNull { it != null }, setOfNotNull(app.semplice.player.data.SurfaceMaterial.LIQUID, preferences.material, preferences.visual.cards.material,
             preferences.visual.history?.material, preferences.visual.downloads?.material))
         val managePlugins = {
             pluginsOpenedFromSearch = true
@@ -206,7 +218,9 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
             LocalEditTrack provides { id -> metadataId = id; expandedQueue = false }) {
             Box(Modifier.fillMaxSize().imePadding().windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))) {
                 Box(Modifier.fillMaxSize().then(capturedLayer)) {
-                    Wallpaper(model.themeImages, wallpaper, dark, Modifier.matchParentSize().then(wallpaperLayers.source()))
+                    ScreenWallpaper(model.themeImages, wallpaper, pageWallpapers, dark, pager,
+                        !expandedPlayer && !infoVisible && metadataId == null, motion,
+                        Modifier.matchParentSize().then(wallpaperLayers.source()))
                     if (nestedPage && LocalGlassEnabled.current) {
                         Box(Modifier.matchParentSize().background(MaterialTheme.colors.surface.copy(alpha = .17f)))
                     }
@@ -244,6 +258,7 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                                 alpha = .55f + .45f * entrance.value
                             }) {
                             states.SaveableStateProvider(screenKey) {
+                                SectionDensity(shown, model) {
                                 when (shown) {
                                     Tab.Songs -> when (songsPage) {
                                         SongsPage.HISTORY -> HistoryScene(model, bottomSpace, onBack)
@@ -286,6 +301,7 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                                         DiscoverModule.STATS -> StatisticsScene(model, bottomSpace, onBack)
                                         DiscoverModule.LYRICS, DiscoverModule.AI -> TrackToolScene(module, model, now, bottomSpace, onBack, managePlugins)
                                     }
+                                }
                                 }
                             }
                             }

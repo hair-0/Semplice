@@ -27,6 +27,7 @@ import app.semplice.player.sources.MusicSource
 
 @Database(
     entities = [
+        app.semplice.player.library.TrackLanguages::class,
         InfoEntity::class, InfoLink::class, InfoScan::class, InfoCache::class,
         Track::class, Favorite::class, Playlist::class, PlaylistEntry::class, ResumeRow::class,
         MusicSource::class, CatalogTrack::class, DownloadTask::class, MusicFolder::class, FolderAudio::class,
@@ -34,12 +35,13 @@ import app.semplice.player.sources.MusicSource
         ScanExclusion::class, ListRank::class, ListMode::class, OnlineFavorite::class, SearchRecord::class,
         PublishedDownload::class, RecordingDetails::class, WorkflowBatch::class, WorkflowItem::class, WorkflowPart::class, app.semplice.player.library.HiddenSong::class, ListeningDay::class,
     ],
-    version = 8,
+    version = 9,
 )
 abstract class SempliceDatabase : RoomDatabase() {
     internal abstract fun info(): InfoDao
     internal abstract fun listening(): ListeningDao
     abstract fun library(): LibraryDao
+    internal abstract fun languages(): app.semplice.player.library.LanguageDao
     abstract fun resume(): ResumeDao
     abstract fun catalog(): CatalogDao
     abstract fun downloads(): DownloadDao
@@ -170,5 +172,14 @@ internal val InfoMigration = object : Migration(7, 8) {
         db.execSQL("""UPDATE published_downloads SET coverState='DISABLED' WHERE EXISTS(
             SELECT 1 FROM downloads d WHERE d.sourceId=published_downloads.sourceId
             AND d.trackId=published_downloads.trackId AND d.sourceCover=0)""")
+    }
+}
+
+internal val LanguageMigration = object : Migration(8, 9) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS track_languages (
+            trackId TEXT NOT NULL PRIMARY KEY, stamp TEXT NOT NULL, titleTag TEXT NOT NULL,
+            extraTag TEXT NOT NULL, lyricTag TEXT NOT NULL, subTag TEXT NOT NULL,
+            FOREIGN KEY(trackId) REFERENCES tracks(id) ON UPDATE NO ACTION ON DELETE CASCADE)""")
     }
 }

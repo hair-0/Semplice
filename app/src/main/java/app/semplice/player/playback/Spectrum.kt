@@ -104,3 +104,60 @@ internal class SpectrumAnalyzer {
         return levels
     }
 }
+
+/**
+ * Main-thread envelope. Audio supplies 32 independent frequency bands at ~30 Hz.
+ * Display timing is continuous, even if a decoder delivers its PCM in bursts.
+ */
+internal class SpectrumEnvelope {
+    private val target = FloatArray(BAND_COUNT)
+    private val level = FloatArray(BAND_COUNT)
+    var moving = false
+        private set
+
+    fun submit(bands: FloatArray?) {
+        if (bands == null) {
+            target.fill(0f)
+        } else {
+            require(bands.size == BAND_COUNT)
+            // A narrow kernel leaves space between distinct peaks in the spectrum.
+            fun value(i: Int) = bands[i.coerceIn(0, BAND_COUNT - 1)]
+                .let { if (it.isFinite()) it.coerceIn(0f, 1f) else 0f }
+            for (i in target.indices) {
+                val peak = value(i)
+                target[i] = .7f * peak + .15f * (value(i - 1) + value(i + 1))
+            }
+        }
+        // Repeated frames during silence and sustained notes do not need to
+        // restart the frame clock once all bands have reached their targets.
+        moving = level.indices.any { level[it] != target[it] }
+    }
+
+    fun advance(dtMillis: Float) {
+        val dt = dtMillis.coerceIn(0f, 250f)
+        val attack = 1f - exp(-dt / 45f)
+        val release = 1f - exp(-dt / 180f)
+        moving = false
+        for (i in level.indices) {
+            val gap = target[i] - level[i]
+            if (abs(gap) < .001f) level[i] = target[i]
+            else {
+                level[i] += gap * if (gap > 0) attack else release
+                moving = true
+            }
+        }
+    }
+
+    /** Cubic interpolation with overshoot constrained to each adjacent band pair. */
+    fun sample(x: Float): Float {
+        val p = x.coerceIn(0f, 1f) * level.lastIndex
+        val i = p.toInt().coerceAtMost(level.lastIndex - 1)
+        val t = p - i
+        val a = level[(i - 1).coerceAtLeast(0)]
+        val b = level[i]
+        val c = level[i + 1]
+        val d = level[(i + 2).coerceAtMost(level.lastIndex)]
+        val v = b + .5f * t * ((c - a) + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)))
+        return v.coerceIn(min(b, c), max(b, c))
+    }
+}

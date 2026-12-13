@@ -145,7 +145,7 @@ private fun PlaylistList(starred: Boolean, entries: List<PlaylistSummary>, model
 }
 
 @Composable
-private fun PlaylistTab(label: String, selected: Boolean, modifier: Modifier, click: () -> Unit) {
+internal fun PlaylistTab(label: String, selected: Boolean, modifier: Modifier, click: () -> Unit) {
     val accent = LocalDecorativeAccent.current
     Box(modifier.heightIn(min = 48.dp).selectable(selected, onClick = click, role = Role.Tab),
         contentAlignment = Alignment.Center) {

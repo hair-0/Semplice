@@ -1,15 +1,12 @@
 package app.semplice.player.design
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import app.semplice.player.plugins.PublishedTranslation
 import app.semplice.player.plugins.PublishedResult
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.*
@@ -17,7 +14,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import app.semplice.player.ai.translationDestination
 import androidx.compose.ui.platform.LocalContext
@@ -29,6 +25,8 @@ import app.semplice.player.R
 import app.semplice.player.playback.*
 import app.semplice.player.sempliceGraph
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 @Composable
@@ -39,124 +37,180 @@ internal fun songTitle(id: String, original: String): String {
 }
 
 @Composable
-internal fun SongLanguageDialog(model: MainViewModel, id: String?, title: String = "", close: () -> Unit) {
-    val languages = LocalContext.current.sempliceGraph.languages
-    var selection by remember(id) { mutableStateOf(languages.own(id) ?: languages.own(null) ?: SongTextMode()) }
-    var busy by remember { mutableStateOf(false) }
+internal fun SongLanguageDialog(model: MainViewModel, id: String?, title: String = "", close: () -> Unit) = key(id, title) {
+    val languages = model.languages
+    var global by remember { mutableStateOf(id == null) }
+    var globalState by remember { mutableStateOf((languages.own(null) ?: SongTextMode()).options) }
+    var trackState by remember { mutableStateOf(id?.let { languages.mode(it).options } ?: globalState) }
+    val display = if (global) globalState else trackState
+    val selection = SongTextMode(display = display)
+    val valid = display.title != display.extraTitle && display.main != display.sub
+    var writing by remember { mutableStateOf(false) }
+    var translating by remember { mutableStateOf(false) }
+    val busy = writing || translating
     var error by remember { mutableIntStateOf(0) }
+    var export by remember { mutableStateOf<SongTextMode?>(null) }
+    var exportMenu by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    fun update(value: DisplayLanguages) {
+        if (global) globalState = value else trackState = value
+    }
     val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/plain")) { uri ->
-        if (id != null && uri != null) scope.launch {
-            try { model.exportSongLanguage(id, title, selection, uri); model.showMessage(R.string.lyric_exported) }
-            catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { error = R.string.player_lyrics_failed }
+        val requested = export
+        if (id != null && uri != null && requested != null) scope.launch {
+            try { model.exportSongLanguage(id, title, requested, uri); model.showMessage(R.string.lyric_exported) }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { error = R.string.player_lyrics_failed }
         }
     }
-    val request = if (id == null) null else translationAction(model, id, title, { busy = it }, close)
+    val request = if (id == null) null else translationAction(model, id, title) { translating = it }
     val revision by languages.revision.collectAsStateWithLifecycle()
-    val undo by produceState(false, id, title, revision) { value = id != null && languages.canUndo(id, title) }
-    GlassAlert({ if (!busy) close() }, title = { ScriptText(stringResource(R.string.song_language)) }, text = {
-        Column {
-            Text(stringResource(R.string.linked_language_hint))
-            Row(Modifier.horizontalScroll(rememberScrollState())) { TextLanguage.entries.forEach { mode ->
-                ChoicePill(stringResource(when (mode) {
-                    TextLanguage.ORIGINAL -> R.string.original_text
-                    TextLanguage.CHINESE -> R.string.language_chinese_text
-                    TextLanguage.JAPANESE -> R.string.language_japanese_text
-                }), !selection.bilingual && selection.language == mode, { selection = selection.copy(language = mode, bilingual = false) })
-            } }
-            if (id != null) ChoicePill(stringResource(R.string.bilingual_lyrics), selection.bilingual, {
-                selection = selection.copy(language = TextLanguage.ORIGINAL, bilingual = true)
-            })
-            Row(Modifier.horizontalScroll(rememberScrollState())) { ChineseForm.entries.forEach { form ->
-                ChoicePill(stringResource(when (form) {
-                    ChineseForm.ORIGINAL -> R.string.original_script
-                    ChineseForm.SIMPLIFIED -> R.string.simplified_text
-                    ChineseForm.TRADITIONAL -> R.string.traditional_text
-                }), selection.form == form, { selection = selection.copy(form = form) })
-            } }
-            if (id != null) {
-                PillAction({
-                    request?.invoke(selection.copy(language = TextLanguage.ORIGINAL, bilingual = true), true)
-                }, enabled = !busy) { ScriptText(stringResource(R.string.lookup_translation)) }
-                if (undo) TextButton({
-                    scope.launch {
-                        try {
-                            busy = true
-                            val source = model.lyrics.load(id, model.library.grantedTreeDocument(id))
-                            if (languages.undo(id, title, source.lines)) model.showMessage(R.string.translation_reverted)
-                        } catch (e: CancellationException) { throw e }
-                        catch (_: Exception) { error = R.string.lyric_changed }
-                        finally { busy = false }
-                    }
-                }, enabled = !busy) { ScriptText(stringResource(R.string.undo_translation)) }
-                TextButton({ scope.launch {
-                    try {
-                        if (model.exportSongLanguage(id, title, selection)) model.showMessage(R.string.lyric_exported)
-                        else picker.launch(title.take(100).replace('/', '_') + ".display.lrc")
-                    } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { error = R.string.player_lyrics_failed }
-                } }, enabled = !busy) { Text(stringResource(R.string.export_visible_lyrics)) }
-                TextButton({ languages.choose(id, null); close() }, enabled = !busy) { Text(stringResource(R.string.use_global)) }
-                if (selection.language != TextLanguage.ORIGINAL && !selection.bilingual) TextButton({
-                    request?.invoke(selection, false)
-                }, enabled = !busy) { Text(stringResource(R.string.translate_song)) }
+    val lyricRevision by model.lyrics.revision.collectAsStateWithLifecycle()
+    val source by produceState<LyricSheet?>(null, id, lyricRevision) {
+        if (id != null) value = model.lyrics.load(id, model.library.grantedTreeDocument(id))
+    }
+    val preview by produceState<LyricSheet?>(null, selection, revision, source) {
+        value = null
+        if (id != null) source?.let { value = languages.sheet(id, title, it, selection, rememberSource = false) }
+    }
+    val undoable by produceState<List<TextLanguage>>(emptyList(), id, selection, revision) {
+        value = if (id == null) emptyList() else display.lyricTargets.filter { it != TextLanguage.ORIGINAL &&
+            languages.canUndo(id, title, it) }
+    }
+    val cached by produceState<List<String>>(emptyList(), id, title, revision) {
+        if (id != null) value = languages.savedVersions(id, title)
+    }
+    val primary = listOf("original")
+    val extra = listOf("off", "original")
+    // Closing disposes the request scope, including on a track switch. A local file write
+    // still runs to completion so that a cancellation cannot interrupt its confirmation.
+    GlassAlert({ if (!writing) close() }, title = { ScriptText(stringResource(R.string.song_language)) }, text = {
+        LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 510.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (id != null) item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ChoicePill(stringResource(R.string.language_default), global, { if (!busy) global = true }, Modifier.weight(1f))
+                    ChoicePill(stringResource(R.string.language_one), !global, { if (!busy) global = false }, Modifier.weight(1f))
+                }
             }
-            if (busy) LinearProgressIndicator()
-            if (error != 0) Text(stringResource(error), color = MaterialTheme.colors.error)
+            item {
+                LanguageField(R.string.metadata_track_title, listOf(display.title), primary, "title-primary", enabled = !busy) {
+                    update(display.copy(title = it.single()))
+                }
+                LanguageField(R.string.language_title_2, listOf(display.extraTitle ?: "off"), extra, "title-secondary", enabled = !busy) {
+                    update(display.copy(extraTitle = it.single().takeUnless { tag -> tag == "off" }))
+                }
+                Divider()
+                LanguageField(R.string.language_lyrics_1, listOf(display.main), primary, "lyrics-primary", enabled = !busy) {
+                    update(display.copy(main = it.single()))
+                }
+                LanguageField(R.string.language_lyrics_2, listOf(display.sub ?: "off"), extra, "lyrics-secondary", enabled = !busy) {
+                    update(display.copy(sub = it.single().takeUnless { tag -> tag == "off" }))
+                }
+                if (!valid) ScriptText(stringResource(R.string.language_same), color = MaterialTheme.colors.error)
+                Divider()
+            }
+            if (id != null) {
+                item {
+                    ScriptText(stringResource(R.string.language_local), style = MaterialTheme.typography.subtitle2)
+                    ScriptText(remember(revision, selection) { languages.title(id, title, selection) }, color = MaterialTheme.colors.primary)
+                    preview?.lines?.firstOrNull { it.text.isNotBlank() }?.let { line ->
+                        ScriptText(line.text, maxLines = 2)
+                        line.translation?.let { ScriptText(it, style = MaterialTheme.typography.body2, color = supportingColor(), maxLines = 2) }
+                    }
+                    if (cached.isNotEmpty()) {
+                        val names = cached.map { languageLabel(it) }.joinToString(" · ")
+                        ScriptText(stringResource(R.string.language_confirm_named, stringResource(R.string.language_ready), names),
+                            style = MaterialTheme.typography.caption, color = supportingColor())
+                    }
+                    if (display.targets.isNotEmpty()) ScriptText(stringResource(R.string.language_fallback),
+                        style = MaterialTheme.typography.caption, color = supportingColor())
+                }
+                if (!global) {
+                    if (display.targets.isNotEmpty()) item {
+                        PillAction({ request?.invoke(selection, false) }, Modifier.fillMaxWidth(), enabled = valid && !busy) {
+                            ScriptText(stringResource(R.string.language_fill))
+                        }
+                        if (TextLanguage.CHINESE in display.lyricTargets) TextButton({
+                            request?.invoke(selection, true)
+                        }, enabled = !busy && valid) { ScriptText(stringResource(R.string.lookup_translation)) }
+                    }
+                    if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                    items(undoable, key = { "undo-" + it.code }) { target ->
+                        TextButton({
+                            scope.launch {
+                                try {
+                                    writing = true
+                                    val original = model.lyrics.load(id, model.library.grantedTreeDocument(id))
+                                    if (languages.undo(id, title, original.lines, target)) model.showMessage(R.string.translation_reverted)
+                                } catch (e: CancellationException) { throw e }
+                                catch (_: Exception) { error = R.string.lyric_changed }
+                                finally { writing = false }
+                            }
+                        }, enabled = !busy) {
+                            ScriptText(stringResource(R.string.language_confirm_named, stringResource(R.string.undo_translation), languageLabel(target.code)))
+                        }
+                    }
+                    item {
+                        fun saveVersion(value: DisplayLanguages) {
+                            exportMenu = false
+                            val requested = SongTextMode(display = value)
+                            scope.launch {
+                                writing = true
+                                try {
+                                    if (model.exportSongLanguage(id, title, requested)) model.showMessage(R.string.lyric_exported)
+                                    else {
+                                        export = requested
+                                        val suffix = value.suffix(sourceLyricsTag(source?.lines.orEmpty()))
+                                        picker.launch(title.take(100).replace('/', '_') + ".$suffix.lrc")
+                                    }
+                                } catch (cancel: CancellationException) { throw cancel }
+                                catch (_: IllegalArgumentException) { error = R.string.language_export_missing }
+                                catch (_: Exception) { error = R.string.player_lyrics_failed }
+                                finally { writing = false }
+                            }
+                        }
+                        Box {
+                            TextButton({ if (display.sub != null) exportMenu = true else saveVersion(display) },
+                                enabled = valid && !busy && !source?.lines.isNullOrEmpty()) {
+                                ScriptText(stringResource(R.string.export_visible_lyrics))
+                            }
+                            GlassMenu(exportMenu, { exportMenu = false }) {
+                                DropdownMenuItem({ saveVersion(display) }) { ScriptText(stringResource(R.string.export_visible_lyrics)) }
+                                DropdownMenuItem({ saveVersion(display.copy(sub = null)) }) { ScriptText(stringResource(R.string.language_export_main)) }
+                                display.sub?.let { tag ->
+                                    DropdownMenuItem({ saveVersion(display.copy(main = tag, sub = null)) }) {
+                                        ScriptText(stringResource(R.string.language_export_sub))
+                                    }
+                                }
+                            }
+                        }
+                        TextButton({ languages.choose(id, null); close() }, enabled = !busy) { ScriptText(stringResource(R.string.use_global)) }
+                    }
+                }
+            }
+            if (error != 0) item { ScriptText(stringResource(error), color = MaterialTheme.colors.error) }
         }
     }, confirmButton = { PillAction({
-            if (selection.bilingual && request != null) request(selection, false)
-            else { languages.choose(id, selection); close() }
-        }, enabled = !busy) { Text(stringResource(R.string.save)) } },
-        dismissButton = { TextButton(close) { Text(stringResource(R.string.cancel)) } })
-}
-
-@Composable
-internal fun BilingualButton(model: MainViewModel, id: String, title: String, tint: Color) = key(id, title) {
-    val scope = rememberCoroutineScope()
-    val revision by model.languages.revision.collectAsStateWithLifecycle()
-    val mode = remember(revision) { model.languages.mode(id) }
-    var busy by remember { mutableStateOf(false) }
-    var menu by remember { mutableStateOf(false) }
-    val request = translationAction(model, id, title, { busy = it }, {})
-    if (menu) SongLanguageDialog(model, id, title) { menu = false }
-    Box(Modifier.size(48.dp).testTag("lyric-bilingual").combinedClickable(enabled = !busy, role = Role.Button,
-        onLongClickLabel = stringResource(R.string.song_language), onLongClick = { menu = true }, onClick = {
-            scope.launch {
-                var shouldRequest = false
-                try {
-                    busy = true
-                    val source = model.lyrics.load(id, model.library.grantedTreeDocument(id))
-                    if (lyricLanguage(source.lines, title) == OriginalLanguage.CHINESE) {
-                        val form = withContext(Dispatchers.Default) {
-                            model.languages.nextChineseForm(mode.form, title + source.lines.take(48).joinToString("") { it.text })
-                        }
-                        model.languages.choose(id, SongTextMode(form = form))
-                    } else if (mode.bilingual) {
-                        model.languages.choose(id, mode.copy(language = TextLanguage.ORIGINAL, bilingual = false))
-                    } else shouldRequest = true
-                } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { model.showMessage(R.string.player_lyrics_failed) }
-                finally { busy = false }
-                if (shouldRequest) request(mode.copy(language = TextLanguage.ORIGINAL, bilingual = true), false)
-            }
-        }), contentAlignment = Alignment.Center) {
-        GlyphIcon(Glyph.Translate, stringResource(R.string.lyric_quick_language),
-            tint = if (mode.bilingual || mode.form != ChineseForm.ORIGINAL) LocalDecorativeAccent.current else tint)
-        if (busy) CircularProgressIndicator(Modifier.size(30.dp), strokeWidth = 2.dp)
-    }
+        languages.choose(if (global) null else id, selection)
+        close()
+    }, Modifier.testTag("language-save"), enabled = !busy && valid) { Text(stringResource(R.string.save)) } },
+        dismissButton = { TextButton(close, enabled = !writing) { Text(stringResource(R.string.cancel)) } })
 }
 
 private data class TranslationReview(
     val mode: SongTextMode, val lines: List<LyricLine>, val existing: List<String>, val result: PublishedResult,
     val manualSearch: Boolean,
 )
+private data class TranslationPart(
+    val target: TextLanguage, val title: Boolean, val missing: Int, val existing: List<String>,
+)
 private data class TranslationPrompt(
-    val review: TranslationReview, val destination: String, val target: TextLanguage, val missing: Int,
+    val review: TranslationReview, val destination: String, val parts: List<TranslationPart>,
 )
 
 @Composable
-private fun translationAction(model: MainViewModel, id: String, title: String, busy: (Boolean) -> Unit,
-    done: () -> Unit): (SongTextMode, Boolean) -> Unit = key(id, title) {
+private fun translationAction(model: MainViewModel, id: String, title: String, busy: (Boolean) -> Unit): (SongTextMode, Boolean) -> Unit = key(id, title) {
     val scope = rememberCoroutineScope()
     val languages = model.languages
     var consent by remember { mutableStateOf<TranslationPrompt?>(null) }
@@ -171,13 +225,23 @@ private fun translationAction(model: MainViewModel, id: String, title: String, b
         }
     }
     suspend fun finish(review: TranslationReview) {
-        val mode = review.mode
-        val target = if (mode.bilingual) TextLanguage.CHINESE else mode.language
-        val needsName = !mode.bilingual && !languages.available(id, title, target) && title.isNotBlank()
-        val missing = review.lines.indices.count { review.lines[it].text.isNotBlank() && review.existing[it].isBlank() }
-        if (review.existing.any(String::isNotBlank)) languages.choose(id, mode)
-        if ((!needsName && missing == 0) || review.manualSearch) {
-            done()
+        if (review.manualSearch) return
+        val choice = review.mode.options
+        val sourceLanguage = sourceLyricsTag(review.lines)
+        val parts = choice.targets.mapNotNull { target ->
+            val needsName = target in choice.titleTargets && !languages.available(id, title, target) && title.isNotBlank()
+            val needsLines = target in choice.lyricTargets && !isSource(target, sourceLanguage)
+            val existing = when {
+                !needsLines -> emptyList()
+                target == TextLanguage.CHINESE -> review.existing
+                else -> languages.equivalents(id, title, review.lines, target)
+            }
+            val missing = existing.indices.count { review.lines[it].text.isNotBlank() && existing[it].isBlank() }
+            if (!needsName && missing == 0) null else TranslationPart(target, needsName, missing, existing)
+        }
+        if (parts.isEmpty()) {
+            model.showMessage(if (review.lines.isEmpty() && choice.titleTargets == listOf(TextLanguage.ORIGINAL))
+                R.string.player_no_lyrics else R.string.language_ready)
             return
         }
         if (!model.aiEnabled.value) {
@@ -190,8 +254,7 @@ private fun translationAction(model: MainViewModel, id: String, title: String, b
         }
         val info = model.aiTools.profiles.activeInfo()
         if (!info.configured) { model.showMessage(R.string.ai_configure_first); return }
-        // Endpoint consent from earlier releases never replaces this song-specific decision.
-        consent = TranslationPrompt(review, info.translationDestination, target, missing)
+        consent = TranslationPrompt(review, info.translationDestination, parts)
     }
     fun apply(review: TranslationReview, choice: PublishedTranslation, indices: Set<Int>) = launch {
         compare = null
@@ -204,44 +267,47 @@ private fun translationAction(model: MainViewModel, id: String, title: String, b
     }
     consent?.let { pending ->
         val review = pending.review
-        GlassAlert({ consent = null }, title = { ScriptText(stringResource(R.string.translate_one)) },
-            text = { Column {
-                ScriptText(title, style = MaterialTheme.typography.subtitle1)
-                if (pending.missing > 0 && pending.target == TextLanguage.CHINESE) {
-                    ScriptText(stringResource(when {
-                        review.result.disabled -> R.string.translation_disabled
-                        review.result.unavailable -> R.string.translation_unavailable
-                        else -> R.string.translation_incomplete
-                    }))
+        GlassAlert({ consent = null }, title = { ScriptText(stringResource(R.string.translate_one)) }, text = { Column {
+            ScriptText(title, style = MaterialTheme.typography.subtitle1)
+            if (pending.parts.any { it.missing > 0 && it.target == TextLanguage.CHINESE }) {
+                ScriptText(stringResource(when {
+                    review.result.disabled -> R.string.translation_disabled
+                    review.result.unavailable -> R.string.translation_unavailable
+                    else -> R.string.translation_incomplete
+                }))
+            }
+            if (pending.parts.any { it.missing > 0 && it.target != TextLanguage.CHINESE })
+                ScriptText(stringResource(R.string.language_no_online), style = MaterialTheme.typography.body2)
+            pending.parts.forEach { part ->
+                ScriptText(languageLabel(part.target.code), style = MaterialTheme.typography.subtitle2)
+                if (part.missing == 0) ScriptText(stringResource(R.string.translation_title_only, pending.destination))
+                else {
+                    ScriptText(pluralStringResource(R.plurals.translation_confirm, part.missing, part.missing, pending.destination))
+                    if (part.title) ScriptText(stringResource(R.string.translation_send_title))
                 }
-                if (pending.missing == 0) {
-                    ScriptText(stringResource(R.string.translation_title_only, pending.destination))
-                } else {
-                    ScriptText(pluralStringResource(R.plurals.translation_confirm, pending.missing, pending.missing, pending.destination))
-                    if (!review.mode.bilingual && !languages.available(id, title, pending.target))
-                        ScriptText(stringResource(R.string.translation_send_title))
+            }
+        } }, confirmButton = { PillAction({
+            consent = null
+            launch {
+                pending.parts.forEach { part ->
+                    currentCoroutineContext().ensureActive()
+                    model.translateSong(id, title, part.target, pending.destination, part.title,
+                        review.lines, part.existing, includeLyrics = part.missing > 0)
                 }
-            } },
-            confirmButton = { PillAction({
-                consent = null
-                launch {
-                    model.translateSong(id, title, pending.target, pending.destination, !review.mode.bilingual,
-                        review.lines, review.existing)
-                    languages.choose(id, review.mode)
-                    done()
-                }
-            }) { ScriptText(stringResource(R.string.translate_one)) } },
+                model.showMessage(R.string.language_ready)
+            }
+        }) { ScriptText(stringResource(R.string.translate_one)) } },
             dismissButton = { TextButton({ consent = null }) { ScriptText(stringResource(R.string.cancel)) } })
     }
     return@key { mode: SongTextMode, manual: Boolean ->
         launch {
-            val target = if (mode.bilingual) TextLanguage.CHINESE else mode.language
+            val target = TextLanguage.CHINESE
             val lines = model.lyrics.load(id, model.library.grantedTreeDocument(id)).lines
-            if (lines.isEmpty() && (mode.bilingual || manual)) { model.showMessage(R.string.player_no_lyrics); return@launch }
-            val current = languages.equivalents(id, title, lines, target)
-            val missing = lines.indices.any { lines[it].text.isNotBlank() && current[it].isBlank() }
-            val result = if (target == TextLanguage.CHINESE && (missing || manual))
-                model.publishedLyrics(id, title, lines) else PublishedResult()
+            val needsChinese = target in mode.options.lyricTargets && !isSource(target, sourceLyricsTag(lines))
+            val current = if (needsChinese) languages.equivalents(id, title, lines, target) else emptyList()
+            val missing = current.indices.any { lines[it].text.isNotBlank() && current[it].isBlank() }
+            val result = if (needsChinese && (missing || manual)) model.publishedLyrics(id, title, lines) else PublishedResult()
+            currentCoroutineContext().ensureActive()
             val review = TranslationReview(mode, lines, current, result, manual)
             val best = if (manual) result.candidates.firstOrNull() else result.verifiedFill(current)
             val uncertain = result.candidates.filter { item -> !item.verified && item.lines.indices.any { i ->

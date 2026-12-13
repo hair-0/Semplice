@@ -1,0 +1,31 @@
+<resources>
+    <string name="independent_language_hint">歌名与歌词可分别选择主副语言。已保存的译文离线也能使用。</string>
+    <string name="language_english_text">英语</string>
+    <string name="language_korean_text">韩语</string>
+    <string name="language_default">全局默认</string>
+    <string name="language_one">当前歌曲</string>
+    <string name="language_title_2">副歌名</string>
+    <string name="language_lyrics_1">歌词主行</string>
+    <string name="language_lyrics_2">歌词副行</string>
+    <string name="language_off">关闭</string>
+    <string name="language_none">无歌词</string>
+    <string name="language_unknown">未知</string>
+    <string name="language_any">不限</string>
+    <string name="language_fill">补全缺失翻译</string>
+    <string name="language_ready">已保存在本机</string>
+    <string name="language_filter">按语言筛选</string>
+    <string name="language_clear">重置筛选</string>
+    <string name="language_indexing">正在索引本地语言…</string>
+    <string name="language_find">搜索语言</string>
+    <string name="language_local">本地预览</string>
+    <string name="language_fallback">缺少译文时显示原文。</string>
+    <string name="language_no_online">当前歌词源仅提供中文译文。</string>
+    <string name="language_export_main">单独导出歌词主行</string>
+    <string name="language_export_sub">单独导出歌词副行</string>
+    <string name="language_export_missing">本地暂时没有该语言的歌词。</string>
+    <string name="language_same">主副语言请选择不同的语言。</string>
+    <string name="language_confirm_named">%1$s · %2$s</string>
+    <string name="language_detect_hint">原文语言根据文字特征估算。每组内匹配任一语言，组间需同时满足。</string>
+    <string name="language_select_all">全选</string>
+    <string name="language_deselect_all">清空</string>
+</resources>

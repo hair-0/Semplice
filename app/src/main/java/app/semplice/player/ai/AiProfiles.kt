@@ -28,6 +28,7 @@ import kotlinx.serialization.json.Json
 }
 
 internal class AiProfiles(context: Context) {
+    val prompts = PromptStore(context)
     private val store = context.getSharedPreferences("ai_profiles", Context.MODE_PRIVATE)
     private val lock = Mutex()
     private val alias = "semplice-model-profiles-v1"

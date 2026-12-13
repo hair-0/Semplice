@@ -3,6 +3,9 @@ package app.semplice.player.data
 import android.content.Context
 import android.net.Uri
 import app.semplice.player.ai.AiProfiles
+import app.semplice.player.ai.validPrompts
+import app.semplice.player.playback.SongTextMode
+import app.semplice.player.sempliceGraph
 import app.semplice.player.info.InfoBackup
 import app.semplice.player.info.MusicInfoRepository
 import app.semplice.player.ai.ProfileSettings
@@ -21,7 +24,9 @@ import java.util.zip.*
 
 @Serializable private data class ConfigManifest(val version: Int, val settings: Map<String, String>,
     val models: ProfileSettings, val assets: Map<String, String>, val locale: String? = null,
-    val effects: EffectSettings? = null, val associations: InfoBackup? = null)
+    val effects: EffectSettings? = null, val associations: InfoBackup? = null, val userPreferences: UserPreferences? = null)
+
+@Serializable private data class UserPreferences(val prompts: Map<String, String>, val songLanguage: SongTextMode?)
 
 private const val maxEntries = 256
 private const val maxManifestBytes = 8_000_000L
@@ -55,8 +60,8 @@ internal class ConfigArchive(private val context: Context, private val settings:
             "zh" -> "zh-CN"
             else -> ""
         }
-        val manifest = Json.encodeToString(ConfigManifest(4, data, models.publicSettings(), assets, locale,
-            effects.snapshot(), info.backup())).encodeToByteArray()
+        val manifest = Json.encodeToString(ConfigManifest(5, data, models.publicSettings(), assets, locale,
+            effects.snapshot(), info.backup(), UserPreferences(models.prompts.snapshot().values, context.sempliceGraph.languages.own(null)))).encodeToByteArray()
         val sizes = assets.keys.map { path(it).length() }
         require(assets.size < maxEntries && manifest.size <= maxManifestBytes &&
             sizes.all { it <= maxAssetBytes } && sizes.sum() + manifest.size <= maxUnpackedBytes)
@@ -106,8 +111,10 @@ internal class ConfigArchive(private val context: Context, private val settings:
                 }
             }
             val spec = Json.decodeFromString<ConfigManifest>(File(staging, "manifest.json").readText())
-            require(spec.version in 1..4 && settings.assetsFor(spec.settings) == spec.assets.keys)
-            require((spec.version == 4) == (spec.associations != null))
+            require(spec.version in 1..5 && settings.assetsFor(spec.settings) == spec.assets.keys)
+            require((spec.version >= 4) == (spec.associations != null))
+            require((spec.version >= 5) == (spec.userPreferences != null))
+            spec.userPreferences?.let { require(validPrompts(it.prompts)) }
             spec.associations?.validate()
             spec.effects?.validate()
             require(seen == spec.assets.keys.mapTo(mutableSetOf("manifest.json")) { "assets/$it" })
@@ -137,7 +144,8 @@ internal class ConfigArchive(private val context: Context, private val settings:
             }
             withContext(NonCancellable) {
                 settings.restoreValues(spec.settings, Json.encodeToString(spec.models), spec.locale,
-                    spec.effects?.let { Json.encodeToString(it) }, spec.associations?.let { Json.encodeToString(it) })
+                    spec.effects?.let { Json.encodeToString(it) }, spec.associations?.let { Json.encodeToString(it) },
+                    spec.userPreferences?.let { Json.encodeToString(it) })
                 committed = true
                 applyPending()
                 images.cleanInactive(previousAssets)
@@ -175,6 +183,11 @@ internal class ConfigArchive(private val context: Context, private val settings:
                 }
             }
             settings.pendingInfo()?.let { saved -> info.restore(Json.decodeFromString<InfoBackup>(saved)) }
+            settings.pendingUserPreferences()?.let { encoded ->
+                val prefs = Json.decodeFromString<UserPreferences>(encoded)
+                models.prompts.restore(prefs.prompts)
+                context.sempliceGraph.languages.choose(null, prefs.songLanguage)
+            }
             settings.finishRestore()
         }
     }

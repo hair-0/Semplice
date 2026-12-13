@@ -11,6 +11,12 @@ import android.webkit.WebViewClient
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+import app.semplice.player.downloads.DownloadError
+import app.semplice.player.downloads.DownloadFailure
 import kotlinx.serialization.json.*
 import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -20,9 +26,21 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
 
+internal class AudioTransferProgress(val update: suspend (Long, Long) -> Unit) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<AudioTransferProgress>
+}
+
+// A renderer failure affects every audio format. Trying a different bitrate would
+// just restart the failing process and keep the same download waiting.
+internal class RendererUnavailable(val stage: String) : Exception(stage)
+internal fun canTryAnotherFormat(failure: PluginFailure) =
+    failure.cause !is RendererUnavailable && failure.issue in setOf(PluginIssue.PROTOCOL, PluginIssue.UNAVAILABLE)
+
 /** The bundled protocol reader has no WebView network or filesystem access. */
 internal class PublicSabr(private val context: Context, private val diagnostics: app.semplice.player.data.LocalLog, client: OkHttpClient = OkHttpClient()) {
     private val lock = Mutex()
+    private val inFlight = mutableMapOf<String, CompletableDeferred<PluginAudio>>()
+    private val renderers = Semaphore(2)
     private val dir = File(context.cacheDir, "youtube-audio")
     private val transport = client.newBuilder().followRedirects(false).followSslRedirects(false)
         .callTimeout(45, TimeUnit.SECONDS).build()
@@ -45,17 +63,44 @@ internal class PublicSabr(private val context: Context, private val diagnostics:
     suspend fun clearCache() = withContext(Dispatchers.IO) { lock.withLock {
         // Playing files have open descriptors. Keep recent handoffs until both consumers can open them.
         val cutoff = System.currentTimeMillis() - 60_000
-        dir.listFiles().orEmpty().filter { it.lastModified() < cutoff }.forEach(File::delete)
+        dir.listFiles().orEmpty().filter { !it.name.endsWith(".part") && it.lastModified() < cutoff }.forEach(File::delete)
     } }
     suspend fun audio(id: String, player: JsonObject, version: String): PluginAudio = withContext(Dispatchers.IO) {
+        require(youtubeTrackId(id, id) != null)
+        val mine = CompletableDeferred<PluginAudio>()
+        val shared = lock.withLock { inFlight.getOrPut(id) { mine } }
+        if (shared !== mine) return@withContext shared.await()
+        try {
+            val audio = renderers.withPermit { resolve(id, player, version) }
+            mine.complete(audio)
+            audio
+        } catch (error: Throwable) {
+            mine.completeExceptionally(if (error is CancellationException) PluginFailure(PluginIssue.NETWORK) else error)
+            throw error
+        } finally {
+            withContext(NonCancellable) { lock.withLock { inFlight.remove(id) } }
+        }
+    }
+
+    private suspend fun resolve(id: String, player: JsonObject, version: String): PluginAudio {
         val data = player["streamingData"]?.jsonObject ?: throw PluginFailure(PluginIssue.UNAVAILABLE)
-        val url = data["serverAbrStreamingUrl"]?.jsonPrimitive?.content?.toHttpUrlOrNull()?.takeIf(::youtubeMedia)
-            ?: throw PluginFailure(PluginIssue.UNAVAILABLE)
-        val config = player["playerConfig"]?.jsonObject?.get("mediaCommonConfig")?.jsonObject
-            ?.get("mediaUstreamerRequestConfig")?.jsonObject?.get("videoPlaybackUstreamerConfig")?.jsonPrimitive?.content
-            ?: throw PluginFailure(PluginIssue.PROTOCOL)
+        val (url, config) = player.publicStreamConfig() ?: throw PluginFailure(PluginIssue.PROTOCOL)
         val formats = data.preferredAudioFormats().filter { (it["itag"] as? JsonPrimitive)?.intOrNull != null }
-        val format = formats.firstOrNull() ?: throw PluginFailure(PluginIssue.UNAVAILABLE)
+        if (formats.isEmpty()) throw PluginFailure(PluginIssue.UNAVAILABLE)
+        var last: PluginFailure? = null
+        for (candidate in formats.distinctBy { it["itag"] }.take(3)) {
+            try {
+                return fetchFormat(id, player, version, url, config, formats, candidate)
+            } catch (error: PluginFailure) {
+                if (!canTryAnotherFormat(error)) throw error
+                last = error
+            }
+        }
+        throw last ?: PluginFailure(PluginIssue.UNAVAILABLE)
+    }
+
+    private suspend fun fetchFormat(id: String, player: JsonObject, version: String, url: HttpUrl, config: String,
+        formats: List<JsonObject>, format: JsonObject): PluginAudio {
         val duration = format["approxDurationMs"]?.jsonPrimitive?.longOrNull
             ?: player["videoDetails"]?.jsonObject?.get("lengthSeconds")?.jsonPrimitive?.longOrNull?.times(1000)
             ?: throw PluginFailure(PluginIssue.PROTOCOL)
@@ -67,23 +112,25 @@ internal class PublicSabr(private val context: Context, private val diagnostics:
             put("formats", JsonArray(formats)); put("itag", itag)
             putJsonObject("clientInfo") { put("clientName", 1); put("clientVersion", version) }
         }
-        val path = lock.withLock {
-            check(dir.isDirectory || dir.mkdirs())
+        val path = run {
+            check(dir.isDirectory || dir.mkdirs() || dir.isDirectory)
             val output = File(dir, "$id-$itag.$ext")
             if (output.isFile && !completeAudio(output, duration)) output.delete()
             if (!output.isFile) {
                 val now = System.currentTimeMillis()
-                dir.listFiles().orEmpty().filter { it.name.endsWith(".part") || now - it.lastModified() > 24 * 3600_000L }.forEach(File::delete)
+                dir.listFiles().orEmpty().filter { now - it.lastModified() > 24 * 3600_000L }.forEach(File::delete)
                 var used = dir.listFiles().orEmpty().sumOf(File::length)
                 for (old in dir.listFiles().orEmpty().sortedBy(File::lastModified)) {
                     if (used <= 64L * 1024 * 1024) break
-                    if (now - old.lastModified() < 60_000) continue
+                    if (old.name.endsWith(".part") || now - old.lastModified() < 60_000) continue
                     val bytes = old.length()
                     if (old.delete()) used -= bytes
                 }
                 val temp = File.createTempFile("audio-", ".part", dir)
                 try {
-                    receive(params.toString(), temp, youtubePage(id).toString())
+                    val expected = format["contentLength"]?.jsonPrimitive?.longOrNull ?: -1L
+                    if (expected > 256L * 1024 * 1024) throw DownloadFailure(DownloadError.FILE_LIMIT)
+                    receive(params.toString(), temp, youtubePage(id).toString(), expected)
                     if (!completeAudio(temp, duration)) throw PluginFailure(PluginIssue.PROTOCOL)
                     check(temp.renameTo(output))
                 } finally { temp.delete() }
@@ -91,7 +138,7 @@ internal class PublicSabr(private val context: Context, private val diagnostics:
             output.setLastModified(System.currentTimeMillis())
             output
         }
-        PluginAudio(emptyList(), youtubePage(id).toString(), path)
+        return PluginAudio(emptyList(), youtubePage(id).toString(), path)
     }
 
     private fun completeAudio(file: File, durationMs: Long? = null): Boolean {
@@ -113,25 +160,35 @@ internal class PublicSabr(private val context: Context, private val diagnostics:
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private suspend fun receive(config: String, file: File, referer: String) {
+    private suspend fun receive(config: String, file: File, referer: String, expected: Long) {
         val html = "<html><meta charset=utf-8><script>" + script + "</script></html>"
         val result = CompletableDeferred<Unit>()
         val pipe = Pipe(transport, file, referer, result)
         var view: WebView? = null
         try {
             withContext(Dispatchers.Main) {
-                view = WebView(context).apply {
+                val reader = try {
+                    WebView(context)
+                } catch (_: RuntimeException) {
+                    throw PluginFailure(PluginIssue.UNAVAILABLE, RendererUnavailable("renderer_missing"))
+                }
+                view = reader
+                reader.apply {
                     settings.javaScriptEnabled = true
                     settings.allowFileAccess = false
                     settings.allowContentAccess = false
                     settings.blockNetworkLoads = true
                     addJavascriptInterface(pipe, "MediaPipe")
                     webViewClient = object : WebViewClient() {
+                        private var started = false
                         override fun onRenderProcessGone(web: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
-                            result.completeExceptionally(PluginFailure(PluginIssue.UNAVAILABLE))
+                            result.completeExceptionally(PluginFailure(PluginIssue.UNAVAILABLE, RendererUnavailable("renderer_gone")))
                             return true
                         }
                         override fun onPageFinished(web: WebView, url: String?) {
+                            // Some WebView versions can report page completion more than once.
+                            if (started || result.isCompleted) return
+                            started = true
                             val launch = "typeof window.downloadAudio === 'function' && (window.downloadAudio(" +
                                 org.json.JSONObject.quote(config) + "), true)"
                             web.evaluateJavascript(launch) { loaded -> if (loaded != "true") pipe.stop("stream_setup") }
@@ -140,9 +197,25 @@ internal class PublicSabr(private val context: Context, private val diagnostics:
                     loadDataWithBaseURL("https://semplice.invalid/", html, "text/html", "UTF-8", null)
                 }
             }
-            if (withTimeoutOrNull(8 * 60_000L) { result.await(); true } != true) throw PluginFailure(PluginIssue.NETWORK)
+            val progress = currentCoroutineContext()[AudioTransferProgress]
+            if (withTimeoutOrNull(8 * 60_000L) {
+                    // Limit a stalled WebView separately from a long, actively transferring file.
+                    result.invokeOnCompletion { pipe.started.complete(Unit) }
+                    if (withTimeoutOrNull(90_000L) { pipe.started.await() } == null)
+                        throw PluginFailure(PluginIssue.UNAVAILABLE, RendererUnavailable("renderer_timeout"))
+                    var last = -1L
+                    while (!result.isCompleted && progress != null) {
+                        val bytes = file.length()
+                        if (bytes != last) progress.update(bytes, expected)
+                        last = bytes
+                        withTimeoutOrNull(400L) { result.await() }
+                    }
+                    result.await()
+                    progress?.update(file.length(), file.length())
+                    true
+                } != true) throw PluginFailure(PluginIssue.NETWORK)
         } catch (failure: PluginFailure) {
-            diagnostics.event("youtube_audio", pipe.lastStage)
+            diagnostics.event("youtube_audio", (failure.cause as? RendererUnavailable)?.stage ?: pipe.lastStage)
             throw failure
         } finally {
             pipe.close()
@@ -152,6 +225,7 @@ internal class PublicSabr(private val context: Context, private val diagnostics:
 
     private class Pipe(private val http: OkHttpClient, file: File, private val referer: String,
         private val result: CompletableDeferred<Unit>) {
+        val started = CompletableDeferred<Unit>()
         @Volatile private var closed = false
         @Volatile private var call: Call? = null
         private var response: Response? = null
@@ -164,10 +238,11 @@ internal class PublicSabr(private val context: Context, private val diagnostics:
             if (closed || result.isCompleted || payload.length > 2_000_000) return 400
             val url = raw.toHttpUrlOrNull()?.takeIf(::youtubeMedia) ?: return 403
             return try {
+                started.complete(Unit)
                 lastStage = "connecting"
                 response?.close()
                 val req = Request.Builder().url(url).header("Referer", referer).header("Origin", "https://www.youtube.com")
-                    .header("Accept-Encoding", "identity").header("Accept", "application/vnd.yt-ump")
+                    .header("User-Agent", YOUTUBE_USER_AGENT).header("Accept-Encoding", "identity").header("Accept", "application/vnd.yt-ump")
                     .post(Base64.decode(payload, Base64.DEFAULT).toRequestBody("application/x-protobuf".toMediaType())).build()
                 val reply = send(req)
                 response = reply
@@ -201,7 +276,7 @@ internal class PublicSabr(private val context: Context, private val diagnostics:
             while (true) {
                 val pending = http.newCall(request)
                 call = pending
-                if (closed) pending.cancel()
+                if (closed || result.isCompleted) pending.cancel()
                 val reply = pending.execute()
                 if (reply.code != 307 && reply.code != 308) return reply
                 val next = reply.use {
@@ -217,13 +292,20 @@ internal class PublicSabr(private val context: Context, private val diagnostics:
         @JavascriptInterface fun readBlock(): String = try {
             val n = if (closed) -1 else response?.body?.byteStream()?.read(buffer) ?: -1
             if (n < 0) { response?.close(); "" } else Base64.encodeToString(buffer, 0, n, Base64.NO_WRAP)
-        } catch (_: Exception) { failed(); "!" }
+        } catch (_: Exception) {
+            lastStage = "read_failed"
+            result.completeExceptionally(PluginFailure(PluginIssue.NETWORK))
+            "!"
+        }
         @JavascriptInterface @Synchronized fun append(raw: String): Boolean {
             if (closed || raw.length > 65536 || result.isCompleted) return false
             return try {
                 val bytes = Base64.decode(raw, Base64.DEFAULT)
                 written += bytes.size
-                check(written <= 256L * 1024 * 1024)
+                if (written > 256L * 1024 * 1024) {
+                    result.completeExceptionally(DownloadFailure(DownloadError.FILE_LIMIT))
+                    return false
+                }
                 output.write(bytes)
                 true
             } catch (_: Exception) { failed(); false }
@@ -232,15 +314,19 @@ internal class PublicSabr(private val context: Context, private val diagnostics:
             try { check(written > 0 && !closed); output.fd.sync(); result.complete(Unit) }
             catch (_: Exception) { failed() }
         }
-        private fun failed() { result.completeExceptionally(PluginFailure(PluginIssue.UNAVAILABLE)) }
+        private fun failed() { result.completeExceptionally(DownloadFailure(DownloadError.STORAGE)) }
         @JavascriptInterface fun stop(code: String) {
             if (result.isCompleted) return
+            if (code == "stream_setup") {
+                result.completeExceptionally(PluginFailure(PluginIssue.PROTOCOL, RendererUnavailable(code)))
+                return
+            }
             val issue = when (code) {
                 "restricted" -> PluginIssue.RESTRICTED
                 "stalled" -> PluginIssue.NETWORK
                 else -> PluginIssue.PROTOCOL
             }
-            if (code in setOf("restricted", "stalled", "format", "protocol", "incomplete", "ump", "stream_setup")) lastStage = code
+            if (code in setOf("restricted", "stalled", "format", "protocol", "incomplete", "ump")) lastStage = code
             result.completeExceptionally(PluginFailure(issue))
         }
         @Synchronized fun close() { closed = true; call?.cancel(); response?.close(); output.close() }

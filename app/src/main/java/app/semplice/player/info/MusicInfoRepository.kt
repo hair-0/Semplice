@@ -78,6 +78,9 @@ internal class MusicInfoRepository(
     private val provider: MusicInfoProvider = PublicMusicInfo { settings.settings.first().let { it.infoEnabled && it.infoNetwork == "ALLOW" } },
 ) {
     val dao = db.info()
+    val portraits = ArtistPhotos(context, dao, provider) {
+        settings.settings.first().let { it.infoEnabled && it.infoNetwork == "ALLOW" }
+    }
     private val gate = Mutex()
     private val mutableUndo = MutableStateFlow<InfoUndo?>(null)
     val undo = mutableUndo.asStateFlow()
@@ -233,7 +236,7 @@ internal class MusicInfoRepository(
         mutableUndo.value = null
     }
 
-    suspend fun clear() = gate.withLock { dao.clearCache() }
+    suspend fun clear() = gate.withLock { dao.clearCache(); portraits.clear() }
     suspend fun load(key: String, refresh: Boolean, allow: Boolean, call: suspend MusicInfoProvider.() -> InfoPage): InfoResult =
         withContext(Dispatchers.IO) {
             gate.withLock {

@@ -25,6 +25,7 @@ import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
 import android.widget.FrameLayout
@@ -152,7 +153,12 @@ internal class DesktopLyricsController(private val service: Context, private val
             val eligible = combine(playback, DesktopVisibility.inApp, prefs.style, screen) { now, foreground, style, visible ->
                 if (!style.enabled || !visible || (style.hideInApp && foreground) || (style.hidePaused && !now.playing)) null
                 else now.song?.let { it to style }
-            }.distinctUntilChanged()
+            }.distinctUntilChanged { previous, next ->
+                // Size is applied to the live TextViews, independent of loading or
+                // translating the lyric sheet. All other style changes recreate the layout.
+                previous == next || (previous != null && next != null && previous.first == next.first &&
+                    previous.second.copy(textSize = next.second.textSize) == next.second)
+            }
             combine(eligible, graph.languages.revision, graph.lyrics.revision) { request, _, _ -> request }
                 .collectLatest { request ->
                     if (request == null || !Settings.canDrawOverlays(service)) return@collectLatest
@@ -160,9 +166,7 @@ internal class DesktopLyricsController(private val service: Context, private val
                     try {
                         val source = graph.lyrics.load(song.id, graph.library.grantedTreeDocument(song.id))
                         if (source.lines.none { it.timeMs != null }) return@collectLatest
-                        val selected = graph.languages.mode(song.id)
-                        val mode = if (style.lines == DesktopLineMode.BILINGUAL) selected.copy(bilingual = true) else selected
-                        val lyrics = graph.languages.sheet(song.id, song.title, source, mode)
+                        val lyrics = graph.languages.sheet(song.id, song.title, source)
                         var tick = 0
                         while (isActive && player.currentMediaItem?.queueIdentity() == song.entryId) {
                             if (tick++ % 8 == 0 && (!Settings.canDrawOverlays(service) || !unlocked())) break
@@ -204,6 +208,14 @@ internal fun desktopWordPosition(line: LyricLine, time: Long): Float {
 
 internal data class LyricWindowFractions(val x: Float, val y: Float, val width: Float, val height: Float)
 internal data class LyricWindowRect(val x: Int, val y: Int, val width: Int, val height: Int) {
+    /** Expansion is transient. The saved geometry always describes the lyrics alone. */
+    fun withMenu(w: Int, h: Int, minimumWidth: Int, barHeight: Int): LyricWindowRect {
+        val expandedWidth = maxOf(width, minimumWidth).coerceAtMost(w)
+        val expandedHeight = (height + barHeight).coerceAtMost(h)
+        return LyricWindowRect((x - (expandedWidth - width) / 2).coerceIn(0, w - expandedWidth),
+            y.coerceIn(0, h - expandedHeight), expandedWidth, expandedHeight)
+    }
+
     fun normalized(w: Int, h: Int) = LyricWindowFractions(
         x / (w - width).coerceAtLeast(1).toFloat(), y / (h - height).coerceAtLeast(1).toFloat(),
         width.toFloat() / w, height.toFloat() / h)
@@ -276,8 +288,10 @@ private class DesktopWindow(private val context: Context, private val prefs: Des
     private var cells = emptyList<List<TextView>>()
     private var overlay: LyricHighlight? = null
     private var reset = -1
+    private var applySize: ((Int) -> Unit)? = null
 
     fun hide() {
+        applySize = null
         panel?.let { runCatching { manager.removeViewImmediate(it) } }
         panel = null
         overlay = null
@@ -298,8 +312,9 @@ private class DesktopWindow(private val context: Context, private val prefs: Des
                     android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
                 metrics.bounds.width() - insets.left - insets.right to metrics.bounds.height() - insets.top - insets.bottom
             } else bounds.first to (bounds.second - dp(72))
-            create(style, size.first.coerceAtLeast(1), size.second.coerceAtLeast(1))
+            create(style.copy(textSize = prefs.style.value.textSize), size.first.coerceAtLeast(1), size.second.coerceAtLeast(1))
         }
+        applySize?.invoke(prefs.style.value.textSize)
         if (last != pair) {
             last = pair
             cells.forEachIndexed { i, group ->
@@ -358,8 +373,11 @@ private class DesktopWindow(private val context: Context, private val prefs: Des
                 }
             }
         }
-        val lineHeight = cells.first().first().lineHeight.coerceAtLeast(1)
-        val bounds = LyricWindowBounds(width, height, dp(176), maxOf(dp(48), (lineHeight + dp(5)) * count + dp(12)))
+        fun currentBounds(): LyricWindowBounds {
+            val lineHeight = cells.first().first().lineHeight.coerceAtLeast(1)
+            return LyricWindowBounds(width, height, dp(176), maxOf(dp(48), (lineHeight + dp(5)) * count + dp(12)))
+        }
+        var bounds = currentBounds()
         var rect = bounds.restore(prefs.geometry())
         val flags = LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_NOT_TOUCH_MODAL or
             (if (style.locked) LayoutParams.FLAG_NOT_TOUCHABLE else 0)
@@ -369,19 +387,37 @@ private class DesktopWindow(private val context: Context, private val prefs: Des
             context.getSystemService(InputManager::class.java)?.maximumObscuringOpacityForTouch ?: .8f else 1f
         layout.alpha = (style.opacity / 100f).coerceIn(0f, limit)
         layout.title = context.getString(R.string.desktop_lyrics)
+        var menuVisible = false
+        var textSize = style.textSize
+        val menuHeight = dp(50)
         fun applyRect(value: LyricWindowRect) {
-            layout.x = value.x
-            layout.y = value.y
-            layout.width = value.width
-            layout.height = value.height
-            val available = (value.height - dp(12)) / count
+            rect = value
+            val box = if (menuVisible) rect.withMenu(width, height, dp(270), menuHeight) else rect
+            layout.x = box.x
+            layout.y = box.y
+            layout.width = box.width
+            layout.height = box.height
+            val available = (box.height - dp(12) - if (menuVisible) menuHeight else 0) / count
             cells.forEach { group -> group.forEach { label ->
                 val limitLines = ((available - dp(4)) / label.lineHeight.coerceAtLeast(1)).coerceIn(1, 12)
                 if (label.maxLines != limitLines) label.maxLines = limitLines
             } }
-            rect = value
+            if (panel === view) runCatching { manager.updateViewLayout(view, layout) }.onFailure { hide() }
         }
         applyRect(rect)
+        val sizeLabel = TextView(overlayContext)
+        applySize = { requested ->
+            val size = requested.coerceIn(12, 42)
+            if (size != textSize && panel === view) {
+                textSize = size
+                cells.forEachIndexed { index, group ->
+                    group.forEach { label -> label.textSize = size * if (index == 0) 1f else .8f }
+                }
+                sizeLabel.text = context.getString(R.string.desktop_menu_size, size)
+                bounds = currentBounds()
+                applyRect(bounds.restore(prefs.geometry()))
+            }
+        }
         if (!style.locked) {
             val grip = object : View(overlayContext) {
                 private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -396,27 +432,108 @@ private class DesktopWindow(private val context: Context, private val prefs: Des
                 }
             }
             view.addView(grip, FrameLayout.LayoutParams(dp(24), dp(24), Gravity.RIGHT or Gravity.BOTTOM))
+            val menu = LinearLayout(overlayContext).apply {
+                visibility = View.GONE
+                gravity = Gravity.CENTER
+                orientation = LinearLayout.HORIZONTAL
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(20).toFloat()
+                    setColor(0xf020222b.toInt())
+                }
+            }
+            view.addView(menu, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, menuHeight, Gravity.BOTTOM))
+            fun toggleMenu(visible: Boolean) {
+                if (panel !== view || menuVisible == visible) return
+                menuVisible = visible
+                menu.visibility = if (visible) View.VISIBLE else View.GONE
+                grip.visibility = if (visible) View.GONE else View.VISIBLE
+                rows.layoutParams = (rows.layoutParams as FrameLayout.LayoutParams).apply {
+                    bottomMargin = if (visible) menuHeight else 0
+                }
+                applyRect(rect)
+            }
+            val dismiss = Runnable { toggleMenu(false) }
+            fun extend() {
+                view.removeCallbacks(dismiss)
+                view.postDelayed(dismiss, 7000)
+            }
+            fun element(label: TextView, caption: String, description: String, size: Float, click: (() -> Unit)?) {
+                label.gravity = Gravity.CENTER
+                label.setTextColor(0xfff5f6fc.toInt())
+                label.text = caption
+                label.textSize = size
+                label.maxLines = 1
+                label.contentDescription = description
+                if (click != null) label.setOnClickListener { extend(); click() }
+                menu.addView(label, LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+            }
+            fun changeSize(delta: Int) {
+                val next = (textSize + delta).coerceIn(12, 42)
+                if (textSize != next) {
+                    prefs.edit { it.copy(textSize = next) }
+                    applySize?.invoke(next)
+                }
+            }
+            element(TextView(overlayContext), "−", context.getString(R.string.zoom_out), 24f) { changeSize(-1) }
+            element(sizeLabel, context.getString(R.string.desktop_menu_size, textSize),
+                context.getString(R.string.desktop_size), 13f, null)
+            element(TextView(overlayContext), "+", context.getString(R.string.zoom_in), 24f) { changeSize(1) }
+            element(TextView(overlayContext), context.getString(R.string.desktop_menu_lock),
+                context.getString(R.string.desktop_lock), 14f) { prefs.edit { it.copy(locked = true) } }
+            element(TextView(overlayContext), context.getString(R.string.desktop_menu_hide),
+                context.getString(R.string.desktop_menu_hide), 14f) { prefs.edit { it.copy(enabled = false) } }
+
             var start = rect
             var startX = 0f
             var startY = 0f
             var resizing = false
+            var dragging = false
+            var handled = false
+            val slop = ViewConfiguration.get(overlayContext).scaledTouchSlop
+            view.setOnLongClickListener {
+                handled = true
+                toggleMenu(true)
+                extend()
+                true
+            }
+            androidx.core.view.ViewCompat.replaceAccessibilityAction(view,
+                androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_LONG_CLICK,
+                context.getString(R.string.desktop_menu_open)) { target, _ -> target.performLongClick() }
+            val held = Runnable { if (!dragging && panel === view) view.performLongClick() }
             view.setOnTouchListener { _, event ->
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
+                        handled = menuVisible
+                        dragging = false
                         start = rect
                         startX = event.rawX
                         startY = event.rawY
                         resizing = event.x >= rect.width - dp(48) && event.y >= rect.height - dp(48)
+                        view.removeCallbacks(held)
+                        if (handled) toggleMenu(false)
+                        else if (!resizing) view.postDelayed(held, ViewConfiguration.getLongPressTimeout().toLong())
                     }
-                    MotionEvent.ACTION_MOVE, MotionEvent.ACTION_CANCEL -> {
-                        val next = if (event.actionMasked == MotionEvent.ACTION_CANCEL) start else
-                            bounds.drag(start, (event.rawX - startX).roundToInt(), (event.rawY - startY).roundToInt(), resizing)
-                        if (rect != next) {
-                            applyRect(next)
-                            runCatching { manager.updateViewLayout(view, layout) }.onFailure { hide() }
+                    MotionEvent.ACTION_MOVE -> if (!handled) {
+                        val dx = event.rawX - startX
+                        val dy = event.rawY - startY
+                        if (dragging || dx * dx + dy * dy > slop * slop) {
+                            dragging = true
+                            view.removeCallbacks(held)
+                            val next = bounds.drag(start, dx.roundToInt(), dy.roundToInt(), resizing)
+                            if (rect != next) applyRect(next)
                         }
                     }
-                    MotionEvent.ACTION_UP -> prefs.saveGeometry(rect.normalized(width, height))
+                    MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {
+                        view.removeCallbacks(held)
+                        if (dragging) applyRect(start)
+                        dragging = false
+                        handled = true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        view.removeCallbacks(held)
+                        if (dragging) prefs.saveGeometry(rect.normalized(width, height))
+                        dragging = false
+                    }
                 }
                 true
             }

@@ -14,6 +14,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
 import app.semplice.player.MainViewModel
@@ -27,8 +29,8 @@ import kotlin.math.roundToInt
     var open by rememberSaveable { mutableStateOf(false) }
     var unmuted by rememberSaveable { mutableFloatStateOf(1f) }
     val client = model.playback
-    GlyphButton(Glyph.Volume, stringResource(R.string.app_volume), { open = true },
-        Modifier.testTag("volume-speed"), ink)
+    PlayerToolButton(Glyph.Volume, stringResource(R.string.player_tool_volume), stringResource(R.string.app_volume),
+        ink, ink.copy(alpha = .74f), { open = true }, Modifier.testTag("volume-speed"))
     if (!open) return
     val volume = now.volume
     val speed = now.speed
@@ -60,7 +62,8 @@ import kotlin.math.roundToInt
     local: Boolean, ready: Boolean, hasLyrics: Boolean, language: () -> Unit, editor: (LyricAction) -> Unit) {
     var open by rememberSaveable(song.entryId) { mutableStateOf(false) }
     var task by remember(song.entryId) { mutableStateOf<AiTask?>(null) }
-    GlyphButton(Glyph.AudioAI, stringResource(R.string.ai_tools), { open = true }, Modifier.testTag("player-ai"), ink)
+    PlayerToolButton(Glyph.AudioAI, stringResource(R.string.player_tool_ai), stringResource(R.string.ai_tools),
+        ink, ink.copy(alpha = .74f), { open = true }, Modifier.testTag("player-ai"))
     task?.takeIf { enabled && local }?.let { AiBatchDialog(model, setOf(song.id), it, true) { task = null } }
     if (!open) return
     GlassAlert({ open = false }, title = { ScriptText(stringResource(R.string.ai_tools), fontSize = 20.sp, fontWeight = FontWeight.Bold) }, text = {
@@ -76,10 +79,7 @@ import kotlin.math.roundToInt
             if (enabled) TextButton({ open = false; editor(LyricAction.FORMAT) }, enabled = ready && hasLyrics) {
                 ScriptText(stringResource(R.string.lyric_ai_format), fontSize = 15.sp)
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton({ open = false; language() }) { ScriptText(stringResource(R.string.song_language), fontSize = 15.sp) }
-                BilingualButton(model, song.id, song.title, MaterialTheme.colors.primary)
-            }
+            TextButton({ open = false; language() }) { ScriptText(stringResource(R.string.song_language), fontSize = 15.sp) }
             if (enabled && local) {
                 ToolGroupHeading(stringResource(R.string.metadata_title))
                 TextButton({ open = false; task = AiTask.METADATA }) { ScriptText(stringResource(R.string.ai_fix_metadata), fontSize = 15.sp) }
@@ -101,9 +101,36 @@ internal fun seekBubbleLeft(width: Int, bubble: Int, position: Long, duration: L
 
 @Composable internal fun DesktopLyricButton(model: MainViewModel, ink: Color) {
     var open by rememberSaveable { mutableStateOf(false) }
-    GlyphButton(Glyph.Overlay, stringResource(R.string.desktop_lyrics), { open = true },
-        Modifier.testTag("player-desktop-lyrics"), ink)
+    PlayerToolButton(Glyph.Overlay, stringResource(R.string.player_tool_desktop), stringResource(R.string.desktop_lyrics),
+        ink, ink.copy(alpha = .74f), { open = true }, Modifier.testTag("player-desktop-lyrics"))
     if (open) GlassAlert({ open = false }, title = { ScriptText(stringResource(R.string.desktop_lyrics)) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) { DesktopLyricsOptions(model) }
     }, confirmButton = { PillAction({ open = false }) { ScriptText(stringResource(R.string.done)) } })
+}
+
+@Composable internal fun SleepTool(model: MainViewModel, ink: Color, accent: Color, onClick: () -> Unit) {
+    val deadline by model.sleep.deadline.collectAsStateWithLifecycle()
+    val minutes by produceState(0L, deadline) {
+        if (deadline > 0L) {
+            while (true) {
+                val remaining = deadline - android.os.SystemClock.elapsedRealtime()
+                value = (remaining.coerceAtLeast(0L) + 59999) / 60000
+                if (remaining <= 0L) break
+                delay(1L + (remaining - 1L) % 60000)
+            }
+        } else value = 0L
+    }
+    val label = when {
+        deadline < 0L -> stringResource(R.string.player_timer_end)
+        deadline > 0L -> stringResource(R.string.player_timer_minutes, minutes)
+        else -> stringResource(R.string.player_tool_timer)
+    }
+    val description = when {
+        deadline < 0L -> stringResource(R.string.sleep_end)
+        deadline > 0L -> stringResource(R.string.sleep_minutes, minutes)
+        else -> stringResource(R.string.sleep_timer)
+    }
+    val active = deadline != 0L
+    PlayerToolButton(Glyph.Timer, label, description, if (active) accent else ink,
+        if (active) accent else ink.copy(alpha = .74f), onClick, Modifier.testTag("player-timer"))
 }

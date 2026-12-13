@@ -29,7 +29,7 @@ internal data class InstalledVersion(val number: StableVersion, val preview: Boo
     companion object {
         fun parse(value: String): InstalledVersion? =
             when {
-                value.endsWith("-beta") || value.endsWith("-gamma") ->
+                value.endsWith("-beta") || value.endsWith("-gamma") || value.endsWith("-delta") ->
                     StableVersion.parse(value.substringBeforeLast('-'))?.let { InstalledVersion(it, preview = true) }
                 else -> StableVersion.parse(value)?.let { InstalledVersion(it) }
             }

@@ -2,7 +2,6 @@
     <string name="lookup_translation">Find online translations</string>
     <string name="undo_translation">Undo last translation change</string>
     <string name="translation_reverted">Previous translation restored.</string>
-    <string name="lyric_quick_language">Switch Chinese script or bilingual lyrics. Hold for translation options.</string>
     <string name="translation_disabled">Online lyrics or all sources are off.</string>
     <string name="translation_unavailable">Some lyric sources could not be reached. You can try again later.</string>
     <string name="translation_incomplete">Existing translations will be kept. Only untranslated lines will be sent.</string>
@@ -27,7 +26,7 @@
         <item quantity="other">Replace translations on %1$d lines? Unmatched lines stay intact. You can undo the last change.</item>
     </plurals>
     <string name="translation_skip">Skip this source</string>
-    <string name="desktop_resize_hint">Drag the lower-right grip to resize the unlocked window. Drag the text to move it.</string>
+    <string name="desktop_resize_hint">Hold the lyrics for size, lock or off. Drag the text to move the window or the lower-right grip to resize.</string>
     <string name="desktop_reset_size">Reset window size and position</string>
     <string name="desktop_highlight">Playback highlight</string>
     <string name="desktop_highlight_hint">Highlight timed words when available, otherwise highlight the current line.</string>

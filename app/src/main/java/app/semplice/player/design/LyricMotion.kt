@@ -217,7 +217,7 @@ internal fun LyricPanel(model: MainViewModel, id: String, title: String, lyrics:
                 }
             }
         }
-        Box(Modifier.align(Alignment.TopEnd).padding(top = 2.dp)) {
+        Box(Modifier.align(Alignment.TopEnd).padding(top = 2.dp).testTag("lyric-zoom")) {
             // Only the visible pill is narrow. Both controls retain a full 48 dp touch target.
             Box(Modifier.align(Alignment.Center).size(30.dp, 88.dp)
                 .background(secondary.copy(alpha = .12f), CircleShape))
