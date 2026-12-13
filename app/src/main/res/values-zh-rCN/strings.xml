@@ -464,14 +464,13 @@
     <string name="update_incompatible">发现新版本，但发布页没有适合此设备的安装包。</string>
     <string name="record_history">记录播放历史</string>
     <string name="startup_updates">启动时检查应用更新</string>
-    <string name="miku_icon">Miku</string>
     <string name="song_list_heading">歌曲列表</string>
     <string name="filter_favorites">仅收藏歌曲</string>
     <string name="lyrics_app_only">歌词已保存在 Semplice 中。授权音乐文件夹后可同步同名 .lrc 文件。</string>
     <string name="page_motion">页面切换动画</string>
     <string name="inline_shortcuts">首页快捷卡片并排</string>
     <string name="round_cover">列表与悬浮栏使用圆形封面</string>
-    <string name="artwork_palette">使用封面作为播放页背景</string>
+    <string name="artwork_palette">跟随封面取色</string>
     <string name="icon_only">播放详情仅显示操作图标</string>
     <string name="scroll_thumb">滚动时显示进度条</string>
     <string name="cover_radius">列表与悬浮栏封面圆角</string>

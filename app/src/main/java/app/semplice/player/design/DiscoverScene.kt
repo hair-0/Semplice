@@ -39,6 +39,7 @@ private val DiscoverModule.label get() = when (this) {
     DiscoverModule.LYRICS -> R.string.online_lyrics
     DiscoverModule.AI -> R.string.ai_tools
     DiscoverModule.BATCH -> R.string.batch_desk
+    DiscoverModule.AI_STATS -> R.string.epsilon_ai_statistics
     DiscoverModule.STATS -> R.string.statistics
     DiscoverModule.INFO -> R.string.info_title
 }
@@ -48,6 +49,7 @@ private val DiscoverModule.icon get() = when (this) {
     DiscoverModule.LYRICS -> Glyph.Lyrics
     DiscoverModule.AI -> Glyph.AudioAI
     DiscoverModule.BATCH -> Glyph.Batch
+    DiscoverModule.AI_STATS -> Glyph.AiStats
     DiscoverModule.STATS -> Glyph.Chart
     DiscoverModule.INFO -> Glyph.ArchiveMusic
 }
@@ -92,7 +94,14 @@ internal fun TrackToolScene(module: DiscoverModule, model: MainViewModel, now: N
     val workflowPrefs by model.workflow.preferences.collectAsStateWithLifecycle(app.semplice.player.ai.WorkflowPreferences())
     val task = LibraryTask.entries.find { it.name == workflowPrefs.mode } ?: LibraryTask.METADATA
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }
-    if (module == DiscoverModule.AI) TopLine(stringResource(R.string.ai_tools), back) else BackOnly(back)
+    var helper by rememberSaveable { mutableStateOf(false) }
+    if (module == DiscoverModule.AI && helper && ai) {
+        AssistantScene(model, bottom) { helper = false }
+        return
+    }
+    if (module == DiscoverModule.AI) TopLine(stringResource(R.string.ai_tools), back) {
+        if (ai) GlyphButton(Glyph.AudioAI, stringResource(R.string.epsilon_assist), { helper = true }, Modifier.testTag("ai-assistant"))
+    } else BackOnly(back)
     if (!enabled) {
         EmptyScene(module.icon, stringResource(module.label), stringResource(R.string.enable_module)) {
             TextButton(plugins) { Text(stringResource(R.string.plugin_management)) }

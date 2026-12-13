@@ -9,6 +9,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.composed
 import app.semplice.player.MainViewModel
 import kotlin.math.abs
 import kotlin.math.ln
@@ -16,6 +22,17 @@ import kotlin.math.roundToInt
 
 internal val LocalSectionScale = staticCompositionLocalOf { 1f }
 private val LocalOriginalDensity = staticCompositionLocalOf<Density?> { null }
+private val LocalOwnZoom = staticCompositionLocalOf<MutableMap<Any, Rect>?> { null }
+
+// A wallpaper crop owns its two-finger gestures. Do not zoom the settings text
+// at the same time, even when the outer page observes the initial event pass.
+internal fun Modifier.ownZoomGestures() = composed {
+    val areas = LocalOwnZoom.current ?: return@composed this
+    val id = remember { Any() }
+    DisposableEffect(areas) { onDispose { areas.remove(id) } }
+    onGloballyPositioned { areas[id] = it.boundsInWindow() }
+}
+
 private val factors = floatArrayOf(.85f, .92f, 1f, 1.10f, 1.20f)
 
 internal fun zoomStep(start: Int, factor: Float) =
@@ -30,9 +47,12 @@ internal fun SectionDensity(tab: Tab, model: MainViewModel, content: @Composable
     val density = LocalDensity.current
     val factor = factors[live]
     val enabled = style.pinchSections && WindowInsets.ime.getBottom(density) == 0
+    val crops = remember { mutableMapOf<Any, Rect>() }
+    var origin by remember { mutableStateOf(Offset.Zero) }
     val touch = if (!enabled) Modifier else Modifier.pointerInput(tab, index) {
         awaitEachGesture {
             val first = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            if (crops.values.any { (first.position + origin) in it }) return@awaitEachGesture
             var zoom = 1f
             var claimed = false
             var released = false
@@ -69,8 +89,8 @@ internal fun SectionDensity(tab: Tab, model: MainViewModel, content: @Composable
             }
         }
     }
-    Column(Modifier.fillMaxSize().then(touch)) {
-        CompositionLocalProvider(LocalOriginalDensity provides density, LocalSectionScale provides factor,
+    Column(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInWindow() }.then(touch)) {
+        CompositionLocalProvider(LocalOwnZoom provides crops, LocalOriginalDensity provides density, LocalSectionScale provides factor,
             LocalDensity provides Density(density.density, density.fontScale * factor)) { content() }
     }
 }

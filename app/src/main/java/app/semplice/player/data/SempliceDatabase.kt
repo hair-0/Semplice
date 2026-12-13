@@ -27,6 +27,7 @@ import app.semplice.player.sources.MusicSource
 
 @Database(
     entities = [
+        AiUsage::class, AiHistory::class, ChangePart::class, RestoreMarker::class,
         app.semplice.player.library.TrackLanguages::class,
         InfoEntity::class, InfoLink::class, InfoScan::class, InfoCache::class,
         Track::class, Favorite::class, Playlist::class, PlaylistEntry::class, ResumeRow::class,
@@ -35,9 +36,10 @@ import app.semplice.player.sources.MusicSource
         ScanExclusion::class, ListRank::class, ListMode::class, OnlineFavorite::class, SearchRecord::class,
         PublishedDownload::class, RecordingDetails::class, WorkflowBatch::class, WorkflowItem::class, WorkflowPart::class, app.semplice.player.library.HiddenSong::class, ListeningDay::class,
     ],
-    version = 9,
+    version = 10,
 )
 abstract class SempliceDatabase : RoomDatabase() {
+    internal abstract fun aiRecords(): AiRecords
     internal abstract fun info(): InfoDao
     internal abstract fun listening(): ListeningDao
     abstract fun library(): LibraryDao

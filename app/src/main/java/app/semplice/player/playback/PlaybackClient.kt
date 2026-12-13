@@ -138,12 +138,14 @@ class PlaybackClient(private val app: Context) {
     internal fun audition(entry: String, startMs: Long) {
         val player = controller ?: return
         if (player.currentMediaItem?.queueIdentity() != entry) return
+        PlaybackStatus.audition = entry
         player.seekTo(startMs)
         if (player.playbackState == Player.STATE_IDLE) player.prepare()
         player.play()
     }
 
     internal fun pauseAudition(entry: String) {
+        if (PlaybackStatus.audition == entry) PlaybackStatus.audition = null
         val player = controller ?: return
         if (player.currentMediaItem?.queueIdentity() == entry) player.pause()
     }

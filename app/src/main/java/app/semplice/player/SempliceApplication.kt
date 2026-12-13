@@ -1,6 +1,5 @@
 package app.semplice.player
 
-import app.semplice.player.data.FontPrefetch
 import app.semplice.player.info.MusicInfoRepository
 import android.app.Application
 import app.semplice.player.playback.DesktopLyricPreferences
@@ -27,6 +26,7 @@ import app.semplice.player.data.LocalLog
 import app.semplice.player.data.SettingsRepository
 import app.semplice.player.data.ThemeImages
 import app.semplice.player.downloads.DownloadRepository
+import app.semplice.player.data.EpsilonMigration
 import app.semplice.player.launcher.LauncherIcons
 import app.semplice.player.library.CoverCache
 import app.semplice.player.library.FileTags
@@ -84,12 +84,11 @@ val Context.sempliceGraph: AppGraph get() = (applicationContext as SempliceAppli
 class AppGraph(private val app: Application) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     init {
-        FontPrefetch.schedule(app)
         val processStartMs = System.currentTimeMillis()
         scope.launch { deleteInterruptedTranscriptions(app, processStartMs) }
     }
     val db = Room.databaseBuilder(app, SempliceDatabase::class.java, "semplice.db")
-        .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration, RecordingDetailsMigration, WorkflowMigration, ReliabilityMigration, InfoMigration, LanguageMigration).build()
+        .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration, RecordingDetailsMigration, WorkflowMigration, ReliabilityMigration, InfoMigration, LanguageMigration, EpsilonMigration).build()
     internal val diagnostics = LocalLog(app)
     val settings = SettingsRepository(app)
     internal val themeImages = ThemeImages(app, settings)

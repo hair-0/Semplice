@@ -56,7 +56,7 @@ internal fun TopLine(
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp, vertical = 4.dp),
+        Modifier.fillMaxWidth().controlGroup().heightIn(min = 56.dp).padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         when {
@@ -86,7 +86,7 @@ internal fun TopLine(
 
 @Composable
 internal fun BackOnly(back: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp)) {
+    Row(Modifier.fillMaxWidth().controlGroup().heightIn(min = 48.dp).padding(horizontal = 8.dp)) {
         GlyphButton(Glyph.Back, stringResource(R.string.back), back)
     }
     PageHairline()

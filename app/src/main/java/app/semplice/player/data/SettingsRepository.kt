@@ -1,6 +1,8 @@
 package app.semplice.player.data
 
 import android.content.Context
+import androidx.datastore.core.DataMigration
+import androidx.datastore.preferences.core.Preferences
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -18,7 +20,35 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
-private val Context.settingsStore by preferencesDataStore(name = "semplice_settings")
+private val Context.settingsStore by preferencesDataStore(
+    name = "semplice_settings", produceMigrations = { listOf(EpsilonAppearanceMigration) })
+
+// Run before any reader (including background workers) sees the old defaults. Saved
+// theme presets, library order, imported files, permissions and plugin flags survive.
+internal object EpsilonAppearanceMigration : DataMigration<Preferences> {
+    private val encoding = Json { encodeDefaults = true }
+    private val applied = booleanPreferencesKey("epsilon_appearance_initialized")
+    override suspend fun shouldMigrate(currentData: Preferences) = currentData[applied] != true
+    override suspend fun migrate(currentData: Preferences): Preferences = currentData.toMutablePreferences().apply {
+        val defaults = AppSettings()
+        listOf("theme_mode", "day_theme", "night_theme", "theme_accent", "app_font", "app_corners")
+            .forEach { remove(stringPreferencesKey(it)) }
+        listOf("glass", "dynamic_color", "songs_history_shortcut", "songs_downloads_shortcut")
+            .forEach { remove(booleanPreferencesKey(it)) }
+        remove(intPreferencesKey("app_font_percent"))
+        this[stringPreferencesKey("visual_style")] = encoding.encodeToString(defaults.visual)
+        this[stringPreferencesKey("theme_background_light")] = epsilonWallpaper.encoded()
+        this[stringPreferencesKey("theme_background_dark")] = epsilonWallpaper.encoded()
+        this[applied] = true
+    }
+    override suspend fun cleanUp() = Unit
+}
+
+private fun ThemeBackground.encoded() = listOf(file, blur, visibility, surfaceOpacity, speed,
+    fit.name, focusX, focusY, zoom).joinToString(",")
+enum class StartPage { SONGS, LIBRARY, EXPLORE, SETTINGS, LAST }
+@Serializable enum class WallpaperFit { CROP, FIT, EXTEND, STRETCH, CUSTOM }
+
 
 @Serializable
 enum class ThemeMode {
@@ -43,11 +73,14 @@ enum class SystemThemeSlot { DAY, NIGHT }
 enum class BackgroundKind { IMAGE, VIDEO, ANIMATION, GRADIENT }
 internal val backgroundFile = Regex("[a-f0-9]{32}\\.(?:png|gif|webp|mp4)")
 internal val gradientKeys = listOf("flow-ocean", "flow-dusk", "flow-meadow", "flow-orchid")
+internal val epsilonWallpaper = ThemeBackground("flow-orchid", blur = 0, visibility = 70, surfaceOpacity = 60)
 
 @Serializable
 data class ThemeBackground(val file: String, val blur: Int = 12, val visibility: Int = 45, val surfaceOpacity: Int = 80,
-    val speed: Int = 100) {
+    val speed: Int = 100, val fit: WallpaperFit = WallpaperFit.CROP, val focusX: Int = 5_000,
+    val focusY: Int = 5_000, val zoom: Int = 100) {
     init {
+        require(focusX in 0..10_000 && focusY in 0..10_000 && zoom in 100..400)
         require(file in gradientKeys || backgroundFile.matches(file))
         require(blur in 0..60 && visibility in 0..100 && surfaceOpacity in 0..100 && speed in 50..200)
     }
@@ -62,10 +95,14 @@ data class ThemeBackground(val file: String, val blur: Int = 12, val visibility:
 
 internal fun decodeBackground(raw: String?): ThemeBackground? {
     val fields = raw?.split(',') ?: return null
-    if (fields.size !in 4..5 || (fields[0] !in gradientKeys && !backgroundFile.matches(fields[0]))) return null
+    if ((fields.size !in 4..5 && fields.size != 9) || (fields[0] !in gradientKeys && !backgroundFile.matches(fields[0]))) return null
     return ThemeBackground(fields[0], fields[1].toIntOrNull()?.coerceIn(0, 60) ?: 12,
         fields[2].toIntOrNull()?.coerceIn(0, 100) ?: 45, fields[3].toIntOrNull()?.coerceIn(0, 100) ?: 80,
-        fields.getOrNull(4)?.toIntOrNull()?.coerceIn(50, 200) ?: 100)
+        fields.getOrNull(4)?.toIntOrNull()?.coerceIn(50, 200) ?: 100,
+        WallpaperFit.entries.find { it.name == fields.getOrNull(5) } ?: WallpaperFit.CROP,
+        fields.getOrNull(6)?.toIntOrNull()?.coerceIn(0, 10_000) ?: 5_000,
+        fields.getOrNull(7)?.toIntOrNull()?.coerceIn(0, 10_000) ?: 5_000,
+        fields.getOrNull(8)?.toIntOrNull()?.coerceIn(100, 400) ?: 100)
 }
 
 @Serializable
@@ -95,6 +132,9 @@ data class ThemeAppearance(
 @Serializable
 data class ThemePreset(val id: String, val name: String, val style: ThemeAppearance)
 
+private val epsilonVisual = VisualStyle(globalWallpaper = true, english = "crimson", chinese = "lxgw",
+    cards = CardTuning(radius = 25), banner = PixelSceneOptions(visible = false))
+
 data class AppSettings(
     val glass: Boolean = true,
     val theme: ThemeMode = ThemeMode.SYSTEM,
@@ -116,12 +156,14 @@ data class AppSettings(
     val startupUpdates: Boolean = false,
     val showHistoryShortcut: Boolean = true,
     val showDownloadsShortcut: Boolean = true,
-    val lightBackground: ThemeBackground? = null,
-    val darkBackground: ThemeBackground? = null,
+    val startPage: StartPage = StartPage.SONGS,
+    val loaded: Boolean = false,
+    val lightBackground: ThemeBackground? = epsilonWallpaper,
+    val darkBackground: ThemeBackground? = epsilonWallpaper,
     val font: FontChoice = FontChoice.SYSTEM,
     val fontPercent: Int = 100,
     val corners: CornerChoice = CornerChoice.STANDARD,
-    val visual: VisualStyle = VisualStyle(),
+    val visual: VisualStyle = epsilonVisual,
     val themePresets: List<ThemePreset> = emptyList(),
     val hiddenLyricSources: Set<String> = setOf("QQ"),
     val lyricsEnabled: Boolean = false,
@@ -139,7 +181,8 @@ data class AppSettings(
     val material get() = visual.material ?: if (glass) SurfaceMaterial.LIQUID else SurfaceMaterial.SOLID
     val visibleLibraryCategories get() = libraryOrder.filterNot { it in hiddenLibraryCategories }.ifEmpty { libraryOrder.take(1) }
     fun background(pack: ThemePack, page: StylePage = StylePage.GLOBAL): ThemeBackground? =
-        visual.wallpapers["$page/$pack"] ?: if (pack == ThemePack.LIGHT) lightBackground else darkBackground
+        (if (visual.globalWallpaper || page == StylePage.GLOBAL) null else visual.wallpapers["$page/$pack"])
+            ?: if (pack == ThemePack.LIGHT) lightBackground else darkBackground
     fun effectiveTheme(systemDark: Boolean) = when (theme) {
         ThemeMode.LIGHT -> ThemePack.LIGHT
         ThemeMode.DARK -> ThemePack.DARK
@@ -196,6 +239,7 @@ class SettingsRepository(context: Context) {
     private val authorKey = booleanPreferencesKey("download_author")
     private val coverKey = booleanPreferencesKey("download_cover")
     private val recordHistoryKey = booleanPreferencesKey("record_history")
+    private val startPageKey = stringPreferencesKey("start_page")
     private val startupUpdatesKey = booleanPreferencesKey("startup_updates")
     private val historyShortcutKey = booleanPreferencesKey("songs_history_shortcut")
     private val downloadsShortcutKey = booleanPreferencesKey("songs_downloads_shortcut")
@@ -205,7 +249,7 @@ class SettingsRepository(context: Context) {
         .map(::decode)
 
     private val backupFlags get() = listOf(glassKey, dynamicKey, alphabetKey, writeTagsKey, youtubeKey, bilibiliKey, recordHistoryKey, startupUpdatesKey, historyShortcutKey, downloadsShortcutKey, authorKey, coverKey, infoEnabledKey, lookupKey, longPressKey, queueNumbersKey)
-    private val backupStrings get() = listOf(themeKey, dayKey, nightKey, accentKey, launcherIconKey, fontKey, cornersKey, presetsKey, workflowKey, visualKey, defaultKey, hiddenLyricsKey, modulesKey, hiddenModulesKey, orderKey, hiddenLibraryKey, shareKey, lightBackgroundKey, darkBackgroundKey)
+    private val backupStrings get() = listOf(startPageKey, themeKey, dayKey, nightKey, accentKey, launcherIconKey, fontKey, cornersKey, presetsKey, workflowKey, visualKey, defaultKey, hiddenLyricsKey, modulesKey, hiddenModulesKey, orderKey, hiddenLibraryKey, shareKey, lightBackgroundKey, darkBackgroundKey)
     private val backupNumber get() = listOf(scaleKey)
     private val restoreUserKey = stringPreferencesKey("pending_delta_restore")
     internal suspend fun pendingUserPreferences() = store.data.first()[restoreUserKey]
@@ -259,6 +303,8 @@ class SettingsRepository(context: Context) {
     }
 
     private fun decode(values: androidx.datastore.preferences.core.Preferences) = AppSettings(
+        loaded = true,
+        startPage = StartPage.entries.find { it.name == values[startPageKey] } ?: StartPage.SONGS,
         glass = values[glassKey] ?: true,
         theme = ThemeMode.entries.firstOrNull { it.name == values[themeKey] } ?: ThemeMode.SYSTEM,
         dayTheme = ThemePack.entries.firstOrNull { it.name == values[dayKey] } ?: ThemePack.LIGHT,
@@ -288,7 +334,7 @@ class SettingsRepository(context: Context) {
         fontPercent = (values[scaleKey] ?: 100).coerceIn(80, 150),
         corners = CornerChoice.entries.firstOrNull { it.name == values[cornersKey] } ?: CornerChoice.STANDARD,
         themePresets = decodePresets(values[presetsKey]),
-        visual = (values[visualKey]?.let { runCatching { themeJson.decodeFromString<VisualStyle>(it) }.getOrNull() } ?: VisualStyle()).normalizedCoverStyle().let {
+        visual = (values[visualKey]?.let { runCatching { themeJson.decodeFromString<VisualStyle>(it) }.getOrNull() } ?: epsilonVisual).normalizedCoverStyle().let {
             if (it.material == null && values[glassKey] == false) it.copy(material = SurfaceMaterial.SOLID) else it
         },
         hiddenLyricSources = (values[hiddenLyricsKey] ?: "QQ").split(',').filter(String::isNotEmpty).toSet(),
@@ -340,6 +386,7 @@ class SettingsRepository(context: Context) {
     suspend fun setShareMode(value: ShareMode) { store.edit { it[shareKey] = value.name } }
     suspend fun setDownloadMetadata(cover: Boolean, value: Boolean) { store.edit { it[if (cover) coverKey else authorKey] = value } }
     suspend fun setRecordHistory(value: Boolean) { store.edit { it[recordHistoryKey] = value } }
+    suspend fun setStartPage(value: StartPage) { store.edit { it[startPageKey] = value.name } }
     suspend fun setStartupUpdates(value: Boolean) { store.edit { it[startupUpdatesKey] = value } }
     suspend fun setHistoryShortcut(value: Boolean) { store.edit { it[historyShortcutKey] = value } }
     suspend fun setDownloadsShortcut(value: Boolean) { store.edit { it[downloadsShortcutKey] = value } }
@@ -356,11 +403,14 @@ class SettingsRepository(context: Context) {
         }
     }
     internal suspend fun tuneBackground(pack: ThemePack, expectedFile: String, blur: Int? = null,
-        visibility: Int? = null, surfaceOpacity: Int? = null, page: StylePage = StylePage.GLOBAL, speed: Int? = null) {
+        visibility: Int? = null, surfaceOpacity: Int? = null, page: StylePage = StylePage.GLOBAL, speed: Int? = null,
+        framing: ThemeBackground? = null) {
         fun adjusted(old: ThemeBackground) = old.copy(blur = blur?.coerceIn(0, 60) ?: old.blur,
             visibility = visibility?.coerceIn(0, 100) ?: old.visibility,
             surfaceOpacity = surfaceOpacity?.coerceIn(0, 100) ?: old.surfaceOpacity,
-            speed = speed?.coerceIn(50, 200) ?: old.speed)
+            speed = speed?.coerceIn(50, 200) ?: old.speed,
+            fit = framing?.fit ?: old.fit, focusX = framing?.focusX ?: old.focusX,
+            focusY = framing?.focusY ?: old.focusY, zoom = framing?.zoom ?: old.zoom)
         if (page != StylePage.GLOBAL) {
             editVisual { style ->
                 val key = "$page/$pack"
@@ -396,7 +446,7 @@ class SettingsRepository(context: Context) {
             darkBackground = style.darkBackground?.let { decodeBackground(it.encoded()) },
             fontPercent = style.fontPercent.coerceIn(80, 150)))
     }
-    private fun ThemeBackground.encoded() = listOf(file, blur, visibility, surfaceOpacity, speed).joinToString(",")
+
 
     internal suspend fun setFont(value: FontChoice) { store.edit { it[fontKey] = value.name } }
     internal suspend fun setFontPercent(value: Int) { store.edit { it[scaleKey] = value.coerceIn(80, 150) } }

@@ -2,6 +2,7 @@ package app.semplice.player
 
 import android.app.Application
 import app.semplice.player.ai.WorkflowRunner
+import app.semplice.player.ai.ChangeJournal
 import app.semplice.player.ai.MatchedLyrics
 import app.semplice.player.ai.TranslationLine
 import app.semplice.player.ai.translateMissing
@@ -105,6 +106,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     internal fun allowInfoNetwork(value: Boolean) = runAction { graph.settings.setInfoNetwork(value) }
     internal fun clearInfoCache() = runAction { musicInfo.clear(); showMessage(R.string.info_cleared) }
     internal val aiTools = graph.aiTools
+    internal val changeJournal by lazy { ChangeJournal(this) }
     internal val aiEnabled = aiTools.profiles.enabled
     internal val workflow by lazy { WorkflowRunner(this, graph.db, graph.settings, viewModelScope) }
     internal fun setAiEnabled(enabled: Boolean) = runAction { aiTools.profiles.setEnabled(enabled) }
@@ -178,7 +180,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (original.title != current.title || original.artist != current.artist ||
             original.album != current.album || original.durationMs != current.durationMs ||
             original.uri != current.uri) throw AiFailure(AiIssue.CHANGED)
-        return when (val change = candidate.change) {
+        val kind = when (candidate.change) {
+            is AiChange.Metadata -> "METADATA"
+            is AiChange.Lyrics -> "LYRICS"
+            is AiChange.Cover -> "COVER"
+        }
+        return changeJournal.record(current.id, current.title, kind, candidate.source) {
+            if (!aiEnabled.value) throw AiFailure(AiIssue.DISABLED)
+            if (library.track(current.id) != current) throw AiFailure(AiIssue.CHANGED)
+            validate()
+            when (val change = candidate.change) {
             is AiChange.Lyrics -> {
                 if (!lyrics.saveText(current.id, change.text)) showMessage(R.string.lyrics_app_only)
                 lyricChanges.value++
@@ -197,7 +208,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             is AiChange.Metadata -> {
                 var written = false
                 if (writeBack && graph.settings.settings.first().writeFileTags && fileTags.info(current).canWriteFormat) {
-                    val attempt = writeMetadata(current.id, change.tags, null, true, false, change.releaseYear, change.trackNumber, textFields = textFields)
+                    val attempt = writeMetadata(current.id, change.tags, null, true, false, change.releaseYear, change.trackNumber, textFields = textFields, expectedUri = current.uri)
                     written = attempt.aiSaved()
                     if (attempt is MetadataResult.Consent || attempt == MetadataResult.ChooseDocument) {
                         val grant = try { authorize(attempt) } catch (e: CancellationException) { throw e }
@@ -208,7 +219,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             it.artist == current.artist && it.album == current.album && it.uri == current.uri } == true
                         if (!stillMatches) throw AiFailure(AiIssue.CHANGED)
                         if (grant != null && aiEnabled.value) {
-                            written = writeMetadata(current.id, change.tags, grant.uri, false, false, change.releaseYear, change.trackNumber, textFields = textFields).aiSaved()
+                            written = writeMetadata(current.id, change.tags, grant.uri, false, false, change.releaseYear, change.trackNumber, textFields = textFields, expectedUri = current.uri).aiSaved()
                         }
                     }
                 }
@@ -220,6 +231,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     current.id, change.releaseYear ?: previous?.releaseYear,
                     change.trackNumber ?: previous?.trackNumber, candidate.source))
                 if (written) AiApplied.FILE else if (writeBack) AiApplied.LOCAL_ONLY else AiApplied.LOCAL
+            }
             }
         }
     }
@@ -427,7 +439,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             languages.equivalents(song.id, song.title, baseline.lines, TextLanguage.CHINESE)
             if (playback.now.value.song?.entryId != song.entryId) throw AiFailure(AiIssue.CHANGED)
         }
-        if (!lyrics.saveDraft(song.id, draft, baseline)) showMessage(R.string.lyrics_app_only)
+        val saved = changeJournal.record(song.id, song.title, "LYRICS", "Editor") {
+            lyrics.saveDraft(song.id, draft, baseline)
+        }
+        if (!saved) showMessage(R.string.lyrics_app_only)
         lyricChanges.value++
     }
 
@@ -465,9 +480,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         lines.takeIf { it.isNotEmpty() }?.let { MatchedLyrics(it, verifiedIdentity && result.verified) }
     }
 
-    internal suspend fun saveTrackDraft(id: String, lines: List<LyricLine>, baseline: app.semplice.player.playback.LyricBaseline? = null): Boolean {
+    internal suspend fun saveTrackDraft(id: String, lines: List<LyricLine>, baseline: app.semplice.player.playback.LyricBaseline? = null,
+        localOnly: Boolean = false): Boolean {
         check(library.track(id)?.available == true)
-        val portable = lyrics.saveDraft(id, lines, baseline)
+        val portable = changeJournal.record(id, library.track(id)?.title.orEmpty(), "LYRICS", "Lyrics") {
+            lyrics.saveDraft(id, lines, baseline, localOnly)
+        }
         if (!portable) showMessage(R.string.lyrics_app_only)
         lyricChanges.value++
         return portable
@@ -541,13 +559,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     internal suspend fun writeMetadata(
         id: String, tags: TrackTags, permissionUri: Uri?, mayAsk: Boolean, restoring: Boolean,
         year: Int? = null, trackNumber: Int? = null, cover: ByteArray? = null, textFields: Set<String>? = null,
-        replacement: CoverTarget? = null, expectedUri: String? = null,
+        replacement: CoverTarget? = null, expectedUri: String? = null, revert: app.semplice.player.library.SavedFileTags? = null,
     ): MetadataResult {
         val track = library.track(id)?.takeIf { it.available } ?: return MetadataResult.Error(R.string.metadata_no_track)
         if (expectedUri != null && expectedUri != track.uri) return MetadataResult.Error(R.string.metadata_file_changed)
         val explicitPicture = replacement != null && replacement.id == id && replacement.uri == track.uri &&
             cover != null && textFields?.isEmpty() == true && year == null && trackNumber == null
-        if (!restoring && !explicitPicture && !graph.settings.settings.first().writeFileTags) {
+        if (!restoring && revert == null && !explicitPicture && !graph.settings.settings.first().writeFileTags) {
             return MetadataResult.Error(R.string.metadata_unwritable)
         }
         val value = tags.normalized()
@@ -563,7 +581,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (restoring) {
                 fileTags.restore(track, uri, pause)
             } else {
-                fileTags.write(track, uri, value, year, trackNumber, cover, textFields, replacement?.artwork, pause)
+                fileTags.write(track, uri, value, year, trackNumber, cover, textFields, replacement?.artwork, revert, pause)
             }
             diagnostics.event("tags", if (restoring) "restored" else "written")
             MetadataResult.Saved
@@ -678,8 +696,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val merged = existing.mapIndexed { index, value ->
             if (index in replace || value.isBlank() && replace.isEmpty()) candidate.lines[index].ifBlank { value } else value
         }
-        if (merged != existing) languages.save(id, title, source, TextLanguage.CHINESE, listOf(name) + merged,
-            origin = candidate.references.keys.joinToString("+"), replace = replace, expected = existing)
+        if (merged != existing) changeJournal.record(id, title, "LANGUAGE", candidate.references.keys.joinToString("+")) {
+            languages.save(id, title, source, TextLanguage.CHINESE, listOf(name) + merged,
+                origin = candidate.references.keys.joinToString("+"), replace = replace, expected = existing)
+        }
         return merged
     }
 
@@ -699,13 +719,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val translated = aiTools.translateMissing(inputs, target.modelName, destination)
         if (library.track(id)?.title?.let { it != title } == true) throw AiFailure(AiIssue.CHANGED)
         if (!includeLyrics) {
-            translated[-1]?.let { languages.saveTitle(id, title, target, it) }
+            translated[-1]?.let { name ->
+                changeJournal.record(id, title, "LANGUAGE", target.code) { languages.saveTitle(id, title, target, name) }
+            }
             return
         }
         if (lyrics.load(id, document).lines != sheet.lines) throw AiFailure(AiIssue.CHANGED)
         val name = translated[-1] ?: languages.title(id, title, app.semplice.player.playback.SongTextMode(target))
-        languages.save(id, title, sheet.lines, target, listOf(name) + values.mapIndexed { i, value -> translated[i] ?: value },
-            expected = values, confirmedTitle = -1 in translated)
+        changeJournal.record(id, title, "LANGUAGE", target.code) {
+            languages.save(id, title, sheet.lines, target, listOf(name) + values.mapIndexed { i, value -> translated[i] ?: value },
+                expected = values, confirmedTitle = -1 in translated)
+        }
     }
 
     internal suspend fun exportSongLanguage(id: String, title: String, mode: app.semplice.player.playback.SongTextMode, out: Uri? = null): Boolean {
@@ -813,7 +837,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     internal fun changeCover(id: String, uri: Uri?) = runAction(R.string.cover_failed) {
         covers.editCover(id) { if (uri == null) covers.clearOverride(id) else covers.setOverride(id, uri) }
     }
-    fun setLauncherIcon(value: LauncherIconMode) = runAction(R.string.launcher_icon_failed) { graph.launcherIcons.choose(value) }
     fun showMessage(message: Int) { messageBus.trySend(message) }
     fun onAudioPermissionResult(granted: Boolean) {
         runAction { library.refreshNow() }

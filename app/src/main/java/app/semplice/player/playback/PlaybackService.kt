@@ -22,7 +22,9 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaLibraryService.MediaLibrarySession
+import kotlinx.coroutines.Job
 import app.semplice.player.PlayerActivity
 import app.semplice.player.library.Track
 import app.semplice.player.sempliceGraph
@@ -43,10 +45,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @OptIn(UnstableApi::class)
-class PlaybackService : MediaSessionService() {
+class PlaybackService : MediaLibraryService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var player: ExoPlayer
-    private lateinit var session: MediaSession
+    private lateinit var session: MediaLibrarySession
+    private lateinit var tuning: PlaybackEngine
+    private var volumeSave: Job? = null
+    private fun saveVolume() {
+        getSharedPreferences("playback", MODE_PRIVATE).edit().putFloat("volume", player.volume).apply()
+    }
     private var initialized = false
     private var queueIds: List<String> = emptyList()
     private var mixedQueue: List<QueueSong> = emptyList()
@@ -66,12 +73,15 @@ class PlaybackService : MediaSessionService() {
                 checkNotNull(graph.pluginSearch.providerFor(id.providerId)).resolveAudio(id)
             }
         }
-        player = ExoPlayer.Builder(this, SpectrumRenderers(this)).setMediaSourceFactory(DefaultMediaSourceFactory(source).setLoadErrorHandlingPolicy(PluginLoadPolicy())).build().apply {
+        val mixer = MixProcessor()
+        player = ExoPlayer.Builder(this, SpectrumRenderers(this, mixer)).setMediaSourceFactory(DefaultMediaSourceFactory(source).setLoadErrorHandlingPolicy(PluginLoadPolicy())).build().apply {
             setAudioAttributes(AudioAttributes.DEFAULT, true)
             setHandleAudioBecomingNoisy(true)
             volume = getSharedPreferences("playback", MODE_PRIVATE).getFloat("volume", 1f).coerceIn(0f, 1f)
             setWakeMode(C.WAKE_MODE_LOCAL)
         }
+        app.semplice.player.widget.WidgetPlayback.attach(this, player, scope)
+        tuning = PlaybackEngine(this, player, mixer, scope)
         player.addAnalyticsListener(object : AnalyticsListener {
             override fun onAudioSessionIdChanged(eventTime: AnalyticsListener.EventTime, audioSessionId: Int) {
                 graph.effects.attach(audioSessionId)
@@ -99,7 +109,8 @@ class PlaybackService : MediaSessionService() {
                     graph.sleep.set(0)
             }
             override fun onVolumeChanged(volume: Float) {
-                getSharedPreferences("playback", MODE_PRIVATE).edit().putFloat("volume", volume).apply()
+                volumeSave?.cancel()
+                volumeSave = scope.launch { delay(300); saveVolume() }
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 scope.launch { graph.diagnostics.event("playback", error.errorCodeName) }
@@ -143,10 +154,9 @@ class PlaybackService : MediaSessionService() {
             this, 0, openPlayer,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        session = MediaSession.Builder(this, player)
+        session = MediaLibrarySession.Builder(this, tuning.controls, SessionCallback())
             .setBitmapLoader(sessionCoverLoader(this))
             .setSessionActivity(launch)
-            .setCallback(SessionCallback())
             .build()
         scope.launch {
             graph.library.metadataChanges.collect { track ->
@@ -199,7 +209,7 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession = session
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession = session
 
     private suspend fun restore() {
         val graph = sempliceGraph
@@ -263,9 +273,12 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        app.semplice.player.widget.WidgetPlayback.detach(this)
         meter.sample(player, record = false)
         storePosition()
         desktopLyrics?.close()
+        if (volumeSave?.isActive == true) saveVolume()
+        tuning.close()
         scope.cancel()
         session.release()
         sempliceGraph.effects.attach(0)
@@ -275,22 +288,28 @@ class PlaybackService : MediaSessionService() {
         super.onDestroy()
     }
 
-    private inner class SessionCallback : MediaSession.Callback {
+    private inner class SessionCallback : CarLibrary(this@PlaybackService, scope) {
+        override fun onMediaButtonEvent(session: MediaSession, controller: MediaSession.ControllerInfo, intent: Intent): Boolean {
+            if (controller.uid != Process.myUid() && !controller.isTrusted) return false
+            return tuning.headset(intent) || super.onMediaButtonEvent(session, controller, intent)
+        }
+
         override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
             if (controller.uid == Process.myUid()) return super.onConnect(session, controller)
             if (!controller.isTrusted) return MediaSession.ConnectionResult.reject()
             val controls = session.player.availableCommands.buildUpon()
-                .remove(Player.COMMAND_SET_MEDIA_ITEM)
                 .remove(Player.COMMAND_CHANGE_MEDIA_ITEMS)
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
+                .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS)
                 .setAvailablePlayerCommands(controls).build()
         }
 
         override fun onAddMediaItems(
             mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: List<MediaItem>,
         ): ListenableFuture<List<MediaItem>> {
-            if (controller.uid != Process.myUid()) return Futures.immediateFuture(emptyList())
+            if (controller.uid != Process.myUid()) return if (controller.isTrusted) resolveTrusted(mediaItems)
+                else Futures.immediateFuture(emptyList())
             val entries = hashSetOf<String>()
             val items = mediaItems.mapNotNull { item ->
                 val uri = item.localConfiguration?.uri ?: item.requestMetadata.mediaUri

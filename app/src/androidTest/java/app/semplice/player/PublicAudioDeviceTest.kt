@@ -60,13 +60,21 @@ class PublicAudioDeviceTest {
                     player.prepare()
                     player.play()
                     withTimeout(9 * 60_000L) {
-                        while (player.currentPosition < 1_000) {
+                        while (player.currentPosition < 30_000) {
                             if (player.playerError != null) break
                             delay(200)
                         }
                     }
                     assertTrue("Playback failed: " + player.playerError?.errorCodeName + " / " +
-                        graph.diagnostics.read().lineSequence().lastOrNull { "youtube_audio" in it }, player.currentPosition >= 1_000)
+                        graph.diagnostics.read().lineSequence().lastOrNull { "youtube_audio" in it }, player.currentPosition >= 30_000)
+                    if (player.duration > 90_000) {
+                        val position = player.duration / 2
+                        player.seekTo(position)
+                        withTimeout(45_000L) {
+                            while (player.currentPosition < position + 2_000 && player.playerError == null) delay(150)
+                        }
+                        assertNull("Seeking halfway failed", player.playerError)
+                    }
                 } finally { player.release() }
             }
         } finally { graph.settings.setYoutubeEnabled(previous) }
@@ -94,7 +102,7 @@ class PublicAudioDeviceTest {
         val old = graph.settings.settings.first().youtubeEnabled
         graph.settings.setYoutubeEnabled(true)
         try {
-            for (term in listOf("Blender Sintel", "Big Buck Bunny", "Adele Hello")) {
+            for (term in listOf("Blender Sintel", "周杰倫 晴天", "初音ミク", "Big Buck Bunny", "Adele Hello")) {
                 val first = graph.youtube.search(term, 1)
                 assertTrue("No results for $term", first.results.isNotEmpty())
                 if (term == "Blender Sintel") {

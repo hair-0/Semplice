@@ -8,6 +8,10 @@ import android.media.audiofx.Equalizer
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semplice.player.playback.EffectSettings
+import app.semplice.player.playback.GainMode
+import app.semplice.player.playback.ListeningOptions
+import app.semplice.player.playback.OutputRoute
+import app.semplice.player.playback.RouteSettings
 import app.semplice.player.playback.SessionAudioEffects
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
@@ -23,8 +27,26 @@ import org.junit.runner.RunWith
 class AudioEffectsDeviceTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val file = "qa-eq-" + UUID.randomUUID()
+    private val stores = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val isolated = object : ContextWrapper(context) {
-        override fun getSharedPreferences(name: String, mode: Int) = context.getSharedPreferences(file, mode)
+        override fun getSharedPreferences(name: String, mode: Int) =
+            context.getSharedPreferences("$file-$name".also { stores.add(it) }, mode)
+    }
+
+    private fun clean() = stores.forEach { context.deleteSharedPreferences(it) }
+
+    @Test fun changingCurrentAudioRouteDoesNotMixBackupProfiles() = runBlocking(Dispatchers.Main) {
+        try {
+            val effects = SessionAudioEffects(isolated)
+            val settings = EffectSettings(true, 100, listening = ListeningOptions(balance = 15, transition = 5),
+                wired = RouteSettings(bass = 75, gain = GainMode.ALBUM), bluetooth = RouteSettings(balance = -40))
+            effects.route(OutputRoute.BLUETOOTH)
+            effects.restoreSettings(settings)
+            for (route in OutputRoute.entries) {
+                effects.route(route)
+                assertEquals(settings, effects.snapshot())
+            }
+        } finally { clean() }
     }
 
     @Test fun detachedSettingsRoundTripAndRejectInvalidGainWithoutChanges() = runBlocking(Dispatchers.Main) {
@@ -38,7 +60,7 @@ class AudioEffectsDeviceTest {
             assertEquals(profile, effects.snapshot())
             effects.reset()
             assertEquals(EffectSettings(), effects.snapshot())
-        } finally { context.deleteSharedPreferences(file) }
+        } finally { clean() }
     }
 
     @Test fun attachedHardwareRestoresManualCurveOnNewSession() = runBlocking(Dispatchers.Main) {
@@ -92,7 +114,7 @@ class AudioEffectsDeviceTest {
         } finally {
             effects.attach(0)
             first.release()
-            context.deleteSharedPreferences(file)
+            clean()
         }
     }
 }

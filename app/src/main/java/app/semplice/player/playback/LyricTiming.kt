@@ -9,9 +9,9 @@ internal data class LyricWord(val startMs: Long, val endMs: Long?, val start: In
 
 internal fun LyricLine.retime(to: Long?): LyricLine {
     if (to == timeMs) return this
-    if (timeMs == null || to == null) return copy(timeMs = to, words = emptyList(), endMs = null)
+    if (timeMs == null || to == null) return copy(timeMs = to, words = emptyList(), endMs = null, vocals = vocals?.adjusted(null))
     val delta = to - timeMs
-    return copy(timeMs = to, endMs = endMs?.plus(delta),
+    return copy(timeMs = to, endMs = endMs?.plus(delta), vocals = vocals?.adjusted(delta),
         words = words.map { it.copy(startMs = it.startMs + delta, endMs = it.endMs?.plus(delta)) })
 }
 
@@ -19,8 +19,9 @@ internal fun LyricLine.retime(to: Long?): LyricLine {
 internal fun shiftBounds(lines: List<LyricLine>, duration: Long): LongRange {
     val timed = lines.mapNotNull { it.timeMs }
     if (timed.isEmpty()) return 0L..0L
-    val first = minOf(timed.min(), lines.minOf { it.words.firstOrNull()?.startMs ?: Long.MAX_VALUE })
-    val last = maxOf(timed.max(), lines.maxOf { it.endMs ?: it.words.lastOrNull()?.let { w -> w.endMs ?: w.startMs } ?: 0L })
+    val auxiliary = lines.flatMap { it.vocals?.layers.orEmpty() }
+    val first = minOf(timed.min(), auxiliary.minOfOrNull { it.timeMs ?: it.words.firstOrNull()?.startMs ?: Long.MAX_VALUE } ?: Long.MAX_VALUE, lines.minOf { it.words.firstOrNull()?.startMs ?: Long.MAX_VALUE })
+    val last = maxOf(timed.max(), auxiliary.maxOfOrNull { it.endMs ?: it.words.lastOrNull()?.let { word -> word.endMs ?: word.startMs } ?: it.timeMs ?: 0L } ?: 0L, lines.maxOf { it.endMs ?: it.words.lastOrNull()?.let { w -> w.endMs ?: w.startMs } ?: 0L })
     return -first..(if (duration > 0) (duration - last).coerceAtLeast(0) else 86_400_000L)
 }
 

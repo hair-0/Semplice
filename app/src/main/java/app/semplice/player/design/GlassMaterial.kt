@@ -80,13 +80,18 @@ internal fun Modifier.glassMaterial(shape: Shape, mode: SurfaceMaterial, opacity
     val colors = MaterialTheme.colors
     val surface = colors.surface
     val luminous = if (colors.isLight) .35f else .44f
-    val edge = (if (colors.isLight) Color.White else colors.onSurface).copy(alpha = if (colors.isLight) .56f else .21f)
     val amount = opacity.coerceIn(0f, 1f)
     val style = LocalStyleSettings.current.visual
+    val edge = if (style.artworkPalette) LocalDecorativeAccent.current.copy(alpha = .36f)
+        else (if (colors.isLight) Color.White else colors.onSurface).copy(alpha = if (colors.isLight) .56f else .21f)
     val paint = when {
         mode == SurfaceMaterial.SOLID -> Modifier.background(surface.copy(alpha = amount), shape)
         mode == SurfaceMaterial.LIQUID && layers.liquid != null -> Modifier.drawBackdrop(layers.liquid, { shape },
-            effects = { sceneBloom(); vibrancy(); blur(9.dp.toPx()); lens(14.dp.toPx(), 18.dp.toPx(), chromaticAberration = style.dispersion > 0 && !style.efficientGlass) },
+            effects = {
+                if (!style.efficientGlass) { sceneBloom(); vibrancy() }
+                blur(if (style.efficientGlass) 5.dp.toPx() else 9.dp.toPx())
+                if (!style.efficientGlass) lens(14.dp.toPx(), 18.dp.toPx(), chromaticAberration = style.dispersion > 0)
+            },
             onDrawSurface = { drawRect(surface.copy(alpha = luminous * amount)) })
         layers.android12Blur != null -> Modifier.drawBackdrop(layers.android12Blur, { shape },
             effects = { padding = 20.dp.toPx(); blur(20.dp.toPx()) }, highlight = null, shadow = null,

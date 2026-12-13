@@ -236,6 +236,9 @@ internal class MusicInfoRepository(
         mutableUndo.value = null
     }
 
+    suspend fun portraitCandidates(uid: String): List<PortraitBytes> = withContext(Dispatchers.IO) {
+        if (settings.settings.first().let { it.infoEnabled && it.infoNetwork == "ALLOW" }) provider.portraits(uid) else emptyList()
+    }
     suspend fun clear() = gate.withLock { dao.clearCache(); portraits.clear() }
     suspend fun load(key: String, refresh: Boolean, allow: Boolean, call: suspend MusicInfoProvider.() -> InfoPage): InfoResult =
         withContext(Dispatchers.IO) {

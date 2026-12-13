@@ -6,8 +6,14 @@ import app.semplice.player.sempliceGraph
 import kotlinx.coroutines.CancellationException
 
 class FontPrefetch(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result = try {
-        val selected = catalogFonts.filter { it.label in setOf("Lora", "霞鹜文楷") }
+    override suspend fun doWork(): Result {
+        // Discard delta's automatic prefetch if it was still waiting for Wi-Fi at upgrade.
+        if (!inputData.getBoolean("user_requested", false)) return Result.success()
+        return download()
+    }
+
+    private suspend fun download(): Result = try {
+        val selected = catalogFonts.filter { it.label in offlineFamilies }
         fun progress(n: Int) = workDataOf("done" to n, "total" to selected.size)
         setProgress(progress(0))
         for ((index, font) in selected.withIndex()) {
@@ -19,18 +25,14 @@ class FontPrefetch(context: Context, params: WorkerParameters) : CoroutineWorker
     catch (_: Exception) { if (runAttemptCount < 3) Result.retry() else Result.failure() }
 
     companion object {
-        fun schedule(context: Context) {
-            val prefs = context.getSharedPreferences("font_prefetch", Context.MODE_PRIVATE)
-            if (prefs.getBoolean("requested", false)) return
-            request(context)
-        }
+        private val offlineFamilies = setOf("Lora", "Noto Sans SC", "Noto Serif SC")
+
         fun request(context: Context) {
-            val prefs = context.getSharedPreferences("font_prefetch", Context.MODE_PRIVATE)
-            val work = OneTimeWorkRequestBuilder<FontPrefetch>().setConstraints(Constraints.Builder()
+            val work = OneTimeWorkRequestBuilder<FontPrefetch>()
+                .setInputData(workDataOf("user_requested" to true))
+                .setConstraints(Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.UNMETERED).setRequiresStorageNotLow(true).build()).build()
-            val result = WorkManager.getInstance(context).enqueueUniqueWork("offline-fonts-v1", ExistingWorkPolicy.KEEP, work).result
-            result.addListener({ if (runCatching { result.get() }.isSuccess) prefs.edit().putBoolean("requested", true).apply() },
-                androidx.core.content.ContextCompat.getMainExecutor(context))
+            WorkManager.getInstance(context).enqueueUniqueWork("offline-fonts-v1", ExistingWorkPolicy.REPLACE, work)
         }
     }
 }

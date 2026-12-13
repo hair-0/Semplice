@@ -30,6 +30,34 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
+@Serializable internal data class SavedPicture(val data: String, val desc: String, val type: String, val mime: String) {
+    fun picture() = Picture(android.util.Base64.decode(data, android.util.Base64.NO_WRAP), desc, type, mime)
+}
+@Serializable internal data class SavedFileTags(
+    val values: Map<String, List<String>> = emptyMap(), val pictures: List<SavedPicture>? = null,
+    val originalHash: String, val writtenHash: String
+)
+
+// Attached to a specific AI commit, never to unrelated concurrent writes.
+internal class TagAudit : kotlin.coroutines.AbstractCoroutineContextElement(Key) {
+    companion object Key : kotlin.coroutines.CoroutineContext.Key<TagAudit>
+    var saved: SavedFileTags? = null
+    fun capture(file: File, names: Set<String>, cover: Boolean, original: String, written: String) {
+        fun descriptor() = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).detachFd()
+        val values = if (names.isEmpty()) emptyMap() else {
+            val tags = requireNotNull(TagLib.getMetadata(descriptor(), false)).propertyMap
+            names.associateWith { tags[it].orEmpty().toList() }
+        }
+        val artwork = if (!cover) null else {
+            val images = TagLib.getPictures(descriptor()).orEmpty()
+            require(images.sumOf { it.data.size.toLong() } <= 16L * 1024 * 1024)
+            images.map { SavedPicture(android.util.Base64.encodeToString(it.data, android.util.Base64.NO_WRAP),
+                it.description, it.pictureType, it.mimeType) }
+        }
+        saved = SavedFileTags(values, artwork, original, written)
+    }
+}
+
 internal data class FileTagInfo(val name: String, val format: String, val size: Long, val canWriteFormat: Boolean, val recovery: Boolean)
 internal enum class TagWriteFailure { UNSUPPORTED, WRONG_FILE, FILE_CHANGED, WRITE_FAILED, RECOVERY }
 internal class TagWriteException(val failure: TagWriteFailure, cause: Throwable? = null) : IOException(failure.name, cause)
@@ -126,7 +154,7 @@ internal class FileTags(private val context: Context, private val afterWrite: ()
     }
 
     suspend fun write(track: Track, target: Uri, tags: TrackTags, year: Int? = null, trackNumber: Int? = null, cover: ByteArray? = null,
-        textFields: Set<String>? = null, replaceArtwork: String? = null, holdPlayback: suspend () -> Unit) =
+        textFields: Set<String>? = null, replaceArtwork: String? = null, revert: SavedFileTags? = null, holdPlayback: suspend () -> Unit) =
         withContext(Dispatchers.IO) {
             lock.withLock {
                 if (!sameFile(track, target)) throw TagWriteException(TagWriteFailure.WRONG_FILE)
@@ -147,9 +175,14 @@ internal class FileTags(private val context: Context, private val afterWrite: ()
                 try {
                     journal.write(PendingWrite(ext, "", "", preparing = true, target = target.toString()))
                     val originalHash = copySource(target, original)
+                    if (revert != null && originalHash != revert.writtenHash) throw TagWriteException(TagWriteFailure.FILE_CHANGED)
                     original.copyTo(candidate, overwrite = true)
-                    updateCandidate(candidate, tags, year, trackNumber, cover, textFields, replaceArtwork)
+                    updateCandidate(candidate, tags, year, trackNumber, cover, textFields, replaceArtwork, revert)
                     val candidateHash = candidate.inputStream().use { it.sha256() }
+                    currentCoroutineContext()[TagAudit]?.capture(original,
+                        (textFields ?: setOf("TITLE", "ARTIST", "ALBUM")) +
+                            listOfNotNull(year?.let { "DATE" }, trackNumber?.let { "TRACKNUMBER" }),
+                        cover != null, originalHash, candidateHash)
                     currentCoroutineContext().ensureActive()
                     withContext(NonCancellable) {
                         holdPlayback()
@@ -238,7 +271,7 @@ internal class FileTags(private val context: Context, private val afterWrite: ()
     }
 
     private fun updateCandidate(file: File, tags: TrackTags, year: Int?, trackNumber: Int?, cover: ByteArray?, textFields: Set<String>?,
-        replaceArtwork: String?) {
+        replaceArtwork: String?, revert: SavedFileTags?) {
         fun read() = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).let {
             TagLib.getMetadata(it.detachFd(), false)?.propertyMap
         } ?: throw TagWriteException(TagWriteFailure.UNSUPPORTED)
@@ -250,7 +283,21 @@ internal class FileTags(private val context: Context, private val afterWrite: ()
         for ((key, text) in expected) {
             if (text.isEmpty()) updated.remove(key) else updated[key] = arrayOf(text)
         }
-        if (expected.isNotEmpty()) {
+        if (revert != null) {
+            require(expected.isEmpty() && cover == null)
+            revert.values.forEach { (key, values) ->
+                require(key in setOf("TITLE", "ARTIST", "ALBUM", "DATE", "TRACKNUMBER"))
+                if (values.isEmpty()) updated.remove(key) else updated[key] = values.toTypedArray()
+            }
+            revert.pictures?.let { items ->
+                val restored = items.map { it.picture() }.toTypedArray()
+                val rw = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_WRITE)
+                if (!TagLib.savePictures(rw.detachFd(), restored)) throw TagWriteException(TagWriteFailure.WRITE_FAILED)
+                val observed = TagLib.getPictures(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).detachFd()).orEmpty()
+                if (artworkStamp(observed) != artworkStamp(restored)) throw TagWriteException(TagWriteFailure.WRITE_FAILED)
+            }
+        }
+        if (expected.isNotEmpty() || revert?.values?.isNotEmpty() == true) {
             val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_WRITE)
             if (!TagLib.savePropertyMap(fd.detachFd(), updated)) throw TagWriteException(TagWriteFailure.UNSUPPORTED)
         }
@@ -277,6 +324,9 @@ internal class FileTags(private val context: Context, private val afterWrite: ()
             }
         }
         val after = read()
+        if (revert != null && (updated.any { (key, values) -> !values.contentEquals(after[key]) } ||
+                revert.values.any { (key, values) -> after[key].orEmpty().toList() != values }))
+            throw TagWriteException(TagWriteFailure.WRITE_FAILED)
         // An artwork-only repair must never silently drop other fields, including credits.
         if (cover != null && textFields?.isEmpty() == true &&
             updated.any { (field, values) -> !values.contentEquals(after[field]) })

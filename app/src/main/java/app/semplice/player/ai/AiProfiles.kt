@@ -29,6 +29,16 @@ import kotlinx.serialization.json.Json
 
 internal class AiProfiles(context: Context) {
     val prompts = PromptStore(context)
+    val meter = UsageMeter(context.applicationContext)
+    suspend fun forTask(name: String, fallback: AiProfile?): AiProfile? {
+        val vendor = meter.options.value.assignments[name] ?: return fallback
+        return withContext(Dispatchers.IO) {
+            lock.withLock {
+                migrate()
+                load(slot(vendor))?.takeIf { it.key.isNotBlank() } ?: throw AiFailure(AiIssue.CONFIGURATION)
+            }
+        }
+    }
     private val store = context.getSharedPreferences("ai_profiles", Context.MODE_PRIVATE)
     private val lock = Mutex()
     private val alias = "semplice-model-profiles-v1"

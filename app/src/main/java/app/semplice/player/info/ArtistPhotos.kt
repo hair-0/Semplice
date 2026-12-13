@@ -14,7 +14,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-internal data class PhotoCredit(val author: String, val license: String, val source: String)
+@kotlinx.serialization.Serializable internal data class PhotoCredit(val author: String, val license: String, val source: String)
 internal data class PortraitBytes(val data: ByteArray, val credit: PhotoCredit)
 internal data class ArtistPhoto(val bitmap: Bitmap, val credit: PhotoCredit)
 

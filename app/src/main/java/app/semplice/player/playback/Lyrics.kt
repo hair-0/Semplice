@@ -24,7 +24,7 @@ import kotlinx.serialization.json.Json
 @Serializable
 internal data class LyricLine(
     val timeMs: Long?, val text: String, val translation: String? = null,
-    val words: List<LyricWord> = emptyList(), val endMs: Long? = null,
+    val words: List<LyricWord> = emptyList(), val endMs: Long? = null, val vocals: Vocals? = null,
 )
 internal data class LyricSheet(val lines: List<LyricLine> = emptyList(), val imported: Boolean = false) {
     private val cues = lines.mapIndexedNotNull { index, line -> line.timeMs?.let { it to index } }
@@ -49,7 +49,7 @@ internal fun validLyricDraft(lines: List<LyricLine>): Boolean {
         if (at != null) previous = at
         var next = 0
         var time = at ?: 0
-        valid && (it.translation?.length ?: 0) <= 4000 && (it.endMs == null || it.endMs >= time) &&
+        valid && (it.vocals?.singer?.length ?: 0) <= 100 && it.vocals?.layers?.all { layer -> layer.valid() } != false && (it.translation?.length ?: 0) <= 4000 && (it.endMs == null || it.endMs >= time) &&
             it.words.all { word ->
                 val ordered = word.start >= next && word.end > word.start && word.end <= it.text.length &&
                     word.startMs >= time && (word.endMs == null || word.endMs >= word.startMs)
@@ -87,6 +87,10 @@ internal fun parseLyrics(text: String): List<LyricLine> {
     if (clean.trimStart().let { it.startsWith("<?xml") || it.startsWith("<tt ") || it.startsWith("<tt>") }) {
         return runCatching { app.semplice.player.plugins.ttmlLines(clean) }.getOrDefault(emptyList())
     }
+    return parsePortableVocals(clean) ?: parseLrc(clean)
+}
+
+internal fun parseLrc(clean: String): List<LyricLine> {
     val offset = offsetTag.find(clean)?.groupValues?.get(1)?.toLongOrNull()?.coerceIn(-86_400_000, 86_400_000) ?: 0L
     val timed = ArrayList<LyricLine>()
     val plain = ArrayList<LyricLine>()
@@ -124,16 +128,56 @@ private fun parseBytes(bytes: ByteArray): List<LyricLine> {
     return decodeLyricDraft(text) ?: parseLyrics(text)
 }
 
-internal fun portableLyrics(lines: List<LyricLine>): ByteArray = lines.joinToString("\n", postfix = "\n") { line ->
+internal fun portableLyrics(lines: List<LyricLine>): ByteArray = portableVocals(lines, lines.joinToString("\n", postfix = "\n") { line ->
     val prefix = line.timeMs?.let { "[${lrcStamp(it)}]" }.orEmpty()
     (line.enhancedText().lines() + line.translation?.lines().orEmpty()).joinToString("\n") { prefix + it }
-}.encodeToByteArray()
+})
 
 internal data class LyricBaseline(val lines: List<LyricLine>, val sidecar: String?)
 internal class LyricsChanged : IOException("Lyrics changed since preview")
 
+@Serializable internal data class LyricCopy(val local: String?, val sibling: String?)
+
 internal class LyricsStore(private val app: Context, private val documentFor: suspend (String) -> Uri? = { null },
     private val audioFor: suspend (String) -> Uri? = { null }) {
+    internal suspend fun copyForHistory(id: String): LyricCopy = withContext(Dispatchers.IO) {
+        writes.withLock {
+            val cached = file(id).let { if (it.baseFile.isFile) it.openRead().use { input -> bytes64(readBounded(input, MAX_DRAFT)) } else null }
+            val sibling = try {
+                documentFor(id)?.let(::siblingLyrics)?.let { uri ->
+                    resolver.openInputStream(uri)?.use { bytes64(readBounded(it)) }
+                }
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { null }
+            LyricCopy(cached, sibling)
+        }
+    }
+
+    // Backup restoration never writes next to a user's audio file.
+    internal suspend fun restoreCopy(id: String, snapshot: LyricCopy, expected: LyricCopy? = null) = withContext(Dispatchers.IO) {
+        writes.withLock {
+            val local = snapshot.local?.let(::from64)
+            if (local != null) require(local.size <= MAX_DRAFT && parseBytes(local).isNotEmpty())
+            if (expected != null) {
+                val cached = file(id).let { if (it.baseFile.isFile) it.openRead().use { input -> bytes64(readBounded(input, MAX_DRAFT)) } else null }
+                if (cached != expected.local) throw LyricsChanged()
+                if (snapshot.sibling != expected.sibling) {
+                    val doc = documentFor(id) ?: throw LyricsChanged()
+                    val uri = siblingLyrics(doc) ?: throw LyricsChanged()
+                    val before = expected.sibling?.let(::from64) ?: throw LyricsChanged()
+                    val after = snapshot.sibling?.let(::from64)
+                    if (after != null) replaceSidecar(uri, before, after)
+                    else {
+                        if (resolver.openInputStream(uri)?.use(::readBounded)?.contentEquals(before) != true) throw LyricsChanged()
+                        check(android.provider.DocumentsContract.deleteDocument(resolver, uri))
+                    }
+                }
+            }
+            if (local == null) file(id).delete() else write(id, local)
+            changed(id)
+        }
+    }
+
     val revision = MutableStateFlow(0)
     internal var onLanguageChanged: (String) -> Unit = {}
     private fun changed(id: String) {
@@ -182,8 +226,9 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
         save(id, text.encodeToByteArray())
     }
 
-    suspend fun saveDraft(id: String, lines: List<LyricLine>, baseline: LyricBaseline? = null) = withContext(Dispatchers.IO) {
-        store(id, encodeLyricDraft(lines), lines, baseline)
+    suspend fun saveDraft(id: String, lines: List<LyricLine>, baseline: LyricBaseline? = null,
+        localOnly: Boolean = false) = withContext(Dispatchers.IO) {
+        store(id, encodeLyricDraft(lines), lines, baseline, localOnly)
     }
 
     private suspend fun save(id: String, bytes: ByteArray): Boolean {
@@ -192,11 +237,12 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
         return store(id, bytes, lines)
     }
 
-    private suspend fun store(id: String, original: ByteArray, lines: List<LyricLine>, baseline: LyricBaseline? = null): Boolean = writes.withLock {
+    private suspend fun store(id: String, original: ByteArray, lines: List<LyricLine>, baseline: LyricBaseline? = null,
+        localOnly: Boolean = false): Boolean = writes.withLock {
         val doc = documentFor(id)
         if (baseline != null && (load(id, doc).lines != baseline.lines || sidecarStamp(doc) != baseline.sidecar)) throw LyricsChanged()
         val portable = portableLyrics(lines)
-        val sibling = if (doc == null || portable.size > MAX_LRC) null else try {
+        val sibling = if (localOnly || doc == null || portable.size > MAX_LRC) null else try {
             val destination = siblingLyrics(doc, create = true)
             destination?.let { uri -> resolver.openInputStream(uri)?.use(::readBounded)?.let { bytes -> uri to bytes } }
         } catch (cancel: CancellationException) { throw cancel }

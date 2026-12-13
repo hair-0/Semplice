@@ -8,6 +8,16 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import app.semplice.player.playback.mergeStudy
+import app.semplice.player.playback.VocalLayer
+import app.semplice.player.playback.lineEnd
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -29,7 +39,6 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
@@ -58,7 +67,7 @@ private val effects = listOf(
     "CASCADE" to R.string.lyric_cascade, "FADE" to R.string.lyric_fade,
     "SCALE" to R.string.lyric_scale_fx, "DEPTH" to R.string.lyric_depth,
     "WAVE" to R.string.lyric_wave, "KARAOKE" to R.string.lyric_karaoke,
-    "BREAK" to R.string.lyric_break,
+    "BREAK" to R.string.lyric_break, "LIFT" to R.string.eps_lift,
 )
 
 @Composable
@@ -101,6 +110,10 @@ internal fun LyricPanel(model: MainViewModel, id: String, title: String, lyrics:
         }
         return
     }
+    val context = LocalContext.current
+    val study = remember(id) { StudyState(id, context) }
+    val display = study.display
+    val shown = remember(lyrics,study.saved) { mergeStudy(lyrics.lines,study.saved) }
     val settings = LocalStyleSettings.current.visual
     val fx = if (miniMarqueeEnabled()) settings.lyricEffects else emptySet()
     val strength = settings.lyricMotionStrength.coerceIn(10, 100) / 100f
@@ -135,12 +148,28 @@ internal fun LyricPanel(model: MainViewModel, id: String, title: String, lyrics:
         onPreview(null)
         seek(time)
     }
+    if (study.selected >= 0) key(lyrics) { StudyDialog(model,title,lyrics,study,::jump) }
+    LaunchedEffect(study.loop, lyrics, id) {
+        val loop = study.loop
+        if (loop < 0) return@LaunchedEffect
+        val from = lyrics.lines.getOrNull(loop)?.timeMs
+        val until = from?.let { lineEnd(lyrics.lines,loop,model.playback.now.value.durationMs) }
+        if (from == null || until == null) { study.loop = -1; return@LaunchedEffect }
+        while (study.loop == loop && model.playback.now.value.song?.id == id) {
+            delay(60)
+            if (study.loop != loop || model.playback.now.value.song?.id != id) break
+            if (!model.playback.now.value.showPause) continue
+            val at = model.playback.positionMs()
+            if (at < from - 400 || at > until + 500) { study.loop = -1; break }
+            if (at >= until - minOf(75L,(until-from)/5)) { seek(from); delay(120) }
+        }
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val viewport = maxHeight
         val padded = remember(lyrics) { lyrics.lines.any { it.timeMs != null } }
         val inset = if (padded) viewport / 2 else 14.dp
         val side = if (padded && (lyrics.lines.lastOrNull()?.timeMs ?: 0) >= 3600000) 60.dp else 48.dp
-        LaunchedEffect(active, lyrics, manual, dragging, viewport, size, translatedSize) {
+        LaunchedEffect(active, lyrics, display, shown, manual, dragging, viewport, size, translatedSize) {
             if (active < 0 || manual || dragging) return@LaunchedEffect
             val index = active
             val distant = list.layoutInfo.visibleItemsInfo.none { it.index == index }
@@ -162,8 +191,9 @@ internal fun LyricPanel(model: MainViewModel, id: String, title: String, lyrics:
         LazyColumn(Modifier.fillMaxSize().testTag("player-lyrics-lines"), state = list,
             contentPadding = PaddingValues(top = inset, bottom = inset,
                 start = if (padded || maxWidth > 300.dp) side else 4.dp, end = 42.dp)) {
-            itemsIndexed(lyrics.lines, key = { index, _ -> index }) { index, line ->
-                val focused = index == active
+            itemsIndexed(shown, key = { index, _ -> index }) { index, line ->
+                val focused = index == active || (line.vocals?.singer != null && active > index &&
+                    (line.endMs ?: 0) > (shown.getOrNull(active)?.timeMs ?: 0) && position.value < (line.endMs ?: 0))
                 val distance = if (active < 0 || manual) 0 else abs(index - active)
                 val fade = if ("FADE" in fx) 1f - strength * (.18f * distance).coerceAtMost(.68f) else 1f
                 val alpha = animateFloatAsState(fade, tween((260 / speed).toInt()), label = "lyric-fade")
@@ -180,7 +210,9 @@ internal fun LyricPanel(model: MainViewModel, id: String, title: String, lyrics:
                 }
                 val depth = if ("DEPTH" in fx && distance > 1 && android.os.Build.VERSION.SDK_INT >= 31)
                     Modifier.blur((distance.coerceAtMost(4) * .55f * strength).dp) else Modifier
-                Column(Modifier.fillMaxWidth().then(if (line.timeMs != null) Modifier.clickable { jump(line.timeMs) } else Modifier)
+                Column(Modifier.fillMaxWidth().combinedClickable(
+                    onClick = { if (line.timeMs == null) study.selected=index else { study.loop=-1; jump(line.timeMs) } },
+                    onLongClick = { study.selected=index })
                     .graphicsLayer {
                         this.alpha = alpha.value
                         scaleX = scale.value
@@ -190,13 +222,38 @@ internal fun LyricPanel(model: MainViewModel, id: String, title: String, lyrics:
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     val ink = if (focused) accent else secondary
                     val weight = if (focused) FontWeight.SemiBold else FontWeight.Medium
-                    if (focused && "KARAOKE" in fx && line.words.isNotEmpty()) {
-                        KaraokeLine(line, position, size, accent, secondary, weight)
-                    } else ScriptText(line.text, color = ink, fontWeight = weight, fontSize = size,
-                        style = MaterialTheme.typography.h6, textAlign = TextAlign.Center)
-                    line.translation?.let { translation ->
-                        ScriptText(translation, Modifier.padding(top = 4.dp), color = ink, fontWeight = weight,
+                    val vocals = line.vocals
+                    val auxSize = size * (display.percent / 100f)
+                    val kana = vocals?.kana?.takeIf { display.kana }
+                    val roman = vocals?.roman?.takeIf { display.roman }
+                    val translation = line.translation?.takeIf { display.translated }
+                    val showLead = display.lead || (kana == null && roman == null && translation == null)
+                    @Composable fun lane(item: VocalLayer, font: TextUnit, tint: Color = ink) {
+                        if (focused && "KARAOKE" in fx && item.words.isNotEmpty())
+                            KaraokeLine(LyricLine(item.timeMs,item.text,words=item.words,endMs=item.endMs),
+                                position,font,accent,secondary,weight,0f)
+                        else ScriptText(item.text, color=tint, fontWeight=weight, fontSize=font, textAlign=TextAlign.Center)
+                    }
+                    if (kana != null) lane(kana,auxSize)
+                    if (showLead) {
+                        if (focused && "KARAOKE" in fx && line.words.isNotEmpty())
+                            KaraokeLine(line,position,size,accent,secondary,weight,if ("LIFT" in fx) strength else 0f)
+                        else ScriptText(line.text, color = ink, fontWeight = weight, fontSize = size,
+                            style = MaterialTheme.typography.h6, textAlign = TextAlign.Center)
+                    }
+                    if (roman != null) lane(roman,auxSize)
+                    if (translation != null) {
+                        val translated = vocals?.translated
+                        if (translated != null && translated.text == translation) lane(translated,translatedSize)
+                        else ScriptText(translation, Modifier.padding(top = 4.dp), color = ink, fontWeight = weight,
                             fontSize = translatedSize, textAlign = TextAlign.Center)
+                    }
+                    if (display.back && vocals?.backing != null) {
+                        Column(Modifier.fillMaxWidth().padding(top=5.dp), horizontalAlignment=Alignment.End) {
+                            lane(vocals.backing,translatedSize,ink.copy(alpha=.8f))
+                            if (display.roman) vocals.backingRoman?.let { lane(it,auxSize) }
+                            if (display.translated) vocals.backingTranslation?.let { lane(it,translatedSize) }
+                        }
                     }
                     if (focused && "BREAK" in fx) {
                         val end = line.endMs ?: line.words.lastOrNull()?.endMs
@@ -217,6 +274,10 @@ internal fun LyricPanel(model: MainViewModel, id: String, title: String, lyrics:
                 }
             }
         }
+        GlyphButton(if (study.loop >= 0) Glyph.RepeatOne else Glyph.Book,
+            stringResource(if (study.loop >= 0) R.string.eps_unloop else R.string.eps_study),
+            { if (study.loop >= 0) study.loop = -1 else study.selected = active.coerceAtLeast(0) },
+            Modifier.align(Alignment.TopEnd).padding(top=102.dp).testTag("lyric-study"),tint=if (study.loop >= 0) accent else secondary)
         Box(Modifier.align(Alignment.TopEnd).padding(top = 2.dp).testTag("lyric-zoom")) {
             // Only the visible pill is narrow. Both controls retain a full 48 dp touch target.
             Box(Modifier.align(Alignment.Center).size(30.dp, 88.dp)
@@ -251,7 +312,7 @@ private fun BreakDots(position: State<Long>, start: Long, end: Long, tint: Color
 
 @Composable
 private fun KaraokeLine(line: LyricLine, position: State<Long>, size: TextUnit, accent: Color,
-    secondary: Color, weight: FontWeight) {
+    secondary: Color, weight: FontWeight, lift: Float) {
     var layout by remember(line) { mutableStateOf<TextLayoutResult?>(null) }
     val clock = remember(line, position) { Animatable(position.value.toFloat()) }
     LaunchedEffect(line, position) {
@@ -261,25 +322,38 @@ private fun KaraokeLine(line: LyricLine, position: State<Long>, size: TextUnit, 
             else clock.animateTo(target, tween(88, easing = androidx.compose.animation.core.LinearEasing))
         }
     }
-    Box {
-        ScriptText(line.text, color = secondary, fontSize = size, fontWeight = weight, textAlign = TextAlign.Center,
-            style = MaterialTheme.typography.h6, onTextLayout = { layout = it })
-        ScriptText(line.text, Modifier.clearAndSetSemantics { }.drawWithContent {
-            val metrics = layout ?: return@drawWithContent
-            val time = clock.value.toLong()
-            val word = line.words.lastOrNull { it.startMs <= time } ?: return@drawWithContent
-            val until = word.endMs
-            val ratio = if (until == null || until <= word.startMs) 1f else
-                ((time - word.startMs).toFloat() / (until - word.startMs)).coerceIn(0f, 1f)
-            val progress = word.start + (word.end - word.start) * ratio
-            val filled = progress.toInt().coerceIn(0, line.text.length)
-            if (filled > 0) clipPath(metrics.getPathForRange(0, filled)) { this@drawWithContent.drawContent() }
-            if (filled < word.end && progress > filled) {
-                val glyph = metrics.getBoundingBox(filled)
-                clipRect(glyph.left, glyph.top, glyph.left + glyph.width * (progress - filled), glyph.bottom) {
-                    this@drawWithContent.drawContent()
-                }
+    // Two glyph passes share a single measured layout. The active word is excluded from
+    // the static pass, so its rising edge never leaves a second shadow underneath.
+    ScriptText(line.text, Modifier.graphicsLayer {
+        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+    }.drawWithContent {
+        val metrics = layout
+        val time = clock.value.toLong()
+        val word = line.words.lastOrNull { it.startMs <= time }
+        if (word == null || metrics == null || word.end > line.text.length) {
+            drawContent()
+            return@drawWithContent
+        }
+        val until = word.endMs
+        val ratio = if (until == null || until <= word.startMs) 1f else
+            ((time - word.startMs).toFloat() / (until - word.startMs)).coerceIn(0f, 1f)
+        val path = metrics.getPathForRange(word.start, word.end)
+        val rise = -sin(ratio * Math.PI).toFloat() * lift * 2.5.dp.toPx()
+        clipPath(path, ClipOp.Difference) {
+            this@drawWithContent.drawContent()
+            if (word.start > 0) drawPath(metrics.getPathForRange(0,word.start),accent,blendMode=BlendMode.SrcIn)
+        }
+        translate(top = rise) {
+            clipPath(path) {
+                this@drawWithContent.drawContent()
+                val bounds = path.getBounds()
+                val width = bounds.width.coerceAtLeast(1f)
+                val x = bounds.left + width * ratio
+                if (ratio == 1f) drawPath(path,accent,blendMode=BlendMode.SrcIn)
+                else drawPath(path,Brush.horizontalGradient(listOf(accent,secondary),
+                    startX=x - width*.09f,endX=x + width*.09f),blendMode=BlendMode.SrcIn)
             }
-        }, color = accent, fontSize = size, fontWeight = weight, textAlign = TextAlign.Center, style = MaterialTheme.typography.h6)
-    }
+        }
+    }, color=secondary,fontSize=size,fontWeight=weight,textAlign=TextAlign.Center,
+        style=MaterialTheme.typography.h6,onTextLayout={layout=it})
 }

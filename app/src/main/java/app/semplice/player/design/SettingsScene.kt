@@ -53,6 +53,9 @@ import app.semplice.player.data.LauncherIconMode
 import app.semplice.player.data.SystemThemeSlot
 import app.semplice.player.data.ThemeMode
 import app.semplice.player.data.ThemePack
+import app.semplice.player.data.StartPage
+import app.semplice.player.sempliceGraph
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -179,6 +182,14 @@ internal fun SettingsScene(
                 }
             }
             SettingsPage.BASIC -> item {
+                val mainScope = androidx.compose.runtime.rememberCoroutineScope()
+                val ctx = LocalContext.current
+                androidx.compose.foundation.layout.Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    SelectionFold(stringResource(R.string.epsilon_start), StartPage.entries, settings.startPage,
+                        { stringResource(if (it == StartPage.LAST) R.string.epsilon_last else initialTab(it, null).title) }) { target ->
+                        mainScope.launch { ctx.sempliceGraph.settings.setStartPage(target) }
+                    }
+                }
                 SettingRow(stringResource(R.string.settings_language), stringResource(language.title),
                     Glyph.Language, "setting-language") { choosingLanguage = true }
                 SettingRow(stringResource(R.string.import_audio), stringResource(R.string.settings_import_summary),
@@ -229,7 +240,7 @@ internal fun SettingsScene(
                     }
                 }
                 item {
-                    SettingRow(stringResource(R.string.launcher_icon_title), stringResource(settings.launcherIcon.label),
+                    SettingRow(stringResource(R.string.launcher_icon_title), stringResource(R.string.eps_icon_subtitle),
                         Glyph.Launcher, "setting-launcher-icon") { choosingIcon = true }
                 }
                 items(visualPages) { section ->
@@ -305,53 +316,7 @@ internal fun SettingsScene(
             if (it != language) AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(it.tag))
         },
     )
-    if (choosingIcon) LauncherIconDialog(settings.launcherIcon, onClose = { choosingIcon = false }) {
-        choosingIcon = false
-        if (it != settings.launcherIcon) model.setLauncherIcon(it)
-    }
-}
-
-@Composable
-private fun LauncherIconDialog(selected: LauncherIconMode, onClose: () -> Unit, onChoose: (LauncherIconMode) -> Unit) {
-    GlassAlert(
-        onDismissRequest = onClose,
-        title = { Text(stringResource(R.string.launcher_icon_title)) },
-        text = {
-            Column(Modifier.selectableGroup()) {
-                LauncherIconMode.entries.forEach { option ->
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 60.dp)
-                            .selectable(option == selected, role = Role.RadioButton) { onChoose(option) }
-                            .testTag("launcher-icon-" + option.name),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(option == selected, onClick = null, modifier = Modifier.width(34.dp))
-                        val context = androidx.compose.ui.platform.LocalContext.current
-                        val resources = androidx.compose.ui.platform.LocalResources.current
-                        val configuration = androidx.compose.ui.platform.LocalConfiguration.current
-                        val preview = androidx.compose.runtime.remember(option, configuration, resources) {
-                            val id = when (option) { LauncherIconMode.LIGHT -> R.mipmap.gram_light
-                                LauncherIconMode.DARK -> R.mipmap.gram_dark; LauncherIconMode.MIKU -> R.mipmap.miku }
-                            resources.getDrawable(id, context.theme).toBitmap(96, 96).asImageBitmap()
-                        }
-                        androidx.compose.foundation.Image(preview, null, Modifier.size(42.dp))
-                        Text(stringResource(option.label), Modifier.padding(start = 12.dp))
-                    }
-                }
-                Text(
-                    stringResource(R.string.launcher_icon_hint), Modifier.padding(top = 12.dp),
-                    style = MaterialTheme.typography.body2, color = supportingColor(),
-                )
-            }
-        },
-        confirmButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.cancel)) } },
-    )
-}
-
-private val LauncherIconMode.label: Int get() = when (this) {
-    LauncherIconMode.LIGHT -> R.string.theme_light
-    LauncherIconMode.DARK -> R.string.theme_dark
-    LauncherIconMode.MIKU -> R.string.miku_icon
+    if (choosingIcon) PersonalIconDialog { choosingIcon = false }
 }
 
 @Composable
@@ -448,8 +413,8 @@ private fun LicensesScene(bottom: Dp) {
     val assets = LocalContext.current.applicationContext.assets
     val contents by produceState<List<String>?>(null, assets) {
         value = withContext(Dispatchers.IO) {
-            listOf("licenses/NOTICE.txt", "licenses/Apache-2.0.txt", "licenses/TagLib.txt",
-                "licenses/OFL-Dancing-Script.txt", "licenses/OFL-Noto-CJK.txt", "licenses/OFL-inter.txt",
+            listOf("licenses/NOTICE.txt", "licenses/GPL-3.0-only.txt", "licenses/Apache-2.0.txt", "licenses/TagLib.txt",
+                "licenses/OFL-LXGW.txt", "licenses/OFL-Dancing-Script.txt", "licenses/OFL-Noto-CJK.txt", "licenses/OFL-inter.txt",
                 "licenses/OFL-crimsontext.txt", "licenses/Lucide.txt", "licenses/googlevideo.txt", "licenses/Buf.txt", "licenses/XZ.txt").flatMap { file ->
                 runCatching { assets.open(file).bufferedReader().use { it.readLines() } }.getOrDefault(emptyList())
                     .chunked(10).map { it.joinToString("\n") }

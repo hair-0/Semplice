@@ -39,6 +39,7 @@ internal interface MusicInfoProvider {
     suspend fun search(kind: String, name: String, artist: String): InfoPage
     suspend fun details(item: InfoEntry): InfoPage
     suspend fun portrait(uid: String): PortraitBytes? = null
+    suspend fun portraits(uid: String): List<PortraitBytes> = listOfNotNull(portrait(uid))
 }
 
 internal object BrainzGate {
@@ -64,9 +65,10 @@ internal fun InfoEntry.sourceUrl(): String = when {
 }
 
 private fun JsonObject.sub(key: String) = this[key].objectValue() ?: JsonObject(emptyMap())
-internal fun wikidataPortrait(wiki: JsonObject): String? = wiki.sub("claims")["P18"].objects()
+internal fun wikidataPortrait(wiki: JsonObject): String? = portraitFiles(wiki).firstOrNull()
+private fun portraitFiles(wiki: JsonObject): List<String> = wiki.sub("claims")["P18"].objects()
     .filter { it.text("rank") != "deprecated" }.sortedByDescending { it.text("rank") == "preferred" }
-    .firstNotNullOfOrNull { claim ->
+    .mapNotNull { claim ->
         val snap = claim.sub("mainsnak")
         snap.sub("datavalue").text("value").takeIf {
             snap.text("datatype") == "commonsMedia" && it.length in 1..220 &&
@@ -187,14 +189,19 @@ internal class PublicMusicInfo(private val client: OkHttpClient = OkHttpClient()
         InfoPage(rows = (brainz.orEmpty()+other.orEmpty()).distinctBy { it.uid }, partial = brainz == null || other == null)
     }
 
-    override suspend fun portrait(uid: String): PortraitBytes? {
-        if (!uid.startsWith("artist:mb:") || !musicId.matches(uid)) return null
+    override suspend fun portrait(uid: String) = lookupPictures(uid, 1).firstOrNull()
+    override suspend fun portraits(uid: String) = lookupPictures(uid, 3)
+    private suspend fun lookupPictures(uid: String, limit: Int): List<PortraitBytes> {
+        if (!uid.startsWith("artist:mb:") || !musicId.matches(uid)) return emptyList()
         val data = mb("artist/" + uid.substringAfterLast(':'), "inc" to "url-rels")
-        val id = data.related("wikidata").substringAfterLast('/').takeIf { it.matches(Regex("Q[1-9][0-9]*")) } ?: return null
+        val id = data.related("wikidata").substringAfterLast('/').takeIf { it.matches(Regex("Q[1-9][0-9]*")) } ?: return emptyList()
         // A full artist entity can contain thousands of unrelated statements and localizations.
         val wiki = get("https://www.wikidata.org/w/api.php", "action" to "wbgetclaims", "format" to "json",
             "entity" to id, "property" to "P18")
-        val filename = wikidataPortrait(wiki) ?: return null
+        return portraitFiles(wiki).distinct().take(limit).mapNotNull { file -> optional { commonsPhoto(file) } }
+    }
+
+    private suspend fun commonsPhoto(filename: String): PortraitBytes? {
         val reply = get("https://commons.wikimedia.org/w/api.php", "action" to "query", "format" to "json",
             "formatversion" to "2", "titles" to "File:$filename", "prop" to "imageinfo", "iiprop" to "url|extmetadata",
             "iiurlwidth" to "500", "iiextmetadatafilter" to "Artist|LicenseShortName")

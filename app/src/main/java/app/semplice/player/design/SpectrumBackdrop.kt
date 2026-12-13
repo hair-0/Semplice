@@ -2,6 +2,7 @@ package app.semplice.player.design
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.*
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
@@ -64,9 +65,9 @@ internal fun SpectrumBackdrop(
         while (isActive) {
             wake.receive()
             if (!envelope.moving) continue
-            var previous = withFrameNanos { it }
+            var previous = withInfiniteAnimationFrameNanos { it }
             while (envelope.moving) {
-                val current = withFrameNanos { it }
+                val current = withInfiniteAnimationFrameNanos { it }
                 envelope.advance((current - previous) * .000001f)
                 previous = current
                 tick++

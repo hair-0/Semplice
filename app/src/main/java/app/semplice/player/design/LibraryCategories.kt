@@ -32,8 +32,8 @@ internal fun LibraryCategories(savedOrder: List<LibraryCategory>, current: Libra
     }
     LazyRow(
         state = strip, modifier = Modifier.fillMaxWidth().selectableGroup().testTag("library-category-strip"),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(savedOrder, key = { it.name }) { category ->
             ChoicePill(stringResource(category.label), category == current, { select(category) },

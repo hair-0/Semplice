@@ -56,6 +56,8 @@ class LibraryUpgradeTest {
 
     @Test fun migratesGammaKeepingTracksAndAddingAnEmptyLanguageIndex() = checkUpgrade(8)
 
+    @Test fun migratesDeltaKeepingLibraryAndAddingAiRecords() = checkUpgrade(9)
+
     private fun checkUpgrade(version: Int) = runBlocking(Dispatchers.IO) {
         val name = "semplice-qa-${UUID.randomUUID()}.db"
         val path = context.getDatabasePath(name)
@@ -110,7 +112,7 @@ class LibraryUpgradeTest {
             legacy.version = version
         }
         val upgraded = Room.databaseBuilder(context, SempliceDatabase::class.java, name)
-            .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration, RecordingDetailsMigration, WorkflowMigration, app.semplice.player.data.ReliabilityMigration, app.semplice.player.data.InfoMigration, app.semplice.player.data.LanguageMigration).build()
+            .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration, RecordingDetailsMigration, WorkflowMigration, app.semplice.player.data.ReliabilityMigration, app.semplice.player.data.InfoMigration, app.semplice.player.data.LanguageMigration, app.semplice.player.data.EpsilonMigration).build()
         try {
             val key = "media:external_primary:9"
             assertTrue(upgraded.info().manual().isEmpty())

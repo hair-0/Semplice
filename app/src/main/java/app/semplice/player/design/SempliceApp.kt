@@ -7,6 +7,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -56,10 +60,53 @@ import app.semplice.player.data.ThemePack
 import app.semplice.player.library.TrackFilter
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.gestures.stopScroll
+import androidx.compose.foundation.MutatePriority
+import app.semplice.player.data.StartPage
+import kotlin.math.abs
+
+internal fun initialTab(start: StartPage, last: String?): Tab = when (start) {
+    StartPage.SONGS -> Tab.Songs
+    StartPage.LIBRARY -> Tab.Library
+    StartPage.EXPLORE -> Tab.Search
+    StartPage.SETTINGS -> Tab.Settings
+    StartPage.LAST -> Tab.entries.firstOrNull { it.name == last } ?: Tab.Songs
+}
+
+private class TabNavigation(private val pager: PagerState) {
+    private var pending: Job? = null
+    fun go(scope: kotlinx.coroutines.CoroutineScope, next: Tab, animate: Boolean) {
+        pending?.cancel()
+        pending = scope.launch {
+            // A tab tap takes precedence over a fling. A new finger drag may override the animation.
+            pager.stopScroll(MutatePriority.PreventUserInput)
+            if (animate) pager.animateScrollToPage(next.ordinal, animationSpec = tween(165))
+            else pager.scrollToPage(next.ordinal)
+        }
+    }
+}
 
 @Composable
 fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
     val preferences by model.settings.collectAsStateWithLifecycle()
+    // Wait for the preference migration before constructing the pager. Restored pager
+    // state wins on process recreation, external intents explicitly navigate below.
+    if (!preferences.loaded) {
+        // Match the system launch surface while DataStore loads. No fake page or
+        // transient navigation state is created before the saved tab is known.
+        val context = LocalContext.current
+        val edge = with(LocalDensity.current) { 160.dp.roundToPx() }
+        val icon = remember(context, edge, LocalConfiguration.current) {
+            androidx.appcompat.content.res.AppCompatResources.getDrawable(context, R.mipmap.gram_light)?.toBitmap(edge, edge)?.asImageBitmap()
+        }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            if (icon != null) Image(icon, null, Modifier.size(160.dp))
+        }
+        return
+    }
     val authorizeWorkflowWrite = rememberAiWriteAuthorization()
     androidx.compose.runtime.DisposableEffect(model, authorizeWorkflowWrite) {
         model.workflow.authorize = authorizeWorkflowWrite
@@ -80,15 +127,28 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
         val now by model.playback.now.collectAsStateWithLifecycle()
         val states = rememberSaveableStateHolder()
         val snackbar = remember { SnackbarHostState() }
-        val pager = rememberPagerState { Tab.entries.size }
+        val history = remember(context) { context.getSharedPreferences("navigation", android.content.Context.MODE_PRIVATE) }
+        val initial = remember { initialTab(preferences.startPage, history.getString("main_tab", null)) }
+        val pager = rememberPagerState(initialPage = initial.ordinal) { Tab.entries.size }
+        val navigation = remember(pager) { TabNavigation(pager) }
+        LaunchedEffect(pager) {
+            snapshotFlow { if (pager.isScrollInProgress) null else pager.currentPage to pager.currentPageOffsetFraction }
+                .collect { resting ->
+                    if (resting != null) {
+                        androidx.compose.runtime.withFrameNanos { }
+                        if (!pager.isScrollInProgress && pager.currentPage == resting.first) {
+                            if (abs(pager.currentPageOffsetFraction) * pager.layoutInfo.pageSize > 1f)
+                                pager.scrollToPage(resting.first)
+                            history.edit().putString("main_tab", Tab.entries[resting.first].name).apply()
+                        }
+                    }
+                }
+        }
         val scope = rememberCoroutineScope()
         val motion = preferences.visual.pageMotion && miniMarqueeEnabled()
         val tab = Tab.entries[pager.settledPage]
         fun selectTab(next: Tab, animate: Boolean = true) {
-            scope.launch {
-                if (motion && animate) pager.animateScrollToPage(next.ordinal, animationSpec = tween(165))
-                else pager.scrollToPage(next.ordinal)
-            }
+            navigation.go(scope, next, motion && animate)
         }
         var searchDownloads by rememberSaveable { mutableStateOf(false) }
         var discoverPage by rememberSaveable { mutableStateOf<DiscoverModule?>(null) }
@@ -127,7 +187,7 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
         val pack = if (dark) ThemePack.DARK else ThemePack.LIGHT
         val wallpaper = preferences.background(pack, stylePage)
         val pageWallpapers = remember(pack, preferences.lightBackground, preferences.darkBackground,
-            preferences.visual.wallpapers, discoverPage != null) {
+            preferences.visual.wallpapers, preferences.visual.globalWallpaper, discoverPage != null) {
             Tab.entries.map { destination ->
                 preferences.background(pack, when (destination) {
                     Tab.Songs -> StylePage.SONGS
@@ -195,7 +255,7 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                 metadataId = null
                 searchDownloads = false
                 discoverPage = DiscoverModule.BILIBILI
-                pager.scrollToPage(Tab.Search.ordinal)
+                selectTab(Tab.Search, false)
                 model.sharedBiliLink.value?.let { model.pendingBiliInput.value = it }
                 model.sharedBiliLink.value = null
             }
@@ -224,7 +284,7 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                     if (nestedPage && LocalGlassEnabled.current) {
                         Box(Modifier.matchParentSize().background(MaterialTheme.colors.surface.copy(alpha = .17f)))
                     }
-                    PageColumn(nestedPage || metadataId != null, Modifier.fillMaxSize().then(if (immersivePlayer) Modifier else Modifier.statusBarsPadding())) {
+                    PageColumn(infoVisible || metadataId != null, Modifier.fillMaxSize().then(if (immersivePlayer) Modifier else Modifier.statusBarsPadding())) {
                         if (infoRoute != null) {
                             InfoDetailScene(model, infoRoute)
                         } else if (expandedPlayer || metadataId != null) {
@@ -234,6 +294,18 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                         } else {
                             HorizontalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = !nestedPage && !expandedQueue) { position ->
                             val shown = Tab.entries[position]
+                            val pageStyle = when (shown) {
+                                Tab.Songs -> StylePage.SONGS
+                                Tab.Library -> StylePage.LIBRARY
+                                Tab.Search -> if (discoverPage == null) StylePage.EXPLORE else StylePage.TOOLS
+                                Tab.Settings -> StylePage.SETTINGS
+                            }
+                            val pageNested = when (shown) {
+                                Tab.Library -> libraryPage != null
+                                Tab.Settings -> settingsPage != null
+                                Tab.Search -> searchDownloads || discoverPage != null
+                                Tab.Songs -> songsPage != null
+                            }
                             val screenKey = when (shown) {
                                 Tab.Library -> if (libraryPage == null) "Library" else "Library:$libraryPage:$group:$detailKey"
                                 Tab.Settings -> "Settings:$settingsPage"
@@ -248,16 +320,18 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                                 // A quick back gesture can cancel the animation at either suspension point.
                                 previous = screenKey
                                 if (motion && changed) {
-                                    direction = if (nestedPage) 1 else -1
+                                    direction = if (pageNested) 1 else -1
                                     entrance.snapTo(0f)
                                     entrance.animateTo(1f, tween(130))
                                 } else entrance.snapTo(1f)
                             }
-                            Column(Modifier.fillMaxSize().graphicsLayer {
+                            PageColumn(pageNested, Modifier.fillMaxSize().graphicsLayer {
                                 translationX = (1f - entrance.value) * 24.dp.toPx() * direction
                                 alpha = .55f + .45f * entrance.value
                             }) {
                             states.SaveableStateProvider(screenKey) {
+                                CompositionLocalProvider(LocalStylePage provides pageStyle,
+                                    LocalStageActive provides (shown == tab && !expandedQueue)) {
                                 SectionDensity(shown, model) {
                                 when (shown) {
                                     Tab.Songs -> when (songsPage) {
@@ -298,9 +372,11 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                                         DiscoverModule.BILIBILI -> SearchScene(model, bottomSpace, { searchDownloads = true }, onBack, managePlugins)
                                         DiscoverModule.BATCH -> WorkflowScene(model, bottomSpace, onBack)
                                         DiscoverModule.INFO -> MusicInfoDirectory(model, bottomSpace, onBack)
+                                        DiscoverModule.AI_STATS -> AiStatisticsScene(model, bottomSpace, onBack)
                                         DiscoverModule.STATS -> StatisticsScene(model, bottomSpace, onBack)
                                         DiscoverModule.LYRICS, DiscoverModule.AI -> TrackToolScene(module, model, now, bottomSpace, onBack, managePlugins)
                                     }
+                                }
                                 }
                                 }
                             }

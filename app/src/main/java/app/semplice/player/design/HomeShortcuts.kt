@@ -44,7 +44,7 @@ internal fun HomeShortcuts(model: MainViewModel, showHistory: Boolean, showDownl
     val recent = history.firstOrNull()
     val subtitle = recent?.let { listOf(it.title, it.artist).filter(String::isNotBlank).joinToString(" · ") }
         ?: stringResource(R.string.history_empty)
-    val margin = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp)
+    val margin = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp)
     if (LocalStyleSettings.current.visual.inlineShortcuts) {
         Row(margin, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (showHistory) Box(Modifier.weight(1f)) {

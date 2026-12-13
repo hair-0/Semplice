@@ -1,0 +1,31 @@
+<resources>
+    <string name="epsilon_start">默认启动页面</string>
+    <string name="epsilon_last">上次所在主页面</string>
+    <string name="epsilon_player_layout">播放页面布局</string>
+    <string name="epsilon_classic">经典</string>
+    <string name="epsilon_record">唱片</string>
+    <string name="epsilon_immersive">沉浸</string>
+    <string name="epsilon_minimal">极简</string>
+    <string name="epsilon_unified">统一使用全局背景</string>
+    <string name="epsilon_unified_hint">关闭后可编辑各页背景，重新开启仍会保留分页面设置。</string>
+    <string name="epsilon_frame">背景适配</string>
+    <string name="epsilon_crop">居中裁剪</string>
+    <string name="epsilon_fit">完整显示</string>
+    <string name="epsilon_extend">模糊延展</string>
+    <string name="epsilon_stretch">拉伸填充</string>
+    <string name="epsilon_custom">手动构图</string>
+    <string name="epsilon_drag">拖动预览移动背景，双指缩放。</string>
+    <string name="epsilon_zoom">缩放比例</string>
+    <string name="epsilon_center">重置位置和缩放</string>
+    <string name="epsilon_weather">城市天气</string>
+    <string name="epsilon_weather_hint">手动选择城市并授权联网，无需授予定位权限。</string>
+    <string name="epsilon_weather_city">城市或地区</string>
+    <string name="epsilon_weather_city_prompt">系统地理编码服务将查询该城市。挪威气象局可收到城市的大致坐标和网络地址。是否继续？</string>
+    <string name="epsilon_weather_set">允许并查询</string>
+    <string name="epsilon_weather_off">清除城市并关闭天气</string>
+    <string name="epsilon_weather_missing">天气暂不可用，显示本地场景。</string>
+    <string name="epsilon_weather_no_city">未找到城市，请尝试更详细的名称。</string>
+    <string name="epsilon_weather_credit">天气数据来自挪威气象局 · CC BY 4.0</string>
+    <string name="epsilon_weather_loading">正在查询城市…</string>
+    <string name="epsilon_palette_hint">播放控件和底栏使用封面颜色。关闭统一背景且未指定播放页背景时，封面也会铺满播放页。</string>
+</resources>

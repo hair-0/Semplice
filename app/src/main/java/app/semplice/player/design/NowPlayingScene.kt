@@ -1,6 +1,8 @@
 package app.semplice.player.design
 
 import app.semplice.player.data.ShareMode
+import app.semplice.player.data.PlayerLayout
+import androidx.compose.animation.animateColorAsState
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Build
@@ -55,6 +57,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.State
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -144,24 +147,14 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
     val cover = playerArtwork(model, song, track)
     val appearance = LocalStyleSettings.current.visual
     val slot = if (light) "LIGHT" else "DARK"
-    val artBackdrop = cover != null && appearance.artworkPalette && "PLAYER/$slot" !in appearance.wallpapers
+    val immersive = appearance.playerLayout == PlayerLayout.IMMERSIVE
+    val minimal = appearance.playerLayout == PlayerLayout.MINIMAL
+    val artBackdrop = cover != null && !appearance.globalWallpaper && (immersive || appearance.artworkPalette) &&
+        "PLAYER/$slot" !in appearance.wallpapers
     SideEffect { updateSystemBars(context, !artBackdrop && light) }
     val baseInk = MaterialTheme.colors.onBackground
     val ink = if (artBackdrop) Color(0xFFF7F5F2) else baseInk
-    val fallbackAccent = LocalDecorativeAccent.current
-    val sampled = remember(cover, artBackdrop, fallbackAccent) {
-        if (!artBackdrop) fallbackAccent else runCatching {
-            val sample = Bitmap.createScaledBitmap(cover, 8, 8, true)
-            val pixels = IntArray(64)
-            sample.getPixels(pixels, 0, 8, 0, 0, 8, 8)
-            val rgb = pixels.maxBy { value -> maxOf(android.graphics.Color.red(value), android.graphics.Color.green(value),
-                android.graphics.Color.blue(value)) - minOf(android.graphics.Color.red(value), android.graphics.Color.green(value),
-                    android.graphics.Color.blue(value)) }
-            val hsv = FloatArray(3); android.graphics.Color.colorToHSV(rgb, hsv)
-            hsv[1] = hsv[1].coerceIn(.25f, .72f); hsv[2] = hsv[2].coerceIn(.78f, 1f)
-            Color(android.graphics.Color.HSVToColor(hsv))
-        }.getOrDefault(fallbackAccent)
-    }
+    val sampled = artworkAccent(cover, light && !artBackdrop)
     val palette = PlayerPalette(ink, ink.copy(alpha = .74f), sampled, sampled)
     val canComment = song.id.startsWith("plugin:bilibili:")
     val source = stringResource(when {
@@ -262,14 +255,16 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
     val locateSong = LocalLocateSong.current
     val aiEnabled by model.aiEnabled.collectAsStateWithLifecycle()
     val openEditor: (LyricAction) -> Unit = { editor = it }
-    val pager = rememberPagerState { 2 }
+    val pager = key(appearance.playerLayout) {
+        rememberPagerState(initialPage = if (immersive) 1 else 0) { 2 }
+    }
     val scope = rememberCoroutineScope()
     val position = playerClock(model.playback, now)
     val animatePages = LocalStyleSettings.current.visual.pageMotion && miniMarqueeEnabled()
     val duration = now.durationMs.takeIf { it > 0 } ?: track?.durationMs ?: 0L
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val movement = lifecycle == androidx.lifecycle.Lifecycle.State.RESUMED &&
-        (appearance.coverPresentation == app.semplice.player.data.CoverPresentation.VINYL || appearance.spectrumEnabled) &&
+        appearance.pageMotion && (appearance.vinylCover || appearance.spectrumEnabled) &&
         allowWallpaperMotion()
     val playing = now.showPause && !now.buffering && !now.error
     val installControls: @Composable (Dp, Boolean) -> Unit = { size, hideMode ->
@@ -292,9 +287,12 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
                     lyrics.lines.isNotEmpty(), { choosingLanguage = true }, openEditor)
             })
     }
-    CompositionLocalProvider(LocalLyricPreview provides { preview = it }) {
+    CompositionLocalProvider(LocalLyricPreview provides { preview = it }, LocalDecorativeAccent provides sampled) {
         Box(Modifier.fillMaxSize().testTag("full-player")) {
             if (artBackdrop) CoverBackdrop(cover, Modifier.matchParentSize())
+            if (immersive && !artBackdrop) Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+                0f to sampled.copy(alpha = .12f), .45f to Color.Transparent,
+                1f to MaterialTheme.colors.background.copy(alpha = .52f))))
             BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 val availableWidth = maxWidth
                 val availableHeight = maxHeight
@@ -303,7 +301,7 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
                 // transport and lyrics in the right column. Reuse the empty header
                 // and let the tools span both columns while retaining 48dp targets.
                 val shortLandscape = wide && availableHeight < 370.dp
-                val compact = availableHeight < 534.dp
+                val compact = availableHeight < 534.dp || minimal
                 val gutter = if (compact) 12.dp else 16.dp
                 Column(Modifier.fillMaxSize(),
                     horizontalAlignment = Alignment.CenterHorizontally) {
@@ -344,6 +342,13 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
                                     CoverSquare(model, song.entryId, cover, ink, visible, playing, position, duration, Modifier.fillMaxWidth().weight(1f))
                                     PlayerIdentity(song, source, palette, compact, visible, playing && now.volume > 0f)
                                 } else {
+                                    if (immersive && !compact) Row(Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        PlayerCoverPresentation(model, song.entryId, cover, ink, movement, playing, position, duration,
+                                            Modifier.size(48.dp))
+                                        Spacer(Modifier.width(12.dp))
+                                        PlayerIdentity(song, source, palette, true, false, false)
+                                    }
                                     LyricsPane(model, song, lyrics, position, palette, chooseLyrics, { model.playback.seekTo(it) }, Modifier.weight(1f))
                                 }
                             }
@@ -353,8 +358,7 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
                             val toolInset = ((availableWidth - 384.dp) / 2).coerceIn(0.dp, gutter)
                             Box(Modifier.padding(horizontal = toolInset)) { tools(compact, pager.currentPage == 1) }
                             Column(Modifier.padding(horizontal = gutter)) {
-                                if (now.error) Text(stringResource(R.string.failed_playback), color = MaterialTheme.colors.error,
-                                    style = MaterialTheme.typography.caption)
+                                if (now.error) PlayerErrorMessage(song)
                                 PlayerSeek(model.playback, song.entryId, duration, position, palette, preview)
                                 Spacer(Modifier.height(if (compact) 4.dp else 12.dp))
                                 installControls(if (compact) 56.dp else 64.dp, availableWidth < 284.dp)
@@ -415,7 +419,11 @@ private fun CoverBackdrop(cover: Bitmap, modifier: Modifier) {
 private fun CoverSquare(model: MainViewModel, entry: String, art: Bitmap?, ink: Color, visible: Boolean,
     playing: Boolean, position: State<Long>, durationMs: Long, modifier: Modifier, wide: Boolean = false) {
     BoxWithConstraints(modifier.padding(vertical = 3.dp), contentAlignment = Alignment.Center) {
-        val size = minOf(if (wide) maxWidth else maxWidth * .9f, maxHeight, 560.dp)
+        val size = when (LocalStyleSettings.current.visual.playerLayout) {
+            PlayerLayout.CLASSIC -> minOf(if (wide) maxWidth else maxWidth * .9f, maxHeight, 560.dp)
+            PlayerLayout.MINIMAL -> minOf(maxWidth * .60f, maxHeight * .83f, 320.dp)
+            PlayerLayout.IMMERSIVE, PlayerLayout.VINYL -> minOf(maxWidth, maxHeight, 680.dp)
+        }
         PlayerCoverPresentation(model, entry, art, ink, visible, playing, position, durationMs, Modifier.size(size).testTag("player-cover"))
     }
 }
@@ -424,15 +432,18 @@ private fun CoverSquare(model: MainViewModel, entry: String, art: Bitmap?, ink: 
 private fun PlayerIdentity(song: QueueSong, source: String, colors: PlayerPalette, compact: Boolean,
     visible: Boolean, audible: Boolean) {
     val style = LocalStyleSettings.current.visual
+    val minimal = style.playerLayout == PlayerLayout.MINIMAL
     Box(Modifier.fillMaxWidth()) {
         if (visible && style.spectrumEnabled) key(song.entryId) {
             SpectrumBackdrop(audible, style.spectrumStyle, style.spectrumOpacity, colors.ink, colors.accent, Modifier.matchParentSize())
         }
-        Column(Modifier.fillMaxWidth().heightIn(min = if (compact) 45.dp else 91.dp).padding(top = 4.dp)) {
+        Column(Modifier.fillMaxWidth().heightIn(min = if (compact) 45.dp else 91.dp).padding(top = 4.dp),
+            horizontalAlignment = if (minimal) Alignment.CenterHorizontally else Alignment.Start) {
             Text(songTitle(song.id, song.title).ifBlank { stringResource(R.string.unknown_title) }, color = colors.ink,
                 style = if (compact) MaterialTheme.typography.h6 else MaterialTheme.typography.h5,
                 fontWeight = FontWeight.Bold, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
-            Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = if (minimal) Arrangement.Center else Arrangement.Start) {
                 val routes = LocalInfoRoutes.current
                 val info = LocalStyleSettings.current.infoEnabled
                 Text(song.artist.ifBlank { stringResource(R.string.unknown_artist) }, Modifier.weight(1f, fill = false)
@@ -446,7 +457,7 @@ private fun PlayerIdentity(song: QueueSong, source: String, colors: PlayerPalett
                             song.album, song.artist, song.id))
                     }, style = MaterialTheme.typography.body2, color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Text(source, Modifier.padding(start = 6.dp).clip(RoundedCornerShape(6.dp))
+                if (!minimal) Text(source, Modifier.padding(start = 6.dp).clip(RoundedCornerShape(6.dp))
                     .background(colors.ink.copy(alpha = .12f)).padding(horizontal = 6.dp, vertical = 1.dp),
                     color = colors.ink, style = MaterialTheme.typography.caption, maxLines = 1)
             }
@@ -573,7 +584,7 @@ internal fun PlayerToolButton(glyph: Glyph, label: String, description: String, 
         .clickable(enabled = enabled, role = Role.Button, onClick = click),
         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         GlyphIcon(glyph, tint = if (enabled) tint else tint.copy(alpha = .37f), size = 22.dp)
-        if (!LocalStyleSettings.current.visual.iconOnly) Text(label, Modifier.padding(top = 4.dp), color = if (enabled) caption else caption.copy(alpha = .37f), maxLines = 1,
+        if (!LocalStyleSettings.current.visual.iconOnly && LocalStyleSettings.current.visual.playerLayout != PlayerLayout.MINIMAL) Text(label, Modifier.padding(top = 4.dp), color = if (enabled) caption else caption.copy(alpha = .37f), maxLines = 1,
             overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.caption)
     }
 }
@@ -587,9 +598,16 @@ private fun LyricsPane(model: MainViewModel, song: QueueSong, lyrics: LyricSheet
     val pack = if (dark) app.semplice.player.data.ThemePack.DARK else app.semplice.player.data.ThemePack.LIGHT
     androidx.compose.runtime.CompositionLocalProvider(LocalStylePage provides page) {
         Box(modifier.fillMaxWidth()) {
-            style.visual.wallpapers["$page/$pack"]?.let { Wallpaper(model.themeImages, it, dark, Modifier.matchParentSize()) }
+            val background = style.background(pack, page)
+            val separate = !style.visual.globalWallpaper &&
+                (background != style.background(pack, app.semplice.player.data.StylePage.PLAYER) ||
+                    "$page/$pack" in style.visual.wallpapers)
+            if (separate) Wallpaper(model.themeImages, background, dark, Modifier.matchParentSize())
+            // A bright lyrics page over a dark cover needs the foreground of its own theme.
+            val ink = if (separate) MaterialTheme.colors.onBackground.copy(alpha = .74f) else palette.secondary
+            val accent = if (separate) readableGlyph(palette.accent, !dark, style.visual.contrastMode) else palette.accent
             key(song.entryId) {
-                LyricPanel(model, song.id, song.title, lyrics, position, palette.secondary, palette.accent, pick, seek)
+                LyricPanel(model, song.id, song.title, lyrics, position, ink, accent, pick, seek)
             }
         }
     }
@@ -616,7 +634,16 @@ private fun PlayerSeek(playback: PlaybackClient, id: String, duration: Long, clo
     var dragging by remember(id) { mutableStateOf(false) }
     var target by remember(id) { mutableFloatStateOf(0f) }
     var localPosition by remember(id) { mutableLongStateOf(-1) }
-    LaunchedEffect(clock.value) { localPosition = -1L }
+    // Ignore stale position samples arriving between a user seek and its acknowledgement.
+    LaunchedEffect(localPosition) {
+        val expected = localPosition
+        if (expected >= 0L) {
+            kotlinx.coroutines.withTimeoutOrNull(900L) {
+                androidx.compose.runtime.snapshotFlow { clock.value }.first { kotlin.math.abs(it - expected) <= 600L }
+            }
+            if (localPosition == expected) localPosition = -1L
+        }
+    }
     val position = if (dragging) target.toLong() else localPosition.takeIf { it >= 0 } ?: clock.value
     val displayed = if (duration > 0) position.coerceIn(0, duration) else position.coerceAtLeast(0)
     val seekStyle = LocalStyleSettings.current.visual.seekStyle
@@ -625,19 +652,22 @@ private fun PlayerSeek(playback: PlaybackClient, id: String, duration: Long, clo
         Canvas(Modifier.matchParentSize()) {
             val fraction = if (duration > 0) displayed.toFloat() / duration else 0f
             val y = size.height / 2
-            val cap = 6.dp.toPx().coerceAtMost(size.width / 2)
+            val cap = 10.dp.toPx().coerceAtMost(size.width / 2)
             val start = Offset(cap, y)
             val end = Offset((size.width - cap).coerceAtLeast(cap), y)
             val cursor = Offset(start.x + (end.x - start.x) * fraction, y)
             val stroke = if (seekStyle == 1) 9.dp.toPx() else 3.dp.toPx()
-            drawLine(colors.ink.copy(alpha = .34f), start, end, strokeWidth = stroke, cap = StrokeCap.Round)
+            if (cursor.x < end.x) {
+                drawLine(colors.ink.copy(alpha = .34f), cursor, end, strokeWidth = stroke, cap = StrokeCap.Round)
+            }
             if (displayed > 0 && seekStyle == 2) {
                 val path = androidx.compose.ui.graphics.Path().apply {
                     moveTo(start.x, y)
                     var x = start.x
                     while (x < cursor.x) {
                         x = (x + 2.dp.toPx()).coerceAtMost(cursor.x)
-                        lineTo(x, y + kotlin.math.sin((x - start.x) / 3.dp.toPx()) * 2.5.dp.toPx())
+                        val envelope = ((cursor.x - x) / 6.dp.toPx()).coerceIn(0f, 1f)
+                        lineTo(x, y + kotlin.math.sin((x - start.x) / 3.dp.toPx()) * 2.5.dp.toPx() * envelope)
                     }
                 }
                 drawPath(path, colors.accent, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
@@ -664,7 +694,9 @@ private fun PlayerSeek(playback: PlaybackClient, id: String, duration: Long, clo
         if (dragging && duration > 0) {
             var bubble by remember { mutableIntStateOf(0) }
             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val left = seekBubbleLeft(constraints.maxWidth, bubble, displayed, duration)
+                val inset = with(androidx.compose.ui.platform.LocalDensity.current) { 10.dp.roundToPx() }
+                val left = ((constraints.maxWidth - 2 * inset).coerceAtLeast(0) * playbackFraction(displayed, duration) +
+                    inset - bubble / 2f).toInt().coerceIn(0, (constraints.maxWidth - bubble).coerceAtLeast(0))
                 Text(formatTime(displayed), modifier = Modifier.offset {
                     IntOffset(left, -24.dp.roundToPx())
                 }.onSizeChanged { bubble = it.width }.testTag("seek-bubble")
@@ -726,4 +758,35 @@ internal val ShareMode.shareLabel: Int get() = when (this) {
     ShareMode.NAME -> R.string.share_name
     ShareMode.LINK -> R.string.share_link
     ShareMode.FILE -> R.string.share_file
+}
+
+@Composable
+internal fun artworkAccent(cover: Bitmap?, light: Boolean): Color {
+    val style = LocalStyleSettings.current.visual
+    val fallback = if (MaterialTheme.colors.isLight == light) LocalDecorativeAccent.current
+        else readableGlyph(LocalDecorativeAccent.current, light, style.contrastMode)
+    if (!style.artworkPalette) return fallback
+    val target = remember(cover, light, fallback, style.contrastMode) {
+        if (cover == null) fallback else runCatching {
+            val sample = Bitmap.createScaledBitmap(cover, 12, 12, true)
+            val pixels = IntArray(144)
+            sample.getPixels(pixels, 0, 12, 0, 0, 12, 12)
+            if (sample !== cover) sample.recycle()
+            val rgb = pixels.maxBy { value ->
+                val r = android.graphics.Color.red(value)
+                val g = android.graphics.Color.green(value)
+                val b = android.graphics.Color.blue(value)
+                (maxOf(r, g, b) - minOf(r, g, b)) * android.graphics.Color.alpha(value)
+            }
+            val hsv = FloatArray(3)
+            android.graphics.Color.colorToHSV(rgb, hsv)
+            if (hsv[1] < .09f) fallback else {
+                hsv[1] = hsv[1].coerceIn(.32f, if (light) .94f else .58f)
+                hsv[2] = if (light) .54f else .98f
+                readableGlyph(Color(android.graphics.Color.HSVToColor(hsv)), light, style.contrastMode)
+            }
+        }.getOrDefault(fallback)
+    }
+    return animateColorAsState(target, androidx.compose.animation.core.tween(
+        if (style.pageMotion) 380 else 0), label = "cover-accent").value
 }

@@ -15,6 +15,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
+@Serializable internal data class SavedLanguages(
+    val mode: SongTextMode?, val titles: Map<String, String>, val versions: Map<String, String>
+)
 @Serializable private data class Translation(
     val title: String, val digest: String, val lines: List<String>, val source: List<String> = emptyList(),
     val sidecarDigest: String? = null, val origin: List<String> = emptyList(),
@@ -24,6 +27,45 @@ import kotlinx.serialization.json.Json
 internal class SongLanguages(context: Context,
     private val sidecar: suspend (String, TextLanguage) -> Pair<String, List<LyricLine>>? = { _, _ -> null },
 ) {
+    internal suspend fun exportVersionData(id: String, title: String): SavedLanguages = withContext(Dispatchers.IO) {
+        saves.withLock {
+            val tags = (prefs.getStringSet("versions:$id", emptySet()).orEmpty() + setOf("zh", "ja")).sorted()
+            val names = linkedMapOf<String, String>()
+            val rows = linkedMapOf<String, String>()
+            for (code in tags) {
+                val lang = TextLanguage.from(code)
+                cachedName(id, title, lang)?.let { names[code] = it }
+                loadVersion(id, title, lang)?.let { rows[code] = Json.encodeToString(it) }
+            }
+            SavedLanguages(own(id), names, rows)
+        }
+    }
+
+    internal suspend fun restoreVersionData(id: String, title: String, saved: SavedLanguages) = withContext(Dispatchers.IO) {
+        val incoming = saved.titles.keys + saved.versions.keys
+        require(incoming.size <= 256 && incoming.all { TextLanguage.from(it).code == it && it != "original" })
+        val decoded = saved.versions.mapValues { (_, text) ->
+            Json.decodeFromString<Translation>(text).also { require(it.lines.size <= 5000 && it.source.size <= 5000) }
+        }
+        saves.withLock {
+            val tags = prefs.getStringSet("versions:$id", emptySet()).orEmpty() + setOf("zh", "ja") + incoming
+            val edit = prefs.edit()
+            for (code in tags) {
+                val lang = TextLanguage.from(code)
+                val key = cacheKey(id, title, lang)
+                val entry = decoded[code]
+                if (entry != null) write(lyricKey(id, lang), entry) else AtomicFile(File(directory, lyricKey(id, lang))).delete()
+                val name = saved.titles[code]
+                if (name == null) edit.remove("title:$key").remove("same:$key")
+                else edit.putString("title:$key", name).putBoolean("same:$key", name == title)
+            }
+            edit.putStringSet("versions:$id", incoming)
+            if (saved.mode == null) edit.remove(modeKey(id)) else edit.putString(modeKey(id), Json.encodeToString(saved.mode))
+            check(edit.commit())
+            changed(id)
+        }
+    }
+
     private val prefs = context.getSharedPreferences("song-language", Context.MODE_PRIVATE)
     private val directory = File(context.filesDir, "song-translations")
     private val saves = kotlinx.coroutines.sync.Mutex()

@@ -130,7 +130,22 @@ internal class PublicSabr(private val context: Context, private val diagnostics:
                 try {
                     val expected = format["contentLength"]?.jsonPrimitive?.longOrNull ?: -1L
                     if (expected > 256L * 1024 * 1024) throw DownloadFailure(DownloadError.FILE_LIMIT)
-                    receive(params.toString(), temp, youtubePage(id).toString(), expected)
+                    val referer = youtubePage(id).toString()
+                    try {
+                        val state = NativeAudioSegments(id, version, config, format)
+                        if (withTimeoutOrNull(8 * 60_000L) {
+                                receiveNative(state, url, temp, referer, expected)
+                                true
+                            } != true) throw PluginFailure(PluginIssue.NETWORK)
+                    } catch (_: ComplexAudioStream) {
+                        // Start clean on a supported but complex stream. Access denials,
+                        // incomplete segments and network failures never enter this path.
+                        diagnostics.event("youtube_audio", "complex_stream")
+                        receive(params.toString(), temp, referer, expected)
+                    } catch (failure: PluginFailure) {
+                        diagnostics.event("youtube_audio", "native_" + failure.issue.name)
+                        throw failure
+                    }
                     if (!completeAudio(temp, duration)) throw PluginFailure(PluginIssue.PROTOCOL)
                     check(temp.renameTo(output))
                 } finally { temp.delete() }
@@ -139,6 +154,64 @@ internal class PublicSabr(private val context: Context, private val diagnostics:
             output
         }
         return PluginAudio(emptyList(), youtubePage(id).toString(), path)
+    }
+
+    private suspend fun receiveNative(state: NativeAudioSegments, initial: HttpUrl, file: File,
+        referer: String, expected: Long) {
+        var url = initial
+        var sequence = 0
+        var stalled = 0
+        val started = System.nanoTime()
+        val progress = currentCoroutineContext()[AudioTransferProgress]
+        FileOutputStream(file).use { output ->
+            while (!state.finished) {
+                currentCoroutineContext().ensureActive()
+                if (sequence >= 2048 || stalled >= 3) throw PluginFailure(PluginIssue.PROTOCOL)
+                if (expiredYoutubeMedia(url)) throw PluginFailure(PluginIssue.UNAVAILABLE)
+                val payload = state.request((System.nanoTime() - started) / 1_000_000)
+                val bytes = state.written
+                var next = url.newBuilder().setQueryParameter("rn", sequence++.toString()).build()
+                val redirects = mutableSetOf<HttpUrl>()
+                while (true) {
+                    if (!redirects.add(next) || redirects.size > 4) throw PluginFailure(PluginIssue.PROTOCOL)
+                    val request = Request.Builder().url(next).header("Referer", referer)
+                        .header("Origin", "https://www.youtube.com").header("User-Agent", YOUTUBE_USER_AGENT)
+                        .header("Accept-Encoding", "identity").header("Accept", "application/vnd.yt-ump")
+                        .post(payload.toRequestBody("application/x-protobuf".toMediaType())).build()
+                    // Use the same cancellable OkHttp path as search, including cancellation
+                    // while the network stack is reading a part. No Chromium renderer is needed.
+                    val moved = transport.consume(request) { response ->
+                        if (response.code == 307 || response.code == 308) {
+                            response.header("Location")?.let(next::resolve)?.takeIf(::youtubeMedia)
+                                ?: throw PluginFailure(PluginIssue.PROTOCOL)
+                        } else {
+                            val issue = when (response.code) {
+                                401, 403, 412 -> PluginIssue.RESTRICTED
+                                429 -> PluginIssue.LIMIT
+                                in 500..599 -> PluginIssue.NETWORK
+                                in 200..299 -> null
+                                else -> PluginIssue.UNAVAILABLE
+                            }
+                            if (issue != null) throw PluginFailure(issue,
+                                retryAfterMs = retryAfterMillis(response.header("Retry-After")))
+                            if (response.body.contentType()?.let { it.type + "/" + it.subtype } != "application/vnd.yt-ump")
+                                throw PluginFailure(PluginIssue.PROTOCOL)
+                            state.accept(response.body.byteStream().buffered(), output)
+                            null
+                        }
+                    }
+                    if (moved == null) break
+                    next = moved
+                }
+                stalled = if (bytes == state.written) stalled + 1 else 0
+                progress?.update(state.written, expected)
+                state.redirect?.let { url = it }
+                if (!state.finished) delay(maxOf(state.delayMs, if (stalled > 0) 500L else 0L))
+            }
+            if (state.written == 0L || (expected > 0 && state.written != expected))
+                throw PluginFailure(PluginIssue.PROTOCOL)
+            progress?.update(state.written, state.written)
+        }
     }
 
     private fun completeAudio(file: File, durationMs: Long? = null): Boolean {

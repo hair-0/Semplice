@@ -7,7 +7,6 @@ import android.os.Build
 import app.semplice.player.data.LauncherIconMode
 import app.semplice.player.data.SettingsRepository
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -23,22 +22,11 @@ internal class LauncherIcons(context: Context, private val settings: SettingsRep
     )
 
     suspend fun reconcile() = withContext(Dispatchers.IO) {
-        gate.withLock { enableOnly(settings.settings.first().launcherIcon) }
-    }
-
-    suspend fun choose(mode: LauncherIconMode) = withContext(Dispatchers.IO) {
         gate.withLock {
-            val previous = settings.settings.first().launcherIcon
-            // Keep the PackageManager and persisted choices together if the Activity is recreated.
-            withContext(NonCancellable) {
-                try {
-                    enableOnly(mode)
-                    settings.setLauncherIcon(mode)
-                } catch (failure: Exception) {
-                    runCatching { enableOnly(previous) }
-                    throw failure
-                }
-            }
+            // Keep legacy aliases until upgrades with the old primary alias disabled can open.
+            enableOnly(LauncherIconMode.LIGHT)
+            if (settings.settings.first().launcherIcon != LauncherIconMode.LIGHT)
+                settings.setLauncherIcon(LauncherIconMode.LIGHT)
         }
     }
 

@@ -1032,7 +1032,7 @@ class PlayerSmokeTest {
         val player = connect()
         try {
             runBlocking {
-                graph.launcherIcons.choose(LauncherIconMode.LIGHT)
+                graph.launcherIcons.reconcile()
                 graph.settings.setTheme(ThemeMode.LIGHT)
             }
             val audio = fixture("qa.wav", "audio/wav")
@@ -1046,35 +1046,22 @@ class PlayerSmokeTest {
 
             compose.onNodeWithTag("tab-Settings").performClick()
             compose.onNodeWithTag("settings-open-THEME").performClick()
-            chooseIcon("DARK", ".LauncherDark", R.mipmap.gram_dark)
-            assertEquals(ThemeMode.LIGHT, runBlocking { graph.settings.settings.first().theme })
-            waitPlaying(player, track)
-            compose.activityRule.scenario.recreate()
-            waitForTag("settings-THEME")
             compose.onNodeWithTag("settings-THEME").performScrollToNode(hasTestTag("setting-launcher-icon"))
-            assertLauncher(".LauncherDark", R.mipmap.gram_dark)
-            assertEquals(LauncherIconMode.DARK, runBlocking { graph.settings.settings.first().launcherIcon })
-
-            chooseIcon("MIKU", ".LauncherMiku", R.mipmap.miku)
-            chooseIcon("LIGHT", ".MainActivity", R.mipmap.gram_light)
+            compose.onNodeWithTag("setting-launcher-icon").performClick()
+            compose.onNodeWithTag("launcher-icon-import").assertExists()
+            compose.onNodeWithTag("launcher-icon-help").performClick()
+            compose.onNodeWithTag("launcher-icon-specs").assertExists()
+            assertLauncher(".MainActivity", R.mipmap.gram_light)
+            assertEquals(LauncherIconMode.LIGHT, runBlocking { graph.settings.settings.first().launcherIcon })
+            assertEquals(ThemeMode.LIGHT, runBlocking { graph.settings.settings.first().theme })
             waitPlaying(player, track)
         } finally {
             compose.runOnIdle { player.repeatMode = Player.REPEAT_MODE_OFF }
             runBlocking {
-                graph.launcherIcons.choose(LauncherIconMode.LIGHT)
+                graph.launcherIcons.reconcile()
                 graph.settings.setTheme(ThemeMode.SYSTEM)
             }
         }
-    }
-
-    private fun chooseIcon(name: String, alias: String, icon: Int) {
-        compose.onNodeWithTag("settings-THEME").performScrollToNode(hasTestTag("setting-launcher-icon"))
-        compose.onNodeWithTag("setting-launcher-icon").performClick()
-        compose.onNodeWithTag("launcher-icon-$name").performClick()
-        compose.waitUntil(10_000) {
-            launcherEntries().singleOrNull()?.activityInfo?.name == context.packageName + alias
-        }
-        assertLauncher(alias, icon)
     }
 
     @Suppress("DEPRECATION")

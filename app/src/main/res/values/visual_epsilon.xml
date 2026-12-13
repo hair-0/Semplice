@@ -1,0 +1,31 @@
+<resources>
+    <string name="epsilon_start">Start page</string>
+    <string name="epsilon_last">Last active tab</string>
+    <string name="epsilon_player_layout">Player layout</string>
+    <string name="epsilon_classic">Classic</string>
+    <string name="epsilon_record">Vinyl</string>
+    <string name="epsilon_immersive">Immersive</string>
+    <string name="epsilon_minimal">Minimal</string>
+    <string name="epsilon_unified">Use one wallpaper everywhere</string>
+    <string name="epsilon_unified_hint">Turn off to edit individual wallpapers. Your previous selections will be kept.</string>
+    <string name="epsilon_frame">Wallpaper fit</string>
+    <string name="epsilon_crop">Center crop</string>
+    <string name="epsilon_fit">Show entire image</string>
+    <string name="epsilon_extend">Blurred edges</string>
+    <string name="epsilon_stretch">Stretch to fill</string>
+    <string name="epsilon_custom">Custom framing</string>
+    <string name="epsilon_drag">Drag and pinch the preview to reposition and zoom.</string>
+    <string name="epsilon_zoom">Zoom</string>
+    <string name="epsilon_center">Reset framing</string>
+    <string name="epsilon_weather">City weather</string>
+    <string name="epsilon_weather_hint">Optional. Enter a city to show weather without granting location access.</string>
+    <string name="epsilon_weather_city">City or region</string>
+    <string name="epsilon_weather_city_prompt">The system geocoder will look up this city. The approximate city coordinates and your network address will be visible to MET Norway. Continue?</string>
+    <string name="epsilon_weather_set">Allow and look up city</string>
+    <string name="epsilon_weather_off">Forget city and disable weather</string>
+    <string name="epsilon_weather_missing">Weather unavailable. Showing local scenes.</string>
+    <string name="epsilon_weather_no_city">City unavailable. Try a more specific name.</string>
+    <string name="epsilon_weather_credit">Weather data by MET Norway · CC BY 4.0</string>
+    <string name="epsilon_weather_loading">Looking up city…</string>
+    <string name="epsilon_palette_hint">Tint playback controls and the dock. With individual backgrounds enabled, artwork also fills the player unless you choose a player background.</string>
+</resources>

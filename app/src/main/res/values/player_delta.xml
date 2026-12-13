@@ -9,7 +9,7 @@
     <string name="player_spectrum_bars">Slim bars</string>
     <string name="player_spectrum_opacity">Spectrum opacity</string>
     <string name="player_tool_ai">AI</string>
-    <string name="player_tool_volume">Volume</string>
+    <string name="player_tool_volume">Playback</string>
     <string name="player_tool_desktop">Float</string>
     <string name="player_tool_timer">Timer</string>
     <string name="player_tool_search">Find</string>

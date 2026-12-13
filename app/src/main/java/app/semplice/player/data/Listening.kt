@@ -4,6 +4,7 @@ import androidx.room.*
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "listening_days", primaryKeys = ["roundId", "day"], indices = [Index("day")])
+@kotlinx.serialization.Serializable
 internal data class ListeningDay(val roundId: String, val day: Long, val mediaId: String, val title: String,
     val artist: String, val album: String, val elapsed: Long, val plays: Int)
 

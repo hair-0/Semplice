@@ -54,6 +54,7 @@ import java.io.File
             item { SettingRow(stringResource(R.string.restore_config), null, Glyph.Restore, "backup-restore") {
                 open.launch(arrayOf("application/zip", "application/octet-stream"))
             } }
+            item { LibraryBackupControls(model) }
         } else {
             items(3) { i ->
                 val label = listOf(R.string.storage_cache, R.string.storage_assets, R.string.storage_protected)[i]

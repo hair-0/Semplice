@@ -2,16 +2,16 @@
 
 Semplice 主体独立实现。0.2.0 的 `design/BottomChrome.kt` 和 `design/LiquidPill.kt` 改编自 Melox 中单独标注 Apache-2.0 的 `LiquidGlassNavigationBar.kt`、`InteractiveHighlight.kt` 和 `DampedDragAnimation.kt`。保留了 compose-miuix-ui 贡献者的版权声明及 Kyant0/AndroidLiquidGlass 的来源说明。改编更换为公开 Backdrop API，调整了手势仲裁、四栏导航、文字对比度和实体回退。未引入 Melox 的 GPL 文件、私有依赖或构建补丁。MusicFree 和 PixelPlayer 只作为设置分组与本地播放行为的参考。 [Melox](https://github.com/Inefy-03/Melox)、[MusicFree](https://github.com/maotoumao/MusicFree)、[PixelPlayer](https://github.com/PixelPlayerHQ/PixelPlayer)
 
-- 无封面播放页使用 v0.1.3 的 Aria 高音符号和波浪线矢量图。桌面可选亮色、暗色或 Miku 图标。
+- 无封面播放页使用 v0.1.3 的 Aria 高音符号和波浪线矢量图。安装包和桌面使用橘红色留声机。自定义快捷方式的图片由用户提供。
 - 底部组件使用 Miuix，折射用 Kyant 的 Backdrop，均使用公开的 Apache-2.0 发行版。 [Miuix](https://github.com/compose-miuix-ui/miuix)、[Backdrop](https://github.com/Kyant0/AndroidLiquidGlass)
 - 元数据写回使用 Kyant0 的 Android TagLib 1.0.6（Apache-2.0 封装）。原生 TagLib 源码有 LGPL 2.1 或 MPL 1.1 两种许可可选。 [Android TagLib](https://github.com/Kyant0/taglib)、[TagLib](https://github.com/taglib/taglib)
 - 播放详情、主题背景、首页入口和歌单布局参考 MusicFree v1.0.0，B 站插件参考 MusicFreePlugins 的搜索与解析分工。均用 Semplice 的原生 Kotlin 和 Compose 独立实现，未使用参考项目的源码、插图或图标。 [MusicFree v1.0.0](https://github.com/maotoumao/MusicFree/releases/tag/v1.0.0)、[B 站插件参考](https://github.com/maotoumao/MusicFreePlugins/tree/master/plugins/bilibili)
 - 模型厂商的选择参考 OpenCode。 [厂商配置](https://opencode.ai/docs/providers/)
 - v0.1.4 的底栏分层与选中胶囊参考 FlClash，二级页面和项目菜单参考 Glasmio，使用原生 Compose 和 Backdrop 实现。 [FlClash](https://github.com/chen08209/FlClash) · [Glasmio](https://github.com/NEORUAA/Glasmio)
 - 磨砂效果使用 Haze 1.6.10（Apache-2.0），界面图标由 Lucide 0.468.0 的 SVG 转为 Android 向量资源，完整许可随 APK 分发。 [Haze](https://github.com/chrisbanes/haze) · [Lucide](https://lucide.dev/license)
-- Noto Sans SC、Noto Serif SC、Inter 和 Crimson Text 依 SIL Open Font License 1.1 分发。字体许可可在应用内的开源许可页查看。 [Noto CJK](https://github.com/notofonts/noto-cjk) · [Google Fonts](https://github.com/google/fonts)
+- 霞鹜文楷 Regular、Inter 和 Crimson Text 依 SIL Open Font License 1.1 分发。字体许可可在应用内的开源许可页查看。 [Noto CJK](https://github.com/notofonts/noto-cjk) · [Google Fonts](https://github.com/google/fonts)
 - 应用依赖 AndroidX、Kotlinx Serialization 和 OkHttp。固定版本见 app/build.gradle.kts。 [AndroidX](https://developer.android.com/jetpack/androidx)、[Kotlinx Serialization](https://github.com/Kotlin/kotlinx.serialization)、[OkHttp](https://github.com/square/okhttp)
-- 示例清单链接的 Emotional Piano 为 triangelx 的 CC0 作品。原件只用作设备测试 APK 的 HTTPS 下载样本，不打包进应用 APK。四段格式兼容性正弦波样本另外由测试脚本生成。 [CC0 音频](https://commons.wikimedia.org/wiki/File:Emotional_piano.wav)、[测试样本生成脚本](tools/audio_fixtures.sh)
+- 示例清单链接的 Emotional Piano 为 triangelx 的 CC0 作品。原件用于设备测试 APK 的 HTTPS 下载验证和 README 演示，不打包进应用 APK。四段格式兼容性正弦波样本另外由测试脚本生成。 [CC0 音频](https://commons.wikimedia.org/wiki/File:Emotional_piano.wav)、[测试样本生成脚本](tools/audio_fixtures.sh)
 
 ## Dancing Script
 
@@ -21,7 +21,7 @@ The original license is included in `app/src/main/assets/licenses/OFL-Dancing-Sc
 
 ## 可选字体和在线资料
 
-扩展字体由用户在设置中按需下载。Roboto、Lora、Source Sans 3、霞鹜文楷和得意黑使用 SIL Open Font License 1.1，应用按固定版本及 SHA-256 校验下载文件。 [Google Fonts](https://github.com/google/fonts) · [霞鹜文楷](https://github.com/lxgw/LxgwWenKai) · [得意黑](https://github.com/atelier-anchor/smiley-sans)
+扩展字体由用户在设置中按需下载。Roboto、Lora、Source Sans 3、Noto Sans SC、Noto Serif SC 和得意黑使用 SIL Open Font License 1.1，应用按固定版本及 SHA-256 校验下载文件。 [Google Fonts](https://github.com/google/fonts) · [霞鹜文楷](https://github.com/lxgw/LxgwWenKai) · [得意黑](https://github.com/atelier-anchor/smiley-sans)
 
 音乐目录与歌词从各服务查询。AMLL 的时间轴由社区贡献，具体权属与署名以对应作品和上游记录为准。 [AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db) · [MusicBrainz](https://musicbrainz.org/) · [LRCLIB](https://lrclib.net/)
 
@@ -52,3 +52,13 @@ The original license is included in `app/src/main/assets/licenses/OFL-Dancing-Sc
 - 艺人头像与封面编辑参考 [Retro Music](https://github.com/RetroMusicPlayer/RetroMusicPlayer)、[uCrop](https://github.com/Yalantis/uCrop)、[Android Image Cropper](https://github.com/CanHub/Android-Image-Cropper) 和 [TagLib](https://github.com/Kyant0/taglib)。Wikidata 的 [P18](https://www.wikidata.org/wiki/Property:P18) 指向的图像由 Wikimedia Commons 托管，具体作者及许可见各文件来源页面。
 - 设置分组、选择控件、拖动及动画交接参考 [ComposePrefs3](https://github.com/JamalMulla/ComposePrefs3)、[Material Components](https://github.com/material-components/material-components-android)、[Reorderable](https://github.com/Calvin-LL/Reorderable)、[Coil](https://github.com/coil-kt/coil)。统计与缓存参考 [Metrolist](https://github.com/MetrolistGroup/Metrolist)。
 - 流传输复用 [googlevideo](https://github.com/LuanRT/googlevideo) 和 [Media3](https://github.com/androidx/media)，断点恢复对照 [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.5)。本版未新增原生依赖或打包上述参考项目的素材。
+
+## v0.1.7-epsilon 来源与分发
+
+- 项目自有代码采用 [GNU GPL v3.0 only](LICENSE)。APK 内提供许可文本。原有第三方代码、库、字体和数据各自适用相应许可。四种内置动态渐变由 [WallpaperMotion.kt](app/src/main/java/app/semplice/player/design/WallpaperMotion.kt) 中的配色和图形生成，不依赖第三方壁纸。
+- 中文默认字体为 [LXGW WenKai Regular](https://github.com/lxgw/LxgwWenKai/tree/f4cc16fa07f7d115135d203065e711d43c3076d3)，字体文件无字形裁减，以 XZ 压缩保存。附 [SIL OFL 1.1](app/src/main/assets/licenses/OFL-LXGW.txt)。
+- 天气在用户手动输入城市并启用后请求。数据由挪威气象局 [MET Norway](https://api.met.no/) 提供，遵循 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。应用将天气类别映射到本地绘制的像素场景。
+- 多声部歌词参考 [AMLL TTML 规范](https://github.com/amll-dev/amll-ttml-db/blob/main/instructions/ttml-specification-en.md)。词典导入器支持 [EDRDG 的 EDICT2 格式](https://www.edrdg.org/jmdict/edict_doc.html) 和 TSV。应用没有打包 EDICT2 或其他第三方词典。导入者应遵守所选词典的使用和署名条款。
+- 播放器使用 [Media3](https://github.com/androidx/media) 的媒体库服务，参考 [Auxio](https://github.com/OxygenCobalt/Auxio) 和 [Android 桌面小组件示例](https://github.com/android/user-interface-samples/tree/main/AppWidget)。桌面图标使用 [ShortcutManager](https://developer.android.com/develop/ui/compose/system/shortcuts/creating-shortcuts) 支持的固定快捷方式。
+- 艺人头像候选来自 MusicBrainz、Wikidata 和 Wikimedia Commons。图片以各文件页列出的作者、许可和署名要求为准。授权范围按图片核对。
+- README 的演示曲库含 triangelx 创作的 [Emotional Piano](https://commons.wikimedia.org/wiki/File:Emotional_piano.wav)（CC0 1.0）。其他音频为测试代码合成的琶音，图案和示例文句由 [EpsilonShowcaseTest](app/src/androidTest/java/app/semplice/player/EpsilonShowcaseTest.kt) 生成。演示曲库只用于测试，不打包进用户安装的 APK。

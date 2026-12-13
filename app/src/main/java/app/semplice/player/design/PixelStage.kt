@@ -8,6 +8,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import app.semplice.player.data.SpriteSheet
+import app.semplice.player.data.StageSky
 import kotlin.math.*
 
 /** An original, 64-pixel-tall diorama. Only the visible ribbon owns a framebuffer. */
@@ -27,7 +28,9 @@ internal class PixelStage {
     private val ice = 0xb0eeef
     private val skin = 0xffd8b2
 
-    fun paint(dst: Canvas, width: Float, height: Float, elapsed: Long, hero: Int, period: Int, sprite: SpriteSheet?) {
+    fun paint(dst: Canvas, width: Float, height: Float, elapsed: Long, hero: Int, period: Int, sprite: SpriteSheet?,
+        sky: StageSky = StageSky.LOCAL, holiday: Boolean = false, playing: Boolean = false, beat: Float = 0f,
+        tapped: Float = 0f) {
         if (height <= 0f || width <= 0f) return
         val next = (width * 64 / height).roundToInt().coerceIn(96, 768)
         if (next != w) {
@@ -43,6 +46,10 @@ internal class PixelStage {
             if (hero == 0) balcony(period)
         }
         val x = w / 2
+        atmosphere(sky, holiday, interior)
+        val bounce = ((if (playing) beat * 2f else 0f) + tapped * 4f).roundToInt().coerceIn(0, 6)
+        c.save()
+        c.translate(0f, -bounce.toFloat())
         if (sprite != null) {
             val sheet = sprite.bitmap
             val sw = sheet.width / sprite.spec.frames
@@ -59,6 +66,17 @@ internal class PixelStage {
             1 -> if (period == 3) gathering(x) else keeper(x, period)
             2 -> if (period == 3) gathering(x) else apprentice(x, period)
         }
+        c.restore()
+        if (playing) {
+            repeat(3) { i ->
+                val tick = (t + i * 9) % 27
+                note(x + 19 + wave(tick + i * 3, 5) + i * 4, 36 - tick, if (i == 1) gold else cream)
+            }
+        }
+        if (tapped > 0f) {
+            val reach = (20 + (1f - tapped) * 20f).roundToInt()
+            repeat(5) { i -> sparkle(x - reach + i * reach / 2, 20 - wave(i * 4, 8, .19) + i % 2, gold) }
+        }
         for (i in 0 until w / 20) {
             val y = (i * 29 + t / 2) % 63
             val px = (i * 71 + if (interior) t / 4 else t) % w
@@ -73,6 +91,34 @@ internal class PixelStage {
         brush.color = Color.WHITE
         target.set(0f, 0f, width, height)
         dst.drawBitmap(frame, null, target, brush)
+    }
+
+    private fun atmosphere(sky: StageSky, holiday: Boolean, interior: Boolean) {
+        val horizon = if (interior) 14 else 40
+        when (sky) {
+            StageSky.SNOW, StageSky.RAIN, StageSky.STORM -> repeat(w / 5) { i ->
+                val snow = sky == StageSky.SNOW
+                val column = (i * 61 + if (snow) wave(i + t, 4) + 4 else t / 2) % w
+                val row = (i * 37 + t * if (snow) 1 else 4) % horizon
+                if (snow) r(column, row, if (i % 5 == 0) 2 else 1, 1, cream)
+                else line(column, row, -1, 3, if (sky == StageSky.STORM) 0xb1bfdf else 0xd2e5ff)
+            }
+            StageSky.CLOUDS -> repeat(4) { i ->
+                val column = (i * 71 + t / 5) % (w + 40) - 20
+                val row = 4 + i % 3 * 3
+                r(column - 12, row, 23, 2, 0xb2c7e3)
+                r(column - 7, row - 2, 12, 3, 0xdde4f2)
+            }
+            StageSky.CLEAR -> sparkle(w / 5, 6 + wave(t, 1), cream)
+            StageSky.LOCAL -> Unit
+        }
+        if (holiday) {
+            for (i in 0..w step 9) {
+                val row = 2 + wave(i, 2, .10)
+                r(i, 0, 1, row + 2, wood)
+                disc(i, row + 3, 2, if ((i + t / 15) % 2 == 0) 0xf77a63 else gold)
+            }
+        }
     }
 
     private fun r(x: Int, y: Int, width: Int, height: Int, rgb: Int) {

@@ -58,6 +58,13 @@ class CoverCache(private val context: Context) {
     internal fun invalidate(id: String) = changed(id, edit = false)
 
     private fun sourceFile(id: String) = File(File(context.filesDir, "source-covers"), file(id).nameWithoutExtension + ".jpg")
+    internal suspend fun coverBytes(id: String, source: Boolean = false): ByteArray? = withContext(io) {
+        edits.withLock {
+            val target = if (source) sourceFile(id) else file(id)
+            if (!target.isFile) null else AtomicFile(target).openRead().use { it.readBytes() }
+        }
+    }
+
     internal suspend fun hasSource(id: String) = withContext(io) { sourceFile(id).isFile }
 
     // A source fallback is distinct from a manually chosen cover. A future embedded

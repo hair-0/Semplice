@@ -184,7 +184,7 @@ internal fun SongsScene(model: MainViewModel, playingId: String?, bottom: Dp, on
                 HomeShortcuts(model, preferences.showHistoryShortcut, preferences.showDownloadsShortcut, onHistory, onDownloads)
             }
             if (showBanner) item(key = "pixel-world") {
-                PixelRibbon(preferences.visual.banner, Modifier.padding(horizontal = 16.dp, vertical = 5.dp))
+                PixelRibbon(preferences.visual.banner, model, Modifier.padding(horizontal = 16.dp, vertical = 5.dp))
             }
             item(key = "song-list-heading") {
                 BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp)) {

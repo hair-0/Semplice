@@ -181,8 +181,8 @@ class ReliabilityDeviceTest {
         } finally { timer.set(0) }
     }
 
-    @Test fun bothCompressedChineseFontsLoadFromApkWithoutANetworkConnection() {
-        for (key in listOf("notoSans", "notoSerif")) {
+    @Test fun bundledWenKaiLoadsFromApkWithoutANetworkConnection() {
+        for (key in listOf("lxgw")) {
             val face = bundledChineseFont(context, key)
             assertSame(face, bundledChineseFont(context, key))
         }

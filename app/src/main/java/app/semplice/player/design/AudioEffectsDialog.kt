@@ -94,23 +94,27 @@ internal fun AudioEffectsDialog(effects: SessionAudioEffects, onClose: () -> Uni
                         }
                     }
                     val band = state.bands[selected]
-                    val bandLabel = stringResource(R.string.effects_band, band.frequency, band.level / 100f)
+                    var level by remember(state.session, selected, state.enabled) { mutableStateOf<Float?>(null) }
+                    val actual = level ?: band.level.toFloat()
+                    val bandLabel = stringResource(R.string.effects_band, band.frequency, actual / 100f)
                     Text(bandLabel, style = MaterialTheme.typography.subtitle2)
-                    Slider(band.level.toFloat(), { effects.band(selected, it.roundToInt()) },
+                    Slider(actual, { level = it; effects.band(selected, it.roundToInt()) },
                         modifier = Modifier.fillMaxWidth().testTag("eq-band-gain").semantics { contentDescription = bandLabel },
                         valueRange = state.minimum.toFloat()..state.maximum.toFloat(),
-                        onValueChangeFinished = effects::saveChanges, enabled = state.enabled && state.canEdit)
+                        onValueChangeFinished = { effects.saveChanges(); level = null }, enabled = state.enabled && state.canEdit)
                 }
                 state.bass?.let { strength ->
                     Divider()
+                    var boost by remember(state.session, state.canBoost) { mutableStateOf<Float?>(null) }
+                    val effective = boost ?: strength.toFloat()
                     val bass = stringResource(R.string.effects_bass)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(bass, Modifier.weight(1f), style = MaterialTheme.typography.subtitle2)
-                        Text(stringResource(R.string.effects_percent, strength / 10), style = MaterialTheme.typography.caption)
+                        Text(stringResource(R.string.effects_percent, effective.roundToInt() / 10), style = MaterialTheme.typography.caption)
                     }
-                    Slider(strength.toFloat(), { effects.bass(it.roundToInt()) },
+                    Slider(effective, { boost = it; effects.bass(it.roundToInt()) },
                         modifier = Modifier.semantics { contentDescription = bass }, enabled = state.canBoost,
-                        onValueChangeFinished = effects::saveChanges, valueRange = 0f..1000f)
+                        onValueChangeFinished = { effects.saveChanges(); boost = null }, valueRange = 0f..1000f)
                 }
             }
         },

@@ -6,7 +6,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.graphics.Matrix
 import android.graphics.drawable.AnimatedImageDrawable
 import android.net.Uri
 import android.os.PowerManager
@@ -14,6 +13,7 @@ import android.view.TextureView
 import android.widget.ImageView
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.*
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -30,7 +30,6 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import app.semplice.player.data.BackgroundKind
 import app.semplice.player.data.StylePage
@@ -133,7 +132,7 @@ internal fun AnimatedWallpaper(store: ThemeImages, prefs: ThemeBackground, modif
         catch (_: Exception) { value = null }
     }
     val drawable = animation ?: return poster()
-    AndroidView(factory = { ImageView(it).apply { scaleType = ImageView.ScaleType.CENTER_CROP } },
+    AndroidView(factory = { ImageView(it).apply { scaleType = ImageView.ScaleType.FIT_XY } },
         modifier = modifier, onRelease = { image ->
             (image.drawable as? AnimatedImageDrawable)?.stop()
             image.setImageDrawable(null)
@@ -162,7 +161,6 @@ internal fun MovieWallpaper(file: File, speed: Int, modifier: Modifier) {
 /** No MediaSession, focus request, audible track or connection to the music service. */
 private class MovieTexture(context: Context) : TextureView(context) {
     private var player: ExoPlayer? = null
-    private var movieRatio = 0f
     private var speed = 100
 
     fun playMovie(file: File, failed: () -> Unit) {
@@ -176,12 +174,6 @@ private class MovieTexture(context: Context) : TextureView(context) {
         exo.volume = 0f
         exo.repeatMode = Player.REPEAT_MODE_ONE
         exo.addListener(object : Player.Listener {
-            override fun onVideoSizeChanged(videoSize: VideoSize) {
-                if (videoSize.height > 0) {
-                    movieRatio = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height
-                    crop()
-                }
-            }
             override fun onRenderedFirstFrame() {
                 if (alpha == 0f) animate().alpha(1f).setDuration(120L).start()
             }
@@ -197,19 +189,6 @@ private class MovieTexture(context: Context) : TextureView(context) {
         if (percent == speed) return
         speed = percent
         player?.setPlaybackSpeed(percent / 100f)
-    }
-
-    private fun crop() {
-        if (width == 0 || height == 0 || movieRatio <= 0f) return
-        val ratio = movieRatio * height / width
-        setTransform(Matrix().apply {
-            setScale(maxOf(1f, ratio), maxOf(1f, 1f / ratio), width / 2f, height / 2f)
-        })
-    }
-
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        crop()
     }
 
     fun releaseMovie() {
@@ -234,10 +213,10 @@ internal fun FlowWallpaper(prefs: ThemeBackground, moving: Boolean, modifier: Mo
     var phase by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(moving) {
         if (!moving) return@LaunchedEffect
-        var previous = withFrameNanos { it }
+        var previous = withInfiniteAnimationFrameNanos { it }
         while (true) {
             delay(20)
-            withFrameNanos { now ->
+            withInfiniteAnimationFrameNanos { now ->
                 phase = (phase + (now - previous).coerceAtMost(100_000_000) * speed / 100f / 3_500_000_000f) % 6.2831855f
                 previous = now
             }

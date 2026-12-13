@@ -79,7 +79,13 @@ internal fun SempliceTheme(settings: AppSettings, normalSystemBars: Boolean, con
         FontChoice.SERIF -> FontFamily.Serif
     }
     val english = typeface(settings.visual.english, fallback)
-    val chinese = typeface(settings.visual.chinese, fallback)
+    // A Latin-only library does not need to allocate the full CJK font. One demand
+    // flag per theme serves both global and per-page text. Catalog files are untouched.
+    val usesWenKai = settings.visual.chinese == "lxgw" ||
+        settings.visual.typeOverrides.values.any { it.chinese == "lxgw" }
+    val requestWenKai = remember(usesWenKai) { androidx.compose.runtime.mutableStateOf(false) }
+    val wenKai = if (usesWenKai && requestWenKai.value) typeface("lxgw", fallback) else fallback
+    val chinese = if (settings.visual.chinese == "lxgw") wenKai else typeface(settings.visual.chinese, fallback)
     val numbers = typeface(settings.visual.numbers, fallback)
     val type = remember(english, settings.fontPercent) { themedTypography(english, settings.fontPercent) }
     val card = settings.visual.card(null, settings.corners.radius, 100)
@@ -87,6 +93,8 @@ internal fun SempliceTheme(settings: AppSettings, normalSystemBars: Boolean, con
     CompositionLocalProvider(LocalWallpaperMotion provides remember { WallpaperMotion() },
         LocalDecorativeAccent provides accent, LocalGlassEnabled provides (settings.material != app.semplice.player.data.SurfaceMaterial.SOLID),
         LocalStyleSettings provides settings, LocalNumberFont provides numbers,
+        LocalWenKai provides wenKai,
+        LocalWenKaiRequest provides requestWenKai.takeIf { usesWenKai && !it.value },
         LocalChineseFont provides chinese.takeIf { settings.visual.chinese != "system" || settings.visual.english != "system" },
         LocalCornerRadius provides radius) {
         MaterialTheme(
@@ -128,7 +136,7 @@ internal object LocalCardOpacity {
             val settings = LocalStyleSettings.current
             val pack = if (MaterialTheme.colors.isLight) ThemePack.LIGHT else ThemePack.DARK
             val wallpaper = settings.background(pack, LocalStylePage.current)
-            return (settings.visual.cards.opacity ?: wallpaper?.surfaceOpacity ?: 100).coerceIn(0, 100) / 100f
+            return (settings.visual.cards.opacity ?: wallpaper?.surfaceOpacity ?: 60).coerceIn(0, 100) / 100f
         }
 }
 internal fun themePalette(dark: Boolean) = if (dark) ariaDark else ariaLight

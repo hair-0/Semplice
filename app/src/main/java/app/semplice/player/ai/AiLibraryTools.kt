@@ -12,9 +12,17 @@ import kotlinx.coroutines.launch
 internal class AiLibraryTools(
     val profiles: AiProfiles,
     private val lookup: MusicLookup = PublicMusicLookup(),
-    private val models: ModelClient = ModelClient(),
-    private val transcription: AudioTranscriptionSkill = AudioTranscriptionSkill(),
+    private val models: ModelClient = ModelClient(meter = profiles.meter),
+    private val transcription: AudioTranscriptionSkill = AudioTranscriptionSkill(meter = profiles.meter),
 ) {
+    internal suspend fun assist(task: String, instruction: String, prompt: String, budget: Int = 1024): String = enabledCall {
+        val kind = PromptKind.valueOf(task)
+        val profile = profiles.forTask(task, profiles.active()) ?: throw AiFailure(AiIssue.CONFIGURATION)
+        val snapshot = profiles.prompts.active()
+        val system = if (task in snapshot.values) snapshot.text(kind) else instruction
+        models.answer(profile, system, prompt, budget, task)
+    }
+
     suspend fun test(profile: AiProfile) = enabledCall {
         models.answer(profile, profiles.prompts.active().text(PromptKind.TEST), "OK?")
         Unit
@@ -26,7 +34,7 @@ internal class AiLibraryTools(
             AiTask.LYRICS -> LyricsLookupSkill
             AiTask.COVER -> CoverLookupSkill
         }
-        skill.run(track, lookup) { _, prompt -> models.answer(profile, profiles.prompts.active().text(PromptKind.valueOf(task.name)), prompt) }
+        skill.run(track, lookup) { _, prompt -> models.answer(requireNotNull(profiles.forTask(task.name, profile)), profiles.prompts.active().text(PromptKind.valueOf(task.name)), prompt, task = task.name) }
     }
 
     suspend fun choices(track: Track, task: AiTask, profile: AiProfile?): List<MusicCandidate> = enabledCall {
@@ -42,7 +50,7 @@ internal class AiLibraryTools(
                 put("artist", kotlinx.serialization.json.JsonPrimitive(track.artist))
                 put("duration_ms", kotlinx.serialization.json.JsonPrimitive(track.durationMs))
             }
-            val hint = try { models.searchRecording(profile, query.toString(), prompts) }
+            val hint = try { models.searchRecording(requireNotNull(profiles.forTask("SEARCH", profile)), query.toString(), prompts) }
                 catch (error: AiFailure) { if (found.isEmpty()) throw error else null }
             if (hint != null && hint != (track.title to track.artist)) {
                 val more = try { lookup.candidates(track.copy(title = hint.first, artist = hint.second), task) }
@@ -59,21 +67,21 @@ internal class AiLibraryTools(
         // A model suggestion changes preview order only. Automatic commits still require an independently reliable match.
         val preferred = try {
             skill.select(track, pool) { _, prompt ->
-                models.answer(profile, prompts.text(PromptKind.valueOf(task.name)), prompt)
+                models.answer(requireNotNull(profiles.forTask(task.name, profile)), prompts.text(PromptKind.valueOf(task.name)), prompt, task = task.name)
             }
         } catch (_: AiFailure) { null }
         if (preferred == null) pool else pool.sortedByDescending { it.source == preferred.source && it.tags == preferred.tags }
     }
 
     internal suspend fun translateBatch(profile: AiProfile, target: String, prompt: String, isTitle: Boolean = false) =
-        models.answer(profile, profiles.prompts.active().text(if (isTitle) PromptKind.TITLE else PromptKind.TRANSLATE, target), prompt, 8192)
+        models.answer(profile, profiles.prompts.active().text(if (isTitle) PromptKind.TITLE else PromptKind.TRANSLATE, target), prompt, 8192, if (isTitle) "TITLE" else "TRANSLATE")
 
     suspend fun cover(release: String) = enabledCall { lookup.cover(release) }
 
     suspend fun format(lines: List<LyricLine>): List<LyricLine> = enabledCall {
-        val profile = profiles.active() ?: throw AiFailure(AiIssue.CONFIGURATION)
+        val profile = profiles.forTask("FORMAT", profiles.active()) ?: throw AiFailure(AiIssue.CONFIGURATION)
         LyricsFormattingSkill.run(lines, profiles.prompts.active()) { instruction, prompt ->
-            models.answer(profile, instruction, prompt, outputBudget = 8192)
+            models.answer(profile, instruction, prompt, outputBudget = 8192, task = "FORMAT")
         }
     }
 

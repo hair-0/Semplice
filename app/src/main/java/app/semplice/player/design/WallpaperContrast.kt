@@ -4,7 +4,7 @@ import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.material.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -41,12 +41,12 @@ half4 main(float2 p) {
 """
 
 @RequiresApi(33)
-private fun wallpaperGuard(background: Color, dark: Boolean, opacity: Float, strong: Boolean): RenderEffect {
+private fun wallpaperGuard(background: Color, dark: Boolean, opacity: Float, mode: ContrastMode): RenderEffect {
     val guard = RuntimeShader(LUMINANCE_GUARD)
     guard.setFloatUniform("opacity", opacity.coerceIn(0f, 1f))
     guard.setFloatUniform("base", background.red, background.green, background.blue)
     guard.setFloatUniform("lightMode", if (dark) 0f else 1f)
-    guard.setFloatUniform("limit", if (dark) { if (strong) .095f else .178f } else if (strong) .32f else .19f)
+    guard.setFloatUniform("limit", wallpaperLimit(!dark, mode))
     return android.graphics.RenderEffect.createRuntimeShaderEffect(guard, "wall").asComposeRenderEffect()
 }
 
@@ -54,28 +54,53 @@ private fun wallpaperGuard(background: Color, dark: Boolean, opacity: Float, str
     val style = LocalStyleSettings.current.visual
     if (Build.VERSION.SDK_INT < 33 || thumbnail || style.efficientGlass) return null
     return remember(appearance, dark, opacity, style.contrastMode) {
-        runCatching { wallpaperGuard(appearance, dark, opacity, style.contrastMode == ContrastMode.HIGH) }.getOrNull()
+        runCatching { wallpaperGuard(appearance, dark, opacity, style.contrastMode) }.getOrNull()
     }
 }
 
 internal fun contrastRatio(a: Float, b: Float) = (maxOf(a, b) + .05f) / (minOf(a, b) + .05f)
 
-@Composable internal fun Modifier.controlContrast(ink: Color): Modifier {
+internal fun wallpaperLimit(light: Boolean, mode: ContrastMode) = when (mode) {
+    ContrastMode.HIGH -> if (light) .32f else .095f
+    ContrastMode.BACKED -> if (light) .28f else .13f
+    ContrastMode.AUTO -> if (light) .19f else .178f
+}
+
+// Keep the glyph on the correct side of the luminance bound. For example, a white
+// glyph could contrast against the darkest light-mode patch, then vanish elsewhere.
+internal fun readableGlyph(ink: Color, light: Boolean, mode: ContrastMode): Color {
+    val worst = wallpaperLimit(light, mode)
+    val target = if (mode == ContrastMode.HIGH) 4.5f else 3f
+    fun readable(color: Color): Boolean {
+        val luma = color.luminance()
+        return (if (light) luma < worst else luma > worst) && contrastRatio(luma, worst) >= target
+    }
+    if (readable(ink)) return ink
+    val preferred = if (light) Color.Black else Color.White
+    var low = 0f
+    var high = 1f
+    repeat(7) {
+        val mid = (low + high) * .5f
+        if (readable(lerp(ink, preferred, mid))) high = mid else low = mid
+    }
+    return lerp(ink, preferred, high).copy(alpha = ink.alpha)
+}
+
+@Composable internal fun controlInk(ink: Color): Color {
     val settings = LocalStyleSettings.current
     val light = MaterialTheme.colors.isLight
+    val page = LocalStylePage.current
+    if (page == app.semplice.player.data.StylePage.PLAYER ||
+        settings.background(if (light) ThemePack.LIGHT else ThemePack.DARK, page) == null) return ink
     val mode = settings.visual.contrastMode
-    if (mode == ContrastMode.AUTO && settings.background(if (light) ThemePack.LIGHT else ThemePack.DARK,
-            LocalStylePage.current) == null) return this
-    val lum = ink.luminance()
-    // Use the least favourable wallpaper shade allowed by the local contrast filter.
-    val worst = if (light) .19f else .178f
-    if (mode == ContrastMode.AUTO && contrastRatio(lum, worst) >= 3f &&
-        (light && lum < worst || !light && lum > worst)) return this
-    val base = if (lum > .18f) Color.Black else Color.White
-    val opacity = when (mode) {
-        ContrastMode.HIGH -> .95f
-        ContrastMode.BACKED -> .64f
-        ContrastMode.AUTO -> .61f
+    return remember(ink, mode, light) { readableGlyph(ink, light, mode) }
+}
+
+@Composable internal fun Modifier.controlGroup(): Modifier {
+    val mode = LocalStyleSettings.current.visual.contrastMode
+    return when (mode) {
+        ContrastMode.AUTO -> this
+        ContrastMode.BACKED -> background(MaterialTheme.colors.surface.copy(alpha = .46f))
+        ContrastMode.HIGH -> background(MaterialTheme.colors.surface.copy(alpha = .78f))
     }
-    return background(base.copy(alpha = opacity), CircleShape)
 }

@@ -1,0 +1,16 @@
+name: 功能建议
+description: 提出一个具体的使用场景
+title: "[Feature] "
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: 目前想完成什么
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: 理想的操作流程和结果
+    validations:
+      required: true

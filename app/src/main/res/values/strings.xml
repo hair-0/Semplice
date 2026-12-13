@@ -467,14 +467,13 @@
     <string name="update_incompatible">A newer release is available, but has no APK for this device.</string>
     <string name="record_history">Record playback history</string>
     <string name="startup_updates">Check for updates on startup</string>
-    <string name="miku_icon">Miku</string>
     <string name="song_list_heading">Song list</string>
     <string name="filter_favorites">Favorites only</string>
     <string name="lyrics_app_only">Lyrics saved in Semplice. Grant the music folder write access to sync the .lrc file.</string>
     <string name="page_motion">Page transitions</string>
     <string name="inline_shortcuts">Side-by-side shortcut cards</string>
     <string name="round_cover">Round covers in lists and mini player</string>
-    <string name="artwork_palette">Use artwork as player background</string>
+    <string name="artwork_palette">Use artwork colors</string>
     <string name="icon_only">Icon-only player controls</string>
     <string name="scroll_thumb">Show scroll indicator</string>
     <string name="cover_radius">List and mini player cover radius</string>

@@ -85,15 +85,16 @@ half4 main(float2 coord) {
     float d = length(q);
     float2 normal = q / max(d, 0.01);
     float low = clamp(dot(normal, pull), -1.0, 1.0);
-    float widthPx = max(1.0, edgeWidth * (1.0 + 0.72 * low));
+    float widthPx = max(1.0, edgeWidth * (1.0 + 0.82 * low + 0.22 * max(low, 0.0) * max(low, 0.0)));
     float rim = 1.0 - smoothstep(0.0, widthPx, abs(radius - d));
-    float2 bend = normal * rim * widthPx * (0.19 + 0.14 * low);
-    float2 shift = normal * rim * edgeWidth * amount * (0.35 + 0.16 * low);
+    float2 bend = normal * rim * rim * widthPx * (0.26 + 0.13 * low);
+    float2 shift = normal * rim * edgeWidth * amount * (0.43 + 0.19 * low);
     half4 sampleG = scene.eval(coord - bend);
     half3 rgb = half3(scene.eval(coord - bend + shift).r, sampleG.g, scene.eval(coord - bend - shift).b);
     float phase = dot(normal, float2(1.4,1.1)) + low * 1.65;
     float3 hue = 0.5 + 0.5 * cos(float3(phase) + float3(0.0,2.094,4.189));
-    rgb += half3(hue * (amount * rim * (0.21 + 0.13 * low))) * sampleG.a;
+    float shine = smoothstep(0.70, 1.0, rim) * (0.08 + 0.08 * low);
+    rgb += half3(hue * (amount * rim * (0.23 + 0.13 * low)) + float3(shine)) * sampleG.a;
     return half4(clamp(rgb,half3(0.0),half3(sampleG.a)),sampleG.a);
 }
 """
@@ -139,12 +140,12 @@ internal fun BackdropEffectScope.prismaticRim(pull: Offset, intensity: Float) {
             }
             ChoicePill(stringResource(label), style.contrastMode == mode, { model.editVisual { it.copy(contrastMode = mode) } })
         } }
-        Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+        Row(Modifier.fillMaxWidth().controlGroup().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceAround) {
             listOf(Glyph.Locate to MaterialTheme.colors.onSurface, Glyph.AudioAI to LocalDecorativeAccent.current,
                 Glyph.HeartOn to favoriteInk()).forEach { (icon, ink) ->
-                Box(Modifier.size(36.dp).controlContrast(ink), contentAlignment = Alignment.Center) {
-                    GlyphIcon(icon, tint = ink)
+                Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+                    GlyphIcon(icon, tint = controlInk(ink))
                 }
             }
         }

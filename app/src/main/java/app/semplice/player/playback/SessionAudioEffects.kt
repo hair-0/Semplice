@@ -12,13 +12,29 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 
-@Serializable internal data class EffectSettings(val enabled: Boolean = false, val bass: Int = 0,
-    val preset: String? = null, val levels: Map<Int, Int> = emptyMap()) {
+@Serializable internal data class RouteSettings(val enabled: Boolean = false, val bass: Int = 0,
+    val preset: String? = null, val levels: Map<Int, Int> = emptyMap(), val balance: Int = 0,
+    val gain: GainMode = GainMode.OFF) {
     fun validate() {
-        require(bass in 0..1000 && (preset == null || preset.length in 1..256))
+        require(balance in -100..100 && bass in 0..1000 && (preset == null || preset.length in 1..256))
         require(levels.size <= 512 && levels.all { (hzMilli, level) ->
             hzMilli in 1..192_000_000 && level in Short.MIN_VALUE.toInt()..Short.MAX_VALUE.toInt()
         })
+    }
+}
+
+// The original four fields represent the speaker, so older archives remain valid
+// regardless of which route happens to be active at import or export time.
+@Serializable internal data class EffectSettings(val enabled: Boolean = false, val bass: Int = 0,
+    val preset: String? = null, val levels: Map<Int, Int> = emptyMap(),
+    val listening: ListeningOptions = ListeningOptions(), val wired: RouteSettings = RouteSettings(),
+    val bluetooth: RouteSettings = RouteSettings()) {
+    fun speaker() = RouteSettings(enabled, bass, preset, levels, listening.balance, listening.gain)
+    fun validate() {
+        require(listening.transition in 0..12)
+        speaker().validate()
+        wired.validate()
+        bluetooth.validate()
     }
 }
 
@@ -38,7 +54,18 @@ internal data class EffectState(
 )
 
 internal class SessionAudioEffects(context: Context) {
-    private val store = context.getSharedPreferences("session_audio_effects", Context.MODE_PRIVATE)
+    private val app = context
+    private var route = OutputRoute.SPEAKER
+    private fun preferences(output: OutputRoute) = app.getSharedPreferences(
+        if (output == OutputRoute.SPEAKER) "session_audio_effects" else "effects_" + output.name, Context.MODE_PRIVATE)
+    private var store = preferences(route)
+    fun route(destination: OutputRoute) {
+        if (route == destination) return
+        saveChanges()
+        route = destination
+        store = preferences(destination)
+        restoreAttached()
+    }
     private val handler = Handler(Looper.getMainLooper())
     private val pending = mutableMapOf<String, Int>()
     private val flush = Runnable { saveChanges() }
@@ -193,30 +220,45 @@ internal class SessionAudioEffects(context: Context) {
         manual = false
     }
 
-    suspend fun snapshot(): EffectSettings = withContext(Dispatchers.Main.immediate) {
-        saveChanges()
+    private fun readRoute(output: OutputRoute): RouteSettings {
+        val prefs = preferences(output)
+        val options = app.listeningOptions(output)
         val levels = buildMap {
-            for ((name, value) in store.all) {
+            for ((name, value) in prefs.all) {
                 if (!name.startsWith("band:") || value !is Int) continue
                 name.substringAfter(':').toIntOrNull()?.let { put(it, value) }
             }
         }
-        EffectSettings(store.getBoolean("enabled", false), store.getInt("bass", 0),
-            store.getString("preset", null), levels)
+        return RouteSettings(prefs.getBoolean("enabled", false), prefs.getInt("bass", 0),
+            prefs.getString("preset", null), levels, options.balance, options.gain)
+    }
+
+    suspend fun snapshot(): EffectSettings = withContext(Dispatchers.Main.immediate) {
+        saveChanges()
+        val speaker = readRoute(OutputRoute.SPEAKER)
+        EffectSettings(speaker.enabled, speaker.bass, speaker.preset, speaker.levels,
+            app.listeningOptions(OutputRoute.SPEAKER), readRoute(OutputRoute.WIRED), readRoute(OutputRoute.BLUETOOTH))
     }
 
     suspend fun restoreSettings(settings: EffectSettings) {
         settings.validate()
         withContext(Dispatchers.Main.immediate) {
             saveChanges()
-            val edit = store.edit().clear().putBoolean("enabled", settings.enabled)
-                .putInt("bass", settings.bass).putString("preset", settings.preset)
-            settings.levels.forEach { (frequency, level) -> edit.putInt("band:$frequency", level) }
-            edit.apply()
+            for ((route, profile) in mapOf(OutputRoute.SPEAKER to settings.speaker(),
+                OutputRoute.WIRED to settings.wired, OutputRoute.BLUETOOTH to settings.bluetooth)) {
+                val edit = preferences(route).edit().clear().putBoolean("enabled", profile.enabled)
+                    .putInt("bass", profile.bass).putString("preset", profile.preset)
+                profile.levels.forEach { (frequency, level) -> edit.putInt("band:$frequency", level) }
+                edit.apply()
+                app.updateListening(route, settings.listening.copy(balance = profile.balance, gain = profile.gain))
+            }
             restoreAttached()
         }
         // Drain the asynchronous preferences write before clearing the DataStore restore journal.
-        withContext(Dispatchers.IO) { check(store.edit().commit()) }
+        withContext(Dispatchers.IO) {
+            for (route in OutputRoute.entries) check(preferences(route).edit().commit())
+            check(app.tuningPreferences().edit().commit())
+        }
     }
 
     fun reset() {

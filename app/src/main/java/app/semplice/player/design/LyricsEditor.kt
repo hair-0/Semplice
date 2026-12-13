@@ -215,7 +215,7 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
         error = null
         val original = rows[at].line
         val updated = when {
-            line.text != original.text -> line.copy(words = emptyList(), translation = null)
+            line.text != original.text -> line.copy(words = emptyList(), translation = null, vocals = null)
             line.timeMs != original.timeMs -> original.retime(line.timeMs)
             else -> line
         }
@@ -257,10 +257,16 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
                     GlyphButton(if (now.showPause) Glyph.Pause else Glyph.Play,
                         stringResource(if (now.showPause) R.string.pause else R.string.play),
                         { audition = null; playback.toggle() }, Modifier.testTag("lyric-playback"))
-                    if (duration > 0) Slider((position.value.toFloat() / duration).coerceIn(0f, 1f),
-                        onValueChange = { audition = null; playback.seekTo((it * duration).toLong()) },
-                        modifier = Modifier.weight(1f).testTag("lyric-seek"))
-                    Text(lyricTimestamp(position.value), Modifier.padding(start = 6.dp),
+                    var seek by remember(song.entryId, duration) { mutableStateOf<Long?>(null) }
+                    if (duration > 0) Slider(playbackFraction(seek ?: position.value, duration),
+                        onValueChange = {
+                            audition = null
+                            seek = (it * duration).roundToLong().coerceIn(0L, duration)
+                        }, onValueChangeFinished = {
+                            seek?.let { playback.seekTo(it) }
+                            seek = null
+                        }, modifier = Modifier.weight(1f).testTag("lyric-seek"))
+                    Text(lyricTimestamp(seek ?: position.value), Modifier.padding(start = 6.dp),
                         style = MaterialTheme.typography.caption)
                     TextButton(onClick = {
                         val here = playback.positionMs().coerceAtLeast(0)

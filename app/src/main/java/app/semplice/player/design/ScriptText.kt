@@ -24,15 +24,29 @@ import app.semplice.player.R
 import app.semplice.player.data.fontFile
 
 internal val LocalChineseFont = staticCompositionLocalOf<FontFamily?> { null }
+internal val LocalWenKai = androidx.compose.runtime.compositionLocalOf<FontFamily> { FontFamily.Default }
+internal val LocalWenKaiRequest = androidx.compose.runtime.compositionLocalOf<androidx.compose.runtime.MutableState<Boolean>?> { null }
+
+@Composable private fun requestWenKai() {
+    val request = LocalWenKaiRequest.current ?: return
+    androidx.compose.runtime.SideEffect { request.value = true }
+}
+
 internal val LocalNumberFont = staticCompositionLocalOf<FontFamily> { FontFamily.Default }
 
 @Composable
 internal fun typeface(key: String, fallback: FontFamily): FontFamily {
     val context = LocalContext.current
     if (key == "notoSans" || key == "notoSerif") {
+        // Legacy presets keep their identifier. A user can prepare Noto from Storage.
+        val label = if (key == "notoSans") "Noto Sans SC" else "Noto Serif SC"
+        val name = app.semplice.player.data.catalogFonts.first { it.label == label }.digest + ".font"
+        return typeface(name, if (key == "notoSans") FontFamily.SansSerif else FontFamily.Serif)
+    }
+    if (key == "lxgw") {
         return androidx.compose.runtime.produceState(fallback, key, fallback) {
             value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                bundledChineseFont(context, key)
+                try { bundledChineseFont(context, key) } catch (_: Exception) { fallback }
             }
         }.value
     }
@@ -52,8 +66,8 @@ internal fun typeface(key: String, fallback: FontFamily): FontFamily {
     }
 }
 
-private fun cjk(code: Int) = Character.UnicodeScript.of(code) in cjkScripts ||
-    code in 0x3000..0x303F || code in 0xFF01..0xFF60
+private fun cjk(code: Int) = code >= 0x80 && (Character.UnicodeScript.of(code) in cjkScripts ||
+    code in 0x3000..0x303F || code in 0xFF01..0xFF60)
 private val cjkScripts = setOf(Character.UnicodeScript.HAN, Character.UnicodeScript.BOPOMOFO)
 
 internal fun styledScripts(text: String, chinese: FontFamily, size: TextUnit = TextUnit.Unspecified): AnnotatedString = buildAnnotatedString {
@@ -86,16 +100,23 @@ internal fun ScriptText(text: String, modifier: Modifier = Modifier, color: Colo
         style == typography.h5 || style == typography.h6 || style == typography.subtitle1 -> TextRole.TITLE
         else -> TextRole.BODY
     }
-    val opts = LocalStyleSettings.current.visual.typeOverrides
-    val layers = listOfNotNull(opts["$page/$role"], opts["$page/ALL"], opts["GLOBAL/$role"], opts["GLOBAL/ALL"])
+    val visual = LocalStyleSettings.current.visual
+    val opts = visual.typeOverrides
+    val layers = if (opts.isEmpty()) emptyList() else remember(opts, page, role) {
+        listOfNotNull(opts["$page/$role"], opts["$page/ALL"], opts["GLOBAL/$role"], opts["GLOBAL/ALL"])
+    }
     val choice = layers.firstOrNull()
-    val chinese = layers.firstNotNullOfOrNull { it.chinese }?.let { typeface(it, FontFamily.Default) } ?: LocalChineseFont.current
+    val chineseKey = layers.firstNotNullOfOrNull { it.chinese }
+    val useWenKai = (chineseKey ?: visual.chinese) == "lxgw"
+    val chinese = if (useWenKai) LocalWenKai.current
+        else chineseKey?.let { typeface(it, FontFamily.Default) } ?: LocalChineseFont.current
     val english = layers.firstNotNullOfOrNull { it.english }?.let { typeface(it, FontFamily.Default) }
     val baseSize = if (fontSize.isSp) fontSize else style.fontSize
     val hanSize = if (choice != null && baseSize.isSp) baseSize * (choice.chineseSize / 100f) else TextUnit.Unspecified
     val annotated = remember(text, chinese, hanSize) {
         if (chinese == null && !hanSize.isSp) AnnotatedString(text) else styledScripts(text, chinese ?: FontFamily.Default, hanSize)
     }
+    if (useWenKai && annotated.spanStyles.isNotEmpty()) requestWenKai()
     MaterialText(annotated, modifier, color = color, onTextLayout = onTextLayout,
         fontSize = if (choice != null && baseSize.isSp) baseSize * (choice.englishSize / 100f) else fontSize,
         fontWeight = layers.firstNotNullOfOrNull { it.weight }?.let { FontWeight(it.coerceIn(1, 1000)) } ?: fontWeight,
@@ -106,6 +127,7 @@ internal fun ScriptText(text: String, modifier: Modifier = Modifier, color: Colo
 @Composable
 internal fun scriptInput(): androidx.compose.ui.text.input.VisualTransformation {
     val chinese = LocalChineseFont.current
+    if (LocalStyleSettings.current.visual.chinese == "lxgw") requestWenKai()
     return remember(chinese) {
         if (chinese == null) androidx.compose.ui.text.input.VisualTransformation.None else
             androidx.compose.ui.text.input.VisualTransformation { original ->

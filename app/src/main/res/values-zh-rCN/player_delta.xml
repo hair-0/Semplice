@@ -9,7 +9,7 @@
     <string name="player_spectrum_bars">纤细圆条</string>
     <string name="player_spectrum_opacity">频谱透明度</string>
     <string name="player_tool_ai">AI</string>
-    <string name="player_tool_volume">音量</string>
+    <string name="player_tool_volume">播放</string>
     <string name="player_tool_desktop">桌面</string>
     <string name="player_tool_timer">定时</string>
     <string name="player_tool_search">搜索</string>

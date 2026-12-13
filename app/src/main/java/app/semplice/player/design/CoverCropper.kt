@@ -106,7 +106,8 @@ internal fun CoverDestination(toFile: Boolean, change: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun CropDialog(model: MainViewModel, target: MainViewModel.CoverTarget, uri: Uri, close: () -> Unit) {
+internal fun CropDialog(model: MainViewModel, target: MainViewModel.CoverTarget, uri: Uri,
+    portrait: app.semplice.player.info.PortraitBytes? = null, artist: String = "", close: () -> Unit) {
     val context = LocalContext.current
     var image by remember { mutableStateOf<Bitmap?>(null) }
     var failed by remember { mutableStateOf(false) }
@@ -123,7 +124,8 @@ private fun CropDialog(model: MainViewModel, target: MainViewModel.CoverTarget, 
         image = try {
             withContext(Dispatchers.IO) {
                 // ImageDecoder applies the EXIF orientation before we calculate crop coordinates.
-                ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
+                ImageDecoder.decodeBitmap(if (portrait == null) ImageDecoder.createSource(context.contentResolver, uri)
+                    else ImageDecoder.createSource(java.nio.ByteBuffer.wrap(portrait.data))) { decoder, info, _ ->
                     val edge = maxOf(info.size.width, info.size.height)
                     require(edge in 1..32768)
                     decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
@@ -174,7 +176,16 @@ private fun CropDialog(model: MainViewModel, target: MainViewModel.CoverTarget, 
                 scope.launch {
                     try {
                         val bytes = withContext(Dispatchers.Default) { frame.export(bitmap) }
-                        val result = model.savePickedCover(target, bytes, toFile, authorize)
+                        val result = if (portrait == null) {
+                            model.savePickedCover(target, bytes, toFile, authorize).also {
+                                if (target.id.startsWith("artist-cover:")) context.getSharedPreferences("artist-credits", 0).edit().remove(target.id).apply()
+                            }
+                        } else model.changeJournal.record(target.id, artist, "ARTIST", portrait.credit.source) {
+                            model.savePickedCover(target, bytes, false, authorize).also {
+                                context.getSharedPreferences("artist-credits", 0).edit().putString(target.id, Json.encodeToString(portrait.credit)).apply()
+                                model.covers.invalidate(target.id)
+                            }
+                        }
                         model.showMessage(when (result) {
                             MainViewModel.AiApplied.FILE -> R.string.cover_ok
                             MainViewModel.AiApplied.LOCAL -> R.string.cover_custom_saved

@@ -52,18 +52,21 @@ internal class YouTubeProvider(private val enabled: suspend () -> Boolean, clien
     private val diagnostics: app.semplice.player.data.LocalLog? = null) : PluginSearchProvider {
     override val providerId = YOUTUBE_ID
     private val http = client.newBuilder().followSslRedirects(false).callTimeout(20, TimeUnit.SECONDS).build()
+    // Watch pages may include several MiB of metadata. Keep the normal idle read
+    // deadline and cancellation while allowing a slow, active transfer to finish.
+    private val watch = http.newBuilder().callTimeout(75, TimeUnit.SECONDS).build()
     private val base = "https://www.youtube.com".toHttpUrl()
-    private data class Cursor(val token: String, val clientVersion: String)
     private data class WebClient(val version: String, val learnedAt: Long)
     @Volatile private var searchClient: WebClient? = null
-    private val cursors = LruCache<String, Cursor>(40)
+    private val cursors = LruCache<String, YoutubeCursor>(40)
     private val hits = LruCache<String, PluginSearchResult>(200)
 
     private suspend fun body(request: Request): String {
         if (!enabled()) throw PluginFailure(PluginIssue.DISABLED)
         val query = request.newBuilder().header("Accept-Language", "en-US,en;q=0.8")
             .header("User-Agent", YOUTUBE_USER_AGENT).build()
-        return http.consume(query) { response ->
+        val transport = if (request.url.encodedPath == "/watch") watch else http
+        return transport.consume(query) { response ->
             when (response.code) {
                 429 -> throw PluginFailure(PluginIssue.LIMIT, retryAfterMs = retryAfterMillis(response.header("Retry-After")))
                 401, 403 -> throw PluginFailure(PluginIssue.RESTRICTED)
@@ -77,10 +80,13 @@ internal class YouTubeProvider(private val enabled: suspend () -> Boolean, clien
     }
 
     override suspend fun search(keyword: String, page: Int): PluginSearchPage = withContext(Dispatchers.Default) {
-        searchPage(keyword, page)
+        searchPage(keyword, page, null)
     }
 
-    private suspend fun searchPage(keyword: String, page: Int): PluginSearchPage {
+    internal suspend fun next(term: String, page: Int, cursor: YoutubeCursor): PluginSearchPage =
+        withContext(Dispatchers.Default) { searchPage(term, page, cursor) }
+
+    private suspend fun searchPage(keyword: String, page: Int, continuation: YoutubeCursor?): PluginSearchPage {
         val term = keyword.trim().take(250)
         if (term.isEmpty() || page !in 1..100) return PluginSearchPage(emptyList(), null)
         val address = term.toHttpUrlOrNull()
@@ -100,9 +106,10 @@ internal class YouTubeProvider(private val enabled: suspend () -> Boolean, clien
             return PluginSearchPage(listOf(PluginSearchResult(direct, track.title, track.artist, track.durationMs, track.artwork)), null)
         }
         if (page > 1) {
-            val cursor = cursors.get("${searchKey(term)}/$page") ?: throw PluginFailure(PluginIssue.UNAVAILABLE)
+            val cursor = continuation ?: cursors.get("${searchKey(term)}/$page") ?: throw PluginFailure(PluginIssue.UNAVAILABLE)
+            if (cursor.owner != searchKey(term) || cursor.page != page) throw PluginFailure(PluginIssue.PROTOCOL)
             val json = searchJson(cursor.clientVersion, "continuation", cursor.token)
-            return feed(term, page, cursor.clientVersion, json)
+            return feed(term, page, cursor.clientVersion, json, cursor.token)
         }
         val known = searchClient
         if (known != null && System.nanoTime() - known.learnedAt < TimeUnit.HOURS.toNanos(6)) {
@@ -132,14 +139,14 @@ internal class YouTubeProvider(private val enabled: suspend () -> Boolean, clien
         catch (e: kotlinx.serialization.SerializationException) { throw PluginFailure(PluginIssue.PROTOCOL, e) }
     }
 
-    private fun feed(term: String, page: Int, version: String, json: JsonElement): PluginSearchPage {
+    private fun feed(term: String, page: Int, version: String, json: JsonElement, previous: String? = null): PluginSearchPage {
         val (rows, next) = readYoutubeSearch(json)
         rows.forEach { hits.put(it.sourceId, it) }
-        val nextPage = next?.takeIf { version.isNotBlank() && rows.isNotEmpty() && page < 100 }?.let {
-            cursors.put("${searchKey(term)}/${page + 1}", Cursor(it, version))
-            page + 1
+        val cursor = next?.takeIf { it != previous && version.isNotBlank() && rows.isNotEmpty() && page < 100 }?.let {
+            YoutubeCursor(searchKey(term), page + 1, it, version)
         }
-        return PluginSearchPage(rows, nextPage)
+        cursor?.let { cursors.put("${it.owner}/${it.page}", it) }
+        return PluginSearchPage(rows, cursor?.page).also { it.youtubeCursor = cursor }
     }
 
     override suspend fun tracks(sourceId: String): List<PluginTrack> {
@@ -211,18 +218,41 @@ internal fun readYoutubeSearch(json: JsonElement): Pair<List<PluginSearchResult>
             }?.get("continuationItems") as? JsonArray
         } ?: throw PluginFailure(PluginIssue.PROTOCOL)
     val rows = linkedMapOf<String, PluginSearchResult>()
+    var explicitlyEmpty = false
+    fun JsonObject.items(key: String) = (this[key] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+    fun JsonObject.firstText(key: String) = obj(key)?.value("content").orEmpty().ifBlank { rich(key) }
+    fun duration(label: String): Long {
+        if (!label.matches(Regex("""[0-9]{1,3}(:[0-9]{2}){1,2}"""))) return 0
+        return label.split(':').fold(0L) { sec, field -> sec * 60 + field.toLong() } * 1000
+    }
+    fun lockup(video: JsonObject) {
+        if (video.value("contentType") !in setOf("", "LOCKUP_CONTENT_TYPE_VIDEO")) return
+        val id = video.value("contentId")
+        if (!videoId.matches(id)) return
+        val metadata = video.obj("metadata")?.obj("lockupMetadataViewModel") ?: return
+        val title = metadata.firstText("title").trim()
+        if (title.isEmpty()) return
+        val byline = metadata.obj("metadata")?.obj("contentMetadataViewModel")?.items("metadataRows").orEmpty()
+            .asSequence().flatMap { it.items("metadataParts") }.map { it.firstText("text") }
+            .firstOrNull { it.isNotBlank() }.orEmpty()
+        val overlay = video.obj("contentImage")?.obj("thumbnailViewModel")?.items("overlays").orEmpty()
+        val seconds = overlay.asSequence().mapNotNull { it.obj("thumbnailOverlayBadgeViewModel") }
+            .flatMap { it.items("thumbnailBadges") }.mapNotNull { it.obj("thumbnailBadgeViewModel") }
+            .map { duration(it.value("text")) }.firstOrNull { it > 0 } ?: 0L
+        rows.putIfAbsent(id, PluginSearchResult(id, title, byline, seconds,
+            "https://i.ytimg.com/vi/$id/hqdefault.jpg".toHttpUrl()))
+    }
     fun visit(item: JsonObject, depth: Int) {
         if (depth > 8) return
+        if ("backgroundPromoRenderer" in item || "messageRenderer" in item) explicitlyEmpty = true
+        item.obj("lockupViewModel")?.let(::lockup)
         val video = item.obj("videoRenderer") ?: item.obj("compactVideoRenderer") ?: item.obj("gridVideoRenderer")
         if (video != null) {
             val id = video.value("videoId")
             val title = video.rich("title")
             if (videoId.matches(id) && title.isNotBlank()) {
-                val duration = video.rich("lengthText").split(':').fold(0L) { sec, n ->
-                    (sec * 60 + (n.toLongOrNull()?.coerceIn(0, 5_000_000) ?: 0)).coerceAtMost(5_000_000)
-                }
                 rows.putIfAbsent(id, PluginSearchResult(id, title, video.rich("ownerText").ifBlank { video.rich("longBylineText") },
-                    duration * 1000, "https://i.ytimg.com/vi/$id/hqdefault.jpg".toHttpUrl()))
+                    duration(video.rich("lengthText")), "https://i.ytimg.com/vi/$id/hqdefault.jpg".toHttpUrl()))
             }
         } else {
             val shelf = item.obj("shelfRenderer")?.obj("content")
@@ -238,6 +268,8 @@ internal fun readYoutubeSearch(json: JsonElement): Pair<List<PluginSearchResult>
         section.obj("continuationItemRenderer")?.obj("continuationEndpoint")?.obj("continuationCommand")
             ?.takeIf { it.value("request") in setOf("", "CONTINUATION_REQUEST_TYPE_SEARCH") }?.value("token")?.takeIf { it.isNotBlank() }
     }
+    // An unknown layout must never become a successful, cached empty result.
+    if (rows.isEmpty() && !explicitlyEmpty) throw PluginFailure(PluginIssue.PROTOCOL)
     return rows.values.toList() to token
 }
 

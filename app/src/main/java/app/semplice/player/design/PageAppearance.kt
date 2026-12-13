@@ -30,7 +30,7 @@ internal fun PageChoices(selected: StylePage, change: (StylePage) -> Unit) {
 }
 
 @Composable
-private fun <T> SelectionFold(title: String, options: List<T>, current: T, label: @Composable (T) -> String, choose: (T) -> Unit) {
+internal fun <T> SelectionFold(title: String, options: List<T>, current: T, label: @Composable (T) -> String, choose: (T) -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
         FoldPill(title + "  ·  " + label(current), open, { open = !open }, Modifier.fillMaxWidth())
@@ -62,7 +62,7 @@ internal fun TextOverrides(model: MainViewModel, settings: AppSettings, page: St
             for (latin in listOf(true, false)) {
                 Text(stringResource(if (latin) R.string.english_font else R.string.chinese_font))
                 val options = if (latin) listOf("system" to "System", "inter" to "Inter", "crimson" to "Crimson Text", "script" to "Dancing Script")
-                    else listOf("system" to "System", "notoSans" to "Noto Sans SC", "notoSerif" to "Noto Serif SC")
+                    else listOf("system" to "System", "lxgw" to "霞鹜文楷")
                 val configured = if (latin) settings.visual.english else settings.visual.chinese
                 val choices = if (configured.endsWith(".font")) options + (configured to stringResource(R.string.local_font)) else options
                 val selected = (if (latin) own.english else own.chinese) ?: configured
@@ -93,6 +93,8 @@ internal fun TextOverrides(model: MainViewModel, settings: AppSettings, page: St
 @Composable internal fun PageWallpaper(model: MainViewModel, settings: AppSettings, page: StylePage) {
     Column {
         AppearanceHeading(stringResource(R.string.wallpaper_title))
-        WallpaperEditor(model, settings, page, !MaterialTheme.colors.isLight)
+        GlobalWallpaperSwitch(model, settings)
+        if (!settings.visual.globalWallpaper || page == StylePage.GLOBAL)
+            WallpaperEditor(model, settings, page, !MaterialTheme.colors.isLight)
     }
 }

@@ -138,26 +138,30 @@ internal fun transcriptionLyrics(reply: String): List<LyricLine> {
     return result
 }
 
-internal class AudioTranscriptionSkill(client: OkHttpClient = OkHttpClient()) {
+internal class AudioTranscriptionSkill(client: OkHttpClient = OkHttpClient(), private val meter: UsageMeter? = null) {
     private val http = client.newBuilder().followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).callTimeout(3, TimeUnit.MINUTES).build()
 
-    private suspend fun upload(request: Request): String {
+    private suspend fun upload(request: Request, profile: AiProfile, ms: Long, task: String = "SPEECH"): String {
         repeat(2) { attempt ->
             try {
-                return http.consume(request) { response ->
-                    when (response.code) {
-                        401, 403 -> throw AiFailure(AiIssue.AUTHENTICATION)
-                        413, 415 -> throw AiFailure(AiIssue.AUDIO)
-                        429 -> throw AiFailure(AiIssue.RATE_LIMIT)
-                        400, 404, 422 -> throw AiFailure(AiIssue.AUDIO_CONFIGURATION)
-                        502, 503, 504 -> throw IOException("Temporary failure")
-                        in 200..299 -> Unit
-                        else -> throw AiFailure(AiIssue.NETWORK)
+                return meter.track(task, profile, ms) { capture ->
+                    http.consume(request) { response ->
+                        when (response.code) {
+                            401, 403 -> throw AiFailure(AiIssue.AUTHENTICATION)
+                            413, 415 -> throw AiFailure(AiIssue.AUDIO)
+                            429 -> throw AiFailure(AiIssue.RATE_LIMIT)
+                            400, 404, 422 -> throw AiFailure(AiIssue.AUDIO_CONFIGURATION)
+                            502, 503, 504 -> throw IOException("Temporary failure")
+                            in 200..299 -> Unit
+                            else -> throw AiFailure(AiIssue.NETWORK)
+                        }
+                        val source = response.body.source()
+                        if (source.request(1_048_577L)) throw AiFailure(AiIssue.PROTOCOL)
+                        source.readUtf8().also {
+                            capture(runCatching { Json.parseToJsonElement(it).objectValue() }.getOrNull())
+                        }
                     }
-                    val source = response.body.source()
-                    if (source.request(1_048_577L)) throw AiFailure(AiIssue.PROTOCOL)
-                    source.readUtf8()
                 }
             } catch (e: AiFailure) { throw e }
             catch (_: IOException) {
@@ -172,7 +176,7 @@ internal class AudioTranscriptionSkill(client: OkHttpClient = OkHttpClient()) {
         val sample = File.createTempFile(TEMP_PREFIX, ".tmp", context.cacheDir)
         try {
             sample.writeBytes(waveHeader(32000) + ByteArray(32000))
-            val raw = upload(speechRequest(profile, sample, "wav", "audio/wav"))
+            val raw = upload(speechRequest(profile, sample, "wav", "audio/wav"), profile, 1000, "TEST")
             val result = runCatching { Json.parseToJsonElement(raw).objectValue() }.getOrNull()
             if (result == null || "text" !in result && "choices" !in result && "segments" !in result)
                 throw AiFailure(AiIssue.PROTOCOL)
@@ -217,13 +221,13 @@ internal class AudioTranscriptionSkill(client: OkHttpClient = OkHttpClient()) {
                 } ?: throw AiFailure(AiIssue.AUDIO)
                 if (temp.length() in 1..maxBytes) {
                     val type = requireNotNull(ext)
-                    return@withContext transcriptionLyrics(upload(speechRequest(target, temp, type, supportedAudio.getValue(type), hint)))
+                    return@withContext transcriptionLyrics(upload(speechRequest(target, temp, type, supportedAudio.getValue(type), hint), target, track.durationMs))
                 }
             }
             val lines = mutableListOf<LyricLine>()
             splitSpeech(context, uri, temp) { offset ->
                 ensureActive()
-                val result = upload(speechRequest(target, temp, "wav", "audio/wav", hint))
+                val result = upload(speechRequest(target, temp, "wav", "audio/wav", hint), target, (temp.length() - 44).coerceAtLeast(0) / 32)
                 val root = runCatching { Json.parseToJsonElement(result).objectValue() }.getOrNull()
                 val message = root?.get("choices").objects().firstOrNull()?.get("message").objectValue()?.get("content")
                 val plain = (root?.get("text") ?: message) as? JsonPrimitive

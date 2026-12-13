@@ -26,7 +26,7 @@ internal object SpectrumAudio {
 }
 
 @OptIn(UnstableApi::class)
-internal class SpectrumRenderers(context: Context) : DefaultRenderersFactory(context) {
+internal class SpectrumRenderers(context: Context, private val mix: MixProcessor = MixProcessor(), private val showSpectrum: Boolean = true) : DefaultRenderersFactory(context) {
     override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean): AudioSink {
         val tap = object : TeeAudioProcessor.AudioBufferSink {
             var rate = 0
@@ -49,6 +49,9 @@ internal class SpectrumRenderers(context: Context) : DefaultRenderersFactory(con
         return DefaultAudioSink.Builder(context)
             .setEnableFloatOutput(enableFloatOutput)
             .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams)
-            .setAudioProcessors(arrayOf(TeeAudioProcessor(tap))).build()
+            .setAudioTrackProvider { config, attributes, session, ctx ->
+                DefaultAudioSink.AudioTrackProvider.DEFAULT.getAudioTrack(config, attributes, session, ctx).also { mix.track = it }
+            }
+            .setAudioProcessors(if (showSpectrum) arrayOf(mix, TeeAudioProcessor(tap)) else arrayOf(mix)).build()
     }
 }

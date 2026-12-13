@@ -11,12 +11,15 @@ import kotlinx.coroutines.flow.Flow
 data class ScanExclusion(@PrimaryKey val key: String, val label: String, val enabled: Boolean = true)
 
 @Entity(tableName = "list_ranks", primaryKeys = ["scope", "itemId"])
+@kotlinx.serialization.Serializable
 data class ListRank(val scope: String, val itemId: String, val pinned: Boolean = false, val position: Int? = null)
 
 @Entity(tableName = "list_modes")
+@kotlinx.serialization.Serializable
 data class ListMode(@PrimaryKey val scope: String, val order: String)
 
 @Entity(tableName = "online_favorites", primaryKeys = ["provider", "video", "part"])
+@kotlinx.serialization.Serializable
 data class OnlineFavorite(val provider: String, val video: String, val part: String, val title: String,
     val artist: String, val album: String, val artwork: String?) {
     val key: String get() = "$provider:$video:$part"
@@ -33,6 +36,7 @@ data class PublishedDownload(
 )
 
 @Entity(tableName = "recording_details")
+@kotlinx.serialization.Serializable
 data class RecordingDetails(@PrimaryKey val trackId: String, val releaseYear: Int?, val trackNumber: Int?,
     val source: String)
 

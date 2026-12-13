@@ -28,7 +28,7 @@ import app.semplice.player.playback.LyricLine
 import java.util.UUID
 import kotlinx.serialization.json.Json
 
-private val WorkflowStep.label get() = when (this) {
+internal val WorkflowStep.label get() = when (this) {
     WorkflowStep.METADATA -> R.string.ai_fix_metadata
     WorkflowStep.ONLINE_LYRICS -> R.string.online_lyrics
     WorkflowStep.SEARCH -> R.string.ai_find_lyrics
@@ -38,7 +38,7 @@ private val WorkflowStep.label get() = when (this) {
     WorkflowStep.LANGUAGE -> R.string.workflow_language
     WorkflowStep.COVER -> R.string.ai_find_covers
 }
-private val WorkflowLanguage.label get() = when (this) {
+internal val WorkflowLanguage.label get() = when (this) {
     WorkflowLanguage.SIMPLIFIED -> R.string.simplified_text
     WorkflowLanguage.TRADITIONAL -> R.string.traditional_text
     WorkflowLanguage.BILINGUAL -> R.string.bilingual_lyrics

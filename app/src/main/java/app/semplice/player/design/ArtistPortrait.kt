@@ -28,6 +28,7 @@ private fun artistCoverId(key: String) = "artist-cover:$key"
 internal fun ArtistPortrait(model: MainViewModel, id: String, label: String, sample: String?, modifier: Modifier,
     pixels: Int, onCredit: (PhotoCredit?) -> Unit = {}) {
     val settings = LocalStyleSettings.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     val custom = artistCoverId(id)
     val version by remember(custom) { model.covers.revision(custom) }.collectAsStateWithLifecycle(0L)
     val credit by rememberUpdatedState(onCredit)
@@ -36,7 +37,12 @@ internal fun ArtistPortrait(model: MainViewModel, id: String, label: String, sam
         credit(null)
         try {
             val own = model.covers.loadOverride(custom, pixels)
-            if (own != null || !settings.infoEnabled) value = own
+            if (own != null || !settings.infoEnabled) {
+                value = own
+                if (own != null) context.getSharedPreferences("artist-credits", 0).getString(custom, null)?.let { saved ->
+                    credit(runCatching { kotlinx.serialization.json.Json.decodeFromString<PhotoCredit>(saved) }.getOrNull())
+                }
+            }
             else {
                 val portrait = model.musicInfo.portraits.load(id, sample, pixels)
                 value = portrait?.bitmap
@@ -59,6 +65,8 @@ internal fun ArtistRow(model: MainViewModel, id: String, name: String, sample: S
     pin: () -> Unit, open: () -> Unit) {
     val custom = artistCoverId(id)
     val choose = coverPicker(model, custom)
+    var online by remember(id) { mutableStateOf(false) }
+    if (online) PortraitDialog(model, app.semplice.player.library.LibraryGroup(id, name, count, sample)) { online = false }
     var menu by remember(id) { mutableStateOf(false) }
     var credit by remember(id) { mutableStateOf<PhotoCredit?>(null) }
     val grid = LocalCollectionGrid.current
@@ -80,6 +88,7 @@ internal fun ArtistRow(model: MainViewModel, id: String, name: String, sample: S
         Box {
             GlyphButton(Glyph.More, stringResource(R.string.more), { menu = true })
             GlassMenu(menu, { menu = false }) {
+                DropdownMenuItem({ menu = false; online = true }) { ScriptText(stringResource(R.string.epsilon_artist_search)) }
                 DropdownMenuItem({ menu = false; choose() }) { ScriptText(stringResource(R.string.artist_photo_change)) }
                 DropdownMenuItem({ menu = false; model.changeCover(custom, null) }) {
                     ScriptText(stringResource(R.string.artist_photo_reset))

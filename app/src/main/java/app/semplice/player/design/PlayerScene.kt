@@ -67,9 +67,10 @@ internal fun QueueSheet(model: MainViewModel, now: NowPlaying, close: () -> Unit
                 val background = style.background(pack, page)
                 androidx.compose.runtime.CompositionLocalProvider(LocalStylePage provides page) {
                     Box {
-                        if (style.visual.queueOpacity > 0) {
+                        val opacity = if (style.visual.globalWallpaper) 100 else style.visual.queueOpacity.coerceIn(0, 100)
+                        if (opacity > 0) {
                             Wallpaper(model.themeImages, background, dark, Modifier.matchParentSize().graphicsLayer {
-                                alpha = style.visual.queueOpacity.coerceAtMost(100) / 100f
+                                alpha = opacity / 100f
                             })
                         }
                         Column { QueueScene(model, now, close) }

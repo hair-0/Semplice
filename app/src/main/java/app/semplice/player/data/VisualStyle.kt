@@ -4,6 +4,7 @@ import kotlinx.serialization.Serializable
 
 // SPECTRUM is a decoding value for gamma presets and backups.
 @Serializable enum class CoverPresentation { STATIC, VINYL, SPECTRUM }
+@Serializable enum class PlayerLayout { CLASSIC, VINYL, IMMERSIVE, MINIMAL }
 @Serializable enum class SpectrumStyle { DOTS, WAVE, BARS }
 @Serializable enum class ContrastMode { AUTO, BACKED, HIGH }
 @Serializable enum class SurfaceMaterial { LIQUID, FROSTED, SOLID }
@@ -14,7 +15,7 @@ enum class TextRole { ALL, TITLE, BODY, CONTROLS, LYRICS }
     val englishSize: Int = 100, val chineseSize: Int = 100, val weight: Int? = null)
 enum class FontSlot { ENGLISH, CHINESE, NUMBERS }
 enum class HomeCard { HISTORY, DOWNLOADS }
-enum class DiscoverModule { BILIBILI, LYRICS, AI, YOUTUBE, BATCH, STATS, INFO }
+enum class DiscoverModule { BILIBILI, LYRICS, AI, YOUTUBE, BATCH, STATS, INFO, AI_STATS }
 
 @Serializable
 data class CardTuning(val radius: Int? = null, val opacity: Int? = null, val material: SurfaceMaterial? = null)
@@ -28,6 +29,7 @@ data class VisualStyle(
     val cards: CardTuning = CardTuning(),
     val history: CardTuning? = null,
     val downloads: CardTuning? = null,
+    val globalWallpaper: Boolean = false,
     val wallpapers: Map<String, ThemeBackground> = emptyMap(),
     val typeOverrides: Map<String, TextTuning> = emptyMap(),
     val queueOpacity: Int = 85,
@@ -50,6 +52,7 @@ data class VisualStyle(
     val miniControls: Int = 52,
     val coverRadius: Int = 20,
     val roundCover: Boolean = false,
+    val playerLayout: PlayerLayout = PlayerLayout.CLASSIC,
     val coverPresentation: CoverPresentation = CoverPresentation.STATIC,
     val playerRoundCover: Boolean? = null,
     val playerCoverRadius: Int? = null,
@@ -76,7 +79,8 @@ data class VisualStyle(
     val miniHeight: Int = 60,
     val miniWidth: Int = 100,
 ) {
-    val spectrumEnabled: Boolean get() = if (coverPresentation == CoverPresentation.VINYL)
+    val vinylCover: Boolean get() = playerLayout == PlayerLayout.VINYL || coverPresentation == CoverPresentation.VINYL
+    val spectrumEnabled: Boolean get() = if (vinylCover)
         vinylSpectrum else staticSpectrum
     val playerCoverIsRound: Boolean get() = playerRoundCover ?: roundCover
     val playerRadius: Int get() = (playerCoverRadius ?: coverRadius).coerceIn(0, 40)

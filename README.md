@@ -1,43 +1,56 @@
-<p align="center"><img src="docs/images/gram_light.png" alt="Semplice 应用图标" width="100"></p>
+<p align="center"><img src="docs/images/semplice.svg" alt="Semplice · A local music player for Android" width="100%"></p>
+<p align="center"><strong>把音乐、歌词和听歌时留下的笔记，留在自己的手机里。</strong></p>
+<p align="center">
+  <a href="https://github.com/hair-0/Semplice/releases"><img alt="Android 10+" src="https://img.shields.io/badge/Android-10%2B-7356B7?style=flat-square"></a>
+  <a href="docs/releases/v0.1.7-epsilon.md"><img alt="Preview 0.1.7-epsilon" src="https://img.shields.io/badge/preview-v0.1.7--epsilon-5949A2?style=flat-square"></a>
+  <a href="LICENSE"><img alt="GPL-3.0-only" src="https://img.shields.io/badge/license-GPL--3.0--only-423671?style=flat-square"></a>
+</p>
+<p align="center"><a href="https://github.com/hair-0/Semplice/releases"><b>下载正式版</b></a>　·　<a href="docs/releases/v0.1.7-epsilon.md">预览版指南</a>　·　<a href="CHANGELOG.md">更新日志</a>　·　<a href="README.en.md">English</a></p>
 
-# Semplice
+<p align="center">
+  <a href="docs/images/epsilon/songs.png"><img src="docs/images/epsilon/songs.png" alt="歌曲首页" width="31%"></a>
+  <a href="docs/images/epsilon/player.png"><img src="docs/images/epsilon/player.png" alt="黑胶播放页" width="31%"></a>
+  <a href="docs/images/epsilon/lyrics.png"><img src="docs/images/epsilon/lyrics.png" alt="读音和译文" width="31%"></a>
+</p>
+<p align="center"><sub>兰紫主题 · 曲库含 triangelx 的 <a href="https://commons.wikimedia.org/wiki/File:Emotional_piano.wav">Emotional Piano</a>（CC0）和原创演示音频</sub></p>
 
-一款为自己的音乐文件设计的 Android 播放器。选好文件或音乐文件夹，就可以离线播放、建歌单、看同步歌词。元数据、旁置歌词和封面可以随音乐一起迁移。支持 Android 10 及以上，界面提供中文和 English。
+<details>
+<summary>查看专辑与探索页面</summary>
 
-[下载已发布的安装包](https://github.com/hair-0/Semplice/releases) · [更新日志](CHANGELOG.md) · [第三方许可与参考项目](THIRD_PARTY_NOTICES.md)
+<p align="center">
+  <a href="docs/images/epsilon/library.png"><img src="docs/images/epsilon/library.png" alt="专辑" width="36%"></a>
+  <a href="docs/images/epsilon/explore.png"><img src="docs/images/epsilon/explore.png" alt="探索" width="36%"></a>
+</p>
+</details>
 
-**当前开发版本为 [v0.1.7-delta](docs/releases/v0.1.7-delta.md)**。正式版仍为 v0.1.6，应用内更新只检查正式发布。测试版沿用正式版签名，安装前建议先导出配置、保留原始音频和歌词。Android 通常不允许直接降级安装。
+<img src="docs/images/gram_light.png" alt="应用图标" align="left" width="72">
 
-## 从自己的曲库开始
+Semplice 是一款面向本地曲库的 Android 播放器，使用 Kotlin、Jetpack Compose 和 Media3 开发。选择音乐文件夹后即可离线听歌、编辑标签和查看同步歌词。联网音源、资料库和模型服务可按需启用。
 
-1. 在「歌曲」轻点分划线右侧的曲库计数，或进入「设置 → 权限 → 音乐文件夹」。选择文件或文件夹后，Semplice 才会将这些音频加入曲库。通知音和系统铃声目录默认排除。
-2. 点击歌曲开始播放。悬浮播放栏用强调色显示播放进度，可切歌、打开队列。歌曲页的放大镜可按歌名、歌手或专辑即时查找本地歌曲，支持简繁互搜。播放详情支持查看标签、音效、歌词以及定位到歌曲列表。音乐库中的歌单、专辑、艺人、文件夹和收藏默认按列表显示，可单独切换为网格。
-3. 编辑元数据时，可选择仅保存在曲库或写入文件。对受 Android 管理的音频，系统有时会要求确认写入。授权音乐目录后，编辑器可在音频旁保存同名 `.lrc`。只读目录会保留应用内副本。
-4. 在「设置 → 外观与主题」调整液态玻璃、磨砂、字号、壁纸、封面与进度条，并保存日夜预设。设置与音乐库各页可以继承全局样式。播放队列支持独立背景和透明度。
+> **从 delta 升级须知**　v0.1.7-epsilon 首次启动会重设当前外观，已保存的主题预设保留。建议先将想留用的外观存为预设并导出备份。应用内更新只检查正式版。[了解升级与验证情况](docs/verification-v0.1.7-epsilon.md)
 
-在歌曲首页、音乐库、探索和设置，双指合拢可显示更多条目，分开可放大。长按或轻点「⋮ → 歌曲操作」可前往所在目录。移除的歌曲可从「设置 → 权限 → 音乐文件夹 → 已从曲库移除」恢复。删除本地文件会影响其他播放器。
+## 三分钟开始播放
 
-点击播放详情的音效图标，或在歌词页打开「更多 → 音效」，可以查看均衡器曲线，选择频段、预设或低音增强。可调项目取决于当前音频输出，设置随配置备份保存。
+1. 在「歌曲」轻点曲库计数，或进入「设置 → 权限 → 音乐文件夹」。选取文件或文件夹。应用只将你选择的音乐加入曲库，通知和铃声目录默认排除。
+2. 点击歌曲播放，再轻点悬浮栏进入播放页。点封面可换布局，点「播放」调整独立音量、倍速和平衡。拖动波形可预览目标时间。
+3. 切到「歌词」。可以读取同名 LRC、导入 TTML，或先预览在线歌词。长按一句，循环练习、查词、显示读音或制作分享卡片。
+4. 在「音乐库」管理歌单、收藏和多语言艺人资料。换手机前，从设置导出曲库 ZIP，再另行复制音频。新手机扫描完成后，核对匹配结果再恢复。
 
-## 探索与歌词
+## 深入体验
 
-- **在线音源**。bilibili 和 YouTube 有独立的插件开关、搜索记录和下载入口。搜索支持连续查询、翻页及重用近期结果。YouTube 直接下载使用来源提供的公开音轨。如原站限制访问，可在「下载管理 → 查找开放授权副本」中查看维基共享资源上明确引用该视频的文件。确认录音、署名和许可后，Semplice 会保存独立音轨和来源信息。
-- **在线歌词**。可单独启停 LRCLIB、酷狗、AMLL 和 QQ 音乐。支持预览后导入时间轴或纯文本。QQ 音乐默认关闭。AMLL 使用歌曲的 Apple Music ID 读取原生 TTML。 [AMLL 歌词库](https://github.com/amll-dev/amll-ttml-db)
-- **AI 曲库工具 (beta)**。从探索选择工具和歌曲，可查询并核对元数据、查找缺失封面、查找或整理歌词、按音频听写、切换歌名和歌词的语言。进入 AI 曲库工具设置可逐项编辑提示词和恢复默认。公开音乐目录无需密钥。模型辅助检索、翻译和音频听写使用用户配置的服务，上传音频前会单独确认。
-- **批量操作台**。在「探索 → 批量操作台」选择多首歌曲，组合在线歌词和模型步骤。步骤支持拖动排序、保存方案、逐首确认或自动处理可靠匹配，执行时显示当前步骤和完成曲数。手动模式先展示差异，确认后才保存。批次沿用启动时的提示词。离开应用后可从上次完成的步骤继续。
-- **听歌统计**。按日期、曲目、艺人和专辑查看实际收听时长与播放次数，支持隐藏图片，曲目名称随本地标签修改更新。可在基本设置关闭播放记录。
-- **配置备份**。在设置中导出或恢复主题、字体、插件顺序、工作流方案、提示词和全局语言选择。备份文件含自定义提示词，请勿在提示词填写密钥。API 密钥和系统目录授权保留在本机。
-- **语言显示**。歌词页的语言按钮可分别设置歌名、歌词主行和副行。单曲设置优先于全局设置，保存后的版本支持断网使用，显示版本可另存为 LRC。歌曲页支持按实际显示语言筛选。
+| 想做什么 | 从这里开始 |
+| --- | --- |
+| **专心听一张专辑** | 试试黑胶唱针、跟随标题的实时频谱和逐字上浮。按耳机或外放保存音效，跨专辑切歌可选淡化。[播放与输出](docs/epsilon-media.md) |
+| **学唱一首日文歌** | 单独设置原文、译文、假名、罗马音和伴唱。长按收藏一句，保存后的版本可离线查看。[歌词学习与分享](docs/releases/v0.1.7-epsilon.md#歌词学习) |
+| **找回同一艺人的不同署名** | 点艺人名，确认资料身份和别名。头像检索提供出处、作者与许可，手选图可裁剪。归并保留原文件标签。[资料来源](THIRD_PARTY_NOTICES.md) |
+| **整理一批歌曲** | 先用本地搜索或曲库助手筛选，再核对封面、标签和歌词差异。AI 统计可查看用量、估算费用、撤销已记录的修改。[模型、统计与备份](docs/epsilon-ai.md) |
+| **让桌面更像自己的** | 以兰紫为起点，自定义分页面背景、液态玻璃、字体和色彩。可添加自适应桌面小组件、跨应用歌词和自选图标快捷方式。[主题与布局](docs/epsilon-visual.md) |
 
-## 试用 v0.1.7-delta
+### 联网与隐私
 
-- **资料库**。点播放页的艺人或专辑，或进入「探索 → 资料库」。首次使用默认查询本地资料。允许联网后可查近三年的发行记录、简介和外部链接。同名与译名可人工关联、拆分或撤销，保留原文件标签。
-- **播放与歌词**。点封面选静态或黑胶，单独决定大封面的形状。两种模式可分别开启歌名背后的真实频谱，共用样式和透明度。长按未锁定的桌面歌词可调字或关闭，定时按钮可让播放器在本曲结束后停止。
-- **首页与音乐库**。在「外观与主题 → 像素舞台」更换主角或导入[角色帧图](docs/releases/v0.1.7-gamma.md#导入像素角色)。音乐库各栏目的列表和网格可分别双指缩放。
-- **下载封面**。开启保留下载源封面后，新下载自动补图。已下载歌曲可通过下载管理的「检查缺失封面」预览和勾选，保留已有封面。要换图，请通过 AI 曲库工具确认新封面或从相册手动取景，保存时可选择仅在应用内显示。
-- **听写**。进入「设置 → 插件管理 → AI 曲库工具」，单独选择听写服务。文本翻译和音频听写分别确认。连接测试只发送生成的静音样本。
-- **外观**。可选择本地 MP4、GIF、动态 WebP 和内置流动渐变。支持按页面覆盖、背景对比度和玻璃倾斜响应。
-- **播放**。点击播放页音量按钮，调整独立音量或 0.5× 至 2× 倍速。点击准心可在歌曲和队列中定位当前曲目。
+- bilibili、YouTube、在线歌词与资料库均有独立入口。YouTube 的视频搜索、试听和完整音轨下载分别验证。**目前仍有公开样本能搜到但无法取得音轨**。遇到限制可打开原视频，或核对同一录音的开放授权副本。[音源测试详情](docs/epsilon-media.md)
+- 曲库助手在本机筛选歌曲。模型请求使用你配置的服务。请在联网确认时核对将发送的内容。调用统计不保存请求正文，撤销记录会保存修改前的字段和图片。
+- 曲库 ZIP 不包含音频、密钥或目录授权，文件本身未加密。写回原音频前请备份。仅下载、使用和分享有权处理的作品。
 
 ## 选择安装包
 
@@ -67,7 +80,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ### 打包和发布
 
-按 ABI 生成五个独立 APK，使用原发布证书统一签名。以下命令需要 Python 3、PKCS#12 密钥库和本地密码文件，密钥库及密码不提交到 Git。
+按 ABI 生成五个独立 APK。项目发布时会核对原发布证书。为自己的分支签名时，请换用自己的证书指纹和密钥。以下命令需要 Python 3、PKCS#12 密钥库和本地密码文件，密钥库及密码不提交到 Git。
 
 ~~~sh
 ./gradlew -PsempliceAbiApks=true :app:assembleRelease
@@ -78,13 +91,10 @@ python3 tools/sign_release_apks.py \
   --expected-cert-sha256 b17603ab05ad28d5c7912af07764b8699747db4f064199bcbca788ece4744d6e
 ~~~
 
-签名包与 `SHA256SUMS` 位于 `build/deliverables/v<versionName>/`，本版的输出目录为 `build/deliverables/v0.1.7-delta/`，安装编号为 `14`。应用内更新优先选择与设备 ABI 匹配的正式版安装包，再尝试通用包，并验证摘要、应用身份、证书与安装编号。
+签名包与 `SHA256SUMS` 位于 `build/deliverables/v<versionName>/`，本版的输出目录为 `build/deliverables/v0.1.7-epsilon/`，安装编号为 `15`。应用内更新优先选择与设备 ABI 匹配的正式版安装包，再尝试通用包，并验证摘要、应用身份、证书与安装编号。
 
-## 开发
+## 项目与贡献
 
-- **本地曲库**通过系统选择器接收入库授权。Room 保留分页索引和旧关联，MediaStore 只用于已选音频的标识、元数据和应用下载。
-- **播放**由后台 Media3 会话管理。切换页面不重建播放队列，悬浮播放栏和全屏播放器共用播放进度，离开可见界面后暂停刷新。
-- **插件**以 `PluginSearchProvider` 为扩展点，区分检索和播放解析。bilibili 用 BV 号与 CID 标识音轨。YouTube 解析公开直链与 SABR，协议读取器随 APK 提供。旧版的 [音源格式](docs/sources.md) 仅用于维护兼容数据。
-- **AI** 由独立的元数据、歌词、封面、歌词排版和听写模块处理不同任务。密钥按厂商用 Android Keystore 加密保存，关闭总开关会停止正在进行的模型请求。服务说明见 [OpenCode 厂商配置](https://opencode.ai/docs/providers/) 和 [OpenAI 听写文档](https://developers.openai.com/api/docs/guides/speech-to-text)。
-
-参见 [v0.1.7-delta 验证记录](docs/verification-v0.1.7-delta.md)、[v0.1.7-gamma 验证记录](docs/verification-v0.1.7-gamma.md)、[v0.1.7-beta 验证记录](docs/verification-v0.1.7-beta.md)、[v0.1.6 改进清单与验证记录](docs/verification-player-reliability.md)、[外观、音源与 AI 测试包](docs/verification-theme-ai-lyrics.md)、[播放界面回归](docs/verification-player-refresh.md)、[本地体验与 B 站联调](docs/verification-integration.md) 和 [第三方来源与图标](THIRD_PARTY_NOTICES.md)。
+- [参与开发](CONTRIBUTING.md) · [报告问题](https://github.com/hair-0/Semplice/issues/new/choose) · [安全反馈](SECURITY.md)
+- [版本验证](docs/verification-v0.1.7-epsilon.md) · [许可与设计参考](THIRD_PARTY_NOTICES.md) · [后续方向](docs/roadmap.md)
+- Semplice 自有代码按 [GPL-3.0-only](LICENSE) 提供。四款内置流动渐变由应用实时绘制。第三方字体、组件及测试音频保留各自的授权。

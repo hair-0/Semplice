@@ -26,7 +26,8 @@ import java.util.zip.*
     val models: ProfileSettings, val assets: Map<String, String>, val locale: String? = null,
     val effects: EffectSettings? = null, val associations: InfoBackup? = null, val userPreferences: UserPreferences? = null)
 
-@Serializable private data class UserPreferences(val prompts: Map<String, String>, val songLanguage: SongTextMode?)
+@Serializable private data class UserPreferences(val prompts: Map<String, String>, val songLanguage: SongTextMode?,
+    val accounting: app.semplice.player.ai.AiPreferences? = null)
 
 private const val maxEntries = 256
 private const val maxManifestBytes = 8_000_000L
@@ -38,7 +39,8 @@ private const val maxArchiveBytes = maxUnpackedBytes + 4L * 1024 * 1024
 internal class ConfigArchive(private val context: Context, private val settings: SettingsRepository,
     private val images: ThemeImages, private val models: AiProfiles, private val effects: SessionAudioEffects,
     private val info: MusicInfoRepository) {
-    private val gate = Mutex()
+    internal val library by lazy { LibraryArchive(context, this) }
+    internal val operation = Mutex()
     private fun allowed(name: String) = backgroundFile.matches(name) || spriteFile.matches(name) || fontFile(context, name) != null
     private fun path(name: String): File {
         require(allowed(name))
@@ -52,7 +54,8 @@ internal class ConfigArchive(private val context: Context, private val settings:
         digest.digest().toHexString()
     }
 
-    suspend fun export(uri: Uri) = withContext(Dispatchers.IO) { gate.withLock { images.exclusive {
+    suspend fun export(uri: Uri) = operation.withLock { exportLocked(uri) }
+    internal suspend fun exportLocked(uri: Uri) = withContext(Dispatchers.IO) { images.exclusive {
         val data = settings.exportValues()
         val assets = settings.assetsFor(data).associateWith { digest(path(it)) }
         val locale = when (androidx.appcompat.app.AppCompatDelegate.getApplicationLocales()[0]?.language) {
@@ -60,8 +63,8 @@ internal class ConfigArchive(private val context: Context, private val settings:
             "zh" -> "zh-CN"
             else -> ""
         }
-        val manifest = Json.encodeToString(ConfigManifest(5, data, models.publicSettings(), assets, locale,
-            effects.snapshot(), info.backup(), UserPreferences(models.prompts.snapshot().values, context.sempliceGraph.languages.own(null)))).encodeToByteArray()
+        val manifest = Json.encodeToString(ConfigManifest(6, data, models.publicSettings(), assets, locale,
+            effects.snapshot(), info.backup(), UserPreferences(models.prompts.snapshot().values, context.sempliceGraph.languages.own(null), models.meter.options.value))).encodeToByteArray()
         val sizes = assets.keys.map { path(it).length() }
         require(assets.size < maxEntries && manifest.size <= maxManifestBytes &&
             sizes.all { it <= maxAssetBytes } && sizes.sum() + manifest.size <= maxUnpackedBytes)
@@ -77,9 +80,10 @@ internal class ConfigArchive(private val context: Context, private val settings:
             }
             context.contentResolver.openOutputStream(uri, "wt")!!.use { out -> temp.inputStream().use { it.copyTo(out) } }
         } finally { temp.delete() }
-    } } }
+    } }
 
-    suspend fun restore(uri: Uri) = withContext(Dispatchers.IO) { gate.withLock { images.exclusive {
+    suspend fun restore(uri: Uri) = operation.withLock { restoreLocked(uri) }
+    internal suspend fun restoreLocked(uri: Uri) = withContext(Dispatchers.IO) { images.exclusive {
         val previousAssets = settings.assetsFor(settings.exportValues())
         val staging = Files.createTempDirectory(context.cacheDir.toPath(), "restore-").toFile()
         val installed = mutableListOf<File>()
@@ -111,10 +115,10 @@ internal class ConfigArchive(private val context: Context, private val settings:
                 }
             }
             val spec = Json.decodeFromString<ConfigManifest>(File(staging, "manifest.json").readText())
-            require(spec.version in 1..5 && settings.assetsFor(spec.settings) == spec.assets.keys)
+            require(spec.version in 1..6 && settings.assetsFor(spec.settings) == spec.assets.keys)
             require((spec.version >= 4) == (spec.associations != null))
             require((spec.version >= 5) == (spec.userPreferences != null))
-            spec.userPreferences?.let { require(validPrompts(it.prompts)) }
+            spec.userPreferences?.let { require(validPrompts(it.prompts)); it.accounting?.validate() }
             spec.associations?.validate()
             spec.effects?.validate()
             require(seen == spec.assets.keys.mapTo(mutableSetOf("manifest.json")) { "assets/$it" })
@@ -154,7 +158,7 @@ internal class ConfigArchive(private val context: Context, private val settings:
             if (!committed) installed.forEach(File::delete)
             staging.deleteRecursively()
         }
-    } } }
+    } }
 
     private suspend fun InputStream.copyBoundedTo(output: OutputStream, limit: Long): Long {
         val coroutine = currentCoroutineContext()
@@ -170,7 +174,10 @@ internal class ConfigArchive(private val context: Context, private val settings:
         }
     }
 
-    suspend fun recover() = withContext(Dispatchers.IO) { gate.withLock { applyPending() } }
+    suspend fun recover() = withContext(Dispatchers.IO) {
+        operation.withLock { applyPending() }
+        library.recover()
+    }
     private suspend fun applyPending() {
         settings.pendingProfiles()?.let {
             models.restorePublic(Json.decodeFromString<ProfileSettings>(it))
@@ -186,6 +193,7 @@ internal class ConfigArchive(private val context: Context, private val settings:
             settings.pendingUserPreferences()?.let { encoded ->
                 val prefs = Json.decodeFromString<UserPreferences>(encoded)
                 models.prompts.restore(prefs.prompts)
+                prefs.accounting?.let { settings -> models.meter.update { settings } }
                 context.sempliceGraph.languages.choose(null, prefs.songLanguage)
             }
             settings.finishRestore()

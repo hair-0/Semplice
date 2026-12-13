@@ -21,6 +21,8 @@ internal enum class WorkflowLanguage(val mode: SongTextMode) {
     val speechDestination: String? = null,
     val translationDestination: String? = null,
     val promptSnapshot: Map<String, String>? = null,
+    val runId: String? = null,
+    val assistant: Boolean = false,
 ) {
     fun available(ai: Boolean, online: Boolean) = steps.isNotEmpty() && steps.all {
         when (it) {

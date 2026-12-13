@@ -1,0 +1,25 @@
+<!-- The launcher inflates framework RemoteViews. AppCompat app:tint does not run in the host. -->
+<FrameLayout xmlns:tools="http://schemas.android.com/tools" tools:ignore="UseAppTint"
+    xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/widget_view" android:layout_width="match_parent" android:layout_height="match_parent">
+    <ImageView android:id="@+id/widget_back" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:src="@drawable/widget_default" android:importantForAccessibility="no"/>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:orientation="vertical" android:paddingHorizontal="8dp">
+        <LinearLayout android:id="@+id/widget_info" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal" android:gravity="center_vertical">
+            <ImageView android:id="@+id/widget_cover" android:layout_width="60dp" android:layout_height="match_parent" android:paddingVertical="4dp" android:scaleType="fitCenter" android:src="@mipmap/gram_light" android:importantForAccessibility="no"/>
+            <LinearLayout android:id="@+id/widget_titles" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:paddingStart="10dp" android:paddingEnd="30dp" android:orientation="vertical">
+                <TextView android:id="@+id/widget_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="16sp" android:maxLines="1" android:ellipsize="end" android:textColor="#FFFFFFFF" android:text="@string/app_name" android:textStyle="bold"/>
+                <TextView android:id="@+id/widget_artist" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="13sp" android:maxLines="1" android:ellipsize="end" android:textColor="#FFFFFFFF" android:alpha="0.8"/>
+            </LinearLayout>
+        </LinearLayout>
+        <ImageView android:id="@+id/widget_record" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="2" android:scaleType="fitCenter" android:visibility="gone" android:importantForAccessibility="no"/>
+        <TextView android:id="@+id/widget_lyric" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="15sp" android:maxLines="1" android:ellipsize="end" android:textColor="#FFFFFFFF" android:gravity="center" android:visibility="gone"/>
+        <TextView android:id="@+id/widget_recent" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="14sp" android:maxLines="1" android:ellipsize="end" android:textColor="#FFFFFFFF" android:gravity="center_vertical" android:minHeight="40dp" android:visibility="gone"/>
+        <TextView android:id="@+id/widget_starred" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="14sp" android:maxLines="1" android:ellipsize="end" android:textColor="#FFFFFFFF" android:gravity="center_vertical" android:minHeight="40dp" android:visibility="gone"/>
+        <ProgressBar style="?android:attr/progressBarStyleHorizontal" android:id="@+id/widget_progress" android:layout_width="match_parent" android:layout_height="4dp" android:progressTint="#F1D3FF" android:progress="30"/>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:orientation="horizontal">
+            <ImageButton android:id="@+id/widget_previous" android:layout_width="44dp" android:layout_height="44dp" android:background="@android:color/transparent" android:contentDescription="@string/previous" android:padding="10dp" android:scaleType="fitCenter" android:src="@drawable/lucide_previous" android:tint="#FFFFFF"/>
+            <ImageButton android:id="@+id/widget_toggle" android:layout_width="44dp" android:layout_height="44dp" android:background="@android:color/transparent" android:contentDescription="@string/play" android:padding="10dp" android:scaleType="fitCenter" android:src="@drawable/lucide_play" android:tint="#FFFFFF"/>
+            <ImageButton android:id="@+id/widget_next" android:layout_width="44dp" android:layout_height="44dp" android:background="@android:color/transparent" android:contentDescription="@string/next" android:padding="10dp" android:scaleType="fitCenter" android:src="@drawable/lucide_next" android:tint="#FFFFFF"/>
+        </LinearLayout>
+    </LinearLayout>
+    <ImageButton android:id="@+id/widget_settings" android:layout_width="36dp" android:layout_height="36dp" android:layout_gravity="top|end" android:background="@android:color/transparent" android:contentDescription="@string/settings" android:padding="9dp" android:scaleType="fitCenter" android:src="@drawable/lucide_settings" android:tint="#FFFFFF"/>
+</FrameLayout>

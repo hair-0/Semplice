@@ -3,6 +3,8 @@ package app.semplice.player.plugins
 import app.semplice.player.playback.LyricLine
 import app.semplice.player.playback.LyricWord
 import app.semplice.player.playback.portableLyrics
+import app.semplice.player.playback.VocalLayer
+import app.semplice.player.playback.Vocals
 import java.io.StringReader
 import javax.xml.parsers.SAXParserFactory
 import org.xml.sax.Attributes
@@ -27,103 +29,119 @@ internal fun timedText(xml: String): String = portableLyrics(ttmlLines(xml)).dec
 
 private fun Attributes.attr(name: String) = (0 until length).firstOrNull { getLocalName(it) == name }?.let(::getValue)
 
-/** AMLL supports both in-line translations and keyed iTunes metadata in the header. */
+
+private enum class Part { LEAD, TRANSLATION, ROMAN, KANA, BACK, BACK_TRANSLATION, BACK_ROMAN }
+
+private class Lane {
+    val text = StringBuilder()
+    val words = mutableListOf<LyricWord>()
+    var begin: Long? = null
+    var end: Long? = null
+    fun build(): VocalLayer? {
+        val value = text.toString().trim().take(4000)
+        if (value.isEmpty()) return null
+        val indent = text.indexOf(value)
+        val start = begin ?: words.firstOrNull()?.startMs
+        val finish = end?.takeIf { it >= (start ?: 0) }
+        val timings = words.mapIndexedNotNull { i, w ->
+            val a = (w.start - indent).coerceAtLeast(0)
+            val b = (w.end - indent).coerceAtMost(value.length)
+            val next = words.getOrNull(i + 1)?.startMs ?: finish
+            val last = listOfNotNull(w.endMs,next).minOrNull()
+            if (a >= b || (last == null && words.size == 1)) null else w.copy(start=a, end=b, endMs=last)
+        }
+        return VocalLayer(value,start,finish,timings).let { if (it.valid()) it else it.copy(words=emptyList()) }
+    }
+}
+
+private data class Tag(val part: Part?, val offset: Int, val start: Long?, val end: Long?)
+
+/** Support both in-line AMLL roles and keyed iTunes tracks without merging backing vocals into the lead. */
 internal fun ttmlLines(xml: String): List<LyricLine> {
     require(xml.length <= 512 * 1024 && !xml.contains("<!DOCTYPE", true) && !xml.contains("<!ENTITY", true))
     val rows = mutableListOf<LyricLine>()
     val parser = SAXParserFactory.newInstance().apply { isNamespaceAware = true }.newSAXParser().xmlReader
-    val header = mutableMapOf<String, String>()
+    val headers = mutableMapOf<String, MutableMap<Part,VocalLayer>>()
     val handler = object : DefaultHandler() {
-        var depth = 0
-        var paragraph = -1
-        var ignored = -1
-        var translated = -1
-        var keyed = -1
-        var zhHeader = -1
+        val stack = mutableListOf<Tag>()
+        var block = -1
+        var header: Part? = null
         var key: String? = null
-        var cue: Long? = null
-        var end: Long? = null
-        var wordDepth = -1
-        var wordStart = 0L
-        var wordEnd: Long? = null
-        var from = 0
-        val line = StringBuilder()
-        val chinese = StringBuilder()
-        val words = mutableListOf<LyricWord>()
-
+        var singer: String? = null
+        val lanes = mutableMapOf<Part,Lane>()
         override fun startElement(uri: String?, local: String, qName: String?, attrs: Attributes) {
-            depth++
-            require(depth <= 64)
-            val lang = attrs.attr("lang")
-            if (ignored >= 0 || translated >= 0) return
-            if (local == "translation" && lang?.startsWith("zh", true) == true) zhHeader = depth
-            if (local == "text" && zhHeader > 0) {
-                keyed = depth
-                key = attrs.attr("for")
-                chinese.clear()
-            }
-            if (local == "p" && paragraph < 0 && keyed < 0) {
-                paragraph = depth
-                key = attrs.attr("key")
-                cue = attrs.attr("begin")?.let(::cueMillis)
-                end = attrs.attr("end")?.let(::cueMillis)
-                line.clear()
-                chinese.clear()
-                words.clear()
-            } else if (paragraph >= 0) {
-                when (attrs.attr("role")) {
-                    "x-translation" -> if ((lang == null || lang.startsWith("zh", true)) && chinese.isEmpty()) translated = depth else ignored = depth
-                    "x-roman", "x-bg" -> ignored = depth
-                    else -> if (wordDepth < 0) attrs.attr("begin")?.let(::cueMillis)?.let {
-                        if (cue == null) cue = it
-                        wordDepth = depth
-                        wordStart = it
-                        wordEnd = attrs.attr("end")?.let(::cueMillis)
-                        from = line.length
-                    }
+            require(stack.size < 64)
+            val role = attrs.attr("role")
+            val lang = attrs.attr("lang").orEmpty()
+            val chinese = lang.isBlank() || lang.startsWith("zh",true)
+            val kana = lang.contains("Hira",true) || lang.contains("Kana",true)
+            val start = attrs.attr("begin")?.let(::cueMillis)
+            val end = attrs.attr("end")?.let(::cueMillis)
+            val parent = stack.lastOrNull()?.part
+            if (local == "translation") header = if (chinese) Part.TRANSLATION else null
+            if (local == "transliteration") header = if (kana) Part.KANA else Part.ROMAN
+            val root = block < 0 && (local == "p" || (local == "text" && header != null))
+            val part = when {
+                root -> {
+                    lanes.clear()
+                    block = stack.size
+                    key = attrs.attr(if (local == "p") "key" else "for")
+                    singer = attrs.attr("agent")?.take(100)
+                    if (local == "p") Part.LEAD else header
                 }
+                parent == null -> null
+                role == "x-bg" -> when(parent) {
+                    Part.TRANSLATION -> Part.BACK_TRANSLATION
+                    Part.ROMAN -> Part.BACK_ROMAN
+                    else -> Part.BACK
+                }
+                role == "x-translation" -> when {
+                    !chinese -> null
+                    parent == Part.BACK -> Part.BACK_TRANSLATION
+                    else -> Part.TRANSLATION
+                }
+                role == "x-roman" -> when {
+                    parent == Part.BACK -> Part.BACK_ROMAN
+                    kana -> Part.KANA
+                    else -> Part.ROMAN
+                }
+                else -> parent
             }
+            val lane = part?.let { lanes.getOrPut(it) { Lane() } }
+            if (lane != null && (root || part != parent)) {
+                if (lane.begin == null) lane.begin = start
+                if (end != null) lane.end = end
+            }
+            stack.add(Tag(part,lane?.text?.length ?: 0,if (root) null else start,end))
         }
         override fun characters(ch: CharArray, start: Int, length: Int) {
-            if (ignored >= 0) return
-            if (translated >= 0 || keyed >= 0) chinese.append(ch, start, length)
-            else if (paragraph >= 0) line.append(ch, start, length)
+            stack.lastOrNull()?.part?.let { lanes[it]?.text?.append(ch,start,length) }
         }
         override fun endElement(uri: String?, local: String, qName: String?) {
-            if (depth == ignored) ignored = -1
-            if (depth == translated) translated = -1
-            if (depth == zhHeader) zhHeader = -1
-            if (depth == keyed) {
-                key?.let { header[it] = chinese.toString().trim().take(4000) }
-                keyed = -1
+            val tag = stack.removeAt(stack.lastIndex)
+            if (local == "translation" || local == "transliteration") header = null
+            val lane = lanes[tag.part]
+            val at = tag.start
+            if (lane != null && at != null && lane.text.length > tag.offset &&
+                tag.offset >= (lane.words.lastOrNull()?.end ?: 0) && at >= (lane.words.lastOrNull()?.startMs ?: 0L)) {
+                lane.words.add(LyricWord(at,tag.end?.takeIf { it >= at },tag.offset,lane.text.length))
             }
-            if (depth == wordDepth) {
-                if (wordStart >= (words.lastOrNull()?.startMs ?: cue ?: 0) && line.length > from) {
-                    words.add(LyricWord(wordStart, wordEnd?.takeIf { it >= wordStart }, from, line.length))
-                }
-                wordDepth = -1
+            if (stack.size != block) return
+            block = -1
+            val entries = lanes.mapNotNull { (k,v) -> v.build()?.let { k to it } }.toMap()
+            if (local == "text") {
+                key?.let { headers.getOrPut(it) { mutableMapOf() }.putAll(entries) }
+                return
             }
-            if (depth == paragraph) {
-                val content = line.toString().trim().take(4000)
-                val start = cue
-                if (content.isNotEmpty() && start != null) {
-                    val indent = line.indexOf(content)
-                    val spans = words.mapIndexedNotNull { i, word ->
-                        val a = (word.start - indent).coerceAtLeast(0)
-                        val b = (word.end - indent).coerceAtMost(content.length)
-                        val next = words.getOrNull(i + 1)?.startMs ?: end?.takeIf { it >= word.startMs }
-                        val until = listOfNotNull(word.endMs, next).minOrNull()
-                        if (b <= a || (until == null && words.size == 1)) null
-                        else word.copy(start = a, end = b, endMs = until)
-                    }
-                    val translated = chinese.toString().trim().take(4000).ifBlank { header[key].orEmpty() }
-                    rows.add(LyricLine(start, content, translated.takeIf { it.isNotBlank() },
-                        spans, end?.takeIf { it >= start }))
-                }
-                require(rows.size <= 5000)
-                paragraph = -1
-            }
-            depth--
+            val lead = entries[Part.LEAD] ?: return
+            val start = lead.timeMs ?: return
+            val merged = headers[key].orEmpty() + entries
+            val translation = merged[Part.TRANSLATION]
+            val extra = Vocals(singer,merged[Part.ROMAN],merged[Part.KANA],merged[Part.BACK],
+                merged[Part.BACK_TRANSLATION],merged[Part.BACK_ROMAN],translation?.takeIf { it.words.isNotEmpty() })
+            rows.add(LyricLine(start,lead.text,translation?.text,lead.words,lead.endMs,
+                extra.takeUnless { it == Vocals() }))
+            require(rows.size <= 5000)
         }
     }
     parser.contentHandler = handler

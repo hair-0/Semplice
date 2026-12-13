@@ -153,6 +153,7 @@ internal fun AiSettingsScene(model: MainViewModel, bottom: Dp) {
             if (working) LinearProgressIndicator(Modifier.fillMaxWidth())
             status?.let { Text(stringResource(it), Modifier.padding(bottom = 8.dp), color = supportingColor()) }
         }
+        item { AiAssignments(model, info) }
         item { PromptSettings(tools.profiles.prompts) }
         item { SpeechOptions(model) }
         if (info?.configured == true) item {
@@ -223,7 +224,7 @@ internal fun AiBatchDialog(model: MainViewModel, ids: Set<String>, initialTask: 
         if (running || targets.isEmpty()) return
         running = true
         generalError = null
-        job = scope.launch(tools.profiles.prompts.snapshot()) {
+        job = scope.launch(tools.profiles.prompts.snapshot() + app.semplice.player.ai.EditBatch()) {
             try {
                 val profile = if (applying) null else tools.profiles.active()
                 for (track in targets) {

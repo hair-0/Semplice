@@ -1,3 +1,13 @@
+Semplice
+
+Original application code is licensed under GPL-3.0-only.
+See GPL-3.0-only.txt for the license and https://github.com/hair-0/Semplice for source.
+The four built-in animated backgrounds are rendered from gradients and shapes in the app.
+LXGW WenKai Regular is distributed under the SIL Open Font License 1.1 (OFL-LXGW.txt).
+Optional weather data is provided by MET Norway under CC BY 4.0.
+https://api.met.no/  https://creativecommons.org/licenses/by/4.0/
+The dictionary importer accepts user-provided TSV and EDICT2 files. No dictionary data is included.
+
 Semplice third-party notices
 
 Miuix — Copyright 2025, compose-miuix-ui contributors

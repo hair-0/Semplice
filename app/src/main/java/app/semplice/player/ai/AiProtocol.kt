@@ -134,15 +134,19 @@ internal fun candidateIndex(reply: String, count: Int): Int? {
         ?.takeIf { it in 1..count }?.minus(1) ?: throw AiFailure(AiIssue.PROTOCOL)
 }
 
-internal class ModelClient(client: OkHttpClient = OkHttpClient()) {
+internal class ModelClient(client: OkHttpClient = OkHttpClient(), private val meter: UsageMeter? = null) {
     // Model credentials are only ever sent to the address the user selected.
     private val http = client.newBuilder().followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).callTimeout(45, TimeUnit.SECONDS).build()
 
-    suspend fun answer(profile: AiProfile, system: String, prompt: String, outputBudget: Int = 128): String {
+    suspend fun answer(profile: AiProfile, system: String, prompt: String, outputBudget: Int = 128, task: String = "TEST"): String {
         if (profile.key.isBlank()) throw AiFailure(AiIssue.CONFIGURATION)
         val adapter = aiAdapter(profile.protocol)
-        return adapter.parse(requestJson(adapter.request(profile, system, prompt, outputBudget))).takeIf { it.isNotBlank() } ?: throw AiFailure(AiIssue.PROTOCOL)
+        return meter.track(task, profile) { capture ->
+            val json = requestJson(adapter.request(profile, system, prompt, outputBudget))
+            capture(json)
+            adapter.parse(json).takeIf { it.isNotBlank() } ?: throw AiFailure(AiIssue.PROTOCOL)
+        }
     }
 
     suspend fun searchRecording(profile: AiProfile, input: String, prompts: PromptSnapshot = PromptSnapshot(emptyMap())): Pair<String, String>? {
@@ -155,7 +159,7 @@ internal class ModelClient(client: OkHttpClient = OkHttpClient()) {
                     put("model", profile.model); put("instructions", instruction); put("input", input)
                     putJsonArray("tools") { add(buildJsonObject { put("type", "web_search") }) }
                 }
-                val result = requestJson(Request.Builder().url("https://api.openai.com/v1/responses")
+                val result = searchJson(profile, Request.Builder().url("https://api.openai.com/v1/responses")
                     .header("Authorization", "Bearer ${profile.key}").post(body.toString().toRequestBody(jsonType)).build())
                 result["output"].objects().flatMap { it["content"].objects() }.joinToString("") { it.text("text") }
             }
@@ -165,15 +169,18 @@ internal class ModelClient(client: OkHttpClient = OkHttpClient()) {
                     putJsonArray("tools") { add(buildJsonObject { put("type", "web_search_20250305"); put("name", "web_search"); put("max_uses", 2) }) }
                     putJsonArray("messages") { add(buildJsonObject { put("role", "user"); put("content", input) }) }
                 }
-                val result = requestJson(Request.Builder().url(endpoint).header("x-api-key", profile.key)
+                val result = searchJson(profile, Request.Builder().url(endpoint).header("x-api-key", profile.key)
                     .header("anthropic-version", "2023-06-01").post(body.toString().toRequestBody(jsonType)).build())
                 result["content"].objects().filter { it.text("type") == "text" }.joinToString("") { it.text("text") }
             }
-            else -> answer(profile, prompts.text(PromptKind.QUERY), input, 400)
+            else -> answer(profile, prompts.text(PromptKind.QUERY), input, 400, "QUERY")
         }
         val row = runCatching { Json.parseToJsonElement(reply.substringAfter('{', "").let { "{" + it.substringBeforeLast('}') + "}" }).objectValue() }.getOrNull()
         return row?.text("title")?.takeIf { it.isNotBlank() && it.length <= 250 }?.let { it to row.text("artist").take(250) }
     }
+
+    private suspend fun searchJson(profile: AiProfile, request: Request): JsonObject =
+        meter.track("SEARCH", profile) { capture -> requestJson(request).also(capture) }
 
     private suspend fun requestJson(request: Request): JsonObject {
         try {

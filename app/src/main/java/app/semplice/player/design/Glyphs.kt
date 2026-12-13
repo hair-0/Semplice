@@ -16,6 +16,8 @@ import androidx.compose.ui.unit.dp
 import app.semplice.player.R
 
 internal enum class Glyph(@DrawableRes val image: Int) {
+    AiStats(R.drawable.smp_ai_stats),
+    Help(R.drawable.smp_help),
     ArchiveMusic(R.drawable.smp_archive_music),
     Locate(R.drawable.lucide_locate),
     Grid(R.drawable.lucide_grid),
@@ -129,8 +131,8 @@ internal fun GlyphButton(
     enabled: Boolean = true,
 ) {
     IconButton(onClick, modifier = modifier, enabled = enabled) {
-        Box(Modifier.size(36.dp).controlContrast(tint), contentAlignment = Alignment.Center) {
-            GlyphIcon(glyph, description, if (enabled) tint else tint.copy(alpha = .37f))
+        Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+            GlyphIcon(glyph, description, if (enabled) controlInk(tint) else tint.copy(alpha = .37f))
         }
     }
 }

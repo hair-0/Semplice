@@ -34,6 +34,7 @@ data class Track(
 )
 
 @Entity(tableName = "metadata_overrides")
+@kotlinx.serialization.Serializable
 data class MetadataOverride(
     @PrimaryKey val trackId: String,
     val title: String?,

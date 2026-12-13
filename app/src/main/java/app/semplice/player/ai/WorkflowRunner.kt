@@ -57,7 +57,7 @@ internal class WorkflowRunner(
             val found = model.library.availableByIds(chunk)
             chunk.mapNotNull(found::get)
         }
-        dao.start(WorkflowBatch(recipe = Json.encodeToString(recipe.copy(translationDestination = null, promptSnapshot = tools.profiles.prompts.snapshot().values)), audioConsent = consent),
+        dao.start(WorkflowBatch(recipe = Json.encodeToString(recipe.copy(runId = java.util.UUID.randomUUID().toString(), translationDestination = null, promptSnapshot = tools.profiles.prompts.snapshot().values)), audioConsent = consent),
             tracks.mapIndexed { i, track -> WorkflowItem(track.id, i, track.title) })
         proceed = true
         work()
@@ -315,25 +315,28 @@ internal class WorkflowRunner(
             validate()
             current = current.copy(inFlight = "SAVE/" + fields.joinToString { it.name })
             dao.update(current)
-            val write = settings.settings.first().writeFileTags
-            when {
-                group == metaFields -> {
-                    val change = AiChange.Metadata(tags, if (DraftField.YEAR in fields) draft.year else null,
-                        if (DraftField.NUMBER in fields) draft.number else null)
-                    val candidate = MusicCandidate(tags, track.durationMs, draft.source, change)
-                    val textFields = fields.intersect(setOf(DraftField.TITLE, DraftField.ARTIST, DraftField.ALBUM)).map { it.name }.toSet()
-                    if (model.applyAiChange(track, candidate, write, granted, tools::cover, textFields, validate) == MainViewModel.AiApplied.LOCAL_ONLY) localOnly = true
-                }
-                DraftField.COVER in fields -> {
-                    val candidate = MusicCandidate(tags, track.durationMs, draft.cover.orEmpty(), AiChange.Cover(requireNotNull(draft.cover)))
-                    if (model.applyAiChange(track, candidate, write, granted, tools::cover, validate = validate) == MainViewModel.AiApplied.LOCAL_ONLY) localOnly = true
-                }
-                DraftField.LYRICS in fields -> if (!model.saveTrackDraft(row.trackId, draft.lines, LyricBaseline(expected.lines, expected.sidecarStamp))) localOnly = true
-                DraftField.LANGUAGE in fields -> {
-                    val language = requireNotNull(draft.language)
-                    draft.translated?.let { model.languages.save(track.id, tags.title, expected.lines, language.target, it,
-                        origin = draft.translationOrigin ?: "AI") }
-                    model.languages.choose(track.id, language.mode)
+            val write = !recipe.assistant && settings.settings.first().writeFileTags
+            withContext(EditBatch(recipe.runId ?: recipe.id)) {
+                when {
+                    group == metaFields -> {
+                        val change = AiChange.Metadata(tags, if (DraftField.YEAR in fields) draft.year else null,
+                            if (DraftField.NUMBER in fields) draft.number else null)
+                        val candidate = MusicCandidate(tags, track.durationMs, draft.source, change)
+                        val textFields = fields.intersect(setOf(DraftField.TITLE, DraftField.ARTIST, DraftField.ALBUM)).map { it.name }.toSet()
+                        if (model.applyAiChange(track, candidate, write, granted, tools::cover, textFields, validate) == MainViewModel.AiApplied.LOCAL_ONLY) localOnly = true
+                    }
+                    DraftField.COVER in fields -> {
+                        val candidate = MusicCandidate(tags, track.durationMs, draft.cover.orEmpty(), AiChange.Cover(requireNotNull(draft.cover)))
+                        if (model.applyAiChange(track, candidate, write, granted, tools::cover, validate = validate) == MainViewModel.AiApplied.LOCAL_ONLY) localOnly = true
+                    }
+                    DraftField.LYRICS in fields -> if (!model.saveTrackDraft(row.trackId, draft.lines, LyricBaseline(expected.lines, expected.sidecarStamp),
+                        localOnly = recipe.assistant)) localOnly = true
+                    DraftField.LANGUAGE in fields -> model.changeJournal.record(track.id, tags.title, "LANGUAGE", draft.translationOrigin ?: "AI") {
+                        val language = requireNotNull(draft.language)
+                        draft.translated?.let { model.languages.save(track.id, tags.title, expected.lines, language.target, it,
+                            origin = draft.translationOrigin ?: "AI") }
+                        model.languages.choose(track.id, language.mode)
+                    }
                 }
             }
             val after = snapshot(track(row.trackId))

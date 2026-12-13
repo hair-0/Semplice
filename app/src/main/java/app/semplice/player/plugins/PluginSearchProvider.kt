@@ -23,7 +23,12 @@ data class PluginSearchResult(
     val trackNumber: Int? = null,
 )
 
-data class PluginSearchPage(val results: List<PluginSearchResult>, val nextPage: Int?, val stale: Boolean = false)
+internal class YoutubeCursor(val owner: String, val page: Int, val token: String, val clientVersion: String)
+
+data class PluginSearchPage(val results: List<PluginSearchResult>, val nextPage: Int?, val stale: Boolean = false) {
+    // Ephemeral only. The first page owns its continuation even if another search evicts it.
+    internal var youtubeCursor: YoutubeCursor? = null
+}
 
 data class PluginTrack(
     val id: PluginTrackId,

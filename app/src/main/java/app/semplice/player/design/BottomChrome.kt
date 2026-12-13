@@ -118,8 +118,12 @@ internal fun BottomChrome(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         val song = now.song
+        val track = if (song != null && !song.id.startsWith("plugin:")) remember(song.id) { model.library.observeTrack(song.id) }
+            .collectAsStateWithLifecycle(initialValue = null).value?.takeIf { it.id == song.id } else null
+        val artwork = if (song != null) playerArtwork(model, song, track, 128) else null
+        val accent = artworkAccent(artwork, MaterialTheme.colors.isLight)
+        androidx.compose.runtime.CompositionLocalProvider(LocalDecorativeAccent provides accent) {
         if (song != null) {
-            val track by remember(song.id) { model.library.observeTrack(song.id) }.collectAsStateWithLifecycle(initialValue = null)
             val locate = LocalLocateSong.current
             val visual = LocalStyleSettings.current.visual
             val height = visual.miniHeight.coerceIn(56, 88).dp
@@ -143,9 +147,9 @@ internal fun BottomChrome(
                                 .testTag("open-full-player").padding(start = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            CoverImage(playerArtwork(model, song, track, 128), Modifier.size(40.dp).clip(artworkShape()))
+                            CoverImage(artwork, Modifier.size(40.dp).clip(artworkShape()))
                             Column(Modifier.weight(1f).padding(start = 6.dp, end = 2.dp, top = 3.dp, bottom = 3.dp)) {
-                                val moving = miniMarqueeEnabled()
+                                val moving = visual.pageMotion && miniMarqueeEnabled()
                                 key(song.entryId) {
                                     Text(songTitle(song.id, song.title).ifBlank { stringResource(R.string.unknown_title) },
                                         modifier = if (moving) Modifier.fillMaxWidth().basicMarquee(
@@ -174,6 +178,7 @@ internal fun BottomChrome(
             }
         }
         LiquidTabBar(activeTab, backdrop, gravity, pagePosition, animate, onTab)
+        }
     }
 }
 
@@ -200,7 +205,7 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, gravity: androi
 
     val glass = pageBackdrop != null
     val colors = MaterialTheme.colors
-    val bubble = LocalStyleSettings.current.visual.pillColor?.let(::Color)
+    val bubble = if (style.artworkPalette) LocalDecorativeAccent.current else style.pillColor?.let(::Color)
     val dark = !colors.isLight
     val shape = RoundedCornerShape(percent = 50)
     val decorative = LocalDecorativeAccent.current
@@ -264,8 +269,9 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, gravity: androi
                     effects = {
                         val pressure = motion.pressProgress
                         padding = maxOf(padding, 18.dp.toPx())
-                        if (pressure > .001f) lens((10.dp * pressure).toPx(), (14.dp * pressure).toPx(),
-                            depthEffect = true, chromaticAberration = style.dispersion > 0 && !style.efficientGlass)
+                        val curvature = .22f + .78f * pressure
+                        if (!style.efficientGlass) lens((10.dp * curvature).toPx(), (14.dp * curvature).toPx(),
+                            depthEffect = true, chromaticAberration = style.dispersion > 0)
                         if (!style.efficientGlass) {
                             val down = gravity.value * (style.gravityPower.coerceIn(0, 100) / 60f)
                             val speed = motion.impulse * if (direction == LayoutDirection.Ltr) 1f else -1f
@@ -287,6 +293,15 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, gravity: androi
                             alpha = if (bubble == null) .105f - .045f * pressure else .21f + .05f * pressure)
                         if (!style.efficientGlass) {
                             val g = gravity.value
+                            // A narrow meniscus stretches toward the next segment as the lens crosses its border.
+                            val drift = (motion.value - kotlin.math.round(motion.value)) * 2f
+                            if (kotlin.math.abs(drift) > .01f) {
+                                val side = if (direction == LayoutDirection.Ltr) drift else -drift
+                                val centre = center + Offset(side * size.width * .5f, 0f)
+                                val bridge = (bubble ?: decorative).copy(alpha = .14f * kotlin.math.abs(drift))
+                                drawRect(Brush.radialGradient(listOf(bridge, Color.Transparent), centre,
+                                    radius = (size.height * .86f).coerceAtLeast(1f)))
+                            }
                             val light = Offset(.52f + g.x * .42f, .72f + g.y * .42f) * size.minDimension
                             drawRoundRect(Brush.linearGradient(
                                 listOf(Color.White.copy(alpha = .39f + .34f * pressure), Color.Transparent,
@@ -348,12 +363,14 @@ private fun MiniPlayerFrame(backdrop: Backdrop?, gravity: androidx.compose.runti
     val colors = MaterialTheme.colors
     val base = colors.surface
     val tint = base.copy(alpha = if (colors.isLight) .56f else .66f)
-    val edge = if (colors.isLight) Color.Black.copy(alpha = .12f) else Color.White.copy(alpha = .16f)
     val style = LocalStyleSettings.current.visual
+    val edge = if (style.artworkPalette) LocalDecorativeAccent.current.copy(alpha = .40f)
+        else if (colors.isLight) Color.Black.copy(alpha = .12f) else Color.White.copy(alpha = .16f)
     val material = if (backdrop == null) Modifier.glassMaterial(shape, LocalStyleSettings.current.material, 1f, LocalPageLayers.current) else Modifier.drawBackdrop(
         backdrop = backdrop, shape = { shape },
         effects = {
-            sceneBloom(); vibrancy(); blur(4.dp.toPx()); lens(20.dp.toPx(), 24.dp.toPx())
+            if (!style.efficientGlass) sceneBloom()
+            vibrancy(); blur(4.dp.toPx()); lens(20.dp.toPx(), 24.dp.toPx())
             if (!style.efficientGlass) prismaticRim(gravity.value * (style.gravityPower.coerceIn(0,100) / 60f), style.dispersion / 85f)
         },
         onDrawSurface = { drawRect(tint) },

@@ -29,31 +29,36 @@ import kotlin.math.roundToInt
     var open by rememberSaveable { mutableStateOf(false) }
     var unmuted by rememberSaveable { mutableFloatStateOf(1f) }
     val client = model.playback
-    PlayerToolButton(Glyph.Volume, stringResource(R.string.player_tool_volume), stringResource(R.string.app_volume),
+    PlayerToolButton(Glyph.Volume, stringResource(R.string.player_tool_volume), stringResource(R.string.player_tool_volume),
         ink, ink.copy(alpha = .74f), { open = true }, Modifier.testTag("volume-speed"))
     if (!open) return
-    val volume = now.volume
-    val speed = now.speed
+    val level = rememberPlaybackControl(now.volume, client::volume)
+    val rateControl = rememberPlaybackControl(now.speed, client::speed)
+    val volume = level.visible
+    val speed = rateControl.visible
     fun speedText(value: Float) = value.toString().removeSuffix(".0") + "×"
     GlassAlert({ open = false }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 ScriptText(stringResource(R.string.app_volume) + "  " + (volume * 100).roundToInt() + "%", Modifier.weight(1f))
                 TextButton({
-                    if (volume == 0f) client.volume(unmuted)
-                    else { unmuted = volume; client.volume(0f) }
+                    if (volume == 0f) level.finish(unmuted)
+                    else { unmuted = volume; level.finish(0f) }
                 }) { ScriptText(stringResource(if (volume == 0f) R.string.unmute_app else R.string.mute_app)) }
             }
-            Slider(volume, { if (it > 0f) unmuted = it; client.volume(it) }, Modifier.testTag("player-volume"))
+            Slider(volume, { if (it > 0f) unmuted = it; level.move(it) }, Modifier.testTag("player-volume"),
+                onValueChangeFinished = { level.finish() })
             Row(verticalAlignment = Alignment.CenterVertically) {
                 GlyphIcon(Glyph.Speed)
                 ScriptText(stringResource(R.string.speed_setting) + "  " + speedText(speed), Modifier.padding(10.dp))
             }
-            Slider(speed, { client.speed((it * 20).roundToInt() / 20f) },
-                Modifier.testTag("player-speed"), valueRange = .5f..2f, steps = 29)
+            Slider(speed, { rateControl.move((it * 20).roundToInt() / 20f) },
+                Modifier.testTag("player-speed"), valueRange = .5f..2f, steps = 29,
+                onValueChangeFinished = { rateControl.finish() })
             LazyRow { items(listOf(.5f,.75f,1f,1.25f,1.5f,1.75f,2f)) { rate ->
-                ChoicePill(speedText(rate), rate == speed, { client.speed(rate) })
+                ChoicePill(speedText(rate), rate == speed, { rateControl.finish(rate) })
             } }
+            PlaybackTools(model, now.song)
         }
     }, confirmButton = { PillAction({ open = false }) { ScriptText(stringResource(R.string.done)) } })
 }

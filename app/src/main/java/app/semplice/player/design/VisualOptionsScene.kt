@@ -75,7 +75,7 @@ internal fun VisualOptionsScene(model: MainViewModel, settings: AppSettings, bot
             item { PageChoices(selectedPage) { selectedPage = it } }
             item { PageWallpaper(model, settings, selectedPage) }
             item { TextOverrides(model, settings, selectedPage) }
-            if (selectedPage == app.semplice.player.data.StylePage.QUEUE) item { ValueSlider(stringResource(R.string.queue_opacity), style.queueOpacity, 0..100, "%",
+            if (!style.globalWallpaper && selectedPage == app.semplice.player.data.StylePage.QUEUE) item { ValueSlider(stringResource(R.string.queue_opacity), style.queueOpacity, 0..100, "%",
                 { value -> model.editVisual { it.copy(queueOpacity = value) } }, "queue-opacity") }
         }
         if (section == SettingsPage.CARDS) {
@@ -125,10 +125,13 @@ internal fun VisualOptionsScene(model: MainViewModel, settings: AppSettings, bot
             item { SwitchRow(stringResource(R.string.round_cover), null, style.roundCover, true, "round_cover") { enabled ->
                 model.editVisual { it.copy(roundCover = enabled) }
             } }
-            item { SwitchRow(stringResource(R.string.artwork_palette), null, style.artworkPalette, true, "artwork_palette") { enabled ->
+            item { SwitchRow(stringResource(R.string.artwork_palette), stringResource(R.string.epsilon_palette_hint),
+                style.artworkPalette, true, "artwork_palette") { enabled ->
                 model.editVisual { it.copy(artworkPalette = enabled) }
             } }
-            item { SwitchRow(stringResource(R.string.icon_only), null, style.iconOnly, true, "icon_only") { enabled ->
+            item { SwitchRow(stringResource(R.string.icon_only), null,
+                style.iconOnly || style.playerLayout == app.semplice.player.data.PlayerLayout.MINIMAL,
+                style.playerLayout != app.semplice.player.data.PlayerLayout.MINIMAL, "icon_only") { enabled ->
                 model.editVisual { it.copy(iconOnly = enabled) }
             } }
             item { SwitchRow(stringResource(R.string.scroll_thumb), null, style.showScrollThumb, true, "scroll_thumb") { enabled ->
@@ -181,7 +184,7 @@ private fun FontOptions(model: MainViewModel, slot: FontSlot, selected: String) 
     }
     val choices = when (slot) {
         FontSlot.ENGLISH -> listOf("inter" to "Inter", "crimson" to "Crimson Text")
-        FontSlot.CHINESE -> listOf("notoSans" to "Noto Sans SC", "notoSerif" to "Noto Serif SC")
+        FontSlot.CHINESE -> listOf("lxgw" to "霞鹜文楷")
         FontSlot.NUMBERS -> listOf("script" to "Dancing Script", "inter" to "Inter", "crimson" to "Crimson Text")
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -210,7 +213,9 @@ internal fun CatalogFontChoice(model: MainViewModel, font: app.semplice.player.d
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     val name = font.digest + ".font"
-    ChoicePill(font.label + if (busy) " …" else "", selected == name, {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val available = remember(name, busy) { app.semplice.player.data.fontFile(context, name)?.isFile == true }
+    ChoicePill(font.label + when { busy -> " …"; available -> ""; else -> " ↓" }, selected == name, {
         if (!busy) { busy = true; scope.launch {
             try { model.themeImages.installFont(font, apply) }
             catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
@@ -336,9 +341,10 @@ internal fun PresetSample(model: MainViewModel, style: ThemeAppearance, dark: Bo
         accent = style.accent, lightBackground = style.lightBackground, darkBackground = style.darkBackground,
         font = style.font, fontPercent = style.fontPercent, corners = style.corners, visual = style.visual) }
     SempliceTheme(sample, normalSystemBars = false) {
-        val background = sample.background(if (dark) ThemePack.DARK else ThemePack.LIGHT)
+        val background = sample.background(if (dark) ThemePack.DARK else ThemePack.LIGHT, app.semplice.player.data.StylePage.SONGS)
         val layers = rememberWallpaperLayers(background, setOfNotNull(sample.material, style.visual.cards.material, style.visual.history?.material))
-        CompositionLocalProvider(LocalWallpaperLayers provides layers) {
+        CompositionLocalProvider(LocalWallpaperLayers provides layers,
+            LocalStylePage provides app.semplice.player.data.StylePage.SONGS) {
             Box(modifier.height(if (small) 126.dp else 232.dp).clip(RoundedCornerShape(14.dp))) {
                 Wallpaper(model.themeImages, background, dark, Modifier.matchParentSize().then(layers.source()), posterOnly = true)
                 Column(Modifier.fillMaxSize().padding(if (small) 7.dp else 14.dp),
