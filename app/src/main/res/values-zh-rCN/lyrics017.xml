@@ -32,7 +32,7 @@
     <string name="desktop_hide">应用前台时隐藏</string>
     <string name="desktop_one">单行</string>
     <string name="desktop_two">双行</string>
-    <string name="desktop_bilingual_hint">使用已有译文。长按歌词页语言按钮可查找或更换译文。</string>
+    <string name="desktop_bilingual_hint">使用已有译文。可在「歌词 → 歌名与歌词语言」中查找或更换译文。</string>
     <string name="desktop_sans">无衬线</string>
     <string name="desktop_serif">衬线</string>
     <string name="desktop_mono">等宽</string>

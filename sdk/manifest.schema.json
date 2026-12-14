@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/hair-0/Semplice/v1.0.0/sdk/manifest.schema.json",
+  "title": "Semplice plug-in manifest for API 1.0.0",
+  "type": "object",
+  "required": ["id", "name", "version", "author", "description", "apiVersion", "capabilities", "permissions"],
+  "additionalProperties": false,
+  "properties": {
+    "id": {"$ref": "#/$defs/id"},
+    "name": {"$ref": "#/$defs/label"},
+    "nameEn": {"$ref": "#/$defs/label"},
+    "author": {"$ref": "#/$defs/label"},
+    "description": {"$ref": "#/$defs/description"},
+    "descriptionEn": {"$ref": "#/$defs/description"},
+    "version": {"type": "string", "pattern": "^(?:0|[1-9][0-9]{0,8})(?:\\.(?:0|[1-9][0-9]{0,8})){2}$"},
+    "apiVersion": {"enum": ["1.0.0", "^1.0.0"]},
+    "entry": {"allOf": [{"$ref": "#/$defs/path"}, {"pattern": "\\.js$"}], "default": "index.js"},
+    "icon": {"allOf": [{"$ref": "#/$defs/path"}, {"pattern": "\\.(png|jpg|jpeg|webp)$"}]},
+    "capabilities": {
+      "type": "array", "uniqueItems": true, "minItems": 1, "maxItems": 64,
+      "items": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9._-]{0,63}$"}
+    },
+    "permissions": {
+      "type": "array", "uniqueItems": true,
+      "items": {"enum": ["network", "storage", "player", "library", "lyrics", "downloads", "ai", "statistics", "events"]}
+    },
+    "domains": {
+      "type": "array", "uniqueItems": true, "maxItems": 128, "default": [],
+      "items": {
+        "type": "string",
+        "maxLength": 255,
+        "pattern": "^(?:\\*\\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]{1,62}$"
+      }
+    },
+    "dependencies": {
+      "type": "object", "maxProperties": 32, "propertyNames": {"$ref": "#/$defs/id"},
+      "additionalProperties": {"type": "string", "pattern": "^\\^?(?:0|[1-9][0-9]{0,8})(?:\\.(?:0|[1-9][0-9]{0,8})){2}$"},
+      "default": {}
+    }
+  },
+  "$defs": {
+    "id": {"type": "string", "maxLength": 96, "pattern": "^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$"},
+    "label": {"type": "string", "minLength": 1, "maxLength": 120, "pattern": "^(?!.*[\\u0000-\\u001f\\u007f-\\u009f\\u202a-\\u202e\\u2066-\\u2069])(?=.*\\S)"},
+    "description": {"type": "string", "minLength": 1, "maxLength": 1000, "pattern": "^(?!.*[\\u0000-\\u001f\\u007f-\\u009f\\u202a-\\u202e\\u2066-\\u2069])(?=.*\\S)"},
+    "path": {"type": "string", "maxLength": 192, "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,95}(?:/[A-Za-z0-9_][A-Za-z0-9._-]{0,95}){0,7}$"}
+  }
+}

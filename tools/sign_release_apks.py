@@ -39,7 +39,7 @@ def sign_release(args):
     if set(inputs) != {"universal", *ABIS} or len(versions) != 1:
         raise ValueError("Expected one universal APK and all four ABI APKs of the same version")
     version, version_code = versions.pop()
-    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-(?:beta|gamma|delta|epsilon))?", version):
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-(?:beta|gamma|delta|epsilon|zeta))?", version):
         raise ValueError(f"Unexpected release version {version}")
 
     destination = args.output or Path("build/deliverables") / f"v{version}"
@@ -52,6 +52,10 @@ def sign_release(args):
         checksums = {}
         for abi, source in sorted(inputs.items(), key=lambda item: item[0] != "universal"):
             with ZipFile(source) as apk:
+                if any(name.lower().endswith((".js", ".mjs", ".qbc")) or
+                       name.startswith("assets/plugins/") or name == "assets/example-source.json"
+                       for name in apk.namelist()):
+                    raise ValueError(f"Player must not bundle plugin payloads or demos: {source.name}")
                 libraries = {name for name in apk.namelist() if re.fullmatch(r"lib/[^/]+/[^/]+\.so", name)}
             if abi == "universal":
                 universal_libraries = libraries
@@ -60,7 +64,7 @@ def sign_release(args):
             elif libraries != {name for name in universal_libraries if name.startswith(f"lib/{abi}/")}:
                 raise ValueError(f"{abi} APK does not match the corresponding universal native libraries")
 
-            name = f"Semplice-v{version}-{abi}.apk" if version.endswith("-epsilon") else f"Semplice-{version}{'' if abi == 'universal' else '-' + abi}.apk"
+            name = f"Semplice-v{version}-{abi}.apk" if version.endswith(("-epsilon", "-zeta")) else f"Semplice-{version}{'' if abi == 'universal' else '-' + abi}.apk"
             aligned, signed = stage / "aligned.apk", stage / name
             run(zipalign, "-f", "-P", "16", "4", source, aligned)
             run(apksigner, "sign", "--ks", args.keystore, "--ks-type", "PKCS12",

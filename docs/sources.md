@@ -1,10 +1,10 @@
 # Semplice 静态音源格式 v1
 
-这是 0.1.0 的历史格式。0.2.0 起保留旧目录数据，但不再导入、搜索或下载这些清单。新版的内置 B 站插件使用单独的接口，不会重新启用静态清单。
+这是 0.1.0 的历史格式。0.2.0 起保留旧目录数据，但不再导入、搜索或下载这些清单。当前插件请使用 [JavaScript 开发指南](../sdk/README.md)。
 
 音源是 UTF-8 JSON 文档。可以保存到本机，也可以放在能直接返回 JSON 的 HTTPS 静态托管站，无需运行搜索 API。搜索在设备上按标题、艺人匹配，只有用户导入 HTTPS 清单或点击下载时才发出网络请求。
 
-历史示例见 [example-source.json](../app/src/main/assets/example-source.json)。音频由 triangelx 创作，在 Wikimedia Commons 以 CC0 发布。 [文件和许可](https://commons.wikimedia.org/wiki/File:Emotional_piano.wav)
+历史示例见 [example-source.json](../app/src/androidTest/assets/example-source.json)。音频由 triangelx 创作，在 Wikimedia Commons 以 CC0 发布。 [文件和许可](https://commons.wikimedia.org/wiki/File:Emotional_piano.wav)
 
 ~~~json
 {

@@ -32,7 +32,7 @@
     <string name="desktop_hide">Hide while Semplice is visible</string>
     <string name="desktop_one">One line</string>
     <string name="desktop_two">Two lines</string>
-    <string name="desktop_bilingual_hint">Show existing translations. Hold the language button on the lyrics page for more options.</string>
+    <string name="desktop_bilingual_hint">Show saved translations. To find or change a translation, open Lyrics → Title and lyric language.</string>
     <string name="desktop_sans">Sans serif</string>
     <string name="desktop_serif">Serif</string>
     <string name="desktop_mono">Monospace</string>

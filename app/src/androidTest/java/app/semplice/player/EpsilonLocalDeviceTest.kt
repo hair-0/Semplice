@@ -7,7 +7,10 @@ import android.widget.RemoteViews
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semplice.player.design.readPersonalIcon
-import app.semplice.player.playback.StudyDictionary
+import app.semplice.player.playback.LyricLayers
+import app.semplice.player.playback.removeRetiredLyricIndex
+import app.semplice.player.playback.storedLyricExtras
+import app.semplice.player.playback.saveLyricExtras
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -19,7 +22,6 @@ import app.semplice.player.playback.MixProcessor
 import app.semplice.player.playback.SpectrumRenderers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
-import java.util.zip.GZIPOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -90,26 +92,29 @@ class EpsilonLocalDeviceTest {
 
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
-    @Test fun dictionaryReplacementIsAtomicAndKeepsOldOfflineReadings() = runBlocking(Dispatchers.IO) {
-        val root = File(context.cacheDir,"lyric-cards").apply { mkdirs() }
-        val dir = File.createTempFile("epsilon", ".dict", root)
+    @Test fun retiredIndexesAreCleanedWithoutTouchingOriginalsOrSavedLyrics() {
+        val dir = File.createTempFile("lyric-", ".test", context.cacheDir)
         check(dir.delete() && dir.mkdir())
         val sandbox = object : ContextWrapper(context) {
             override fun getNoBackupFilesDir() = dir
         }
+        val prefs = context.getSharedPreferences(dir.name, 0)
         try {
-            val fixture = File(dir, "data.gz")
-            val uri = androidx.core.content.FileProvider.getUriForFile(context,context.packageName + ".lyriccards",fixture)
-            GZIPOutputStream(fixture.outputStream()).use { it.write("朝\tあさ\t早晨\n".encodeToByteArray()) }
-            assertEquals(1,StudyDictionary.import(sandbox,uri))
-            assertEquals("早晨",StudyDictionary.lookup(sandbox,"朝")?.meaning)
-            assertEquals("あさ",StudyDictionary.readings(sandbox,mapOf(0 to "朝"))[0]?.kana)
-            fixture.writeText("No valid entries")
-            assertTrue(runCatching { StudyDictionary.import(sandbox,uri) }.isFailure)
-            assertEquals("早晨",StudyDictionary.lookup(sandbox,"朝")?.meaning)
-            StudyDictionary.remove(sandbox)
-            assertNull(StudyDictionary.lookup(sandbox,"朝"))
-        } finally { dir.deleteRecursively() }
+            val source = File(dir, "original.tsv").apply { writeText("example") }
+            listOf("study.sqlite", "study.tmp").forEach { File(dir, it).writeText("test") }
+            prefs.edit().putString("lines:a", """{"0":{"source":"朝","kana":"あさ","starred":true}}""")
+                .putBoolean("kana", true).apply()
+            repeat(2) { removeRetiredLyricIndex(sandbox) }
+            assertEquals(listOf(source), dir.listFiles()?.toList())
+            val extras = storedLyricExtras(prefs, "a")
+            assertTrue(LyricLayers.load(prefs).kana)
+            assertEquals("あさ", extras.getValue(0).kana)
+            assertTrue(saveLyricExtras(prefs, "a", extras))
+            assertFalse(prefs.getString("lines:a", null)!!.contains("starred"))
+        } finally {
+            context.deleteSharedPreferences(dir.name)
+            dir.deleteRecursively()
+        }
     }
 
     @Test fun pinnedIconHonorsInputFormatAndMinimumEdge() {

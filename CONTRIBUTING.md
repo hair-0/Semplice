@@ -4,7 +4,7 @@
 
 ## 开发环境
 
-按 [README 的构建步骤](README.md#构建) 准备 JDK 17 和 Android SDK。在单独分支上完成一项改动。调试签名和发布签名不同，建议在单独的模拟器上测试。
+按 [构建说明](docs/build.md) 准备 JDK 17 和 Android SDK。在单独分支上完成一项改动。调试签名和发布签名不同，建议在单独的模拟器上测试。
 
 ~~~sh
 ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebugAndroidTest
@@ -16,6 +16,15 @@ git diff --check
 - UI 同时提供英文和简体中文。请附截图、系统版本、导航模式和缩放比例。大屏、窄屏、深色模式及减少动效也应可操作。
 - 插件测试默认使用离线数据。发起真实网络请求、下载或提交给模型之前，先核对发送内容和授权。不同音源的结果应分别报告。
 - 涉及安全问题请查看 [安全反馈说明](SECURITY.md)。提交前删除个人曲库、签名文件、令牌、服务密钥和未脱敏日志。
+
+## 编写插件
+
+[JavaScript 开发指南](sdk/README.md)涵盖文件格式、API、权限和可导入示例。使用独立 ID，更新时提高插件版本，明确说明联网域名和发送的数据。先在测试设备上验证首次导入、拒绝授权、更新和回退。播放器仓库只接收宿主、SDK 和演示代码。
+
+```sh
+node sdk/test.mjs
+python3 sdk/test_pack.py
+```
 
 ## 提交说明
 

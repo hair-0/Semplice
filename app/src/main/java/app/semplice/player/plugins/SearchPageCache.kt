@@ -28,7 +28,7 @@ internal fun retryAfterMillis(header: String?, wallTime: Long = System.currentTi
 internal class SearchPageCache(private val saved: SavedSearchPages? = null,
     internal val now: () -> Long = { System.nanoTime() / 1_000_000L }) {
     constructor(clock: () -> Long) : this(null, clock)
-    private data class Cached(val page: PluginSearchPage, val at: Long, val owner: String, val parent: YoutubeCursor?)
+    private data class Cached(val page: PluginSearchPage, val at: Long, val owner: String, val parent: SearchCursor?)
     @Volatile var revision = 0L
         private set
     private val recent = LinkedHashMap<Pair<String, Int>, Cached>(16, 0.75f, true)
@@ -36,7 +36,7 @@ internal class SearchPageCache(private val saved: SavedSearchPages? = null,
     private val mutable = MutableStateFlow<SearchCooldown?>(null)
     val cooldown = mutable.asStateFlow()
 
-    private fun cached(key: Pair<String, Int>, maxAge: Long, parent: YoutubeCursor?): PluginSearchPage? = synchronized(recent) {
+    private fun cached(key: Pair<String, Int>, maxAge: Long, parent: SearchCursor?): PluginSearchPage? = synchronized(recent) {
         recent[key]?.takeIf { it.parent === parent && now() - it.at < maxAge }?.page
     }
 
@@ -52,7 +52,7 @@ internal class SearchPageCache(private val saved: SavedSearchPages? = null,
     }
 
     suspend fun search(keyword: String, page: Int, owner: String = keyword, epoch: Long = revision,
-        parent: YoutubeCursor? = null, fetch: suspend () -> PluginSearchPage): PluginSearchPage {
+        parent: SearchCursor? = null, fetch: suspend () -> PluginSearchPage): PluginSearchPage {
         val key = searchKey(keyword) to page
         cached(key, 300_000L, parent)?.let { return it }
         return gate.withLock {
@@ -77,7 +77,9 @@ internal class SearchPageCache(private val saved: SavedSearchPages? = null,
                 if (failure?.issue == PluginIssue.VERIFY || failure?.issue == PluginIssue.LIMIT) {
                     failure.retryAfterMs?.takeIf { it > 0 }?.let { mutable.value = SearchCooldown(now() + it, failure.issue) }
                 } else if (failure != null && failure.issue != PluginIssue.NETWORK) throw e
-                cached(key, 86_400_000L, parent)?.takeIf { it.results.isNotEmpty() }?.let { old -> old.copy(stale = true, nextPage = old.nextPage.takeIf { old.youtubeCursor == null }) }
+                cached(key, 86_400_000L, parent)?.takeIf { it.results.isNotEmpty() }?.let { old ->
+                    old.copy(stale = true, nextPage = old.nextPage.takeIf { old.cursor == null })
+                }
                     ?: (if (page == 1 && revision == epoch) preview(owner) else null) ?: throw e
             }
         }

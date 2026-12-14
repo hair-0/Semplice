@@ -1,4 +1,5 @@
 package app.semplice.player.ai
+import app.semplice.player.AiApplied
 
 import android.app.Application
 import android.net.Uri
@@ -95,7 +96,7 @@ internal class ChangeJournal(private val model: MainViewModel) {
             // A journal error must never make the UI retry a write that has already succeeded.
             try {
                 val next = snapshot(id, title, kind)
-                val saved = audit.saved.takeIf { outcome == MainViewModel.AiApplied.FILE }
+                val saved = audit.saved.takeIf { outcome == AiApplied.FILE }
                 if (old == next && saved == null) return@withContext
                 val payload = packChange(UndoPayload(old, describe(next), saved))
                 val assigned = meter.options.value.assignments[kind]
@@ -195,7 +196,7 @@ internal class ChangeJournal(private val model: MainViewModel) {
                 if (saved != null) {
                     val track = requireNotNull(model.library.track(id))
                     val verified = restored[id]?.takeIf { it.first == saved.writtenHash }?.second ?: saved.writtenHash
-                    suspend fun revert(grant: MainViewModel.WriteGrant?) = model.writeMetadata(id,
+                    suspend fun revert(grant: app.semplice.player.WriteGrant?) = model.writeMetadata(id,
                         old.tags ?: track.tags(), grant?.uri, grant == null, false, textFields = emptySet(),
                         expectedUri = requireNotNull(old.uri), revert = saved.copy(writtenHash = verified))
                     var result = revert(null)

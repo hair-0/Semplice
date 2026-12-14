@@ -1,7 +1,5 @@
 <resources>
     <string name="independent_language_hint">歌名与歌词可分别选择主副语言。已保存的译文离线也能使用。</string>
-    <string name="language_english_text">英语</string>
-    <string name="language_korean_text">韩语</string>
     <string name="language_default">全局默认</string>
     <string name="language_one">当前歌曲</string>
     <string name="language_title_2">副歌名</string>

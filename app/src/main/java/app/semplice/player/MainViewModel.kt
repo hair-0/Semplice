@@ -83,42 +83,56 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-class MainViewModel(app: Application) : AndroidViewModel(app) {
+internal class MainViewModel(app: Application) : AndroidViewModel(app), ExtensionHost {
+    override val applicationContext = app
+    override val storage by lazy { ExtensionStorage(app.sempliceGraph.db) }
+    override suspend fun createReviewedPlaylist(name: String, preview: List<Track>) {
+        graph.db.withTransaction {
+            val ids = preview.map { it.id }
+            val current = library.availableByIds(ids)
+            check(current.size == ids.size && preview.all { current[it.id] == it })
+            val target = library.createPlaylist(name)
+            graph.db.library().addPlaylistEntries(ids.mapIndexed { index, id -> app.semplice.player.library.PlaylistEntry(target, id, index) })
+            changeJournal.playlist(target, name, ids)
+        }
+    }
+    internal fun resetAppearance() = runAction { graph.themeImages.resetAppearance() }
+    internal fun setLocalModule(module: DiscoverModule, enabled: Boolean) = runAction {
+        graph.settings.setLocalModule(module, enabled)
+        if (!enabled && module == DiscoverModule.BATCH) workflow.pause()
+    }
     private val graph = app.sempliceGraph
-    val library = graph.library
-    val covers = graph.covers
-    internal val biliArtwork = graph.biliArtwork
+    override val library = graph.library
+    override val covers = graph.covers
+    override val biliArtwork = graph.biliArtwork
     internal val themeImages = graph.themeImages
-    internal val lyrics = graph.lyrics
+    override val lyrics = graph.lyrics
     private val lyricChanges = MutableStateFlow(0)
     internal val lyricRevision = lyricChanges.asStateFlow()
     val playback = PlaybackClient(app)
     internal val updates = graph.updates
     internal val diagnostics = graph.diagnostics
     internal val effects = graph.effects
-    internal val musicInfo = graph.musicInfo
-    internal fun setInfoEnabled(value: Boolean) = runAction { graph.settings.setInfoEnabled(value) }
-    internal fun allowInfoNetwork(value: Boolean) = runAction { graph.settings.setInfoNetwork(value) }
-    internal fun clearInfoCache() = runAction { musicInfo.clear(); showMessage(R.string.info_cleared) }
-    internal val aiTools = graph.aiTools
-    internal val changeJournal by lazy { ChangeJournal(this) }
-    internal val aiEnabled = aiTools.profiles.enabled
-    internal val workflow by lazy { WorkflowRunner(this, graph.db, graph.settings, viewModelScope) }
-    internal fun setAiEnabled(enabled: Boolean) = runAction { aiTools.profiles.setEnabled(enabled) }
-    internal fun recordingDetails(id: String) = graph.db.organizing().recordingDetails(id)
-
-    internal data class WriteGrant(val uri: Uri? = null)
-    internal enum class AiApplied { LOCAL, FILE, LOCAL_ONLY }
-    @kotlinx.serialization.Serializable
-    internal data class CoverTarget(val id: String, val uri: String?, val revision: Long, val artwork: String?)
+    override val musicInfo = graph.musicInfo
+    override fun setInfoEnabled(value: Boolean) = runAction { graph.settings.setInfoEnabled(value) }
+    override fun allowInfoNetwork(value: Boolean) = runAction { graph.settings.setInfoNetwork(value) }
+    override fun clearInfoCache() = runAction { musicInfo.clear(); showMessage(R.string.info_cleared) }
+    override val aiTools = graph.aiTools
+    override val changeJournal by lazy { ChangeJournal(this) }
+    internal val scripts = graph.scripts
+    override val aiEnabled = scripts.store.installed.map { plugins -> plugins.any { it.enabled && it.manifest.id == "ai-library" && "ai" in it.permissions } }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    override val workflow by lazy { WorkflowRunner(this, storage, graph.settings, viewModelScope) }
+    override fun setAiEnabled(enabled: Boolean) = runAction { aiTools.profiles.setEnabled(enabled) }
+    override fun recordingDetails(id: String) = graph.db.organizing().recordingDetails(id)
 
     /** Capture before opening a picker or matching images. Never use the currently playing ID on return. */
-    internal suspend fun coverTarget(id: String): CoverTarget {
+    override suspend fun coverTarget(id: String): CoverTarget {
         val revision = covers.version(id)
         if (id.startsWith("playlist-cover:") || id.startsWith("artist-cover:"))
             return CoverTarget(id, null, revision, null)
@@ -126,9 +140,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return CoverTarget(id, track.uri, revision, fileTags.pictureStamp(track))
     }
 
-    internal suspend fun savePickedCover(target: CoverTarget, image: ByteArray, write: Boolean,
-        authorize: suspend (MetadataResult) -> WriteGrant?, automatic: Boolean = false,
-        validate: suspend () -> Unit = {}): AiApplied = covers.editCover(target.id) {
+    override suspend fun savePickedCover(target: CoverTarget, image: ByteArray, write: Boolean,
+        authorize: suspend (MetadataResult) -> WriteGrant?, automatic: Boolean,
+        validate: suspend () -> Unit): AiApplied = covers.editCover(target.id) {
         suspend fun checkedTrack(): Track {
             validate()
             val track = library.track(target.id)?.takeIf { it.available && it.uri == target.uri }
@@ -171,10 +185,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (write) AiApplied.LOCAL_ONLY else AiApplied.LOCAL
     }
 
-    internal suspend fun applyAiChange(original: Track, candidate: MusicCandidate, writeBack: Boolean = false,
-        authorize: suspend (MetadataResult) -> WriteGrant? = { null },
-        coverBytes: suspend (String) -> ByteArray = aiTools::cover, textFields: Set<String>? = null,
-        validate: suspend () -> Unit = {}, replacement: CoverTarget? = null): AiApplied {
+    override suspend fun applyAiChange(original: Track, candidate: MusicCandidate, writeBack: Boolean,
+        authorize: suspend (MetadataResult) -> WriteGrant?,
+        coverBytes: (suspend (String) -> ByteArray)?, textFields: Set<String>?,
+        validate: suspend () -> Unit, replacement: CoverTarget?): AiApplied {
         if (!aiEnabled.value) throw AiFailure(AiIssue.DISABLED)
         val current = library.availableByIds(listOf(original.id))[original.id] ?: throw AiFailure(AiIssue.CHANGED)
         if (original.title != current.title || original.artist != current.artist ||
@@ -199,7 +213,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (replacement != null && (replacement.id != current.id || replacement.uri != current.uri))
                     throw AiFailure(AiIssue.CHANGED)
                 val target = replacement ?: coverTarget(current.id)
-                val image = coverBytes(change.release)
+                val image = coverBytes?.invoke(change.release) ?: aiTools.cover(change.release)
                 savePickedCover(target, image, writeBack, authorize, automatic = replacement == null) {
                     if (!aiEnabled.value) throw AiFailure(AiIssue.DISABLED)
                     validate()
@@ -236,14 +250,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
     internal val fileTags = graph.fileTags
-    val settings = graph.settings.settings.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
+    override val settings = graph.settings.settings.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
     val favorites = library.favorites.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
     val playlists = library.playlists.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val history = graph.history.recent.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-    val pluginDownloads = graph.downloads.pluginTasks.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-    internal val youtube = graph.youtube
-    internal val youtubeBrowser = SourceBrowser(graph.youtube, viewModelScope, graph.youtubePacer, ::biliAction)
-    internal fun rememberYoutubeQuery(query: String) = storeSearch("youtube", app.semplice.player.plugins.searchKey(query), query.trim())
+    override val pluginDownloads = graph.downloads.pluginTasks.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    override val youtube = graph.youtube
+    override val youtubeBrowser = SourceBrowser(graph.youtube, viewModelScope, graph.youtubePacer, ::biliAction)
+    override fun rememberYoutubeQuery(query: String) = storeSearch("youtube", app.semplice.player.plugins.searchKey(query), query.trim())
     internal fun setYoutubeEnabled(value: Boolean) = runAction {
         graph.settings.setYoutubeEnabled(value)
         if (!value) {
@@ -251,24 +265,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             graph.downloads.stopPluginTasks("plugin:youtube")
         }
     }
-    internal val biliBrowser = SourceBrowser(graph.bilibili, viewModelScope, graph.biliPacer, ::biliAction)
-    internal val pendingBiliInput = MutableStateFlow<String?>(null)
+    override val biliBrowser = SourceBrowser(graph.bilibili, viewModelScope, graph.biliPacer, ::biliAction)
+    override val pendingBiliInput = MutableStateFlow<String?>(null)
     internal val sharedBiliLink = MutableStateFlow<String?>(null)
-    internal val searchHistoryCount = graph.db.organizing().searchHistoryCount()
+    override val searchHistoryCount = graph.db.organizing().searchHistoryCount()
     internal val downloadHistoryCount = graph.db.downloads().historyCount()
     internal val coverPublications = graph.db.organizing().coverPublications()
     internal val downloadCovers = DownloadCovers(app)
     internal fun repairDownloadCovers(rows: List<app.semplice.player.downloads.CoverCandidate>) = runAction {
         downloadCovers.enqueue(rows)
     }
-    internal fun searchHistory(source: String) = graph.db.organizing().searchHistory(source)
-    internal suspend fun clearSearchHistory() {
+    override fun searchHistory(source: String) = graph.db.organizing().searchHistory(source)
+    override suspend fun clearSearchHistory() {
         graph.biliPacer.forget()
         graph.youtubePacer.forget()
         graph.db.organizing().clearSearchHistory()
     }
     internal fun clearDownloadHistory() = runAction { graph.downloads.clearHistory() }
-    internal fun searchBilibili(input: String) {
+    override fun searchBilibili(input: String) {
         biliBrowser.search(input)
         val parsed = runCatching { parseBiliQuery(input) }.getOrNull() ?: return
         val (key, label) = when (parsed) {
@@ -284,7 +298,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             dao.pruneSearches(provider)
         }
     }
-    internal fun deleteSearchHistory(provider: String, keys: Set<String>) = runAction {
+    override fun deleteSearchHistory(provider: String, keys: Set<String>) = runAction {
         if (provider == BILI_ID) graph.biliPacer.forget(keys.filter { it.startsWith("query:") }.mapTo(hashSetOf()) { it.removePrefix("query:") })
         if (provider == YOUTUBE_ID) graph.youtubePacer.forget(keys)
         graph.db.organizing().deleteSearches(provider, keys.toList())
@@ -314,7 +328,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     internal fun tracks(selection: TrackSelection) = rootTrackLists[selection] ?: library.tracks(selection)
-    internal fun groups(filter: TrackFilter) = rootGroups.getValue(filter)
+    override fun groups(filter: TrackFilter) = rootGroups.getValue(filter)
 
     private suspend fun playableItem(track: Track): androidx.media3.common.MediaItem {
         val remote = app.semplice.player.plugins.onlineMediaId(track.id) ?: return track.asMediaItem()
@@ -322,7 +336,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return (local ?: track).asMediaItem()
     }
 
-    fun play(track: Track, selection: TrackSelection? = null) {
+    override fun play(track: Track, selection: TrackSelection?) {
         startPlayback?.cancel()
         startPlayback = runAction(R.string.failed_playback) {
             val rows = selection?.let { library.queueTracks(it) }.orEmpty()
@@ -352,7 +366,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         else messageBus.trySend(if (next) R.string.play_next_added else R.string.queue_added)
     }
 
-    internal fun biliAction(track: PluginTrack, action: BiliAction) {
+    override fun biliAction(track: PluginTrack, action: BiliAction) {
         if (action == BiliAction.PLAY) {
             startPlayback?.cancel()
             startPlayback = runAction(R.string.failed_playback) {
@@ -440,15 +454,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (playback.now.value.song?.entryId != song.entryId) throw AiFailure(AiIssue.CHANGED)
         }
         val saved = changeJournal.record(song.id, song.title, "LYRICS", "Editor") {
-            lyrics.saveDraft(song.id, draft, baseline)
+            lyrics.saveDraft(song.id, draft, baseline, localOnly = song.id.startsWith("plugin:"))
         }
         if (!saved) showMessage(R.string.lyrics_app_only)
         lyricChanges.value++
     }
 
-    internal suspend fun findTrackLyrics(track: Track): List<LyricLine>? = findTrackLyricMatch(track)?.lines
+    override suspend fun findTrackLyrics(track: Track): List<LyricLine>? = findTrackLyricMatch(track)?.lines
 
-    internal suspend fun directLyricMatch(track: Track): MatchedLyrics? {
+    override suspend fun directLyricMatch(track: Track): MatchedLyrics? {
         val prefs = graph.settings.settings.first()
         if (!prefs.lyricsEnabled) return null
         val sources = app.semplice.player.plugins.LyricSource.entries.filter { it.name !in prefs.hiddenLyricSources }
@@ -459,7 +473,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return lines.takeIf { it.isNotEmpty() }?.let { MatchedLyrics(it, match.verified) }
     }
 
-    internal suspend fun findTrackLyricMatch(track: Track): MatchedLyrics? = aiTools.enabledCall {
+    override suspend fun findTrackLyricMatch(track: Track): MatchedLyrics? = aiTools.enabledCall {
         val prefs = graph.settings.settings.first()
         val sources = app.semplice.player.plugins.LyricSource.entries.filter { it.name !in prefs.hiddenLyricSources }
         if (!prefs.lyricsEnabled || sources.isEmpty()) return@enabledCall null
@@ -480,8 +494,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         lines.takeIf { it.isNotEmpty() }?.let { MatchedLyrics(it, verifiedIdentity && result.verified) }
     }
 
-    internal suspend fun saveTrackDraft(id: String, lines: List<LyricLine>, baseline: app.semplice.player.playback.LyricBaseline? = null,
-        localOnly: Boolean = false): Boolean {
+    override suspend fun saveTrackDraft(id: String, lines: List<LyricLine>, baseline: app.semplice.player.playback.LyricBaseline?,
+        localOnly: Boolean): Boolean {
         check(library.track(id)?.available == true)
         val portable = changeJournal.record(id, library.track(id)?.title.orEmpty(), "LYRICS", "Lyrics") {
             lyrics.saveDraft(id, lines, baseline, localOnly)
@@ -491,7 +505,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return portable
     }
 
-    internal suspend fun transcribeTrack(track: Track, destination: String) = aiTools.transcribe(getApplication<Application>(), track, destination)
+    override suspend fun transcribeTrack(track: Track, destination: String) = aiTools.transcribe(getApplication<Application>(), track, destination)
 
     internal suspend fun transcribePlaying(song: QueueSong, destination: String): List<LyricLine> {
         if (playback.now.value.song?.entryId != song.entryId) throw AiFailure(AiIssue.CHANGED)
@@ -670,9 +684,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun chooseTheme(value: ThemePack, systemDark: Boolean) = runAction { graph.settings.chooseTheme(value, systemDark) }
     fun bindTheme(slot: SystemThemeSlot, value: ThemePack) = runAction { graph.settings.bindTheme(slot, value) }
     fun setAccent(value: AccentMode) = runAction { graph.settings.setAccent(value) }
-    internal val languages = graph.languages
-    internal suspend fun publishedLyrics(id: String, title: String, source: List<LyricLine>,
-        track: Track? = null): PublishedResult {
+    override val languages = graph.languages
+    override suspend fun publishedLyrics(id: String, title: String, source: List<LyricLine>,
+        track: Track?): PublishedResult {
         val prefs = graph.settings.settings.first()
         if (!prefs.lyricsEnabled) return PublishedResult(disabled = true)
         val allowed = LyricSource.entries.filter { it.name !in prefs.hiddenLyricSources }
@@ -686,7 +700,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return result.copy(candidates = result.candidates.filter { it.source.name !in latest.hiddenLyricSources })
     }
 
-    internal suspend fun applyPublishedTranslation(id: String, title: String, source: List<LyricLine>,
+    override suspend fun applyPublishedTranslation(id: String, title: String, source: List<LyricLine>,
         existing: List<String>, candidate: PublishedTranslation, replace: Set<Int>): List<String> {
         val prefs = graph.settings.settings.first()
         if (!prefs.lyricsEnabled || candidate.references.values.any { it.name in prefs.hiddenLyricSources }) throw AiFailure(AiIssue.DISABLED)
@@ -703,8 +717,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return merged
     }
 
-    internal suspend fun translateSong(id: String, title: String, target: TextLanguage, destination: String,
-        includeTitle: Boolean, original: List<LyricLine>, existing: List<String>, includeLyrics: Boolean = true) {
+    override suspend fun translateSong(id: String, title: String, target: TextLanguage, destination: String,
+        includeTitle: Boolean, original: List<LyricLine>, existing: List<String>, includeLyrics: Boolean) {
         val document = library.grantedTreeDocument(id)
         val sheet = lyrics.load(id, document)
         val values = if (includeLyrics) languages.equivalents(id, title, sheet.lines, target) else emptyList()
@@ -732,7 +746,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    internal suspend fun exportSongLanguage(id: String, title: String, mode: app.semplice.player.playback.SongTextMode, out: Uri? = null): Boolean {
+    override suspend fun exportSongLanguage(id: String, title: String, mode: app.semplice.player.playback.SongTextMode, out: Uri?): Boolean {
         val source = lyrics.load(id, library.grantedTreeDocument(id))
         val visible = languages.sheet(id, title, source, mode)
         val sourceTag = app.semplice.player.playback.sourceLyricsTag(source.lines)
@@ -748,17 +762,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return lyrics.exportVersion(id, rows, suffix, languages.title(id, title, mode), out)
     }
 
-    internal val lyricLookup = graph.lyricLookup
-    internal suspend fun applyDirectLyrics(id: String, text: String) {
+    override val lyricLookup = graph.lyricLookup
+    override suspend fun applyDirectLyrics(id: String, text: String) {
         check(graph.settings.settings.first().lyricsEnabled)
         check(library.track(id)?.available == true || playback.now.value.song?.id == id)
         if (!lyrics.saveText(id, text)) showMessage(R.string.lyrics_app_only)
         lyricChanges.value++
     }
-    internal fun editVisual(change: (VisualStyle) -> VisualStyle) = runAction { themeImages.editVisual(change) }
+    override fun editVisual(change: (VisualStyle) -> VisualStyle) = runAction { themeImages.editVisual(change) }
     internal fun importSprite(uris: List<Uri>) = runAction(R.string.pixel_failed) { themeImages.importSprite(uris) }
     internal fun importFont(slot: FontSlot, uri: Uri) = runAction(R.string.font_failed) { themeImages.importFont(slot, uri) }
-    internal fun setLyricSource(source: String, enabled: Boolean) = runAction { graph.settings.setLyricSource(source, enabled) }
+    override fun setLyricSource(source: String, enabled: Boolean) = runAction { graph.settings.setLyricSource(source, enabled) }
     internal fun setLyricsEnabled(value: Boolean) = runAction { graph.settings.setLyricsEnabled(value) }
     internal fun setQueueNumbers(value: Boolean) = runAction { graph.settings.setQueueNumbers(value) }
     internal fun setLongPress(value: Boolean) = runAction { graph.settings.setLongPress(value) }
@@ -837,7 +851,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     internal fun changeCover(id: String, uri: Uri?) = runAction(R.string.cover_failed) {
         covers.editCover(id) { if (uri == null) covers.clearOverride(id) else covers.setOverride(id, uri) }
     }
-    fun showMessage(message: Int) { messageBus.trySend(message) }
+    override fun showMessage(message: Int) { messageBus.trySend(message) }
     fun onAudioPermissionResult(granted: Boolean) {
         runAction { library.refreshNow() }
         runAction { graph.settings.recordAudioPermission(granted) }

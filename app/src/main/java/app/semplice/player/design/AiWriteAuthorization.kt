@@ -11,24 +11,24 @@ import app.semplice.player.MainViewModel
 import app.semplice.player.MetadataResult
 import kotlinx.coroutines.CompletableDeferred
 
-private class PendingWrite { var awaiting: CompletableDeferred<MainViewModel.WriteGrant?>? = null }
+private class PendingWrite { var awaiting: CompletableDeferred<app.semplice.player.WriteGrant?>? = null }
 
 @Composable
-internal fun rememberAiWriteAuthorization(): suspend (MetadataResult) -> MainViewModel.WriteGrant? {
+internal fun rememberAiWriteAuthorization(): suspend (MetadataResult) -> app.semplice.player.WriteGrant? {
     val pending = remember { PendingWrite() }
     androidx.compose.runtime.DisposableEffect(pending) {
         onDispose { pending.awaiting?.complete(null) }
     }
     val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
-        pending.awaiting?.complete(if (it.resultCode == Activity.RESULT_OK) MainViewModel.WriteGrant() else null)
+        pending.awaiting?.complete(if (it.resultCode == Activity.RESULT_OK) app.semplice.player.WriteGrant() else null)
     }
     val document = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         pending.awaiting?.complete(it.data?.data?.takeIf { _ -> it.resultCode == Activity.RESULT_OK }
-            ?.let { uri -> MainViewModel.WriteGrant(uri) })
+            ?.let { uri -> app.semplice.player.WriteGrant(uri) })
     }
     return { request ->
         check(pending.awaiting == null)
-        val answer = CompletableDeferred<MainViewModel.WriteGrant?>()
+        val answer = CompletableDeferred<app.semplice.player.WriteGrant?>()
         pending.awaiting = answer
         try {
             when (request) {

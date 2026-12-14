@@ -95,10 +95,14 @@ class EpsilonShowcaseTest {
         paint.color=Color.WHITE
         paint.textSize=44f
         paint.typeface=context.resources.getFont(R.font.crimsontext)
-        canvas.drawText(titles[n],54f,610f,paint)
+        // Keep the first sleeve's type inside the circular record label.
+        if (n == 0) paint.textAlign = Paint.Align.CENTER
+        val labelLeft = if (n == 0) 360f else 54f
+        val baseline = if (n == 0) 554f else 610f
+        canvas.drawText(titles[n],labelLeft,baseline,paint)
         paint.textSize=19f
         paint.letterSpacing=.17f
-        canvas.drawText(artists[n].uppercase(),56f,655f,paint)
+        canvas.drawText(artists[n].uppercase(),labelLeft,baseline + 45f,paint)
         return ByteArrayOutputStream().use { stream ->
             image.compress(Bitmap.CompressFormat.JPEG,96,stream)
             image.recycle()
@@ -123,8 +127,15 @@ class EpsilonShowcaseTest {
         return data.array()
     }
 
-    private fun ready(tag: String) = ui.waitUntil(90000) { ui.onAllNodesWithTag(tag).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() }
+    private fun visible(tag: String) = ui.onAllNodesWithTag(tag, useUnmergedTree = true)
+        .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+    private fun ready(tag: String) = ui.waitUntil(100_000) { visible(tag) }
     private fun click(tag: String) { ready(tag); ui.onNodeWithTag(tag).performClick() }
+    private fun navigateBack() {
+        val activity = ui.activity
+        ui.runOnUiThread { activity.onBackPressedDispatcher.onBackPressed() }
+        ui.waitForIdle()
+    }
     private fun capture(name: String) {
         ui.waitForIdle()
         Thread.sleep(2500)
@@ -154,82 +165,204 @@ class EpsilonShowcaseTest {
             check(screenshot.compress(Bitmap.CompressFormat.PNG,100,it))
         }
         screenshot.recycle()
+        android.util.Log.i("SempliceShowcase","Saved $name")
+    }
+
+    /** Only a disposable test device may stage signed packages and the permissionless SDK example. */
+    private fun recordPlugins(ids: Set<String>) {
+        val host = graph.scripts
+        val store = host.store
+        val testDir = context.filesDir.resolve("test-plugins")
+        val fixtures = testDir.listFiles().orEmpty().filter { it.isFile &&
+            (it.extension == "zip" || it.name in setOf("example.js", "hello-semplice.js")) }
+            .sortedBy { it.name }
+        require(fixtures.isNotEmpty()) { "Stage plugin ZIP files or hello-semplice.js under files/test-plugins/" }
+        val installed = linkedSetOf<String>()
+        try {
+            for (file in fixtures) {
+                runBlocking(Dispatchers.IO) {
+                    require(file.length() in 1..8L * 1024 * 1024)
+                    val preview = store.preview(file.readBytes())
+                    val m = preview.manifest
+                    require(preview.signed || m.id == "example.hello-semplice" && m.permissions.isEmpty())
+                    android.util.Log.i("SempliceShowcase","Validating ${m.id}")
+                    store.install(preview, m.permissions.toSet(), host.engine::validate)
+                    installed += m.id
+                }
+            }
+            require(installed.containsAll(ids)) { "Missing requested demo packages: ${ids - installed}" }
+            val selected = ids.ifEmpty { installed }
+            ready("discover-list")
+            ui.waitUntil(100_000) { !visible("discover-import") }
+            if (ids.isEmpty()) capture("plugin-list")
+            for (id in selected) {
+                android.util.Log.i("SempliceShowcase","Opening $id")
+                ready("discover-list")
+                val tag = "discover-$id"
+                ui.onNodeWithTag("discover-list").performScrollToNode(hasTestTag(tag))
+                click(tag)
+                val loading = "plugin-page-$id"
+                val done = "plugin-ready-$id"
+                ui.waitUntil(100_000) { visible(loading) || visible(done) }
+                ui.waitUntil(100_000) { visible(done) && !visible(loading) || visible("plugin-message") }
+                check(visible(done) && !visible(loading)) { "Plugin $id failed to render" }
+                capture("plugin-$id")
+                navigateBack()
+                ready("discover-plugins")
+            }
+        } finally {
+            runBlocking(Dispatchers.IO) {
+                installed.toList().asReversed().forEach { store.remove(it, clearData = true) }
+            }
+        }
+    }
+
+    private fun recordEmptyHost() {
+        ready("discover-import")
+        capture("explore")
+        click("tab-Settings")
+        ready("settings-root")
+        capture("settings")
+        ui.onNodeWithTag("settings-root").performScrollToNode(hasTestTag("settings-open-PLUGINS"))
+        click("settings-open-PLUGINS")
+        ready("settings-PLUGINS")
+        ready("plugin-import")
+        capture("plugin-manager")
     }
 
     @Test fun recordScreens() {
-        assumeTrue(InstrumentationRegistry.getArguments().getString("showcase")=="true")
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue(args.getString("showcase")=="true")
+        val demoIds = args.getString("pluginIds").orEmpty().split(',').map { it.trim() }
+            .filter { it.isNotEmpty() }.toSet()
+        val pluginsOnly = args.getString("pluginsOnly") == "true" || demoIds.isNotEmpty()
+        val withPlugins = pluginsOnly || args.getString("pluginShowcase") == "true"
+        if (withPlugins) {
+            require("Emulator" in android.os.Build.MODEL || "sdk" in android.os.Build.PRODUCT) {
+                "Stage showcase packages only on a disposable Android emulator"
+            }
+        }
+        runBlocking(Dispatchers.IO) {
+            graph.scripts.store.awaitReady()
+            require(graph.scripts.store.installed.value.isEmpty()) { "Use a clean demo AVD without plugins" }
+            require(graph.db.library().indexRows().all { it.title in titles }) { "Use a clean demo AVD" }
+        }
+        // Exercise the empty state independently from the optional audio fixtures.
+        if (args.getString("emptyHost") == "true") {
+            ready("song-list")
+            click("tab-Search")
+            recordEmptyHost()
+            return
+        }
+        if (pluginsOnly) {
+            ready("song-list")
+            click("tab-Search")
+            ready("discover-import")
+            recordPlugins(demoIds)
+            return
+        }
+        // Focused navigation regression also works on renderers with unreliable
+        // PixelCopy. Only request a screenshot after the assertions have passed.
+        val libraryOnly = args.getString("libraryOnly") == "true"
         ready("song-list")
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val future = ui.runOnIdle { MediaController.Builder(context,token).buildAsync() }
-        val controller = future.get(90, TimeUnit.SECONDS)
-        val rows = runBlocking(Dispatchers.IO) {
-            val resolver = context.contentResolver
-            val existing = graph.db.library().indexRows()
-            require(existing.all { it.title in titles }) { "Use a clean demo AVD" }
-            val tracks = titles.mapIndexed { i,title ->
-                existing.firstOrNull { it.title==title } ?: run {
-                    val audio = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-                    val uri = checkNotNull(resolver.insert(audio,ContentValues().apply {
-                        put(MediaStore.Audio.Media.DISPLAY_NAME,title+".wav")
-                        put(MediaStore.Audio.Media.RELATIVE_PATH,"Music/SempliceDemo/")
-                        put(MediaStore.Audio.Media.MIME_TYPE,"audio/wav")
-                        put(MediaStore.Audio.Media.IS_PENDING,1)
-                    }))
-                    checkNotNull(resolver.openOutputStream(uri)).use { out ->
-                        if (i==2) instrumentation.context.assets.open("audio/cc0-emotional-piano.wav").use { it.copyTo(out) }
-                        else out.write(arpeggio(i))
+        try {
+            val controller = future.get(90, TimeUnit.SECONDS)
+            val rows = runBlocking(Dispatchers.IO) {
+                val resolver = context.contentResolver
+                val existing = graph.db.library().indexRows()
+                val tracks = titles.mapIndexed { i,title ->
+                    existing.firstOrNull { it.title==title } ?: run {
+                        val audio = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                        val uri = checkNotNull(resolver.insert(audio,ContentValues().apply {
+                            put(MediaStore.Audio.Media.DISPLAY_NAME,title+".wav")
+                            put(MediaStore.Audio.Media.RELATIVE_PATH,"Music/SempliceDemo/")
+                            put(MediaStore.Audio.Media.MIME_TYPE,"audio/wav")
+                            put(MediaStore.Audio.Media.IS_PENDING,1)
+                        }))
+                        checkNotNull(resolver.openOutputStream(uri)).use { out ->
+                            if (i==2) instrumentation.context.assets.open("audio/cc0-emotional-piano.wav").use { it.copyTo(out) }
+                            else out.write(arpeggio(i))
+                        }
+                        resolver.update(uri,ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING,0) },null,null)
+                        graph.library.indexPublished(uri)
+                        val key = "media:"+MediaStore.getVolumeName(uri)+":"+uri.lastPathSegment
+                        graph.covers.setOverride(key,cover(i))
+                        checkNotNull(graph.library.saveMetadata(key,TrackTags(title,artists[i],title)))
                     }
-                    resolver.update(uri,ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING,0) },null,null)
-                    graph.library.indexPublished(uri)
-                    val key = "media:"+MediaStore.getVolumeName(uri)+":"+uri.lastPathSegment
-                    graph.covers.setOverride(key,cover(i))
-                    checkNotNull(graph.library.saveMetadata(key,TrackTags(title,artists[i],title)))
+                }
+                val song = tracks.first()
+                val jp = listOf("青い窓に映る","街は星の海","夜風を追いかけて","光の向こうへ","今日の最後の色","また朝に会おう")
+                val cn = listOf("映在蓝色窗上的","是城市的星海","追着夜风奔跑","去往光的彼方","今天最后的色彩","我们清晨再见")
+                val latin = listOf("Aoi mado ni utsuru","Machi wa hoshi no umi","Yokaze o oikakete","Hikari no mukō e","Kyō no saigo no iro","Mata asa ni aō")
+                graph.lyrics.saveDraft(song.id,jp.mapIndexed { i,text ->
+                    LyricLine(i*9000L,text,cn[i],vocals=Vocals(roman=VocalLayer(latin[i])))
+                })
+                graph.languages.choose(song.id,SongTextMode(bilingual=true))
+                LyricLayers(roman=true).save(context.lyricLayerPreferences())
+                graph.settings.setLibraryOrder(LibraryCategory.entries,default=LibraryCategory.ALBUMS)
+                graph.settings.editVisual { it.copy(coverPresentation=CoverPresentation.VINYL,gridLibrary=setOf("ALBUMS")) }
+                if (!graph.db.library().isFavorite(song.id)) graph.library.toggleFavorite(song.id)
+                tracks
+            }
+            ui.runOnIdle {
+                controller.setMediaItems(rows.map { it.asMediaItem() },0,29000L)
+                controller.prepare()
+                controller.pause()
+            }
+            ready("open-full-player")
+            ui.waitUntil(90000) {
+                ui.runOnUiThread {
+                    check(controller.playerError == null) { "Cannot play the demo recording: ${controller.playerError}" }
+                    controller.playbackState == androidx.media3.common.Player.STATE_READY
                 }
             }
-            val song = tracks.first()
-            val jp = listOf("青い窓に映る","街は星の海","夜風を追いかけて","光の向こうへ","今日の最後の色","また朝に会おう")
-            val cn = listOf("映在蓝色窗上的","是城市的星海","追着夜风奔跑","去往光的彼方","今天最后的色彩","我们清晨再见")
-            val latin = listOf("Aoi mado ni utsuru","Machi wa hoshi no umi","Yokaze o oikakete","Hikari no mukō e","Kyō no saigo no iro","Mata asa ni aō")
-            graph.lyrics.saveDraft(song.id,jp.mapIndexed { i,text ->
-                LyricLine(i*9000L,text,cn[i],vocals=Vocals(roman=VocalLayer(latin[i])))
-            })
-            graph.languages.choose(song.id,SongTextMode(bilingual=true))
-            StudyDisplay(roman=true).save(context.getSharedPreferences("lyric-study",0))
-            graph.settings.setLibraryOrder(LibraryCategory.entries,default=LibraryCategory.ALBUMS)
-            graph.settings.editVisual { it.copy(coverPresentation=CoverPresentation.VINYL,gridLibrary=setOf("ALBUMS")) }
-            if (!graph.db.library().isFavorite(song.id)) graph.library.toggleFavorite(song.id)
-            tracks
-        }
-        ui.runOnIdle {
-            controller.setMediaItems(rows.map { it.asMediaItem() },0,29000L)
-            controller.prepare()
-            controller.pause()
-        }
-        ready("open-full-player")
-        ui.waitUntil(90000) {
-            ui.runOnUiThread {
-                check(controller.playerError == null) { "Cannot play the demo recording: ${controller.playerError}" }
-                controller.playbackState == androidx.media3.common.Player.STATE_READY
+            ui.waitUntil(90000) {
+                ui.onAllNodesWithText("triangelx",substring=true,useUnmergedTree=true)
+                    .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
             }
+            if (!libraryOnly) capture("songs")
+            click("open-full-player")
+            ready("player-cover")
+            if (!libraryOnly) capture("player")
+            click("player-tab-lyrics")
+            ready("player-lyrics-lines")
+            if (!libraryOnly) capture("lyrics")
+            click("close-full-player")
+            ready("song-list")
+            ui.waitForIdle()
+            // Image decoding and Room collection may still be pending when the navigation is idle.
+            runBlocking(Dispatchers.IO) {
+                rows.take(6).forEach { checkNotNull(graph.covers.load(it, 448)) }
+            }
+            click("tab-Library")
+            ready("library-edit-tabs")
+            ui.waitUntil(90_000) {
+                ui.onAllNodesWithTag("album-cover", useUnmergedTree = true)
+                    .fetchSemanticsNodes(atLeastOneRootRequired = false).size >= 4
+            }
+            ui.waitUntil(90_000) {
+                ui.onAllNodesWithText("triangelx", substring = true, useUnmergedTree = true)
+                    .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
+            }
+            ui.onAllNodesWithTag("album-cover", useUnmergedTree = true)[0].assertIsDisplayed()
+            if (libraryOnly) android.util.Log.i("SempliceShowcase", "Album grid displayed after closing lyrics")
+            capture("library")
+            click("tab-Search")
+            ready("discover-plugins")
+            if (!libraryOnly) {
+                recordEmptyHost()
+                if (withPlugins) {
+                    navigateBack()
+                    ready("settings-root")
+                    click("tab-Search")
+                    ready("discover-import")
+                    recordPlugins(emptySet())
+                }
+            }
+        } finally {
+            ui.runOnIdle { MediaController.releaseFuture(future) }
         }
-        ui.waitUntil(90000) {
-            ui.onAllNodesWithText("triangelx",substring=true,useUnmergedTree=true)
-                .fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
-        }
-        capture("songs")
-        click("open-full-player")
-        ready("player-cover")
-        capture("player")
-        click("player-tab-lyrics")
-        ready("player-lyrics-lines")
-        capture("lyrics")
-        click("close-full-player")
-        click("tab-Library")
-        ready("library-edit-tabs")
-        capture("library")
-        click("tab-Search")
-        ready("discover-plugins")
-        capture("explore")
-        ui.runOnIdle { MediaController.releaseFuture(future) }
     }
 }

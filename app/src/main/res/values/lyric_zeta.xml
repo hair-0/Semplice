@@ -1,0 +1,12 @@
+<resources>
+    <string name="lyric_line_hint">Long press a line to repeat it, adjust timing or share a lyric card.</string>
+    <string name="lyric_line_actions">Lyric line</string>
+    <string name="lyric_lines_selected">%1$d of 8 selected</string>
+    <string name="lyric_line_continue">Continue</string>
+    <string name="lyric_no_lines">No matching lines</string>
+    <string name="lyric_cue_consent">Send these lines and their durations to your selected model? Charges may apply. Review the result before saving.</string>
+    <string name="lyric_cue_failed">Could not estimate word timings. Check your model and network, then try again.</string>
+    <string name="lyric_cue_changed">Could not save. Check that the song and lyrics still match.</string>
+    <string name="lyric_discard_cues">Remove estimated timing for this line</string>
+    <string name="eps_font_size">Text size</string>
+</resources>

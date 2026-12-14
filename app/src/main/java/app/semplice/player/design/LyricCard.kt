@@ -135,33 +135,39 @@ internal fun LyricCardDialog(id: String, title: String, artist: String, lines: L
         catch(e: CancellationException) { throw e }
         catch (_: Exception) { error=true }
     }
-    GlassAlert(back,title={ScriptText(stringResource(R.string.eps_share_card))},text={
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), horizontalAlignment=Alignment.CenterHorizontally) {
+    DetailPanel(stringResource(R.string.eps_share_card), back, footer = {
+        PillAction({
+            preview?.let { bitmap -> scope.launch {
+                try { shareCard(context, bitmap) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { error = true }
+            } }
+        }, enabled = preview != null) { ScriptText(stringResource(R.string.player_share)) }
+    }) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
             Box(Modifier.fillMaxWidth().height(204.dp),contentAlignment=Alignment.Center) {
                 preview?.let { Image(it.asImageBitmap(),null,Modifier.fillMaxHeight()) }
                 if (error) ScriptText(stringResource(R.string.action_failed))
             }
+            SectionHeader(stringResource(R.string.eps_template))
             FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                 listOf(R.string.eps_card_gradient,R.string.eps_card_cover,R.string.eps_card_blur,R.string.eps_card_glass,
                     R.string.eps_card_vinyl).forEachIndexed { i,label ->
                     if (art != null || i !in 1..2) ChoicePill(stringResource(label),style.theme==i,{style=style.copy(theme=i)})
                 }
             }
+            SectionHeader(stringResource(R.string.eps_shape))
             FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                 listOf("1∶1","4∶5","9∶16").forEachIndexed { i,k -> ChoicePill(k,style.ratio==i,{style=style.copy(ratio=i)}) }
             }
+            SectionHeader(stringResource(R.string.eps_font))
             FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                 listOf("Crimson Text","Inter","Dancing Script").forEachIndexed { i,k -> ChoicePill(k,style.font==i,{style=style.copy(font=i)}) }
             }
-            ValueSlider(stringResource(R.string.eps_font),style.size,30..96,"px",{style=style.copy(size=it)},"share-size")
+            ValueSlider(stringResource(R.string.eps_font_size),style.size,30..96,"px",{style=style.copy(size=it)},"share-size")
             if (lines.any { it.translation != null }) SwitchRow(stringResource(R.string.eps_translation),null,translation,true,"card-translation") {translation=it}
             SwitchRow(stringResource(R.string.eps_align),null,style.centered,true,"card-align") {style=style.copy(centered=it)}
             SwitchRow(stringResource(R.string.eps_signature),null,style.signature,true,"card-title") {style=style.copy(signature=it)}
         }
-    },confirmButton={PillAction({preview?.let { bitmap -> scope.launch {
-        try { shareCard(context,bitmap) }
-        catch(e: CancellationException) { throw e }
-        catch (_: Exception) { error=true }
-    }}},enabled=preview!=null) { ScriptText(stringResource(R.string.player_share)) }},
-        dismissButton={TextButton(back) { ScriptText(stringResource(R.string.cancel)) }})
+    }
 }

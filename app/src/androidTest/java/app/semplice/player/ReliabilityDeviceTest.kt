@@ -11,11 +11,6 @@ import app.semplice.player.design.bundledChineseFont
 import app.semplice.player.downloads.DownloadError
 import app.semplice.player.downloads.DownloadStage
 import app.semplice.player.downloads.DownloadTask
-import app.semplice.player.plugins.PublicSabr
-import app.semplice.player.plugins.PluginFailure
-import app.semplice.player.plugins.PluginIssue
-import app.semplice.player.plugins.YouTubeProvider
-import app.semplice.player.plugins.youtubeTrackId
 import app.semplice.player.playback.EffectSettings
 import java.io.File
 import java.util.zip.ZipEntry
@@ -24,14 +19,6 @@ import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -83,6 +70,8 @@ class ReliabilityDeviceTest {
                                 val manifest = org.json.JSONObject(input.bufferedReader().readText())
                                 manifest.put("version", 1)
                                 manifest.remove("effects")
+                                manifest.remove("associations")
+                                manifest.remove("userPreferences")
                                 dest.write(manifest.toString().toByteArray())
                             } else input.copyTo(dest)
                         }
@@ -186,71 +175,5 @@ class ReliabilityDeviceTest {
             val face = bundledChineseFont(context, key)
             assertSame(face, bundledChineseFont(context, key))
         }
-    }
-
-    @Test fun publicSabrResponseProducesTheOriginalOfflineAudioOnAndroid() = runBlocking(Dispatchers.IO) {
-        val id = "QaAudio0001"
-        val payload = instrumentation.context.assets.open("audio/qa-audio.ump").use { it.readBytes() }
-        val file = File(context.cacheDir, "youtube-audio/$id-140.m4a")
-        file.delete()
-        var requests = 0
-        val http = OkHttpClient.Builder().addInterceptor { chain ->
-            val request = chain.request()
-            check(request.method == "POST" && request.body!!.contentLength() > 0)
-            val reply = Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
-            when (++requests) {
-                1 -> {
-                    check(request.url.host == "fixture.googlevideo.com")
-                    reply.code(307).message("Temporary Redirect").header("Location", "https://relay.googlevideo.com/stream")
-                        .body("".toResponseBody()).build()
-                }
-                2 -> {
-                    check(request.url.host == "relay.googlevideo.com")
-                    reply.code(200).message("OK").header("Content-Type", "application/vnd.yt-ump")
-                        .body(payload.toResponseBody("application/vnd.yt-ump".toMediaType())).build()
-                }
-                else -> error("Unexpected request after cache handoff")
-            }
-        }.build()
-        val player = Json.parseToJsonElement("""{"streamingData":{"serverAbrStreamingUrl":"https://fixture.googlevideo.com/videoplayback",
-            "adaptiveFormats":[{"itag":140,"mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","bitrate":128000,"audioQuality":"AUDIO_QUALITY_MEDIUM","lastModified":"1","audioSampleRate":"44100","audioChannels":2,"approxDurationMs":"7000"}]},
-            "playerConfig":{"mediaCommonConfig":{"mediaUstreamerRequestConfig":{"videoPlaybackUstreamerConfig":"AA=="}}}}""").jsonObject
-        try {
-            val source = PublicSabr(context, graph.diagnostics, http)
-            // Software-only emulators can spend over 30 s starting Chromium on a cold system.
-            val timeoutMs = InstrumentationRegistry.getArguments().getString("sabrTestTimeoutMs")
-                ?.toLongOrNull()?.coerceIn(30_000L, 180_000L) ?: 30_000L
-            val received = withTimeout(timeoutMs) { source.audio(id, player, "1.0") }
-            assertEquals(2, requests)
-            val expected = instrumentation.context.assets.open("audio/qa.m4a").use { it.readBytes() }
-            assertArrayEquals(expected, requireNotNull(received.localAudio).readBytes())
-            assertEquals(file, source.audio(id, player, "1.0").localAudio)
-            assertEquals(2, requests)
-            val pluginId = requireNotNull(youtubeTrackId(id, id))
-            val offline = OkHttpClient.Builder().addInterceptor { error("Watch page requested for cached media") }.build()
-            assertEquals(file, YouTubeProvider({ true }, offline, source).resolveAudio(pluginId).localAudio)
-            val disabled = runCatching { YouTubeProvider({ false }, offline, source).resolveAudio(pluginId) }.exceptionOrNull()
-            assertEquals(PluginIssue.DISABLED, (disabled as PluginFailure).issue)
-            file.writeText("interrupted payload")
-            assertNull(source.cachedAudio(id))
-            for ((code, location, expectedIssue) in listOf(
-                Triple(308, "https://example.org/stream", PluginIssue.PROTOCOL),
-                Triple(403, "https://relay.googlevideo.com/stream", PluginIssue.RESTRICTED)
-            )) {
-                var attempts = 0
-                val reject = OkHttpClient.Builder().addInterceptor { chain ->
-                    val request = chain.request()
-                    check(++attempts == 1 && request.url.host == "fixture.googlevideo.com")
-                    Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message("Rejected")
-                        .header("Location", location).body("".toResponseBody()).build()
-                }.build()
-                val error = runCatching {
-                    withTimeout(timeoutMs) { PublicSabr(context, graph.diagnostics, reject).audio(id, player, "1.0") }
-                }.exceptionOrNull()
-                assertEquals(expectedIssue, (error as PluginFailure).issue)
-                assertEquals(1, attempts)
-                assertFalse(file.exists())
-            }
-        } finally { file.delete() }
     }
 }

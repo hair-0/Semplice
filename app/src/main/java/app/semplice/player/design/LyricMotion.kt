@@ -15,7 +15,9 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
-import app.semplice.player.playback.mergeStudy
+import app.semplice.player.playback.mergeLyricExtras
+import app.semplice.player.playback.lyricLayerPreferences
+import app.semplice.player.playback.PlaybackStatus
 import app.semplice.player.playback.VocalLayer
 import app.semplice.player.playback.lineEnd
 import androidx.compose.foundation.gestures.animateScrollBy
@@ -39,11 +41,9 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -71,13 +71,14 @@ private val effects = listOf(
 )
 
 @Composable
-internal fun LyricDisplayOptions(model: MainViewModel) {
+internal fun LyricDisplayOptions(model: MainViewModel, effectsOnly: Boolean = false) {
     val visual = LocalStyleSettings.current.visual
     val enabled = visual.lyricEffects
     Column(Modifier.fillMaxWidth()) {
-        ValueSlider(stringResource(R.string.lyric_translation_size), visual.translationScale, 60..100, "%",
-            { size -> model.editVisual { it.copy(translationScale = size) } }, "translation-size")
-        AppearanceHeading(stringResource(R.string.lyric_animation))
+        if (!effectsOnly) {
+            LyricTranslationSize(model)
+            AppearanceHeading(stringResource(R.string.lyric_animation))
+        }
         effects.forEach { (name, label) ->
             if (name != "DEPTH" || android.os.Build.VERSION.SDK_INT >= 31)
                 SwitchRow(stringResource(label), null, name in enabled, true, "lyric-effect-$name") { checked ->
@@ -100,6 +101,12 @@ internal fun LyricDisplayOptions(model: MainViewModel) {
 }
 
 @Composable
+internal fun LyricTranslationSize(model: MainViewModel) {
+    ValueSlider(stringResource(R.string.lyric_translation_size), LocalStyleSettings.current.visual.translationScale,
+        60..100, "%", { size -> model.editVisual { it.copy(translationScale = size) } }, "translation-size")
+}
+
+@Composable
 internal fun LyricPanel(model: MainViewModel, id: String, title: String, lyrics: LyricSheet,
     position: State<Long>, secondary: Color, accent: Color, pick: () -> Unit, seek: (Long) -> Unit) {
     if (lyrics.lines.isEmpty()) {
@@ -110,10 +117,10 @@ internal fun LyricPanel(model: MainViewModel, id: String, title: String, lyrics:
         }
         return
     }
-    val context = LocalContext.current
-    val study = remember(id) { StudyState(id, context) }
-    val display = study.display
-    val shown = remember(lyrics,study.saved) { mergeStudy(lyrics.lines,study.saved) }
+    val prefs = LocalContext.current.lyricLayerPreferences()
+    val lineState = remember(id, lyrics, prefs) { LyricLineState(id, prefs) }
+    val display = rememberLyricLayers(prefs)
+    val shown = remember(lyrics, lineState.saved) { mergeLyricExtras(lyrics.lines, lineState.saved) }
     val settings = LocalStyleSettings.current.visual
     val fx = if (miniMarqueeEnabled()) settings.lyricEffects else emptySet()
     val strength = settings.lyricMotionStrength.coerceIn(10, 100) / 100f
@@ -148,19 +155,29 @@ internal fun LyricPanel(model: MainViewModel, id: String, title: String, lyrics:
         onPreview(null)
         seek(time)
     }
-    if (study.selected >= 0) key(lyrics) { StudyDialog(model,title,lyrics,study,::jump) }
-    LaunchedEffect(study.loop, lyrics, id) {
-        val loop = study.loop
+    if (lineState.selected >= 0) key(lyrics, lineState.selected) {
+        LyricLineActions(model, title, shown, lineState)
+    }
+    if (lineState.loop >= 0) DisposableEffect(lineState) {
+        val entry = model.playback.now.value.song?.entryId
+        onDispose {
+            // Release the audition marker so normal fades resume after a loop.
+            if (PlaybackStatus.audition == entry) PlaybackStatus.audition = null
+        }
+    }
+    LaunchedEffect(lineState.loop, lyrics, id) {
+        val loop = lineState.loop
         if (loop < 0) return@LaunchedEffect
         val from = lyrics.lines.getOrNull(loop)?.timeMs
-        val until = from?.let { lineEnd(lyrics.lines,loop,model.playback.now.value.durationMs) }
-        if (from == null || until == null) { study.loop = -1; return@LaunchedEffect }
-        while (study.loop == loop && model.playback.now.value.song?.id == id) {
+        val entry = model.playback.now.value.song?.entryId
+        val until = from?.let { lineEnd(lyrics.lines, loop, model.playback.now.value.durationMs) }
+        if (entry == null || from == null || until == null) { lineState.loop = -1; return@LaunchedEffect }
+        while (lineState.loop == loop && model.playback.now.value.song?.entryId == entry) {
             delay(60)
-            if (study.loop != loop || model.playback.now.value.song?.id != id) break
+            if (lineState.loop != loop || model.playback.now.value.song?.entryId != entry) break
             if (!model.playback.now.value.showPause) continue
             val at = model.playback.positionMs()
-            if (at < from - 400 || at > until + 500) { study.loop = -1; break }
+            if (at < from - 400 || at > until + 500) { lineState.loop = -1; break }
             if (at >= until - minOf(75L,(until-from)/5)) { seek(from); delay(120) }
         }
     }
@@ -211,8 +228,8 @@ internal fun LyricPanel(model: MainViewModel, id: String, title: String, lyrics:
                 val depth = if ("DEPTH" in fx && distance > 1 && android.os.Build.VERSION.SDK_INT >= 31)
                     Modifier.blur((distance.coerceAtMost(4) * .55f * strength).dp) else Modifier
                 Column(Modifier.fillMaxWidth().combinedClickable(
-                    onClick = { if (line.timeMs == null) study.selected=index else { study.loop=-1; jump(line.timeMs) } },
-                    onLongClick = { study.selected=index })
+                    onClick = { if (line.timeMs == null) lineState.selected=index else { lineState.loop=-1; jump(line.timeMs) } },
+                    onLongClick = { lineState.selected=index })
                     .graphicsLayer {
                         this.alpha = alpha.value
                         scaleX = scale.value
@@ -265,7 +282,7 @@ internal fun LyricPanel(model: MainViewModel, id: String, title: String, lyrics:
         }
         preview?.let { time ->
             Column(Modifier.align(Alignment.CenterStart).width(side).heightIn(min = 48.dp)
-                .clickable { jump(time) }.testTag("lyric-preview"),
+                .clickable { lineState.loop = -1; jump(time) }.testTag("lyric-preview"),
                 verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                 ScriptText(formatTime(time), color = accent, fontSize = 11.sp, maxLines = 1)
                 Canvas(Modifier.fillMaxWidth().padding(start = 5.dp).height(4.dp)) {
@@ -274,10 +291,9 @@ internal fun LyricPanel(model: MainViewModel, id: String, title: String, lyrics:
                 }
             }
         }
-        GlyphButton(if (study.loop >= 0) Glyph.RepeatOne else Glyph.Book,
-            stringResource(if (study.loop >= 0) R.string.eps_unloop else R.string.eps_study),
-            { if (study.loop >= 0) study.loop = -1 else study.selected = active.coerceAtLeast(0) },
-            Modifier.align(Alignment.TopEnd).padding(top=102.dp).testTag("lyric-study"),tint=if (study.loop >= 0) accent else secondary)
+        if (lineState.loop >= 0) GlyphButton(Glyph.RepeatOne, stringResource(R.string.eps_unloop),
+            { lineState.loop = -1 }, Modifier.align(Alignment.TopEnd).padding(top = 102.dp)
+                .testTag("lyric-stop-loop"), tint = accent)
         Box(Modifier.align(Alignment.TopEnd).padding(top = 2.dp).testTag("lyric-zoom")) {
             // Only the visible pill is narrow. Both controls retain a full 48 dp touch target.
             Box(Modifier.align(Alignment.Center).size(30.dp, 88.dp)

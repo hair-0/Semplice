@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.layout.size
 import app.semplice.player.R
 import app.semplice.player.data.AppSettings
+import app.semplice.player.data.DiscoverModule
 import app.semplice.player.data.AccentMode
 import app.semplice.player.data.LauncherIconMode
 import app.semplice.player.data.SystemThemeSlot
@@ -107,7 +108,11 @@ internal fun SettingsScene(
     val language = AppLanguage.current()
     val uriHandler = LocalUriHandler.current
     val colors = MaterialTheme.colors
-    val aiEnabled by model.aiEnabled.collectAsStateWithLifecycle()
+    var reset by rememberSaveable { mutableStateOf(false) }
+    if (reset) GlassAlert({ reset = false }, title = { Text(stringResource(R.string.zeta_reset)) },
+        text = { Text(stringResource(R.string.zeta_reset_detail)) },
+        confirmButton = { PillAction({ reset = false; model.resetAppearance() }) { Text(stringResource(R.string.zeta_reset)) } },
+        dismissButton = { TextButton({ reset = false }) { Text(stringResource(R.string.cancel)) } })
 
     TopLine(stringResource(page?.title ?: R.string.settings), if (page == null) null else onBack)
     if (page == SettingsPage.PIXEL || page == SettingsPage.LIST_DENSITY || page == SettingsPage.LYRICS_STYLE || page == SettingsPage.DESKTOP) {
@@ -132,8 +137,10 @@ internal fun SettingsScene(
         return
     }
     if (page == SettingsPage.BACKUP || page == SettingsPage.STORAGE) { BackupAndStorage(model, bottom, page == SettingsPage.BACKUP); return }
+    if (page == SettingsPage.PLUGINS) { PluginManager(model, settings, bottom); return }
     if (page == SettingsPage.AI) {
-        AiSettingsScene(model, bottom)
+        if (DiscoverModule.AI in installedExtensions) extensionPanels.AiSettingsScene(model, bottom)
+        else EmptyScene(Glyph.Puzzle, stringResource(R.string.zeta_local))
         return
     }
     if (page == SettingsPage.UPDATE) {
@@ -262,20 +269,11 @@ internal fun SettingsScene(
                         settings.showDownloadsShortcut, true, "setting-download-shortcut", model::setDownloadsShortcut)
                     }
                 }
+                item {
+                    SettingRow(stringResource(R.string.zeta_reset), null, Glyph.Palette, "reset-appearance") { reset = true }
+                }
             }
-            SettingsPage.PLUGINS -> item {
-                InfoPluginSettings(model)
-                SwitchRow(stringResource(R.string.source_artist), null, settings.downloadAuthor, true, "download-author") { model.setDownloadMetadata(false, it) }
-                SwitchRow(stringResource(R.string.source_art), null, settings.downloadCover, true, "download-art") { model.setDownloadMetadata(true, it) }
-                SwitchRow(stringResource(R.string.youtube_name), stringResource(R.string.youtube_enable), settings.youtubeEnabled, true, "plugin-youtube", model::setYoutubeEnabled)
-                SwitchRow(stringResource(R.string.bili_name), stringResource(R.string.bili_description),
-                    settings.bilibiliEnabled, true, "setting-bilibili", model::setBilibiliEnabled)
-                SwitchRow(stringResource(R.string.online_lyrics), stringResource(R.string.online_lyrics_hint),
-                    settings.lyricsEnabled, true, "setting-online-lyrics", model::setLyricsEnabled)
-                SwitchRow(stringResource(R.string.ai_enabled), null, aiEnabled, true, "setting-ai-tools", model::setAiEnabled)
-                SettingRow(stringResource(R.string.ai_tools), stringResource(R.string.ai_entry_hint),
-                    Glyph.AudioAI, "settings-open-AI") { onOpen(SettingsPage.AI) }
-            }
+            SettingsPage.PLUGINS -> Unit
             SettingsPage.ABOUT -> item {
                 SettingRow(stringResource(R.string.version_name, BuildConfig.VERSION_NAME),
                     null, Glyph.Tag, "setting-version", onClick = null)
@@ -330,7 +328,7 @@ internal fun SettingRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         GlyphIcon(icon, tint = if (enabled) MaterialTheme.colors.onSurface else supportingColor(), size = 22.dp * LocalSectionScale.current)
-        Column(Modifier.weight(1f).padding(start = 16.dp, end = 12.dp)) {
+        Column(Modifier.weight(1f).padding(start = 16.dp, end = 12.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp)) {
             Text(title, style = MaterialTheme.typography.body1)
             if (detail != null) Text(detail, color = supportingColor(), style = MaterialTheme.typography.body2)
         }
@@ -368,7 +366,7 @@ private fun SettingsGroup(title: Int, content: @Composable () -> Unit) {
         Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { open = !open }.heightIn(min = 48.dp)
             .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(title), Modifier.weight(1f), color = MaterialTheme.colors.primary, style = MaterialTheme.typography.subtitle2)
+            Text(stringResource(title), Modifier.weight(1f), color = MaterialTheme.colors.primary, style = MaterialTheme.typography.subtitle1, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
             GlyphIcon(if (open) Glyph.Up else Glyph.Down, stringResource(if (open) R.string.collapse_section else R.string.expand_section), size = 18.dp)
         }
         if (open) content() else SettingsDivider()

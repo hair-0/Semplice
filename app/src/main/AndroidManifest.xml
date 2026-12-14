@@ -32,6 +32,10 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Semplice"
         android:usesCleartextTraffic="false">
+        <service
+            android:name=".script.EngineService"
+            android:exported="false"
+            android:isolatedProcess="true" />
         <activity
             android:name=".PlayerActivity"
             android:exported="false"
@@ -40,7 +44,7 @@
         <activity-alias
             android:name=".ShareBilibili"
             android:targetActivity=".PlayerActivity"
-            android:enabled="true"
+            android:enabled="false"
             android:exported="true"
             android:label="@string/app_name">
             <intent-filter>

@@ -31,9 +31,5 @@
     <string name="desktop_highlight">Playback highlight</string>
     <string name="desktop_highlight_hint">Highlight timed words when available, otherwise highlight the current line.</string>
     <string name="desktop_highlight_color">Highlight color</string>
-    <string name="workflow_confirm_translation">Translation needs your approval for this song.</string>
-    <string name="workflow_translation_prompt">Send only untranslated lines to %1$s? If title translation is enabled, the untranslated title is also sent. Other songs will ask separately.</string>
-    <string name="workflow_single_title">Translate this song (beta)</string>
-    <string name="translation_existing_only">Use only existing and online translations</string>
     <string name="translation_title_only">Send only this song title to %1$s for translation? The result will be cached locally.</string>
 </resources>

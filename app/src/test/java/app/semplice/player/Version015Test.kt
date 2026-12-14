@@ -44,35 +44,6 @@ class Version015Test {
         assertThrows(IllegalArgumentException::class.java) { timedText("<!DOCTYPE tt><tt/>") }
     }
 
-    @Test fun onlyRealRecognizedCuesAreAppliedAndRepeatedLinesRemainOrdered() {
-        val heard = transcriptionLyrics("""{"segments":[{"start":1.25,"text":"one line"},{"start":4,"text":"one line"}]}""")
-        assertEquals(listOf(1250L, null, 4000L), alignToRecording(listOf("One line!", "Different words", "One line!")
-            .map { LyricLine(null, it) }, heard).map { it.timeMs })
-        assertThrows(AiFailure::class.java) { formattedLyrics(heard, """{"segments":[{"start":0,"text":"wrong"}]}""") }
-    }
-
-    @Test fun publicAudioRequiresARealAudioFormatAndAnAllowedHost() {
-        val reply = Json.parseToJsonElement("""{"streamingData":{"adaptiveFormats":[
-          {"mimeType":"audio/mp4","url":"https://r1.googlevideo.com/videoplayback","drmFamilies":[]},
-          {"mimeType":"audio/mp4","url":"https://r1.googlevideo.com/protected","drmFamilies":["widevine"]},
-          {"mimeType":"audio/mp4","url":"https://googlevideo.com.example.org/a"},
-          {"mimeType":"video/mp4","url":"https://r1.googlevideo.com/video"}]}}""").jsonObject
-        assertEquals(listOf("r1.googlevideo.com"), audioUrls(reply).map { it.host })
-        assertEquals(emptyList<Any>(), audioUrls(JsonObject(emptyMap())))
-        val parsed = embeddedYoutubeObject("""var ytInitialData = {"title":"braces } inside"};""", "ytInitialData")
-        assertEquals("braces } inside", parsed?.get("title")?.jsonPrimitive?.content)
-    }
-
-    @Test fun defaultUnprocessedStereoAudioLeadsSurroundDubAndProcessedVariants() {
-        val reply = Json.parseToJsonElement("""{"streamingData":{"adaptiveFormats":[
-          {"mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","audioChannels":6,"bitrate":390000,"url":"https://r1.googlevideo.com/surround"},
-          {"mimeType":"audio/mp4","audioChannels":2,"bitrate":192000,"isDrc":true,"url":"https://r1.googlevideo.com/drc"},
-          {"mimeType":"audio/mp4","audioChannels":2,"bitrate":128000,"url":"https://r1.googlevideo.com/stereo"},
-          {"mimeType":"audio/mp4","audioChannels":2,"bitrate":256000,"audioTrack":{"audioIsDefault":false},"url":"https://r1.googlevideo.com/dub"}
-        ]}}""").jsonObject
-        assertEquals(listOf("/stereo", "/drc", "/surround", "/dub"), audioUrls(reply).map { it.encodedPath })
-    }
-
     @Test fun ambiguousRecordingsAreNeverAutomaticallyWritten() {
         val track = Track("song", "content://fixture/1", title = "01 Artist - Name.mp3", durationMs = 150000)
         fun item(album: String) = TrackTags("Name", "Artist", album).let { MusicCandidate(it, 150010, "https://example.org", AiChange.Metadata(it)) }

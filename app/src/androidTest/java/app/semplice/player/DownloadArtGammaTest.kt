@@ -14,17 +14,12 @@ import app.semplice.player.downloads.SharedAudio
 import app.semplice.player.library.CoverCache
 import app.semplice.player.library.Track
 import app.semplice.player.library.tags
-import app.semplice.player.plugins.BiliArtwork
 import app.semplice.player.sources.AudioType
 import com.kyant.taglib.TagLib
 import java.io.ByteArrayOutputStream
 import java.util.UUID
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -104,63 +99,34 @@ class DownloadArtGammaTest {
         }
     }
 
-    @Test fun legacyDownloadNeedsConfirmationAndDoubleChecksExistingAndSupersededFiles(): Unit = runBlocking {
+    @Test fun uninstalledSourceCannotRepairLegacyDownloadsOrLoseStoredPreferences(): Unit = runBlocking {
         withAudio { audio, task, uri ->
             assertFalse(audio.embed(uri, task, null))
             audio.publish(uri)
             val track = graph.library.indexPublished(uri)
             val dao = graph.db.organizing()
-            val initial = graph.settings.settings.first().youtubeEnabled
+            // A local build masks the enabled flag but must keep a full build's saved preference.
+            val initial = graph.settings.exportValues()["youtube_enabled"]
             val video = UUID.randomUUID().toString().replace("-", "").take(11)
             val row = PublishedDownload(task.sourceId, "$video:$video", track.id)
             val submitted = mutableListOf<PublishedDownload>()
             var fetched = 0
             val worker = DownloadCovers(context, fetch = { _, _ -> fetched++; jpeg(Color.BLUE) }, submit = { submitted.add(it) })
             try {
-                graph.settings.setYoutubeEnabled(true)
                 dao.savePublished(row)
                 val preview = worker.preview(listOf(row)) {}
-                assertEquals(1, preview.size)
-                assertEquals("https://i.ytimg.com/vi/$video/hqdefault.jpg", preview.single().preview)
-                assertEquals(0, fetched)
-                assertFalse(audio.hasPicture(uri))
-                // The user picked a custom cover while the review was open.
-                graph.covers.setOverride(track.id, jpeg(Color.GREEN))
+                assertFalse(graph.settings.settings.first().youtubeEnabled)
+                assertTrue(preview.isEmpty())
                 worker.enqueue(preview)
                 assertTrue(submitted.isEmpty())
-                graph.covers.clearOverride(track.id)
-                worker.enqueue(preview)
-                val pending = submitted.single()
-                assertEquals(CoverStatus.PENDING, pending.coverStatus)
-                assertNull(worker.repair(pending.copy(coverToken = "old")))
+                assertEquals(CoverStatus.FAILED, worker.repair(row))
                 assertEquals(0, fetched)
-                assertEquals(CoverStatus.EMBEDDED, worker.repair(pending))
-                assertEquals(1, fetched)
-                assertTrue(audio.hasPicture(uri))
-                dao.finishCover(checkNotNull(pending.coverToken), CoverStatus.EMBEDDED.name)
-                val completed = checkNotNull(dao.publication(row.sourceId, row.trackId))
-                assertNull(completed.coverToken)
-                assertTrue(worker.preview(listOf(completed)) {}.isEmpty())
+                assertFalse(audio.hasPicture(uri))
+                assertEquals(initial, graph.settings.exportValues()["youtube_enabled"])
             } finally {
-                graph.settings.setYoutubeEnabled(initial)
                 graph.covers.clearOverride(track.id)
                 graph.library.deletedFile(track)
             }
         }
-    }
-
-    @Test fun bothImageCdnsCanSupplyJpegButCrossProviderRedirectsAreRejected(): Unit = runBlocking {
-        val image = jpeg(Color.BLUE)
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
-            val request = chain.request()
-            val builder = Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("test")
-            if (request.url.encodedPath == "/redirect") builder.code(302)
-                .header("Location", "https://i.ytimg.com/cover.jpg").body("".toResponseBody()).build()
-            else builder.code(200).body(image.toResponseBody()).build()
-        }.build()
-        val art = BiliArtwork(client)
-        assertNotNull(art.forEmbedding("https://i.ytimg.com/test.jpg"))
-        assertNotNull(art.forEmbedding("http://i1.hdslb.com/test.jpg"))
-        assertNull(art.forEmbedding("https://i1.hdslb.com/redirect"))
     }
 }

@@ -228,7 +228,7 @@ internal fun SongsScene(model: MainViewModel, playingId: String?, bottom: Dp, on
             newPlaylist = false
             model.addBatchToPlaylist(null, it, selection, entryIds, closeSelection)
         })
-    if (aiEnabled && aiTools) AiBatchDialog(model, entryIds) { aiTools = false }
+    if (aiEnabled && aiTools) extensionPanels.AiBatchDialog(model, entryIds) { aiTools = false }
 }
 
 @Composable

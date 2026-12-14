@@ -2,11 +2,6 @@ package app.semplice.player
 
 import app.semplice.player.playback.*
 import app.semplice.player.plugins.*
-import kotlinx.coroutines.runBlocking
-import okhttp3.OkHttpClient
-import okhttp3.Protocol
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -52,33 +47,6 @@ class LyricsGammaTest {
         assertEquals(listOf("", "白云", "大海", ""), filled.lines)
         assertEquals(setOf(LyricSource.QQ, LyricSource.AMLL), filled.references.values.toSet())
         assertNull(result.verifiedFill(listOf("天", "云", "海", "")))
-    }
-
-    @Test fun onlyEnabledSourceReceivesSongMetadataWithoutLyrics() = runBlocking {
-        val visited = mutableListOf<String>()
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
-            val request = chain.request()
-            visited.add(request.url.host)
-            assertFalse(request.url.toString().contains("Private"))
-            val response = when (request.url.host) {
-                "u.y.qq.com" -> """{"req_1":{"code":0,"data":{"body":{"song":{"list":[{"mid":"abc1","title":"Sky","singer":[{"name":"Alice"}],"interval":122}]}}}}}"""
-                "c.y.qq.com" -> """{"lyric":"[00:01.00]Private one\n[00:02.00]Private two","trans":"[00:01.00]第一行\n[00:02.00]第二行"}"""
-                else -> error(request.url.host)
-            }
-            Response.Builder().code(200).message("OK").protocol(Protocol.HTTP_1_1)
-                .request(request).body(response.toResponseBody()).build()
-        }.build()
-        val source = DirectLyrics(client)
-        val original = listOf(LyricLine(2000, "Private one"), LyricLine(5000, "Private two"))
-        assertTrue(source.published("Sky", "Alice", 122000, original, emptyList()).disabled)
-        assertTrue(visited.isEmpty())
-        val qq = listOf(LyricSource.QQ)
-        val found = source.published("Sky", "Alice", 122000, original, qq).candidates.single()
-        assertEquals(listOf("第一行", "第二行"), found.lines)
-        assertTrue(found.verified)
-        assertTrue(source.published("Sky", "Alice", 130000, original, qq).candidates.isEmpty())
-        assertEquals(listOf("u.y.qq.com", "c.y.qq.com", "u.y.qq.com"), visited)
-        assertFalse(source.published("Sky", "Bob", 122000, original, qq).candidates.single().verified)
     }
 
     @Test fun desktopWordHighlightRespectsSilentGapsAndPlainTimedLines() {

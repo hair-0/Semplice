@@ -1,5 +1,4 @@
 <resources>
-    <string name="media_eps_open_original">Audio unavailable · Open YouTube</string>
     <string name="media_eps_route">Audio output</string>
     <string name="media_eps_speaker">Speaker</string>
     <string name="media_eps_wired">Wired / USB</string>

@@ -1,0 +1,25 @@
+<resources>
+    <string name="zeta_playback">播放设置</string>
+    <string name="zeta_timers">定时任务</string>
+    <string name="zeta_timer_off">未开启</string>
+    <string name="zeta_sound">声音与控制</string>
+    <string name="zeta_alarm_label">%1$s 开始播放</string>
+    <string name="zeta_start_timer">开始计时</string>
+    <string name="zeta_play_at">播放时间</string>
+    <string name="zeta_play_content">播放内容</string>
+    <string name="zeta_current_track">当前歌曲</string>
+    <string name="zeta_stream">在线</string>
+    <string name="zeta_no_playlists">创建本地歌单后，可在这里选择歌单。</string>
+    <string name="zeta_track_actions">歌曲操作</string>
+    <string name="zeta_title_lyrics">歌词与语言</string>
+    <string name="zeta_manage_lyrics">管理歌词</string>
+    <string name="zeta_import_lyrics">导入 LRC 或 TTML</string>
+    <string name="zeta_edit_lyrics">编辑歌词与校时</string>
+    <string name="zeta_lyrics_style">歌词显示</string>
+    <string name="zeta_lyric_layers">歌词层与声部</string>
+    <string name="zeta_lyrics_ai">AI 歌词 (beta)</string>
+    <string name="zeta_remove_lyrics_hint">要移除这首歌在 Semplice 中导入的歌词吗？本地音频和歌词原文件会保留。</string>
+    <string name="zeta_cover_type">封面类型</string>
+    <string name="zeta_audio_controls">播放与定时</string>
+    <string name="zeta_download_audio">下载音轨</string>
+</resources>

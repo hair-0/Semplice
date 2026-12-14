@@ -2,9 +2,7 @@ package app.semplice.player
 
 import app.semplice.player.ai.AiFailure
 import app.semplice.player.ai.AiIssue
-import app.semplice.player.ai.AiProfile
 import app.semplice.player.ai.AiProtocol
-import app.semplice.player.ai.aiAdapter
 import app.semplice.player.ai.apiEndpoint
 import app.semplice.player.ai.candidateIndex
 import app.semplice.player.data.ListRank
@@ -33,9 +31,6 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
-import okio.Buffer
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -153,27 +148,11 @@ class UpdateBehaviorTest {
         assertEquals(emptyList<PluginSearchResult>(), browser.view.value.results)
     }
 
-    @Test fun adaptersKeepCredentialsOutOfPayloadsAndOnlyAcceptCandidateIds() {
-        val openai = AiProfile(AiProtocol.OPENAI, "https://example.invalid/gateway/v1/", "test", "local-key")
-        val anthropic = openai.copy(protocol = AiProtocol.ANTHROPIC, base = "https://example.invalid/v1/messages")
-        val first = aiAdapter(openai.protocol).request(openai, "system", "prompt")
-        val second = aiAdapter(anthropic.protocol).request(anthropic, "system", "prompt")
-        assertEquals("/gateway/v1/chat/completions", first.url.encodedPath)
-        assertEquals("/v1/messages", second.url.encodedPath)
-        assertEquals("Bearer local-key", first.header("Authorization"))
-        assertEquals("local-key", second.header("x-api-key"))
-        assertNull(first.header("x-api-key"))
-        assertNull(second.header("Authorization"))
-        assertFalse(Buffer().also { first.body!!.writeTo(it) }.readUtf8().contains("local-key"))
-        assertFalse(Buffer().also { second.body!!.writeTo(it) }.readUtf8().contains("local-key"))
-        assertEquals("C2", aiAdapter(openai.protocol).parse(Json.parseToJsonElement(
-            """{"choices":[{"message":{"content":"C2"}}]}""").jsonObject))
-        assertEquals("NONE", aiAdapter(anthropic.protocol).parse(Json.parseToJsonElement(
-            """{"content":[{"type":"text","text":"NONE"}]}""").jsonObject))
+    @Test fun onlyAcceptCandidateIdsAndSecureEndpoints() {
         assertEquals(1, candidateIndex(" C2 ", 3))
         assertNull(candidateIndex("NONE", 3))
         assertEquals(AiIssue.PROTOCOL, (runCatching { candidateIndex("C99", 3) }.exceptionOrNull() as AiFailure).issue)
-        assertEquals(AiIssue.CONFIGURATION, (runCatching { apiEndpoint("http://example.invalid", openai.protocol) }
+        assertEquals(AiIssue.CONFIGURATION, (runCatching { apiEndpoint("http://example.invalid", AiProtocol.OPENAI) }
             .exceptionOrNull() as AiFailure).issue)
     }
 }

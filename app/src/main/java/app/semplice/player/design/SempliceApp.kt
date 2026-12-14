@@ -53,7 +53,6 @@ import androidx.core.app.ActivityCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.semplice.player.MainViewModel
 import app.semplice.player.R
-import app.semplice.player.data.DiscoverModule
 import androidx.compose.runtime.CompositionLocalProvider
 import app.semplice.player.data.StylePage
 import app.semplice.player.data.ThemePack
@@ -90,7 +89,7 @@ private class TabNavigation(private val pager: PagerState) {
 }
 
 @Composable
-fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
+internal fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
     val preferences by model.settings.collectAsStateWithLifecycle()
     // Wait for the preference migration before constructing the pager. Restored pager
     // state wins on process recreation, external intents explicitly navigate below.
@@ -151,7 +150,7 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
             navigation.go(scope, next, motion && animate)
         }
         var searchDownloads by rememberSaveable { mutableStateOf(false) }
-        var discoverPage by rememberSaveable { mutableStateOf<DiscoverModule?>(null) }
+        var discoverPage by rememberSaveable { mutableStateOf<String?>(null) }
         var songsPage by rememberSaveable { mutableStateOf<SongsPage?>(null) }
         var libraryCategory by rememberSaveable { mutableStateOf<app.semplice.player.library.LibraryCategory?>(null) }
         var libraryPage by rememberSaveable { mutableStateOf<LibraryPage?>(null) }
@@ -239,7 +238,7 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                 }
                 tab == Tab.Library && libraryPage != null -> libraryPage = null
                 tab == Tab.Search && searchDownloads -> searchDownloads = false
-                tab == Tab.Search && discoverPage == DiscoverModule.BILIBILI && model.biliBrowser.back() -> Unit
+                tab == Tab.Search && discoverPage == "bilibili" && model.biliBrowser.back() -> Unit
                 tab == Tab.Search && discoverPage != null -> discoverPage = null
                 else -> selectTab(Tab.Songs)
             }
@@ -247,17 +246,17 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
         BackHandler(infoVisible || metadataId != null || expandedQueue || expandedPlayer || tab != Tab.Songs || songsPage != null, onBack)
 
         val sharedBiliLink by model.sharedBiliLink.collectAsStateWithLifecycle()
-        LaunchedEffect(sharedBiliLink) {
-            if (sharedBiliLink != null) {
+        LaunchedEffect(sharedBiliLink, preferences.bilibiliEnabled) {
+            val link = sharedBiliLink
+            if (link != null && preferences.bilibiliEnabled && model.sharedBiliLink.compareAndSet(link, null)) {
                 infoRoutes.clear()
                 expandedQueue = false
                 expandedPlayer = false
                 metadataId = null
                 searchDownloads = false
-                discoverPage = DiscoverModule.BILIBILI
+                discoverPage = "bilibili"
                 selectTab(Tab.Search, false)
-                model.sharedBiliLink.value?.let { model.pendingBiliInput.value = it }
-                model.sharedBiliLink.value = null
+                model.pendingBiliInput.value = link
             }
         }
         LaunchedEffect(playerRequest) {
@@ -286,13 +285,14 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                     }
                     PageColumn(infoVisible || metadataId != null, Modifier.fillMaxSize().then(if (immersivePlayer) Modifier else Modifier.statusBarsPadding())) {
                         if (infoRoute != null) {
-                            InfoDetailScene(model, infoRoute)
+                            extensionPanels.InfoDetailScene(model, infoRoute)
                         } else if (expandedPlayer || metadataId != null) {
                             val focused = metadataId
                             if (focused == null) FullPlayer(model, now, { expandedQueue = true }, onBack) { metadataId = it.id }
                             else TrackMetadataScene(model, focused, now.song?.takeIf { it.id == focused }, onBack)
                         } else {
-                            HorizontalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = !nestedPage && !expandedQueue) { position ->
+                            HorizontalPager(pager, Modifier.fillMaxSize(), key = { Tab.entries[it].name },
+                                userScrollEnabled = !nestedPage && !expandedQueue) { position ->
                             val shown = Tab.entries[position]
                             val pageStyle = when (shown) {
                                 Tab.Songs -> StylePage.SONGS
@@ -368,13 +368,7 @@ fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                                         DownloadsScene(model, bottomSpace)
                                     } else when (val module = discoverPage) {
                                         null -> DiscoverScene(model, bottomSpace, { discoverPage = it }, { searchDownloads = true }, managePlugins)
-                                        DiscoverModule.YOUTUBE -> YouTubeScene(model, bottomSpace, onBack, managePlugins) { searchDownloads = true }
-                                        DiscoverModule.BILIBILI -> SearchScene(model, bottomSpace, { searchDownloads = true }, onBack, managePlugins)
-                                        DiscoverModule.BATCH -> WorkflowScene(model, bottomSpace, onBack)
-                                        DiscoverModule.INFO -> MusicInfoDirectory(model, bottomSpace, onBack)
-                                        DiscoverModule.AI_STATS -> AiStatisticsScene(model, bottomSpace, onBack)
-                                        DiscoverModule.STATS -> StatisticsScene(model, bottomSpace, onBack)
-                                        DiscoverModule.LYRICS, DiscoverModule.AI -> TrackToolScene(module, model, now, bottomSpace, onBack, managePlugins)
+                                        else -> ExtensionPage(module, model, now, bottomSpace, onBack, managePlugins) { searchDownloads = true }
                                     }
                                 }
                                 }

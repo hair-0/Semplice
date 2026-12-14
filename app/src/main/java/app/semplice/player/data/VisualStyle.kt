@@ -4,7 +4,12 @@ import kotlinx.serialization.Serializable
 
 // SPECTRUM is a decoding value for gamma presets and backups.
 @Serializable enum class CoverPresentation { STATIC, VINYL, SPECTRUM }
-@Serializable enum class PlayerLayout { CLASSIC, VINYL, IMMERSIVE, MINIMAL }
+@Serializable enum class PlayerLayout {
+    CLASSIC, VINYL, IMMERSIVE, MINIMAL;
+
+    // Keep VINYL decodable for epsilon backups. Record animation belongs to the cover.
+    companion object { val choices = listOf(CLASSIC, IMMERSIVE, MINIMAL) }
+}
 @Serializable enum class SpectrumStyle { DOTS, WAVE, BARS }
 @Serializable enum class ContrastMode { AUTO, BACKED, HIGH }
 @Serializable enum class SurfaceMaterial { LIQUID, FROSTED, SOLID }
@@ -85,8 +90,16 @@ data class VisualStyle(
     val playerCoverIsRound: Boolean get() = playerRoundCover ?: roundCover
     val playerRadius: Int get() = (playerCoverRadius ?: coverRadius).coerceIn(0, 40)
 
-    fun normalizedCoverStyle() = if (coverPresentation == CoverPresentation.SPECTRUM)
-        copy(coverPresentation = CoverPresentation.STATIC, staticSpectrum = true) else this
+    fun normalizedCoverStyle(): VisualStyle = when {
+        playerLayout == PlayerLayout.VINYL -> copy(
+            playerLayout = PlayerLayout.CLASSIC,
+            coverPresentation = CoverPresentation.VINYL,
+            staticSpectrum = staticSpectrum || coverPresentation == CoverPresentation.SPECTRUM,
+        )
+        coverPresentation == CoverPresentation.SPECTRUM ->
+            copy(coverPresentation = CoverPresentation.STATIC, staticSpectrum = true)
+        else -> this
+    }
 
     fun font(slot: FontSlot) = when (slot) {
         FontSlot.ENGLISH -> english

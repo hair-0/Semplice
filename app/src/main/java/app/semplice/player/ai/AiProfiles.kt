@@ -65,14 +65,16 @@ internal class AiProfiles(context: Context) {
         value.validate()
         migrate()
         val edit = store.edit()
-        for (vendor in AiVendor.entries) {
-            val config = value.profiles.firstOrNull { it.vendor == vendor }
-            if (config == null) { edit.remove(slot(vendor)); continue }
+        // A local-edition backup can omit every provider. Absence is not a request to
+        // forget a device key. A changed endpoint must still require fresh credentials.
+        for (config in value.profiles) {
+            val vendor = config.vendor
             val old = load(slot(vendor))
             val key = old?.takeIf { apiEndpoint(it.base, vendor.protocol) == apiEndpoint(config.endpoint, vendor.protocol) }?.key.orEmpty()
             edit.putString(slot(vendor), seal(AiProfile(vendor.protocol, config.endpoint, config.model, key, vendor), slot(vendor)))
         }
-        check(edit.putBoolean("enabled", value.enabled).putString("active_slot", value.active.name).commit())
+        if (value.profiles.any { it.vendor == value.active }) edit.putString("active_slot", value.active.name)
+        check(edit.putBoolean("enabled", value.enabled).commit())
         mutableEnabled.value = value.enabled
     } }
 

@@ -50,10 +50,6 @@ class CatalogRepository(
         }
     }
 
-    suspend fun demo(): SourceManifest = withContext(Dispatchers.IO) {
-        context.assets.open("example-source.json").use { SourceManifestParser.parse(readManifest(it)) }
-    }
-
     suspend fun install(manifest: SourceManifest) {
         db.withTransaction {
             dao.saveSource(MusicSource(manifest.id, manifest.name, System.currentTimeMillis()))

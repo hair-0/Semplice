@@ -30,29 +30,41 @@ class EpsilonLyricTest {
         assertTrue(row.retime(null).vocals!!.backing!!.words.isEmpty())
     }
 
-    @Test fun offlineDictionaryHasBothImportFormats() {
-        assertEquals("あさ",dictionaryEntry("朝\tあさ\t早晨").single().reading)
-        assertEquals("あさ",dictionaryEntry("朝(P);晨 [あさ(P)] /(n) morning/(P)/EntL001/").last().reading)
-        assertTrue(dictionaryEntry("not a dictionary").isEmpty())
+    @Test fun legacyExtrasRetainCuesAndReadingsWithoutBookmarks() {
+        val raw = """{"0":{"source":"朝","starred":true,"kana":"あさ","roman":"asa","at":1000,"end":2000,
+            "cues":[{"startMs":1000,"endMs":2000,"start":0,"end":1}]},
+            "1":{"source":"雨","starred":true}}"""
+        val extras = Json.decodeFromString<Map<Int, LyricExtra>>(raw).retainedLyricExtras()
+        assertEquals(setOf(0), extras.keys)
+        assertFalse(Json.encodeToString(extras).contains("starred"))
+        val original = LyricLine(1000, "朝")
+        val line = mergeLyricExtras(listOf(original), extras).single()
+        assertEquals("あさ", line.vocals?.kana?.text)
+        assertEquals("asa", line.vocals?.roman?.text)
+        assertEquals(1000L, line.words.single().startMs)
+        assertTrue(mergeLyricExtras(listOf(original.retime(1700L)), extras).single().words.isEmpty())
+        assertTrue(mergeLyricExtras(listOf(original, LyricLine(1600, "雨")), extras).first().words.isEmpty())
+        val timed = original.copy(words = listOf(LyricWord(1010, 1300, 0, 1)))
+        assertEquals(timed.words, mergeLyricExtras(listOf(timed), extras).single().words)
     }
 
-    @Test fun untrustedModelIdsAndWordTimings() {
-        val raw = """{"lines":[{"id":0,"kana":"あさ","romaji":"asa"}]}"""
-        assertEquals("asa",parseReadings(raw,setOf(0)).getValue(0).roman)
-        assertThrows(IllegalArgumentException::class.java) { parseReadings(raw,setOf(2)) }
-        val row = LyricLine(1000,"あさ")
-        val parts = """[{"text":"あ","startMs":0},{"text":"さ","startMs":550}]"""
-        fun verify(s: String) = estimatedWords(Json.parseToJsonElement(s).jsonArray,row,2000)
-        assertEquals(1550L,verify(parts).last().startMs)
-        assertThrows(IllegalArgumentException::class.java) { verify(parts.replace("さ","き")) }
-        assertThrows(IllegalArgumentException::class.java) { verify(parts.replace("550","1000")) }
+    @Test fun aLoopSkipsUntimedRowsAndNeverCrossesTheNextDistinctCue() {
+        val rows = listOf(LyricLine(150, "A"), LyricLine(null, "B"), LyricLine(150, "C"),
+            LyricLine(600, "D"), LyricLine(800, "E", endMs = 940))
+        assertEquals(600L, lineEnd(rows, 0, 1200))
+        assertNull(lineEnd(rows, 1, 1200))
+        assertEquals(500L, lineEnd(rows, 2, 500))
+        assertEquals(940L, lineEnd(rows, 4, 1200))
+        assertNull(lineEnd(rows, 4, 800))
+        assertNull(lineEnd(rows, 3, 500))
+        assertNull(lineEnd(rows, 5, 1200))
     }
 
     @Test fun staleReadingsNeverOverwriteAReplacementLyric() {
         val line = LyricLine(0,"雨")
-        assertEquals(line,mergeStudy(listOf(line), mapOf(0 to StudyLine("朝", "あさ"))).single())
+        assertEquals(line,mergeLyricExtras(listOf(line), mapOf(0 to LyricExtra("朝", "あさ"))).single())
         val known = line.copy(vocals=Vocals(roman=VocalLayer("ame")))
-        assertEquals("ame",mergeStudy(listOf(known),mapOf(0 to StudyLine("雨",roman="override"))).single().vocals?.roman?.text)
+        assertEquals("ame",mergeLyricExtras(listOf(known),mapOf(0 to LyricExtra("雨",roman="override"))).single().vocals?.roman?.text)
     }
 
     @Test fun adaptiveWidgetCannotOverflowNarrowSurfaces() {

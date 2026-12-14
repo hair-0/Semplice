@@ -11,6 +11,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material.DropdownMenuItem
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Slider
@@ -269,54 +273,76 @@ internal fun ThemePresetsScene(model: MainViewModel, settings: AppSettings, bott
     var renaming by rememberSaveable { mutableStateOf<String?>(null) }
     var removing by rememberSaveable { mutableStateOf<String?>(null) }
     var updating by rememberSaveable { mutableStateOf<String?>(null) }
+    val presets = remember(settings.themePresets) { settings.themePresets.distinctBy { it.id } }
+    val current = settings.snapshot()
     TrackedColumn(Modifier.fillMaxWidth().testTag("theme-presets"),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = bottom + 16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            TextButton({ adding = true }, Modifier.testTag("theme-preset-save")) {
+            PillAction({ adding = true }, Modifier.fillMaxWidth().testTag("theme-preset-save")) {
                 Text(stringResource(R.string.theme_preset_save))
             }
         }
-        if (settings.themePresets.isEmpty()) item {
+        if (presets.isEmpty()) item {
             EmptyScene(Glyph.Palette, stringResource(R.string.theme_presets), stringResource(R.string.theme_preset_empty))
         }
-        items(settings.themePresets, key = { it.id }) { preset ->
+        itemsIndexed(presets, key = { _, preset -> preset.id }) { index, preset ->
             var menu by remember { mutableStateOf(false) }
             Surface(shape = MaterialTheme.shapes.large, color = frostedSurface(), modifier = Modifier.fillMaxWidth()) {
-                Column {
-                Row(Modifier.fillMaxWidth().clickable { preview = preset.id }.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (night in listOf(false, true)) PresetSample(model, preset.style, night, Modifier.weight(1f), true)
-                }
-                Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text(preset.name, Modifier.weight(1f), style = MaterialTheme.typography.subtitle1)
-                    TextButton({ preview = preset.id }, Modifier.testTag("theme-apply:" + preset.id)) {
-                        Text(stringResource(R.string.preview_theme))
-                    }
-                    Box {
-                        GlyphButton(Glyph.More, stringResource(R.string.more), { menu = true })
-                        GlassMenu(menu, { menu = false }) {
-                            DropdownMenuItem({ menu = false; renaming = preset.id }) { Text(stringResource(R.string.theme_preset_rename)) }
-                            DropdownMenuItem({ menu = false; updating = preset.id }) { Text(stringResource(R.string.theme_preset_update)) }
-                            DropdownMenuItem({ menu = false; removing = preset.id }) { Text(stringResource(R.string.theme_preset_delete)) }
+                Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CandidateNumber(index, presets.size)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(preset.name, style = MaterialTheme.typography.subtitle1, fontWeight = FontWeight.SemiBold)
+                            Text(presetSummary(preset.style), style = MaterialTheme.typography.body2, color = supportingColor())
+                            if (current == preset.style) Text(stringResource(R.string.theme_preset_current),
+                                color = MaterialTheme.colors.primary, style = MaterialTheme.typography.body2)
+                        }
+                        Box {
+                            GlyphButton(Glyph.More, stringResource(R.string.more), { menu = true })
+                            GlassMenu(menu, { menu = false }) {
+                                DropdownMenuItem({ menu = false; renaming = preset.id }) { Text(stringResource(R.string.theme_preset_rename)) }
+                                DropdownMenuItem({ menu = false; updating = preset.id }) { Text(stringResource(R.string.theme_preset_update)) }
+                                DropdownMenuItem({ menu = false; removing = preset.id }) { Text(stringResource(R.string.theme_preset_delete)) }
+                            }
                         }
                     }
-                }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (night in listOf(false, true)) {
+                            Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).clickable {
+                                dark = night
+                                preview = preset.id
+                            }, horizontalAlignment = Alignment.CenterHorizontally) {
+                                PresetSample(model, preset.style, night, Modifier.fillMaxWidth(), true)
+                                Text(stringResource(if (night) R.string.theme_dark else R.string.theme_light),
+                                    Modifier.padding(top = 4.dp), style = MaterialTheme.typography.body2)
+                            }
+                        }
+                    }
+                    PillAction({ preview = preset.id }, Modifier.fillMaxWidth().testTag("theme-apply:" + preset.id)) {
+                        Text(stringResource(R.string.preview_theme))
+                    }
                 }
             }
         }
     }
-    settings.themePresets.firstOrNull { it.id == preview }?.let { preset ->
-        GlassAlert({ preview = null }, title = { Text(preset.name) }, text = {
-            Column {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ChoicePill(stringResource(R.string.theme_light), !dark, { dark = false })
-                    ChoicePill(stringResource(R.string.theme_dark), dark, { dark = true })
-                }
-                PresetSample(model, preset.style, dark, Modifier.fillMaxWidth().padding(top = 8.dp), false)
+    presets.firstOrNull { it.id == preview }?.let { preset ->
+        DetailPanel(preset.name, { preview = null }, footer = {
+            PrimaryAction(stringResource(R.string.theme_preset_apply), true) {
+                model.applyThemePreset(preset.id)
+                preview = null
             }
-        }, confirmButton = { TextButton({ model.applyThemePreset(preset.id); preview = null }) { Text(stringResource(R.string.theme_preset_apply)) } },
-            dismissButton = { TextButton({ preview = null }) { Text(stringResource(R.string.cancel)) } })
+        }) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SectionHeader(presetSummary(preset.style))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChoicePill(stringResource(R.string.theme_light), !dark, { dark = false }, Modifier.weight(1f))
+                    ChoicePill(stringResource(R.string.theme_dark), dark, { dark = true }, Modifier.weight(1f))
+                }
+                PresetSample(model, preset.style, dark, Modifier.fillMaxWidth().padding(bottom = 8.dp), false)
+            }
+        }
     }
     if (adding) InputDialog(stringResource(R.string.theme_preset_save), stringResource(R.string.theme_preset_name),
         stringResource(R.string.save), onClose = { adding = false }, onSubmit = { model.saveThemePreset(it); adding = false })
@@ -333,6 +359,17 @@ internal fun ThemePresetsScene(model: MainViewModel, settings: AppSettings, bott
         ConfirmDialog(stringResource(R.string.theme_preset_delete), stringResource(R.string.theme_preset_delete_hint),
             onClose = { removing = null }, confirm = { model.deleteThemePreset(id); removing = null })
     }
+}
+
+@Composable
+private fun presetSummary(style: ThemeAppearance): String {
+    val material = style.visual.material ?: if (style.glass) SurfaceMaterial.LIQUID else SurfaceMaterial.SOLID
+    val label = stringResource(when (material) {
+        SurfaceMaterial.LIQUID -> R.string.material_liquid
+        SurfaceMaterial.FROSTED -> R.string.material_frost
+        SurfaceMaterial.SOLID -> R.string.material_solid
+    })
+    return "$label · ${stringResource(R.string.app_font_scale)} ${style.fontPercent}%"
 }
 
 @Composable

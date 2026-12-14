@@ -1,0 +1,19 @@
+<resources>
+    <string name="zeta_local">扩展你的音乐体验</string>
+    <string name="zeta_local_hint">导入脚本或插件包，为曲库添加新工具。</string>
+    <string name="zeta_hidden">全部模块已隐藏，可从右上角的编辑入口恢复。</string>
+    <string name="zeta_off">已停用 · 点按管理</string>
+    <string name="zeta_reset">恢复默认外观与布局</string>
+    <string name="zeta_reset_detail">重置主题、字体、播放界面与栏目排序。已保存的主题预设、曲库、插件授权和账号都会保留。</string>
+    <string name="zeta_batch">需要在线歌词或可用的 AI 任务</string>
+    <string name="zeta_installed">已安装 · %1$s</string>
+    <string name="zeta_unavailable">所需插件尚未启用。</string>
+    <string name="zeta_manage">前往插件管理</string>
+    <string name="zeta_stats">本机听歌时长与排行</string>
+    <string name="zeta_info">艺人和专辑资料</string>
+    <string name="zeta_usage">用量、费用与修改历史</string>
+    <string name="zeta_workflow">按顺序处理多首歌曲，支持继续上次任务</string>
+    <string name="zeta_device">本机功能</string>
+    <string name="zeta_missing">未安装</string>
+    <string name="zeta_current">使用中</string>
+</resources>

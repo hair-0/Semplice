@@ -2,7 +2,6 @@ package app.semplice.player
 
 import app.semplice.player.ai.*
 import app.semplice.player.playback.*
-import app.semplice.player.plugins.timedText
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -14,22 +13,6 @@ class Lyrics017Test {
             <p i:key="L1" begin="1s" end="2.2s"><span begin="1s" end="1.5s">そ</span><span begin="1.5s" end="2.2s">ら</span><span i:role="x-roman">sora</span></p>
             <p begin="4.5s"><span>みる</span><span i:role="x-translation" xml:lang="zh-Hans">看</span><span i:role="x-bg">backing</span></p>
         </div></body></tt>"""
-
-    @Test fun blankCredentialsNeverSendTextOrRecordingMetadata() = kotlinx.coroutines.runBlocking {
-        var attempts = 0
-        val client = ModelClient(okhttp3.OkHttpClient.Builder().addInterceptor {
-            attempts++
-            throw java.io.IOException("Unexpected request")
-        }.build())
-        for (protocol in AiProtocol.entries) {
-            val profile = AiProfile(protocol, protocol.defaultBase, "fixture", "  ")
-            val text = runCatching { client.answer(profile, "translate", "private lyrics") }.exceptionOrNull()
-            val recording = runCatching { client.searchRecording(profile, "private title") }.exceptionOrNull()
-            assertEquals(AiIssue.CONFIGURATION, (text as? AiFailure)?.issue)
-            assertEquals(AiIssue.CONFIGURATION, (recording as? AiFailure)?.issue)
-        }
-        assertEquals(0, attempts)
-    }
 
     @Test fun onlyActualTranslationStepsUseTextAuthorization() {
         val local = WorkflowRecipe("qa", "Local", listOf(WorkflowStep.LANGUAGE))
@@ -98,11 +81,5 @@ class Lyrics017Test {
         for (bad in listOf("[]", """[{"id":2,"text":"A"},{"id":2,"text":"B"}]""",
             """[{"id":2,"text":""},{"id":7,"text":"B"}]""", """[{"id":1,"text":"A"},{"id":7,"text":"B"}]"""))
             assertThrows(AiFailure::class.java) { readTranslation(bad, expected) }
-    }
-
-    @Test fun reformattingWhitespacePreservesValidWordBoundaries() {
-        val source = LyricLine(0, "a  b", words = listOf(LyricWord(0, 1000, 0, 1), LyricWord(1000, 2000, 3, 4)))
-        val changed = formattedLyrics(listOf(source), """["a b"]""").single()
-        assertEquals(LyricWord(1000, 2000, 2, 3), changed.words.last())
     }
 }

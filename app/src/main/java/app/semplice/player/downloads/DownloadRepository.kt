@@ -188,7 +188,7 @@ class DownloadRepository(private val context: Context, private val db: SempliceD
 
     private suspend fun enqueueWorker(task: DownloadTask) {
         try {
-            val builder = if (task.sourceId in setOf(BILI_DOWNLOAD_SOURCE, "plugin:youtube")) OneTimeWorkRequestBuilder<PluginAudioDownloadWorker>()
+            val builder = if (task.sourceId.startsWith("plugin:")) OneTimeWorkRequestBuilder<PluginAudioDownloadWorker>()
                 else OneTimeWorkRequestBuilder<AudioDownloadWorker>()
             val request = builder
                 .setConstraints(Constraints(requiredNetworkType = NetworkType.CONNECTED))

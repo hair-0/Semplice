@@ -1,0 +1,19 @@
+<resources>
+    <string name="zeta_local">Make it yours</string>
+    <string name="zeta_local_hint">Import a script or a plugin package to add tools to your library.</string>
+    <string name="zeta_hidden">All tools are hidden. Use Edit to show them.</string>
+    <string name="zeta_off">Disabled · Manage in settings</string>
+    <string name="zeta_reset">Reset appearance and layout</string>
+    <string name="zeta_reset_detail">Restore the default theme, type, player controls and tab order. Your saved presets, library, plugin permissions and accounts are kept.</string>
+    <string name="zeta_batch">Needs online lyrics or a configured AI task</string>
+    <string name="zeta_installed">Installed · %1$s</string>
+    <string name="zeta_unavailable">No matching extension is enabled.</string>
+    <string name="zeta_manage">Open plugin manager</string>
+    <string name="zeta_stats">Local playback totals and rankings</string>
+    <string name="zeta_info">Artist and album profiles</string>
+    <string name="zeta_usage">Usage, cost and edit history</string>
+    <string name="zeta_workflow">Review batches and resume saved work</string>
+    <string name="zeta_device">On this device</string>
+    <string name="zeta_missing">Not installed</string>
+    <string name="zeta_current">Current theme</string>
+</resources>

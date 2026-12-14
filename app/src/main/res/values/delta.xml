@@ -15,7 +15,6 @@
     <string name="prompt_constraints">Fixed response rules</string>
     <string name="prompt_asr_help">Optional context for OpenAI, Groq and custom compatible services. Qwen and SiliconFlow receive audio only.</string>
     <string name="prompt_help">Instructions apply across models and are included in configuration backups. Do not enter API keys.</string>
-    <string name="delta_search_lyrics">Search lyrics</string>
     <string name="delta_divider">Show dividers below page titles</string>
     <string name="delta_zoom">Pinch to resize Explore and Settings</string>
     <string name="delta_zoom_reset">Reset both page sizes</string>

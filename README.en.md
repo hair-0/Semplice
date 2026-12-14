@@ -1,50 +1,66 @@
-<p align="center"><img src="docs/images/semplice.svg" alt="Semplice · A local music player for Android" width="100%"></p>
-<p align="center">A local music player for Android 10 and later</p>
-<p align="center"><a href="https://github.com/hair-0/Semplice/releases">Releases</a> · <a href="README.md">简体中文</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="LICENSE">GPL-3.0-only</a></p>
+<p align="center"><img src="docs/images/semplice.svg" alt="Semplice · Local music for Android" width="100%"></p>
+
+<p align="center"><strong>Pick a folder and put on a record. Listen offline, follow the lyrics and build your own collection.</strong></p>
+<p align="center">Android 10+　·　v1.0.0　·　GPL-3.0-only</p>
+<p align="center">
+  <a href="https://github.com/hair-0/Semplice/releases"><b>Download APK</b></a> ·
+  <a href="sdk/README.en.md">Build a plugin</a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
+  <a href="README.md">简体中文</a>
+</p>
 
 <p align="center">
-  <a href="docs/images/epsilon/songs.png"><img src="docs/images/epsilon/songs.png" alt="Songs" width="31%"></a>
-  <a href="docs/images/epsilon/player.png"><img src="docs/images/epsilon/player.png" alt="Vinyl player" width="31%"></a>
-  <a href="docs/images/epsilon/lyrics.png"><img src="docs/images/epsilon/lyrics.png" alt="Lyrics and readings" width="31%"></a>
+  <a href="docs/images/v1/songs.png"><img src="docs/images/v1/songs.png" alt="Songs" width="31%"></a>
+  <a href="docs/images/v1/player.png"><img src="docs/images/v1/player.png" alt="Vinyl player" width="31%"></a>
+  <a href="docs/images/v1/lyrics.png"><img src="docs/images/v1/lyrics.png" alt="Synced lyrics" width="31%"></a>
 </p>
-<p align="center"><sub>Orchid theme · Original demo recordings and <a href="https://commons.wikimedia.org/wiki/File:Emotional_piano.wav">Emotional Piano</a> by triangelx (CC0)</sub></p>
+
+## Play your first song
+
+1. Pick a published APK from [Releases](https://github.com/hair-0/Semplice/releases). Most phones use `arm64-v8a`. If unsure, choose the universal `Semplice-1.0.0.apk`.
+2. In Songs, tap the local library count and select a file or a music folder. Manage your folders under Settings → Permissions.
+3. Play a track and tap the mini player. Tap the cover to switch between still artwork and vinyl. Open Playback for volume, speed and the sleep timer. Open Lyrics to import LRC files, adjust timing or display lyrics over other apps.
+
+**Local playback works without an account or plugins.** When moving devices, export a backup in Settings and copy the audio files separately. Keep the unencrypted backup private.
+
+## Add a tool
+
+**The APK ships with zero plugins.** Explore offers an importer, plugin management and a developer guide.
+
+<p align="center">
+  <a href="docs/images/v1/library.png"><img src="docs/images/v1/library.png" alt="Album grid" width="31%"></a>
+  <a href="docs/images/v1/explore.png"><img src="docs/images/v1/explore.png" alt="Explore on a new install" width="31%"></a>
+  <a href="docs/images/v1/plugin-example.hello-semplice.png"><img src="docs/images/v1/plugin-example.hello-semplice.png" alt="Imported SDK example" width="31%"></a>
+</p>
+
+1. Read the [permission-free example](sdk/examples/hello-semplice.js). Go to Explore → Import plugin and choose a local `.js` or `.zip`, or paste the [direct HTTPS link](https://raw.githubusercontent.com/hair-0/Semplice/v1.0.0/sdk/examples/hello-semplice.js) and tap Review link.
+2. Check the author, version, signature, domains and permissions. Anyone can claim authorship of unsigned code. Import only code you trust.
+3. Open the example in Explore. Import a newer version with the same ID to update and retain settings. Use Settings → Plugin management to disable it, revoke access or roll back one version.
+
+Plugins use the **Semplice JavaScript API** and have independent release cycles. Scripts for other players need porting. Start with the [tutorial](sdk/README.en.md), [template](sdk/template), [type definitions](sdk/semplice.d.ts) and [manifest schema](sdk/manifest.schema.json).
 
 <details>
-<summary>See Albums and Explore</summary>
+<summary>Architecture and build</summary>
 
-<p align="center">
-  <a href="docs/images/epsilon/library.png"><img src="docs/images/epsilon/library.png" alt="Albums" width="36%"></a>
-  <a href="docs/images/epsilon/explore.png"><img src="docs/images/epsilon/explore.png" alt="Explore" width="36%"></a>
-</p>
+```mermaid
+flowchart LR
+    F["Selected files"] --> L["Library"]
+    L --> P["Queue"] --> M["Playback"]
+    L --> C["Albums and playlists"]
+    M --> Y["Synced and floating lyrics"]
+```
+
+```mermaid
+flowchart LR
+    J["JS / ZIP"] --> V["Validation and grants"] --> S["Isolated process"]
+    S <-->|Scoped API| H["Player"]
+    H --> D["Native Explore screens"]
+```
+
+[Build and test](docs/build.md) · [Contribute](CONTRIBUTING.md) · [Verification](docs/verification-v1.0.0.md) · [Security](SECURITY.md)
+
 </details>
 
-<img src="docs/images/gram_light.png" alt="App icon" align="left" width="72">
+The Android screenshots use original fixture recordings and [Emotional Piano](https://commons.wikimedia.org/wiki/File:Emotional_piano.wav) by triangelx (CC0). Demo music and examples stay outside the APK.
 
-Semplice plays music from files and folders you choose. You can build playlists, edit tags and follow synced lyrics offline. Optional plugins add online search, artist information and model-assisted library tools.
-
-**The v0.1.7-epsilon preview resets the current appearance once.** Save your existing look as a preset before upgrading. Saved presets and library data are retained. The built-in updater follows stable releases only.
-
-## Start listening
-
-1. Tap the collection count in Songs to add a file or folder. You can also manage folders under Settings → Permissions.
-2. Tap a track and open the mini player. Tap the artwork for layout options. Use Playback for volume, speed, balance, audio profiles and fades.
-3. Open Lyrics and long-press a line to loop it, look up a word, save it or share a lyric card. The app can display translations, kana, romanization and backing vocals when available.
-4. Before moving to a new device, export a library ZIP. Copy your music separately. Scan it on the new phone and review the matches before restoring. Archives are unencrypted and exclude audio, API keys and device permissions.
-
-## What's in the preview
-
-- **Playback** includes optional crossfade, ReplayGain, artist spacing in shuffle mode, scheduled playback, Android Auto browsing and a resizable home-screen widget.
-- **Appearance** starts with an animated orchid background, Crimson Text, LXGW WenKai and Dancing Script. Choose a startup tab, adjust the crop per screen or pin a shortcut using a local image.
-- **Library tools** support artist portraits, editable prompts, local usage tracking, optional cost estimates, monthly reminders and a bounded undo history. Confirm what you send to a model before using online tools.
-- **Online sources** have separate search, playback and download checks. Some YouTube results still return access errors when requesting audio. The official video and an explicitly licensed alternative recording are separate options.
-
-## Build
-
-Use JDK 17, Android SDK 37.0 and Build-Tools 36.0.0. Configure `ANDROID_HOME` and run the following commands.
-
-~~~sh
-./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
-./gradlew -PsempliceAbiApks=true :app:assembleRelease
-~~~
-
-See the [verification notes](docs/verification-v0.1.7-epsilon.md), [contributing guide](CONTRIBUTING.md), [security policy](SECURITY.md) and [third-party notices](THIRD_PARTY_NOTICES.md). Original source is available under [GPL-3.0-only](LICENSE). Third-party assets retain their own licenses.
+[GPL-3.0-only](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)

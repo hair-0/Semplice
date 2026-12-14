@@ -58,7 +58,46 @@ internal fun reliableMatch(track: Track, matches: List<MusicCandidate>): MusicCa
     val artist = key(lookupArtist(track))
     if (artist.isNotEmpty() && artist != key(best.first.tags.artist)) return null
     if (track.album.isNotBlank() && key(track.album) != key(best.first.tags.album)) return null
+    val tied = matches.filter {
+        key(it.tags.title) == title && key(it.tags.album) == key(best.first.tags.album) &&
+            key(it.tags.artist) == key(best.first.tags.artist) && recordingScore(track, it) >= best.second - 1
+    }
+    if (conflictingEditions(tied)) return null
     val sufficient = best.second >= 12 || (best.second >= 8 && best.third &&
         track.durationMs > 0 && best.first.duration > 0 && abs(track.durationMs - best.first.duration) <= 3000)
     return best.first.takeIf { sufficient && (ranked.getOrNull(1)?.second ?: 0) < best.second - 1 }
+}
+
+/** Never collapse distinct releases just because artist, duration and display tags happen to match. */
+internal val MusicCandidate.editionKey: String
+    get() = if (releaseId != null && recordingId != null)
+        listOf(source.toHttpUrlOrNull()?.host ?: source, releaseId, recordingId,
+            trackNumber, year, version, region).joinToString("\u001f")
+    else listOf(source, releaseId, recordingId, version, year, trackNumber, region,
+        (change as? AiChange.Cover)?.release).joinToString("\u001f")
+
+internal fun rankedEditions(track: Track, choices: List<MusicCandidate>): List<MusicCandidate> =
+    choices.sortedByDescending { recordingScore(track, it) }.distinctBy { it.editionKey }.take(32)
+
+internal fun MusicCandidate.preserveMissingTags(track: Track): MusicCandidate {
+    val edit = change as? AiChange.Metadata ?: return this
+    // Keep the source evidence unchanged so blank artist / album names cannot increase the match score.
+    return copy(change = edit.copy(tags = edit.tags.copy(
+        title = edit.tags.title.ifBlank { track.title },
+        artist = edit.tags.artist.ifBlank { track.artist },
+        album = edit.tags.album.ifBlank { track.album })))
+}
+
+private fun conflictingEditions(rows: List<MusicCandidate>): Boolean {
+    if (rows.size < 2) return false
+    // External catalogue IDs are comparable only within the issuing catalogue.
+    if (rows.groupBy { it.source.toHttpUrlOrNull()?.host }.values.any { sameOrigin ->
+            sameOrigin.mapNotNull { it.releaseId }.distinct().size > 1 ||
+                sameOrigin.mapNotNull { it.recordingId }.distinct().size > 1
+        }) return true
+    return rows.mapNotNull { it.year }.distinct().size > 1 ||
+        rows.mapNotNull { it.trackNumber }.distinct().size > 1 ||
+        rows.map { key(it.version) }.distinct().size > 1 ||
+        rows.mapNotNull { it.region.ifBlank { null } }.distinct().size > 1 ||
+        rows.mapNotNull { (it.change as? AiChange.Cover)?.release }.distinct().size > 1
 }

@@ -8,7 +8,7 @@ from time import perf_counter
 
 ROOT = Path(__file__).resolve().parents[1] / "app"
 SCHEMA = max(ROOT.glob("schemas/*/*.json"), key=lambda p: int(p.stem))
-DAO = (ROOT / "src/main/java/app/semplice/player/library/LibraryDao.kt").read_text()
+DAO = (ROOT.parent / "core/library/src/main/java/app/semplice/player/library/LibraryDao.kt").read_text()
 
 
 def constant(name):

@@ -1,31 +1,24 @@
 package app.semplice.player
 
-import android.content.ComponentName
-import android.content.ContentValues
-import android.content.Context
+import androidx.compose.ui.test.isSelected
+
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
-import android.provider.MediaStore
-import android.provider.MediaStore.Audio.Media as Audio
 import android.util.Log
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
-import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -45,10 +38,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.core.content.ContextCompat
 import androidx.core.os.LocaleListCompat
 import androidx.media3.common.Player
-import androidx.media3.session.MediaController
-import androidx.media3.session.SessionToken
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
 import app.semplice.player.library.Track
 import app.semplice.player.library.TrackOrder
 import app.semplice.player.data.ThemeMode
@@ -57,60 +47,22 @@ import app.semplice.player.data.SystemThemeSlot
 import app.semplice.player.data.ThemePack
 import app.semplice.player.data.VisualStyle
 import app.semplice.player.library.LibraryCategory
-import app.semplice.player.playback.PlaybackService
 import app.semplice.player.playback.asMediaItem
 import app.semplice.player.playback.sessionCoverLoader
-import app.semplice.player.plugins.PluginTrack
-import app.semplice.player.plugins.bilibiliPage
-import app.semplice.player.plugins.biliTrackId
-import com.google.common.util.concurrent.ListenableFuture
 import java.io.ByteArrayOutputStream
 import kotlin.math.abs
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
-class PlayerSmokeTest {
-    @get:Rule val compose = createAndroidComposeRule<PlayerActivity>()
-    private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
-    private val context: Context get() = instrumentation.targetContext
-    private val graph get() = context.sempliceGraph
-    private var playerFuture: ListenableFuture<MediaController>? = null
-    private var controller: MediaController? = null
-    private val media = mutableListOf<Uri>()
-    private val createdPlaylists = mutableListOf<Long>()
-    private var synthetic = false
-
-    @After
-    fun cleanFixtures() {
-        playerFuture?.let { pending ->
-            compose.runOnIdle {
-                controller?.pause()
-                if (media.isNotEmpty()) controller?.clearMediaItems()
-                MediaController.releaseFuture(pending)
-            }
-        }
-        runBlocking(Dispatchers.IO) {
-            for (id in createdPlaylists) graph.library.deletePlaylist(id)
-            if (synthetic) {
-                graph.db.openHelper.writableDatabase.execSQL("DELETE FROM tracks WHERE id LIKE 'qa-synthetic-%'")
-            }
-            for (uri in media) context.contentResolver.delete(uri, null, null)
-            if (media.isNotEmpty() || synthetic) graph.library.refreshNow()
-        }
-    }
-
+class PlayerSmokeTest : PlayerSmokeFixture() {
     @Test fun nativeBottomBarUsesTheCorrectRenderingPath() {
         val preferred = if (Build.VERSION.SDK_INT >= 33) "glass-bottom" else if (Build.VERSION.SDK_INT >= 31) "frosted-bottom" else "solid-bottom"
         waitForTag(preferred)
@@ -174,52 +126,6 @@ class PlayerSmokeTest {
         compose.onNodeWithContentDescription(context.getString(R.string.clear_search)).performClick()
         waitForTag("track:" + other)
         compose.onNodeWithTag("songs-search-input").assertDoesNotExist()
-    }
-
-    @Test fun exploreDragIsCommittedOnlyOnSaveAndToolsRememberASingleCollapsedMode() {
-        val original = runBlocking { graph.settings.settings.first() }
-        val prefs = runBlocking { graph.settings.workflowPreferences.first() }
-        val enabled = graph.aiTools.profiles.enabled.value
-        val order = app.semplice.player.data.DiscoverModule.entries.toList()
-        try {
-            runBlocking { graph.settings.setModules(order, emptySet()); graph.aiTools.profiles.setEnabled(true) }
-            compose.onNodeWithTag("tab-Search").performClick()
-            val edit = context.getString(R.string.discover_edit)
-            compose.onNodeWithContentDescription(edit).performClick()
-            val handle = compose.onNodeWithTag("reorder-" + order.first().name)
-            fun move() = handle.performTouchInput {
-                down(center)
-                moveTo(Offset(center.x, center.y + height * .4f), 24)
-                moveTo(Offset(center.x, center.y + height * 1.4f), 64)
-                up()
-            }
-            move()
-            compose.onNodeWithContentDescription(context.getString(R.string.back)).performClick()
-            assertEquals(order, runBlocking { graph.settings.settings.first().discoverOrder })
-            compose.onNodeWithContentDescription(edit).performClick()
-            move()
-            compose.onNodeWithContentDescription(context.getString(R.string.save)).performClick()
-            compose.waitUntil(10_000) { runBlocking { graph.settings.settings.first().discoverOrder[1] == order.first() } }
-            compose.onNodeWithTag("discover-AI").performClick()
-            waitForTag("workflow-mode")
-            compose.onNodeWithText(context.getString(R.string.workflow_mode_order)).assertDoesNotExist()
-            compose.onNodeWithTag("workflow-mode").performClick()
-            compose.onNodeWithText(context.getString(R.string.ai_find_covers)).performClick()
-            compose.onNodeWithText(context.getString(R.string.workflow_mode_order)).assertDoesNotExist()
-            compose.waitUntil(8000) { runBlocking { graph.settings.workflowPreferences.first().mode == "COVER" } }
-            compose.onNodeWithContentDescription(context.getString(R.string.back)).performClick()
-            compose.onNodeWithTag("discover-BATCH").performClick()
-            compose.onNodeWithContentDescription(context.getString(R.string.workflow_recipe_edit)).performClick()
-            compose.onNodeWithTag("reorder-METADATA").assertIsDisplayed()
-            compose.onNodeWithText(context.getString(R.string.save)).performClick()
-            compose.waitUntil(8000) { runBlocking { graph.settings.workflowPreferences.first().recipes.isNotEmpty() } }
-        } finally {
-            runBlocking {
-                graph.settings.setModules(original.discoverOrder, original.hiddenModules)
-                graph.settings.editWorkflow { prefs }
-                graph.aiTools.profiles.setEnabled(enabled)
-            }
-        }
     }
 
     @Test fun miniPlayerFillsToThePausedPositionAndFullPlayerSeeksByAccessibility() {
@@ -340,7 +246,10 @@ class PlayerSmokeTest {
         compose.onNodeWithTag("tab-Songs").assertIsSelected()
         strip.performTouchInput { up() }
         compose.onNodeWithTag("tab-Search").assertIsSelected()
-        compose.onNodeWithTag("discover-BILIBILI").assertIsDisplayed()
+        compose.onNodeWithTag("discover-plugins").assertIsDisplayed()
+        compose.onNodeWithTag("discover-import").assertIsDisplayed()
+        compose.onNodeWithTag("discover-bilibili").assertDoesNotExist()
+        assertTrue(graph.pluginSearch.providerIds.isEmpty())
     }
 
     @Test fun playsFourFormatsAndRemovesDeletedTracksWithoutWholeLibraryPermission() {
@@ -568,10 +477,8 @@ class PlayerSmokeTest {
             waitPlaying(player, id)
             compose.onNodeWithTag("open-full-player").performClick()
             waitForTag("player-controls")
-            if (compose.onAllNodesWithTag("player-audio-effects").fetchSemanticsNodes().isEmpty()) {
-                compose.onNodeWithTag("player-more").performClick()
-            }
-            compose.onNodeWithTag("player-audio-effects").performClick()
+            compose.onNodeWithTag("volume-speed").performClick()
+            compose.onNodeWithTag("player-audio-effects").performScrollTo().performClick()
             val state = graph.effects.state.value
             if (state.canEdit && state.bands.isNotEmpty()) {
                 compose.onNodeWithContentDescription(context.getString(R.string.effects_equalizer)).performClick()
@@ -631,9 +538,16 @@ class PlayerSmokeTest {
             compose.runOnIdle { player.pause(); player.seekTo(450L) }
             compose.onNodeWithTag("open-full-player").performClick()
             waitForTag("player-controls")
+            compose.onNodeWithTag("player-ai").assertDoesNotExist()
             compose.onNodeWithTag("player-more").performClick()
+            compose.onNodeWithTag("player-edit-lyrics").assertDoesNotExist()
+            compose.onNodeWithTag("lyric-bilingual").assertDoesNotExist()
+            compose.onNodeWithTag("player-playlist").assertIsDisplayed()
+            compose.onNodeWithContentDescription(context.getString(R.string.back)).performClick()
+            compose.onNodeWithTag("player-lyrics-tools").performClick()
             compose.onNodeWithTag("player-ai-transcribe").assertDoesNotExist()
-            compose.onNodeWithTag("player-edit-lyrics-menu").performClick()
+            compose.onNodeWithTag("lyric-bilingual").assertIsDisplayed()
+            compose.onNodeWithTag("player-edit-lyrics").performClick()
             waitForTag("lyrics-editor")
             compose.onNodeWithTag("lyric-text-0").performTextReplacement("Timed QA words")
             compose.onNodeWithTag("lyric-stamp-0").performClick()
@@ -648,123 +562,6 @@ class PlayerSmokeTest {
             assertEquals(null, stored.lines.last().timeMs)
         } finally {
             runBlocking { graph.lyrics.clear(id); graph.aiTools.profiles.setEnabled(originalAi) }
-        }
-    }
-
-    @Test fun puttingAnOnlineItemInTheSessionKeepsTheLocalResumeSnapshot() {
-        val player = connect()
-        val uri = fixture("qa.wav", "audio/wav")
-        val id = trackId(uri)
-        try {
-            val local = runBlocking {
-                graph.settings.setBilibiliEnabled(true)
-                graph.library.refreshNow()
-                requireNotNull(graph.library.track(id))
-            }
-            compose.runOnIdle {
-                player.stop()
-                player.setMediaItems(listOf(local.asMediaItem()), 0, 450)
-            }
-            compose.waitUntil(10_000) { runBlocking { graph.resume.load()?.ids } == listOf(id) }
-            val old = runBlocking { graph.resume.load() }
-            val bv = "BV1r7411p7R4"
-            val part = PluginTrack(requireNotNull(biliTrackId(bv, "123")), "QA online", "", "", 0, 1, bilibiliPage(bv))
-            // Do not call prepare. This exercises the same session boundary without a network request.
-            compose.runOnIdle { player.setMediaItems(listOf(part.asMediaItem()), 0, 0) }
-            compose.waitUntil(10_000) { compose.runOnIdle { player.currentMediaItem?.mediaId?.startsWith("plugin:") } == true }
-            assertEquals(old, runBlocking { graph.resume.load() })
-            runBlocking { graph.settings.setBilibiliEnabled(false) }
-            compose.waitUntil(10_000) { compose.runOnIdle { player.mediaItemCount } == 0 }
-            assertEquals(old, runBlocking { graph.resume.load() })
-        } finally {
-            runBlocking { graph.settings.setBilibiliEnabled(false) }
-        }
-    }
-
-    @Test fun searchUsesOnlyThePluginEntryAndBackReturnsToSearch() {
-        runBlocking { graph.settings.setBilibiliEnabled(false) }
-        compose.onNodeWithTag("tab-Search").performClick()
-        compose.onNodeWithTag("discover-BILIBILI").performClick()
-        compose.onNodeWithTag("search-field").assertDoesNotExist()
-        compose.onNodeWithTag("search-manage-plugins").performClick()
-        compose.onNodeWithTag("tab-Settings").assertIsSelected()
-        waitForTag("setting-bilibili")
-        compose.onNodeWithTag("demo-source").assertDoesNotExist()
-        compose.onNodeWithContentDescription(context.getString(R.string.back)).performClick()
-        compose.onNodeWithTag("tab-Search").assertIsSelected()
-        waitForTag("search-placeholder")
-        assertEquals(setOf("bilibili", "youtube"), graph.pluginSearch.providerIds)
-        assertTrue(!runBlocking { graph.settings.settings.first().bilibiliEnabled })
-    }
-
-    @Test fun officialAndroidShareNavigatesToTheExactVideoAndKeepsThePluginChoice() {
-        val old = runBlocking { graph.settings.settings.first().bilibiliEnabled }
-        val id = "BV1r7411p7R4"
-        try {
-            runBlocking { graph.settings.setBilibiliEnabled(false) }
-            val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-                .putExtra(Intent.EXTRA_TEXT, "【共享视频】 https://m.bilibili.com/video/$id?p=2&share_source=copy")
-            val aliases = context.packageManager.queryIntentActivities(send.setPackage(context.packageName), 0)
-            assertTrue(aliases.any { it.activityInfo.name.endsWith(".ShareBilibili") })
-            val launchIntent = Intent(compose.activity.intent)
-            instrumentation.runOnMainSync { instrumentation.callActivityOnNewIntent(compose.activity, send) }
-            waitForTag("search-placeholder")
-            compose.runOnIdle { assertTrue(launchIntent.filterEquals(compose.activity.intent)) }
-            compose.activityRule.scenario.recreate()
-            waitForTag("search-placeholder")
-            compose.runOnIdle {
-                val model = androidx.lifecycle.ViewModelProvider(compose.activity)[MainViewModel::class.java]
-                assertEquals("https://www.bilibili.com/video/$id?p=2", model.pendingBiliInput.value)
-                model.pendingBiliInput.value = null
-            }
-        } finally { runBlocking { graph.settings.setBilibiliEnabled(old) } }
-    }
-
-    @Test fun searchCanClearTheInputWithoutClearingSavedHistoryAndDeleteSelectedRows() {
-        val oldEnabled = runBlocking { graph.settings.settings.first().bilibiliEnabled }
-        val dao = graph.db.organizing()
-        val first = "qa-search-first"
-        val other = "qa-search-other"
-        try {
-            runBlocking {
-                graph.settings.setBilibiliEnabled(true)
-                dao.saveSearch(app.semplice.player.data.SearchRecord("bilibili", first, "QA search one", 100L))
-                dao.saveSearch(app.semplice.player.data.SearchRecord("bilibili", other, "QA search two", 200L))
-                dao.saveSearch(app.semplice.player.data.SearchRecord("netease", other, "QA NetEase", 300L))
-            }
-            compose.onNodeWithTag("tab-Search").performClick()
-            compose.onNodeWithTag("discover-BILIBILI").performClick()
-            waitForTag("bili-search-input")
-            compose.onNodeWithTag("bili-search-input").performTextReplacement("A draft")
-            compose.onNodeWithTag("bili-search-clear").performClick()
-            assertTrue(runBlocking { dao.searchHistory("bilibili").first().any { it.key == first } })
-            compose.onNodeWithTag("search-history").performClick()
-            compose.waitUntil(10_000) { compose.onAllNodesWithText("QA search one").fetchSemanticsNodes().isNotEmpty() }
-            compose.waitUntil(10_000) {
-                compose.onAllNodesWithTag("search-history-edit").fetchSemanticsNodes().singleOrNull()?.let { node ->
-                    androidx.compose.ui.semantics.SemanticsProperties.Disabled !in node.config
-                } == true
-            }
-            compose.onNodeWithTag("search-history-edit").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
-            waitForTag("search-history-delete")
-            compose.onNodeWithTag("search-history-list").performScrollToNode(hasTestTag("search-history-select:$first"))
-            compose.onNodeWithTag("search-history-select:$first").performClick()
-            compose.onNodeWithTag("search-history-delete").performClick()
-            compose.waitUntil(10_000) { runBlocking { dao.searchHistory("bilibili").first().none { it.key == first } } }
-            assertTrue(runBlocking { dao.searchHistory("bilibili").first().any { it.key == other } })
-            compose.onNodeWithTag("search-history-clear-all").performClick()
-            compose.onNodeWithText(context.getString(R.string.remove)).performClick()
-            compose.waitUntil(10_000) { runBlocking { dao.searchHistoryCount().first() } == 0 }
-            compose.onNodeWithText(context.getString(R.string.done)).performClick()
-            compose.onNodeWithTag("search-source-netease").assertDoesNotExist()
-            compose.onNodeWithTag("search-downloads").performClick()
-            compose.onNodeWithTag("plugin-downloads").assertIsDisplayed()
-        } finally {
-            runBlocking {
-                dao.deleteSearches("bilibili", listOf(first, other))
-                dao.deleteSearches("netease", listOf(other))
-                graph.settings.setBilibiliEnabled(oldEnabled)
-            }
         }
     }
 
@@ -910,6 +707,15 @@ class PlayerSmokeTest {
         val player = connect()
         val saved = runBlocking { graph.settings.settings.first().visual }
         fun visual() = runBlocking { graph.settings.settings.first().visual }
+        // Wait for the committed DataStore value and the selection semantics. Shader
+        // compilation on a software renderer can exceed the ordinary 5-second timeout.
+        fun waitForLayout(layout: app.semplice.player.data.PlayerLayout) {
+            compose.waitUntil(60_000) {
+                visual().playerLayout == layout &&
+                    compose.onAllNodes(hasTestTag("cover-layout-" + layout.name) and isSelected())
+                        .fetchSemanticsNodes().isNotEmpty()
+            }
+        }
         val id = trackId(fixture("qa.wav", "audio/wav"))
         try {
             runBlocking {
@@ -928,19 +734,33 @@ class PlayerSmokeTest {
             compose.onNodeWithTag("player-cover").performClick()
             waitForTag("large-cover-round-true")
             compose.onNodeWithTag("cover-mode-SPECTRUM").assertDoesNotExist()
-            compose.onNodeWithTag("large-cover-round-true").performClick()
-            compose.waitUntil(5000) { visual().playerCoverIsRound }
+            compose.onNodeWithTag("cover-layout-VINYL").assertDoesNotExist()
+            for (layout in app.semplice.player.data.PlayerLayout.choices) {
+                compose.onNodeWithTag("cover-layout-" + layout.name).performScrollTo().performClick()
+                waitForLayout(layout)
+                compose.onNodeWithTag("cover-mode-STATIC").assertIsSelected()
+            }
+            compose.onNodeWithTag("large-cover-round-true").performScrollTo().performClick()
+            compose.waitUntil(60_000) { visual().playerCoverIsRound }
             assertTrue(!visual().roundCover)
-            compose.onNodeWithTag("cover-spectrum").performClick()
+            compose.onNodeWithTag("cover-spectrum").performScrollTo().performClick()
             waitForTag("spectrum-options")
-            compose.onNodeWithTag("cover-mode-VINYL").performClick()
-            compose.waitUntil(5000) { visual().coverPresentation == app.semplice.player.data.CoverPresentation.VINYL }
+            compose.onNodeWithTag("cover-mode-VINYL").performScrollTo().performClick()
+            compose.waitUntil(60_000) { visual().coverPresentation == app.semplice.player.data.CoverPresentation.VINYL }
             assertTrue(visual().staticSpectrum && !visual().vinylSpectrum)
+            for (layout in app.semplice.player.data.PlayerLayout.choices) {
+                compose.onNodeWithTag("cover-layout-" + layout.name).performScrollTo().performClick()
+                waitForLayout(layout)
+                compose.onNodeWithTag("cover-mode-VINYL").assertIsSelected()
+            }
             compose.onNodeWithTag("cover-done").performClick()
             // The whole cover is one accessibility action. The tonearm is drawn inside it.
             compose.onNodeWithTag("vinyl-tonearm", useUnmergedTree = true).assertIsDisplayed()
-            compose.onNodeWithTag("player-timer").assertIsDisplayed().performClick()
-            compose.onNodeWithText(context.getString(R.string.sleep_end)).assertIsDisplayed()
+            compose.onNodeWithTag("player-timer").assertDoesNotExist()
+            compose.onNodeWithTag("volume-speed").performClick()
+            compose.onNodeWithTag("playback-schedule").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("player-timer").performScrollTo().performClick()
+            compose.onNodeWithTag("sleep-at-end").performScrollTo().assertIsDisplayed()
         } finally {
             runBlocking { graph.settings.editVisual { saved } }
         }
@@ -948,11 +768,14 @@ class PlayerSmokeTest {
 
     @Test fun missingCoverFollowsTheAppThemeAndYieldsToCustomArtwork() {
         val player = connect()
-        val originalTheme = runBlocking { graph.settings.settings.first().theme }
+        val original = runBlocking { graph.settings.settings.first() }
         val id = trackId(fixture("qa.wav", "audio/wav"))
         val custom = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.MAGENTA) }
         val bytes = ByteArrayOutputStream().use { out -> custom.compress(Bitmap.CompressFormat.PNG, 100, out); out.toByteArray() }
         try {
+            runBlocking { graph.settings.editVisual {
+                it.copy(coverPresentation = app.semplice.player.data.CoverPresentation.STATIC, playerRoundCover = false)
+            } }
             waitForTag("track:$id")
             compose.onNodeWithTag("track:$id").performClick()
             waitPlaying(player, id)
@@ -969,7 +792,11 @@ class PlayerSmokeTest {
             runBlocking { graph.covers.clearOverride(id) }
             checkLegacyMark(true)
         } finally {
-            runBlocking { graph.covers.clearOverride(id); graph.settings.setTheme(originalTheme) }
+            runBlocking {
+                graph.covers.clearOverride(id)
+                graph.settings.setTheme(original.theme)
+                graph.settings.editVisual { original.visual }
+            }
         }
     }
 
@@ -1090,55 +917,6 @@ class PlayerSmokeTest {
         return pixels[2, pixels.height / 2].luminance()
     }
 
-    private fun connect(): MediaController {
-        if (controller != null) return checkNotNull(controller)
-        val future = compose.runOnIdle {
-            MediaController.Builder(context, SessionToken(context, ComponentName(context, PlaybackService::class.java))).buildAsync()
-        }
-        playerFuture = future
-        return future.get(60, TimeUnit.SECONDS).also { controller = it }
-    }
-
-    private fun waitPlaying(player: MediaController, id: String) {
-        compose.waitUntil(35_000) {
-            compose.runOnIdle { player.currentMediaItem?.mediaId == id && player.isPlaying && player.playerError == null }
-        }
-    }
-
-    private fun waitForSelectedTab(tab: String) {
-        compose.waitUntil(10_000) {
-            compose.onNodeWithTag("tab-$tab").fetchSemanticsNode().config
-                .getOrElse(androidx.compose.ui.semantics.SemanticsProperties.Selected) { false }
-        }
-    }
-
-    private fun waitForTag(tag: String) {
-        compose.waitUntil(60_000) {
-            runCatching { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }.getOrDefault(false)
-        }
-    }
-
-    private fun fixture(asset: String, type: String): Uri = runBlocking {
-        withContext(Dispatchers.IO) {
-            val values = ContentValues().apply {
-                put(Audio.DISPLAY_NAME, "Semplice QA " + asset)
-                put(Audio.MIME_TYPE, type)
-                put(Audio.RELATIVE_PATH, "Music/Semplice-QA/")
-                put(Audio.IS_PENDING, 1)
-            }
-            val resolver = context.contentResolver
-            val uri = checkNotNull(resolver.insert(Audio.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values))
-            media.add(uri)
-            checkNotNull(resolver.openOutputStream(uri, "w")).use { sink ->
-                instrumentation.context.assets.open("audio/" + asset).use { it.copyTo(sink) }
-            }
-            resolver.update(uri, ContentValues().apply { put(Audio.IS_PENDING, 0) }, null, null)
-            graph.library.indexPublished(uri)
-            uri
-        }
-    }
-
-    private fun trackId(uri: Uri) = "media:" + MediaStore.getVolumeName(uri) + ":" + uri.lastPathSegment
     private fun benchmarkName(index: Int) = String.format(Locale.ROOT, "Benchmark %05d", index)
 
 }

@@ -71,7 +71,6 @@ internal fun formattedLyrics(original: List<LyricLine>, reply: String): List<Lyr
 }
 
 private const val AUDIO_LIMIT = 25_000_000L
-private const val TEMP_PREFIX = "transcribe-"
 private val supportedAudio = mapOf(
     "flac" to "audio/flac", "ogg" to "audio/ogg",
     "mp3" to "audio/mpeg", "mp4" to "audio/mp4", "mpeg" to "audio/mpeg", "mpga" to "audio/mpeg",
@@ -89,11 +88,6 @@ internal fun transcriptionAudioExtension(mime: String?, displayName: String?): S
         "audio/webm" -> "webm"
         else -> null
     }
-}
-
-internal fun deleteInterruptedTranscriptions(context: Context, processStartMs: Long) {
-    context.cacheDir.listFiles { file -> file.isFile && file.name.startsWith(TEMP_PREFIX) &&
-        file.name.endsWith(".tmp") && file.lastModified() < processStartMs }?.forEach { it.delete() }
 }
 
 internal fun transcriptionLyrics(reply: String): List<LyricLine> {

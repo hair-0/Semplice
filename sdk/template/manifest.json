@@ -1,0 +1,15 @@
+{
+  "id": "example.my-first-plugin",
+  "name": "我的插件",
+  "nameEn": "My plug-in",
+  "version": "1.0.0",
+  "apiVersion": "^1.0.0",
+  "author": "Your name",
+  "description": "保存一句自定义问候语。",
+  "descriptionEn": "Save a local greeting.",
+  "entry": "index.js",
+  "permissions": ["storage"],
+  "capabilities": ["explore"],
+  "dependencies": {},
+  "domains": []
+}

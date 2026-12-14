@@ -10,3 +10,29 @@
 /Semplice-Aria-Five-Line-Complete-Icon-Pack/
 *.iml
 *:Zone.Identifier
+/Semplice-*.zip
+/SempliceExtension/
+
+# Local signing material and developer settings
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.key
+*.pem
+!/sdk/official-plugin.pem
+keystore.properties
+signing.properties
+.env
+.env.*
+!.env.example
+
+# SDK tool caches and local plugin archives
+__pycache__/
+*.py[cod]
+.pytest_cache/
+node_modules/
+/sdk/**/*.zip
+
+# Local draft gallery, superseded by the v1 emulator captures
+/docs/images/zeta/

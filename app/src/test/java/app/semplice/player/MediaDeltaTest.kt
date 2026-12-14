@@ -1,11 +1,8 @@
 package app.semplice.player
 
 import app.semplice.player.design.CropFrame
-import app.semplice.player.info.wikidataPortrait
 import app.semplice.player.library.replaceFront
 import com.kyant.taglib.Picture
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -33,14 +30,5 @@ class MediaDeltaTest {
         assertEquals(listOf(first, back, booklet), replaceFront(arrayOf(back, old, booklet), first).toList())
         assertEquals(listOf(first, back), replaceFront(arrayOf(back), first).toList())
         assertEquals(listOf(first), replaceFront(arrayOf(photo("Other", 1)), first).toList())
-    }
-
-    @Test fun wikidataPhotoOnlyAcceptsValidMediaClaims() {
-        fun claim(value: String, rank: String = "normal") =
-            """{"rank":"$rank","mainsnak":{"datatype":"commonsMedia","datavalue":{"value":"$value"}}}"""
-        fun parse(vararg claims: String) = wikidataPortrait(Json.parseToJsonElement(
-            """{"claims":{"P18":[${claims.joinToString(",")}]}}""").jsonObject)
-        assertEquals("Artist.jpg", parse(claim("old.jpg"), claim("Artist.jpg", "preferred")))
-        assertNull(parse(claim("stale.jpg", "deprecated"), claim("https://untrusted.com/p.jpg"), claim("one|two")))
     }
 }

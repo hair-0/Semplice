@@ -95,7 +95,10 @@ internal fun <T> LibraryItems(entries: List<T>, bottom: Dp, key: (T) -> Any, mod
     val enabled = target != null && visual.pinchLibrary && entries.isNotEmpty()
     val metrics = songMetrics(zoom.height)
     Box(Modifier.fillMaxSize()) {
-        if (!LocalCollectionGrid.current || entries.isEmpty()) {
+        // Keep the same lazy layout while Room emits its initial empty snapshot.
+        // Swapping a prefetched list for a grid during a page transition detaches its
+        // measured children. Give the empty view its own slot instead.
+        if (!LocalCollectionGrid.current) {
             val state = rememberLazyListState()
             TrackedColumn(modifier.fillMaxSize().songZoom(state, zoom, enabled) { target?.save(it) }, state = state,
                 contentPadding = PaddingValues(end = indexPadding, bottom = bottom + 8.dp)) {
@@ -112,7 +115,8 @@ internal fun <T> LibraryItems(entries: List<T>, bottom: Dp, key: (T) -> Any, mod
             LazyVerticalGrid(cells, modifier.fillMaxSize().gridZoom(state, zoom, enabled) { target?.save(it) }, state = state,
                 contentPadding = PaddingValues(start = 10.dp, end = indexPadding + 10.dp, bottom = bottom + 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (header != null) item(span = { GridItemSpan(maxLineSpan) }) { header() }
+                if (header != null) item(span = { GridItemSpan(maxLineSpan) }, contentType = "header") { header() }
+                if (entries.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }, contentType = "empty") { empty() }
                 items(entries, key = key) { entry ->
                     ScaledCollection(metrics) {
                         if (albumTiles) row(entry)

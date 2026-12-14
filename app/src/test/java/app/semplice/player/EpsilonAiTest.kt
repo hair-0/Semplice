@@ -4,11 +4,36 @@ import app.semplice.player.ai.*
 import app.semplice.player.data.*
 import app.semplice.player.library.*
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import app.semplice.player.playback.LyricLine
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.*
 import org.junit.Test
 
 class EpsilonAiTest {
+    @Test fun migrateRetiredPromptSettingsWithoutResettingOtherOptions() {
+        val previous = mapOf("GLOSS" to "word", "READING" to "vocal", "WORD_TIMING" to "align")
+        val current = previous.currentTaskSettings()
+        assertEquals(mapOf("WORD_TIMING" to "align"), current)
+        assertTrue(validPrompts(current))
+        assertFalse(validPrompts((previous + ("UNKNOWN" to "bad")).currentTaskSettings()))
+        val oldRates = AiPreferences(budget = 12.0, days = 19,
+            assignments = previous.keys.associateWith { AiVendor.QWEN })
+        val settings = oldRates.currentTasks()
+        settings.validate()
+        assertEquals(oldRates.copy(assignments = mapOf("WORD_TIMING" to AiVendor.QWEN)), settings)
+        assertEquals(settings, settings.currentTasks())
+    }
+
+    @Test fun requireCompleteOrderedWordTimings() {
+        val row = LyricLine(1000,"あさ")
+        val parts = """[{"text":"あ","startMs":0},{"text":"さ","startMs":550}]"""
+        fun verify(s: String) = estimatedWords(Json.parseToJsonElement(s).jsonArray,row,2000)
+        assertEquals(1550L,verify(parts).last().startMs)
+        assertThrows(IllegalArgumentException::class.java) { verify(parts.replace("さ","き")) }
+        assertThrows(IllegalArgumentException::class.java) { verify(parts.replace("550","1000")) }
+    }
+
     @Test fun billingUnknownIsDifferentFromZeroAndAudioIsPricedByMinute() {
         val unknown = parseConsumption(null)
         assertNull(unknown.input)
@@ -29,19 +54,6 @@ class EpsilonAiTest {
         assertThrows(IllegalArgumentException::class.java) { AiPreferences(days = 0).validate() }
         assertThrows(IllegalArgumentException::class.java) { AiPreferences(budget = Double.NaN).validate() }
         assertThrows(IllegalArgumentException::class.java) { AiPreferences(rates = mapOf("m" to AiRate(input = -1.0))).validate() }
-    }
-
-    @Test fun assistantRequiresReviewAndRejectsUnexpectedCommands() {
-        val plan = parseAssistant("""{"action":"WORKFLOW","steps":["LANGUAGE"],"language":"ja","limit":25,"missing":"CHINESE"}""")
-        assertEquals("CHINESE", plan.missing)
-        assertTrue(plan.recipe("Lyrics").manual)
-        assertTrue(plan.recipe("Lyrics").assistant)
-        listOf("""{"action":"LOOKUP","missing":"ALL"}""", """{"action":"DELETE"}""", """{"action":"LOOKUP","limit":1000000}""",
-            """{"action":"PLAYLIST","playlist":" "}""", """{"action":"WORKFLOW","steps":["TRANSCRIBE"]}""",
-            """{"action":"WORKFLOW","steps":["LANGUAGE","LANGUAGE"]}""",
-            """{"action":"LOOKUP","steps":["COVER"]}""", """{"action":"LOOKUP","sql":"SELECT 1"}""").forEach {
-            assertTrue(it, runCatching { parseAssistant(it) }.isFailure)
-        }
     }
 
     @Test fun undoPayloadsRoundTripAndFitCursorWindows() {

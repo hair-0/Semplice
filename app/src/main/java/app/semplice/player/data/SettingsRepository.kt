@@ -1,6 +1,7 @@
 package app.semplice.player.data
 
 import android.content.Context
+import app.semplice.player.BuildConfig
 import androidx.datastore.core.DataMigration
 import androidx.datastore.preferences.core.Preferences
 import kotlinx.serialization.Serializable
@@ -21,25 +22,32 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.settingsStore by preferencesDataStore(
-    name = "semplice_settings", produceMigrations = { listOf(EpsilonAppearanceMigration) })
+    name = "semplice_settings", produceMigrations = { listOf(ZetaDefaults) })
 
-// Run before any reader (including background workers) sees the old defaults. Saved
-// theme presets, library order, imported files, permissions and plugin flags survive.
-internal object EpsilonAppearanceMigration : DataMigration<Preferences> {
+// A missing key on an installed device can be an intentional choice, e.g. no wallpaper.
+// Populate only an empty store. A restored sparse v1–6 archive keeps the old decoder defaults.
+internal object ZetaDefaults : DataMigration<Preferences> {
+    private val initialized = booleanPreferencesKey("zeta_defaults_initialized")
     private val encoding = Json { encodeDefaults = true }
-    private val applied = booleanPreferencesKey("epsilon_appearance_initialized")
-    override suspend fun shouldMigrate(currentData: Preferences) = currentData[applied] != true
+    override suspend fun shouldMigrate(currentData: Preferences) = currentData[initialized] != true
     override suspend fun migrate(currentData: Preferences): Preferences = currentData.toMutablePreferences().apply {
+        if (asMap().isEmpty()) applyAppearance(this)
+        this[initialized] = true
+    }
+    fun applyAppearance(target: androidx.datastore.preferences.core.MutablePreferences) = with(target) {
         val defaults = AppSettings()
-        listOf("theme_mode", "day_theme", "night_theme", "theme_accent", "app_font", "app_corners")
-            .forEach { remove(stringPreferencesKey(it)) }
+        listOf("theme_mode", "day_theme", "night_theme", "theme_accent", "app_font", "app_corners",
+            "discover_hidden").forEach { remove(stringPreferencesKey(it)) }
         listOf("glass", "dynamic_color", "songs_history_shortcut", "songs_downloads_shortcut")
             .forEach { remove(booleanPreferencesKey(it)) }
-        remove(intPreferencesKey("app_font_percent"))
+        this[intPreferencesKey("app_font_percent")] = defaults.fontPercent
         this[stringPreferencesKey("visual_style")] = encoding.encodeToString(defaults.visual)
-        this[stringPreferencesKey("theme_background_light")] = epsilonWallpaper.encoded()
-        this[stringPreferencesKey("theme_background_dark")] = epsilonWallpaper.encoded()
-        this[applied] = true
+        this[stringPreferencesKey("theme_background_light")] = requireNotNull(defaults.lightBackground).encoded()
+        this[stringPreferencesKey("theme_background_dark")] = requireNotNull(defaults.darkBackground).encoded()
+        this[stringPreferencesKey("library_default")] = defaults.defaultLibrary.name
+        this[stringPreferencesKey("library_category_order")] = defaults.libraryOrder.joinToString(",") { it.name }
+        this[stringPreferencesKey("library_hidden_categories")] = defaults.hiddenLibraryCategories.joinToString(",") { it.name }
+        this[stringPreferencesKey("discover_modules")] = defaults.discoverOrder.joinToString(",") { it.name }
     }
     override suspend fun cleanUp() = Unit
 }
@@ -135,6 +143,15 @@ data class ThemePreset(val id: String, val name: String, val style: ThemeAppeara
 private val epsilonVisual = VisualStyle(globalWallpaper = true, english = "crimson", chinese = "lxgw",
     cards = CardTuning(radius = 25), banner = PixelSceneOptions(visible = false))
 
+private val zetaVisual = epsilonVisual.copy(
+    material = SurfaceMaterial.LIQUID, miniHeight = 68, miniControls = 40, playerLayout = PlayerLayout.IMMERSIVE,
+    coverPresentation = CoverPresentation.VINYL, vinylSpectrum = true, spectrumStyle = SpectrumStyle.BARS,
+    lyricsScale = 90, seekStyle = 2, lyricEffects = setOf("SMOOTH", "FADE", "SCALE", "WAVE", "KARAOKE"))
+private val zetaLibrary = listOf(LibraryCategory.PLAYLISTS, LibraryCategory.ALBUMS, LibraryCategory.FAVORITES,
+    LibraryCategory.ARTISTS, LibraryCategory.FOLDERS, LibraryCategory.DOWNLOADS)
+private val zetaExplore = listOf(DiscoverModule.BILIBILI, DiscoverModule.YOUTUBE, DiscoverModule.LYRICS,
+    DiscoverModule.AI, DiscoverModule.BATCH, DiscoverModule.STATS, DiscoverModule.INFO, DiscoverModule.AI_STATS)
+
 data class AppSettings(
     val glass: Boolean = true,
     val theme: ThemeMode = ThemeMode.SYSTEM,
@@ -143,8 +160,8 @@ data class AppSettings(
     val accent: AccentMode = AccentMode.BLUE,
     val audioPermissionDeniedBefore: Boolean = false,
     val launcherIcon: LauncherIconMode = LauncherIconMode.LIGHT,
-    val libraryOrder: List<LibraryCategory> = LibraryCategory.entries,
-    val hiddenLibraryCategories: Set<LibraryCategory> = emptySet(),
+    val libraryOrder: List<LibraryCategory> = zetaLibrary,
+    val hiddenLibraryCategories: Set<LibraryCategory> = setOf(LibraryCategory.DOWNLOADS),
     val alphabet: Boolean = true,
     val writeFileTags: Boolean = false,
     val youtubeEnabled: Boolean = false,
@@ -159,11 +176,11 @@ data class AppSettings(
     val startPage: StartPage = StartPage.SONGS,
     val loaded: Boolean = false,
     val lightBackground: ThemeBackground? = epsilonWallpaper,
-    val darkBackground: ThemeBackground? = epsilonWallpaper,
+    val darkBackground: ThemeBackground? = epsilonWallpaper.copy(file = "flow-ocean"),
     val font: FontChoice = FontChoice.SYSTEM,
-    val fontPercent: Int = 100,
+    val fontPercent: Int = 95,
     val corners: CornerChoice = CornerChoice.STANDARD,
-    val visual: VisualStyle = epsilonVisual,
+    val visual: VisualStyle = zetaVisual,
     val themePresets: List<ThemePreset> = emptyList(),
     val hiddenLyricSources: Set<String> = setOf("QQ"),
     val lyricsEnabled: Boolean = false,
@@ -172,10 +189,11 @@ data class AppSettings(
     val longPress: Boolean = true,
     val queueNumbers: Boolean = true,
     val defaultLibrary: LibraryCategory = LibraryCategory.PLAYLISTS,
-    val discoverOrder: List<DiscoverModule> = DiscoverModule.entries,
+    val discoverOrder: List<DiscoverModule> = zetaExplore,
+    val disabledModules: Set<DiscoverModule> = emptySet(),
     val hiddenModules: Set<DiscoverModule> = emptySet(),
 ) {
-    fun sourceEnabled(id: String) = when (id) { "bilibili" -> bilibiliEnabled; "youtube" -> youtubeEnabled; else -> false }
+    fun sourceEnabled(id: String) = when (id) { "bilibili" -> bilibiliEnabled; "youtube" -> youtubeEnabled; else -> app.semplice.player.script.ScriptRegistry.active(id, "network") }
     fun snapshot() = ThemeAppearance(glass, theme, dayTheme, nightTheme, accent, lightBackground, darkBackground,
         font, fontPercent, corners, visual)
     val material get() = visual.material ?: if (glass) SurfaceMaterial.LIQUID else SurfaceMaterial.SOLID
@@ -226,6 +244,7 @@ class SettingsRepository(context: Context) {
     private val lookupKey = booleanPreferencesKey("direct_lyrics")
     private val longPressKey = booleanPreferencesKey("row_long_press")
     private val queueNumbersKey = booleanPreferencesKey("queue_numbers")
+    private val disabledKey = stringPreferencesKey("disabled_extensions")
     private val modulesKey = stringPreferencesKey("discover_modules")
     private val hiddenModulesKey = stringPreferencesKey("discover_hidden")
     private val themeJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -245,11 +264,21 @@ class SettingsRepository(context: Context) {
     private val downloadsShortcutKey = booleanPreferencesKey("songs_downloads_shortcut")
     private val lightBackgroundKey = stringPreferencesKey("theme_background_light")
     private val darkBackgroundKey = stringPreferencesKey("theme_background_dark")
-    val settings = store.data.catch { if (it is IOException) emit(emptyPreferences()) else throw it }
+    private val savedSettings = store.data.catch { if (it is IOException) emit(emptyPreferences()) else throw it }
         .map(::decode)
 
+    val settings = kotlinx.coroutines.flow.combine(savedSettings, app.semplice.player.script.ScriptRegistry.packages) { saved, installed ->
+        val enabled = installed.filter { it.enabled }.associate { it.manifest.id to it.permissions }
+        fun allowed(id: String, perm: String) = enabled[id]?.contains(perm) == true
+        saved.copy(youtubeEnabled = allowed("youtube", "network"),
+            bilibiliEnabled = allowed("bilibili", "network"),
+            lyricsEnabled = allowed("online-lyrics", "lyrics"),
+            infoEnabled = allowed("music-database", "library"),
+            disabledModules = if (allowed("listening-statistics", "statistics")) saved.disabledModules - DiscoverModule.STATS else saved.disabledModules + DiscoverModule.STATS)
+    }
+
     private val backupFlags get() = listOf(glassKey, dynamicKey, alphabetKey, writeTagsKey, youtubeKey, bilibiliKey, recordHistoryKey, startupUpdatesKey, historyShortcutKey, downloadsShortcutKey, authorKey, coverKey, infoEnabledKey, lookupKey, longPressKey, queueNumbersKey)
-    private val backupStrings get() = listOf(startPageKey, themeKey, dayKey, nightKey, accentKey, launcherIconKey, fontKey, cornersKey, presetsKey, workflowKey, visualKey, defaultKey, hiddenLyricsKey, modulesKey, hiddenModulesKey, orderKey, hiddenLibraryKey, shareKey, lightBackgroundKey, darkBackgroundKey)
+    private val backupStrings get() = listOf(startPageKey, themeKey, dayKey, nightKey, accentKey, launcherIconKey, fontKey, cornersKey, presetsKey, workflowKey, visualKey, defaultKey, hiddenLyricsKey, disabledKey, modulesKey, hiddenModulesKey, orderKey, hiddenLibraryKey, shareKey, lightBackgroundKey, darkBackgroundKey)
     private val backupNumber get() = listOf(scaleKey)
     private val restoreUserKey = stringPreferencesKey("pending_delta_restore")
     internal suspend fun pendingUserPreferences() = store.data.first()[restoreUserKey]
@@ -320,8 +349,8 @@ class SettingsRepository(context: Context) {
         }.toSet(),
         alphabet = values[alphabetKey] ?: true,
         writeFileTags = values[writeTagsKey] ?: false,
-        youtubeEnabled = values[youtubeKey] ?: false,
-        bilibiliEnabled = values[bilibiliKey] ?: false,
+        youtubeEnabled = (values[youtubeKey] ?: false),
+        bilibiliEnabled = (values[bilibiliKey] ?: false),
         shareMode = ShareMode.entries.firstOrNull { it.name == values[shareKey] } ?: ShareMode.NAME,
         downloadAuthor = values[authorKey] ?: true, downloadCover = values[coverKey] ?: true,
         recordHistory = values[recordHistoryKey] ?: true,
@@ -338,8 +367,8 @@ class SettingsRepository(context: Context) {
             if (it.material == null && values[glassKey] == false) it.copy(material = SurfaceMaterial.SOLID) else it
         },
         hiddenLyricSources = (values[hiddenLyricsKey] ?: "QQ").split(',').filter(String::isNotEmpty).toSet(),
-        lyricsEnabled = values[lookupKey] ?: false,
-        infoEnabled = values[infoEnabledKey] ?: true,
+        lyricsEnabled = (values[lookupKey] ?: false),
+        infoEnabled = (values[infoEnabledKey] ?: true),
         // The earlier permission covered manually opened profiles only, not visible artist photos.
         infoNetwork = when (values[infoNetworkKey]) {
             "ALLOW_IMAGES" -> "ALLOW"
@@ -350,6 +379,7 @@ class SettingsRepository(context: Context) {
         queueNumbers = values[queueNumbersKey] ?: true,
         defaultLibrary = LibraryCategory.entries.find { it.name == values[defaultKey] } ?: LibraryCategory.PLAYLISTS,
         discoverOrder = restoredOrder(values[modulesKey], DiscoverModule.entries),
+        disabledModules = DiscoverModule.entries.filter { it.name in values[disabledKey].orEmpty().split(',') }.toSet(),
         hiddenModules = DiscoverModule.entries.filter { it.name in values[hiddenModulesKey].orEmpty().split(',') }.toSet(),
     )
 
@@ -469,6 +499,16 @@ class SettingsRepository(context: Context) {
     suspend fun setLyricsEnabled(value: Boolean) { store.edit { it[lookupKey] = value } }
     suspend fun setLongPress(value: Boolean) { store.edit { it[longPressKey] = value } }
     suspend fun setQueueNumbers(value: Boolean) { store.edit { it[queueNumbersKey] = value } }
+    internal suspend fun resetAppearance() {
+        store.edit { ZetaDefaults.applyAppearance(it) }
+    }
+    internal suspend fun setLocalModule(module: DiscoverModule, enabled: Boolean) {
+        require(module in setOf(DiscoverModule.BATCH, DiscoverModule.STATS, DiscoverModule.AI_STATS))
+        store.edit { data ->
+            val disabled = decode(data).disabledModules
+            data[disabledKey] = (if (enabled) disabled - module else disabled + module).joinToString(",") { it.name }
+        }
+    }
     suspend fun setModules(order: List<DiscoverModule>, hidden: Set<DiscoverModule>) {
         require(order.toSet() == DiscoverModule.entries.toSet())
         store.edit {

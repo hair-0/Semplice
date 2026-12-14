@@ -3,15 +3,11 @@
     <string name="speed_setting">播放倍速</string>
     <string name="mute_app">静音</string>
     <string name="unmute_app">取消静音</string>
-    <string name="stats_duration">听歌时长</string>
-    <string name="stats_count">播放次数</string>
     <string name="ai_local_hint">将歌曲下载到曲库后即可使用文件工具。</string>
     <string name="ai_enable_hint">请在「设置 → 插件管理」开启 AI 曲库工具。</string>
     <string name="song_layout_title">歌曲列表与音乐库</string>
     <string name="lyrics_personal">歌词动效与显示</string>
     <string name="desktop_title">桌面歌词</string>
-    <string name="speech_settings">音频听写服务 (beta)</string>
-    <string name="speech_detail">与文本模型独立。连接测试会发送一段静音样本，可能产生费用。</string>
     <string name="speech_no_result">服务已响应，未识别出文字。请检查模型和输入。</string>
     <string name="gravity_glass">液态玻璃动效</string>
     <string name="tilt_glass">重力感应</string>

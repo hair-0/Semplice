@@ -80,39 +80,14 @@ internal suspend fun DirectLyrics.published(
     val titleKey = normalized(title)
     val artistKey = normalized(artist)
     if (titleKey.isEmpty() || original.none { it.text.isNotBlank() }) return@supervisorScope PublishedResult()
-    val jobs = allowed.distinct().map { source -> async(Dispatchers.IO) {
-        val result = mutableListOf<PublishedTranslation>()
-        var unavailable = false
-        try {
-            val ran = withTimeoutOrNull(15_000L) {
-                val matches = search(source, title, artist, durationMs)
-                    .filter { normalized(it.title) == titleKey }
-                    .filter { durationMs <= 0 || it.durationMs <= 0 || abs(durationMs - it.durationMs) <= 4000 }
-                    .sortedByDescending { normalized(it.artist) == artistKey }
-                for (candidate in matches.take(3)) {
-                    val versions = try { read(candidate) }
-                    catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { unavailable = true; continue }
-                    val rows = versions.rows ?: parseLyrics(versions.timed.ifBlank { versions.plain })
-                    if (rows.none { !it.translation.isNullOrBlank() }) continue
-                    val aligned = alignPublished(original, rows)
-                    val count = aligned.count(String::isNotBlank)
-                    if (count == 0) continue
-                    val confident = artistKey.isNotEmpty() && normalized(candidate.artist) == artistKey &&
-                        count * 5 >= original.count { it.text.isNotBlank() } * 3
-                    result.add(PublishedTranslation(source, candidate.id, aligned, confident))
-                    if (confident && count == original.size) break
-                }
-                true
-            }
-            if (ran == null) unavailable = true
-        } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { unavailable = true }
-        PublishedResult(result, unavailable)
-    } }.awaitAll()
-    PublishedResult(jobs.flatMap { it.candidates }.sortedWith(
-        compareByDescending<PublishedTranslation> { it.verified }
-            .thenByDescending { it.lines.count(String::isNotBlank) }
-            .thenBy { if (it.source == LyricSource.AMLL) 0 else 1 }
-    ), unavailable = jobs.any { it.unavailable })
+    try {
+        val match = withTimeoutOrNull(45_000L) { translated(title,artist,durationMs) }
+            ?.takeIf { it.source in allowed } ?: return@supervisorScope PublishedResult()
+        val aligned = alignPublished(original, match.rows.orEmpty())
+        val count = aligned.count(String::isNotBlank)
+        if (count == 0) return@supervisorScope PublishedResult()
+        val confident = artistKey.isNotEmpty() && normalized(match.artist) == artistKey &&
+            count * 5 >= original.count { it.text.isNotBlank() } * 3
+        PublishedResult(listOf(PublishedTranslation(match.source, match.id, aligned, confident)))
+    } catch(e:CancellationException) { throw e } catch(_:Exception) { PublishedResult(unavailable=true) }
 }

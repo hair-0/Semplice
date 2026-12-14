@@ -1,6 +1,0 @@
-<resources>
-    <string name="stats_seconds">%1$d 秒 · 播放 %2$d 次</string>
-    <string name="stats_chart_hint">点击柱子，查看对应时段的听歌排行。</string>
-    <string name="stats_clear_date">显示整个时段</string>
-    <string name="stats_none_here">所选时段没有听歌记录。</string>
-</resources>

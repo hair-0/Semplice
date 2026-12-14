@@ -132,7 +132,9 @@ class DownloadPipelineTest {
                 server.enqueue(MockResponse.Builder().code(200)
                     .setHeader("Content-Type", "audio/x-wav").body(Buffer().write(bytes)).build())
 
-                val demo = graph.catalog.demo()
+                val demo = instrumentation.context.assets.open("example-source.json").bufferedReader().use {
+                    SourceManifestParser.parse(it.readText())
+                }
                 val fixture = SourceManifestParser.parse(Json.encodeToString(demo.copy(
                     id = sourceId, tracks = demo.tracks.map { it.copy(downloadUrl = server.url("/audio.wav").toString()) },
                 )))

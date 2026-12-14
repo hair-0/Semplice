@@ -1,6 +1,0 @@
-<resources>
-    <string name="stats_seconds">%1$d sec · %2$d plays</string>
-    <string name="stats_chart_hint">Tap a bar to see the rankings for that period.</string>
-    <string name="stats_clear_date">Show the entire period</string>
-    <string name="stats_none_here">No listening activity in the selected period.</string>
-</resources>

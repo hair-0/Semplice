@@ -25,7 +25,7 @@ The original license is included in `app/src/main/assets/licenses/OFL-Dancing-Sc
 
 音乐目录与歌词从各服务查询。AMLL 的时间轴由社区贡献，具体权属与署名以对应作品和上游记录为准。 [AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db) · [MusicBrainz](https://musicbrainz.org/) · [LRCLIB](https://lrclib.net/)
 
-- 公开 YouTube SABR 音轨读取使用 googlevideo 5.2.0（MIT）和 Protobuf-ES 2.17.0（Apache-2.0，含 BSD 声明）。本地 JavaScript 包可在 `tools/youtube` 运行 `npm ci && npm run build` 重建。[googlevideo](https://github.com/LuanRT/googlevideo) · [Protobuf-ES](https://github.com/bufbuild/protobuf-es)
+- 旧版 YouTube SABR 音轨读取曾使用 googlevideo 5.2.0（MIT）和 Protobuf-ES 2.17.0（Apache-2.0，含 BSD 声明）。v1.0.0 播放器不再内置该音源。[googlevideo](https://github.com/LuanRT/googlevideo) · [Protobuf-ES](https://github.com/bufbuild/protobuf-es)
 - 中文字体保留完整 OpenType 字形，使用 XZ for Java 1.10（0BSD）读取压缩资产。[XZ for Java](https://github.com/tukaani-project/xz-java)
 
 ## v0.1.7-beta 设计及协议参考
@@ -62,3 +62,12 @@ The original license is included in `app/src/main/assets/licenses/OFL-Dancing-Sc
 - 播放器使用 [Media3](https://github.com/androidx/media) 的媒体库服务，参考 [Auxio](https://github.com/OxygenCobalt/Auxio) 和 [Android 桌面小组件示例](https://github.com/android/user-interface-samples/tree/main/AppWidget)。桌面图标使用 [ShortcutManager](https://developer.android.com/develop/ui/compose/system/shortcuts/creating-shortcuts) 支持的固定快捷方式。
 - 艺人头像候选来自 MusicBrainz、Wikidata 和 Wikimedia Commons。图片以各文件页列出的作者、许可和署名要求为准。授权范围按图片核对。
 - README 的演示曲库含 triangelx 创作的 [Emotional Piano](https://commons.wikimedia.org/wiki/File:Emotional_piano.wav)（CC0 1.0）。其他音频为测试代码合成的琶音，图案和示例文句由 [EpsilonShowcaseTest](app/src/androidTest/java/app/semplice/player/EpsilonShowcaseTest.kt) 生成。演示曲库只用于测试，不打包进用户安装的 APK。
+
+## zeta 的设计与实现参考
+
+- 探索按功能分组和管理入口参考 [MusicFree](https://github.com/maotoumao/MusicFree)。播放页的布局和封面选项参考 [Retro Music](https://github.com/RetroMusicPlayer/RetroMusicPlayer)，黑胶唱臂结构参考 [Technics SL-1200MK7](https://www.technics.com/uk/products/dj-series/sl-1200mk7.html)，由 Compose 绘制。
+- 发行版本的组织参考 [MusicBrainz Picard](https://github.com/metabrainz/picard)，弹窗和选择列表沿用 [Compose Dialog](https://developer.android.com/develop/ui/compose/components/dialog) 与项目的玻璃面板。
+
+## v1.0.0 脚本运行环境
+
+- [QuickJS-KT 1.1.3](https://github.com/dokar3/quickjs-kt/tree/v1.1.3) 使用 [Apache License 2.0](app/src/main/assets/licenses/Apache-2.0.txt)。原生库包含 [QuickJS](https://github.com/bellard/quickjs) 和 [C Vector](https://github.com/eteran/c-vector)。这两项的 MIT 许可与版权声明见随应用提供的 [NOTICE](app/src/main/assets/licenses/NOTICE.txt)。

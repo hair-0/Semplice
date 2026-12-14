@@ -1,5 +1,4 @@
 <resources>
-    <string name="media_eps_open_original">音轨暂不可用 · 打开 YouTube 原视频</string>
     <string name="media_eps_route">音频输出</string>
     <string name="media_eps_speaker">扬声器</string>
     <string name="media_eps_wired">有线 / USB</string>

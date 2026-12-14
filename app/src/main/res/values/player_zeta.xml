@@ -1,0 +1,25 @@
+<resources>
+    <string name="zeta_playback">Playback settings</string>
+    <string name="zeta_timers">Timers</string>
+    <string name="zeta_timer_off">Off</string>
+    <string name="zeta_sound">Sound and controls</string>
+    <string name="zeta_alarm_label">Start at %1$s</string>
+    <string name="zeta_start_timer">Start timer</string>
+    <string name="zeta_play_at">Play at</string>
+    <string name="zeta_play_content">What to play</string>
+    <string name="zeta_current_track">Current track</string>
+    <string name="zeta_stream">Online</string>
+    <string name="zeta_no_playlists">Create a local playlist to schedule it here.</string>
+    <string name="zeta_track_actions">Track actions</string>
+    <string name="zeta_title_lyrics">Lyrics and language</string>
+    <string name="zeta_manage_lyrics">Manage lyrics</string>
+    <string name="zeta_import_lyrics">Import LRC or TTML</string>
+    <string name="zeta_edit_lyrics">Edit lyrics and timing</string>
+    <string name="zeta_lyrics_style">Lyric display</string>
+    <string name="zeta_lyric_layers">Lines and vocals</string>
+    <string name="zeta_lyrics_ai">AI lyrics (beta)</string>
+    <string name="zeta_remove_lyrics_hint">Remove the lyrics imported for this track from Semplice? The original audio and lyric files stay on your device.</string>
+    <string name="zeta_cover_type">Cover type</string>
+    <string name="zeta_audio_controls">Playback and timers</string>
+    <string name="zeta_download_audio">Download audio</string>
+</resources>

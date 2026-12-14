@@ -9,6 +9,9 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
+import app.semplice.player.BuildConfig
+import app.semplice.player.data.DiscoverModule
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 
@@ -26,6 +29,8 @@ import kotlinx.serialization.json.*
     val days: Int = 30,
     val limitMiB: Int = 128
 ) {
+    fun currentTasks() = copy(assignments = assignments.currentTaskSettings())
+
     fun validate() {
         require(budget.isFinite() && budget in 0.0..1e9 && days in 1..365 && limitMiB in 8..1024)
         require(rates.size <= 500 && rates.all { (k, v) -> k.length in 1..300 && v.valid() })
@@ -61,7 +66,11 @@ internal fun priceKey(vendor: String, model: String) = "$vendor / $model"
 internal class UsageMeter(private val app: Context) {
     private val prefs = app.getSharedPreferences("ai-accounting", Context.MODE_PRIVATE)
     private val mutable = kotlinx.coroutines.flow.MutableStateFlow(runCatching {
-        Json.decodeFromString<AiPreferences>(prefs.getString("value", null).orEmpty()).also { it.validate() }
+        val saved = Json.decodeFromString<AiPreferences>(prefs.getString("value", null).orEmpty())
+        saved.currentTasks().also {
+            it.validate()
+            if (it != saved) prefs.edit().putString("value", Json.encodeToString(it)).apply()
+        }
     }.getOrDefault(AiPreferences()))
     val options: kotlinx.coroutines.flow.StateFlow<AiPreferences> get() = mutable
     private val db get() = app.sempliceGraph.db.aiRecords()
@@ -99,7 +108,8 @@ internal class UsageMeter(private val app: Context) {
                 response?.cached, audioMs, estimate)
             // A logging failure must never turn a successful paid call into an automatic retry.
             withContext(Dispatchers.IO + NonCancellable) {
-                if (options.value.enabled) try {
+                if (options.value.enabled && app.sempliceGraph.scripts.has("ai-statistics", "statistics")) try {
+
                     db.log(event)
                     if (estimate != null && configuration.budget > 0) remind(configuration.budget)
                 } catch (_: Exception) { /* Statistics are best effort. */ }

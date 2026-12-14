@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import app.semplice.player.ai.AiProfiles
 import app.semplice.player.ai.validPrompts
+import app.semplice.player.ai.currentTaskSettings
+import app.semplice.player.playback.removeRetiredLyricIndex
 import app.semplice.player.playback.SongTextMode
 import app.semplice.player.sempliceGraph
 import app.semplice.player.info.InfoBackup
@@ -27,7 +29,9 @@ import java.util.zip.*
     val effects: EffectSettings? = null, val associations: InfoBackup? = null, val userPreferences: UserPreferences? = null)
 
 @Serializable private data class UserPreferences(val prompts: Map<String, String>, val songLanguage: SongTextMode?,
-    val accounting: app.semplice.player.ai.AiPreferences? = null)
+    val accounting: app.semplice.player.ai.AiPreferences? = null) {
+    fun currentTasks() = copy(prompts = prompts.currentTaskSettings(), accounting = accounting?.currentTasks())
+}
 
 private const val maxEntries = 256
 private const val maxManifestBytes = 8_000_000L
@@ -118,7 +122,8 @@ internal class ConfigArchive(private val context: Context, private val settings:
             require(spec.version in 1..6 && settings.assetsFor(spec.settings) == spec.assets.keys)
             require((spec.version >= 4) == (spec.associations != null))
             require((spec.version >= 5) == (spec.userPreferences != null))
-            spec.userPreferences?.let { require(validPrompts(it.prompts)); it.accounting?.validate() }
+            val user = spec.userPreferences?.currentTasks()
+            user?.let { require(validPrompts(it.prompts)); it.accounting?.validate() }
             spec.associations?.validate()
             spec.effects?.validate()
             require(seen == spec.assets.keys.mapTo(mutableSetOf("manifest.json")) { "assets/$it" })
@@ -149,7 +154,7 @@ internal class ConfigArchive(private val context: Context, private val settings:
             withContext(NonCancellable) {
                 settings.restoreValues(spec.settings, Json.encodeToString(spec.models), spec.locale,
                     spec.effects?.let { Json.encodeToString(it) }, spec.associations?.let { Json.encodeToString(it) },
-                    spec.userPreferences?.let { Json.encodeToString(it) })
+                    user?.let { Json.encodeToString(it) })
                 committed = true
                 applyPending()
                 images.cleanInactive(previousAssets)
@@ -177,6 +182,7 @@ internal class ConfigArchive(private val context: Context, private val settings:
     suspend fun recover() = withContext(Dispatchers.IO) {
         operation.withLock { applyPending() }
         library.recover()
+        removeRetiredLyricIndex(context)
     }
     private suspend fun applyPending() {
         settings.pendingProfiles()?.let {
@@ -191,7 +197,7 @@ internal class ConfigArchive(private val context: Context, private val settings:
             }
             settings.pendingInfo()?.let { saved -> info.restore(Json.decodeFromString<InfoBackup>(saved)) }
             settings.pendingUserPreferences()?.let { encoded ->
-                val prefs = Json.decodeFromString<UserPreferences>(encoded)
+                val prefs = Json.decodeFromString<UserPreferences>(encoded).currentTasks()
                 models.prompts.restore(prefs.prompts)
                 prefs.accounting?.let { settings -> models.meter.update { settings } }
                 context.sempliceGraph.languages.choose(null, prefs.songLanguage)

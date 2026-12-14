@@ -8,6 +8,8 @@ plugins {
 
 val packageSeparateAbis = providers.gradleProperty("sempliceAbiApks").map { it.toBoolean() }.orElse(false)
 
+val playerVersion = "1.0.0"
+
 android {
     namespace = "app.semplice.player"
     compileSdk = 37
@@ -17,8 +19,8 @@ android {
         minSdk = 29
         targetSdk = 36
         // Keep Android's install counter increasing independently of the displayed version.
-        versionCode = 15
-        versionName = "0.1.7-epsilon"
+        versionCode = 17
+        versionName = playerVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -38,7 +40,13 @@ android {
         compose = true
         buildConfig = true
     }
-    sourceSets.getByName("androidTest").assets.srcDir("schemas")
+    sourceSets.getByName("androidTest").assets.directories.add("schemas")
+    sourceSets.getByName("main") {
+        listOf("core/design", "core/lyrics", "core/playback", "core/library", "extension-api", "extension-host").forEach {
+            kotlin.directories.add(rootProject.file("$it/src/main/java").path)
+        }
+        kotlin.directories.add(rootProject.file("extension-host/src/local/java").path)
+    }
     splits {
         abi {
             isEnable = packageSeparateAbis.get()
@@ -52,6 +60,7 @@ android {
 room { schemaDirectory("$projectDir/schemas") }
 
 dependencies {
+    implementation("io.github.dokar3:quickjs-kt:1.1.3")
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.compose.foundation:foundation:1.12.0")

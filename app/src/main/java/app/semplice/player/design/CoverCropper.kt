@@ -38,7 +38,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 
 @Composable
-internal fun coverPicker(model: MainViewModel, id: String): () -> Unit {
+internal fun coverPicker(model: app.semplice.player.ExtensionHost, id: String): () -> Unit {
     val scope = rememberCoroutineScope()
     var targetJson by rememberSaveable { mutableStateOf<String?>(null) }
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }
@@ -49,7 +49,7 @@ internal fun coverPicker(model: MainViewModel, id: String): () -> Unit {
     val uri = chosen
     val target = targetJson
     if (uri != null && target != null) key(uri, target) {
-        val edit = remember { Json.decodeFromString<MainViewModel.CoverTarget>(target) }
+        val edit = remember { Json.decodeFromString<app.semplice.player.CoverTarget>(target) }
         CropDialog(model, edit, Uri.parse(uri)) { targetJson = null; chosen = null }
     }
     return {
@@ -106,7 +106,7 @@ internal fun CoverDestination(toFile: Boolean, change: (Boolean) -> Unit) {
 }
 
 @Composable
-internal fun CropDialog(model: MainViewModel, target: MainViewModel.CoverTarget, uri: Uri,
+internal fun CropDialog(model: app.semplice.player.ExtensionHost, target: app.semplice.player.CoverTarget, uri: Uri,
     portrait: app.semplice.player.info.PortraitBytes? = null, artist: String = "", close: () -> Unit) {
     val context = LocalContext.current
     var image by remember { mutableStateOf<Bitmap?>(null) }
@@ -187,9 +187,9 @@ internal fun CropDialog(model: MainViewModel, target: MainViewModel.CoverTarget,
                             }
                         }
                         model.showMessage(when (result) {
-                            MainViewModel.AiApplied.FILE -> R.string.cover_ok
-                            MainViewModel.AiApplied.LOCAL -> R.string.cover_custom_saved
-                            MainViewModel.AiApplied.LOCAL_ONLY -> R.string.cover_saved
+                            app.semplice.player.AiApplied.FILE -> R.string.cover_ok
+                            app.semplice.player.AiApplied.LOCAL -> R.string.cover_custom_saved
+                            app.semplice.player.AiApplied.LOCAL_ONLY -> R.string.cover_saved
                         })
                         close()
                     } catch (e: CancellationException) { throw e }

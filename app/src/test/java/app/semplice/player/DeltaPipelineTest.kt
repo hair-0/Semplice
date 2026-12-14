@@ -57,19 +57,10 @@ class DeltaPipelineTest {
         }
     }
 
-    @Test fun rendererFailureCannotLoopAcrossBitrates() {
-        for (issue in listOf(PluginIssue.PROTOCOL, PluginIssue.UNAVAILABLE)) {
-            assertTrue(canTryAnotherFormat(PluginFailure(issue)))
-            assertFalse(canTryAnotherFormat(PluginFailure(issue, RendererUnavailable("renderer_gone"))))
-        }
-        for (issue in listOf(PluginIssue.RESTRICTED, PluginIssue.DISABLED, PluginIssue.LIMIT, PluginIssue.NETWORK))
-            assertFalse(canTryAnotherFormat(PluginFailure(issue)))
-    }
-
     @Test fun playerHonorsTheProviderStopDecisionEvenWhenMedia3WrapsTheError() {
         for (issue in listOf(PluginIssue.RESTRICTED, PluginIssue.UNAVAILABLE, PluginIssue.DISABLED, PluginIssue.LIMIT))
             assertTrue(needsUserRetry(IOException(PluginFailure(issue))))
-        assertTrue(needsUserRetry(PluginFailure(PluginIssue.PROTOCOL, RendererUnavailable("renderer_gone"))))
+        assertTrue(needsUserRetry(PluginFailure(PluginIssue.PROTOCOL, IOException("renderer_gone"))))
         assertFalse(needsUserRetry(PluginFailure(PluginIssue.NETWORK)))
         assertFalse(needsUserRetry(java.net.SocketTimeoutException()))
     }
@@ -80,23 +71,6 @@ class DeltaPipelineTest {
         assertEquals(AudioRange(10, 19, 20), audioRange("bytes 10-19/20", 10))
         assertNull(strongAudioTag("W/\"partial\""))
         assertNull(strongAudioTag("\"a\"\n\"b\""))
-    }
-
-    @Test fun onlyCompleteAndCurrentPublicStreamDescriptorsCanStartTheRenderer() {
-        fun descriptor(url: String, token: String = "AA==") = buildJsonObject {
-            putJsonObject("streamingData") { put("serverAbrStreamingUrl", url) }
-            putJsonObject("playerConfig") {
-                putJsonObject("mediaCommonConfig") {
-                    putJsonObject("mediaUstreamerRequestConfig") { put("videoPlaybackUstreamerConfig", token) }
-                }
-            }
-        }
-        val cdn = "https://media.googlevideo.com/stream"
-        assertEquals("AA==", descriptor(cdn).publicStreamConfig()?.request)
-        assertNull(descriptor("$cdn?expire=1").publicStreamConfig())
-        assertNull(descriptor("https://media.googlevideo.com.example.org/").publicStreamConfig())
-        assertNull(descriptor(cdn, "").publicStreamConfig())
-        assertNull(buildJsonObject { put("playerConfig", JsonNull) }.publicStreamConfig())
     }
 
     private fun Request.audio(bytes: String, range: String?, tag: String = "\"v1\""): Response {

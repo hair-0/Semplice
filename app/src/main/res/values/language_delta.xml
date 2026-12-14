@@ -1,7 +1,5 @@
 <resources>
     <string name="independent_language_hint">Choose the title and lyric languages separately. Saved translations work offline.</string>
-    <string name="language_english_text">English</string>
-    <string name="language_korean_text">Korean</string>
     <string name="language_default">Global</string>
     <string name="language_one">This song</string>
     <string name="language_title_2">Second title</string>

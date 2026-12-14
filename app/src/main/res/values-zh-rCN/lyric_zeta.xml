@@ -1,0 +1,12 @@
+<resources>
+    <string name="lyric_line_hint">长按一句歌词可循环、校时或分享歌词卡片。</string>
+    <string name="lyric_line_actions">歌词操作</string>
+    <string name="lyric_lines_selected">已选 %1$d 行，最多 8 行</string>
+    <string name="lyric_line_continue">继续</string>
+    <string name="lyric_no_lines">没有匹配的歌词</string>
+    <string name="lyric_cue_consent">将以下歌词与每行时长发送给已选模型？可能产生费用，请核对结果后再保存。</string>
+    <string name="lyric_cue_failed">无法估算逐字时间，请检查模型和网络后重试。</string>
+    <string name="lyric_cue_changed">保存失败，请确认歌曲和歌词是否已更改。</string>
+    <string name="lyric_discard_cues">移除此句的估算时间</string>
+    <string name="eps_font_size">字号</string>
+</resources>

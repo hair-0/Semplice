@@ -184,6 +184,7 @@ internal class ThemeImages(private val context: Context, private val settings: S
     suspend fun updatePreset(id: String) = changePreset { settings.editPreset(id, replaceAppearance = true) }
     suspend fun deletePreset(id: String) = changePreset { settings.editPreset(id, remove = true) }
     suspend fun applyPreset(id: String) = changePreset { settings.applyPreset(id) }
+    suspend fun resetAppearance() = changePreset { settings.resetAppearance() }
     private suspend fun changePreset(action: suspend () -> Unit) = withContext(Dispatchers.IO + NonCancellable) {
         edits.withLock {
             val before = references(settings.settings.first())

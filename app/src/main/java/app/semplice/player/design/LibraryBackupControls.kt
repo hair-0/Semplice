@@ -4,11 +4,16 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.Divider
 import androidx.compose.material.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -34,7 +39,8 @@ private fun BackupOptions.flags() = booleanArrayOf(config, playlists, metadata, 
     var flags by rememberSaveable { mutableStateOf(BackupOptions().flags()) }
     var section by rememberSaveable { mutableIntStateOf(0) }
     var selectedId by rememberSaveable { mutableStateOf<Long?>(null) }
-    val playlists by model.playlists.collectAsStateWithLifecycle()
+    val entries by model.playlists.collectAsStateWithLifecycle()
+    val playlists = remember(entries) { entries.distinctBy { it.id } }
     val selected = playlists.find { it.id == selectedId }
     fun work(action: suspend () -> Unit) {
         if (busy) return
@@ -95,15 +101,16 @@ private fun BackupOptions.flags() = booleanArrayOf(config, playlists, metadata, 
             var choose by remember { mutableStateOf(false) }
             if (playlists.isNotEmpty()) FoldPill(selected?.name ?: stringResource(R.string.epsilon_archive_select),
                 choose, { if (!busy) choose = true }, Modifier.fillMaxWidth())
-            if (choose) GlassAlert({ choose = false }, confirmButton = {
-                PillAction({ choose = false }) { ScriptText(stringResource(R.string.cancel)) }
-            }, text = {
-                TrackedColumn(Modifier.heightIn(max = 420.dp)) {
-                    items(playlists, key = { it.id }) { entry ->
-                        PillAction({ selectedId = entry.id; choose = false }, Modifier.fillMaxWidth()) { ScriptText(entry.name) }
+            if (choose) DetailPanel(stringResource(R.string.epsilon_archive_select), { choose = false }) {
+                CandidateList(playlists, key = { it.id.toString() }) { index, entry ->
+                    CandidateRow(index, playlists.size, entry.name, selected = entry.id == selectedId,
+                        subtitle = pluralStringResource(R.plurals.track_count, entry.count, entry.count),
+                        enabled = !busy && entry.count > 0) {
+                        selectedId = entry.id
+                        choose = false
                     }
                 }
-            })
+            }
             if (selected != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 listOf("m3u", "m3u8").forEach { ext ->
                     PillAction({ saveList.launch(selected.name.replace('/', '_') + "." + ext) },
@@ -123,53 +130,136 @@ private fun BackupOptions.flags() = booleanArrayOf(config, playlists, metadata, 
     }
 }
 
-@Composable private fun LibraryImportPreview(data: RestorePreview, busy: Boolean, dismiss: () -> Unit,
-    confirm: (Map<String,String>, Boolean) -> Unit) {
-    val review = remember(data) { data.matches.filterNot { it.certain } }
-    val claimed = remember(data) { data.matches.filter { it.certain }.mapNotNullTo(hashSetOf()) { it.candidates.singleOrNull()?.id } }
-    val choices = remember(data) { mutableStateMapOf<String,String>() }
+@Composable
+private fun LibraryImportPreview(data: RestorePreview, busy: Boolean, dismiss: () -> Unit,
+    confirm: (Map<String, String>, Boolean) -> Unit) {
+    val (review, skipped) = remember(data) {
+        data.matches.filterNot { it.certain }.partition { it.candidates.isNotEmpty() }
+    }
+    val claimed = remember(data) {
+        data.matches.asSequence().filter { it.certain }.mapNotNullTo(hashSetOf()) { it.candidates.singleOrNull()?.id }
+    }
+    val choices = remember(data) { mutableStateMapOf<String, String>() }
     var replace by remember(data) { mutableStateOf(false) }
-    val count = data.matches.size - review.size + choices.size
+    var showPlaylists by remember(data) { mutableStateOf(false) }
+    var showSkipped by remember(data) { mutableStateOf(false) }
+    var active by remember(data) { mutableStateOf<SongMatch?>(null) }
+    val scroll = rememberLazyListState()
+    val count = data.matches.size - review.size - skipped.size + choices.size
     val flags = data.options.flags()
-    GlassAlert({ if (!busy) dismiss() }, title = { ScriptText(stringResource(R.string.epsilon_archive_preview)) },
-        text = {
-            TrackedColumn(Modifier.heightIn(max = 420.dp)) {
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ScriptText(stringResource(R.string.epsilon_archive_summary, count, data.matches.size, data.lists.size, data.conflicts))
-                        ScriptText(stringResource(R.string.epsilon_archive_notice), style = MaterialTheme.typography.body2)
-                        if (!data.playlistOnly) {
-                            ScriptText(sections.filterIndexed { i, _ -> flags[i] }.map { stringResource(it) }.joinToString(" · "))
-                            if (data.options.config) ScriptText(stringResource(R.string.epsilon_archive_warning), color = MaterialTheme.colors.error)
-                            if (data.options.art || data.options.metadata || data.options.lyrics)
-                                SwitchRow(stringResource(R.string.epsilon_archive_replace), null, replace, !busy,
-                                    "restore-replace") { replace = it }
-                        }
-                    }
-                }
-                items(data.lists, key = { "list-${it.id}" }) { list ->
-                    ScriptText("${list.name} · ${list.members.size}", Modifier.padding(vertical = 6.dp))
-                }
-                items(review, key = { "song-${it.original.id}" }) { row ->
-                    val id = row.original.id
-                    Column(Modifier.padding(vertical = 8.dp)) {
-                        ScriptText(listOf(row.original.tags.title, row.original.tags.artist).filter { it.isNotBlank() }.joinToString(" · "))
-                        if (row.candidates.isEmpty()) ScriptText(stringResource(R.string.epsilon_archive_unmatched),
-                            style = MaterialTheme.typography.caption)
-                        for (track in row.candidates) {
-                            val checked = choices[id] == track.id
-                            SwitchRow(track.title, listOf(track.artist, track.album, track.folder)
-                                .filter { it.isNotBlank() }.joinToString(" · "), checked,
-                                !busy && track.id !in claimed && (checked || track.id !in choices.values),
-                                "restore-match-$id-${track.id}") { if (it) choices[id] = track.id else choices.remove(id) }
-                        }
-                    }
-                }
-            }
-        }, confirmButton = {
+    val editing = active
+    if (editing != null) {
+        val id = editing.original.id
+        val reserved = remember(editing) { choices.filterKeys { it != id }.values.toHashSet() }
+        MatchSelection(editing, choices[id], { it in claimed || it in reserved }, { active = null }) { chosen ->
+            if (chosen == null) choices.remove(id) else choices[id] = chosen
+            active = null
+        }
+        return
+    }
+    DetailPanel(stringResource(R.string.epsilon_archive_preview), { if (!busy) dismiss() },
+        modifier = Modifier.testTag("restore-preview"), footer = {
             PrimaryAction(stringResource(R.string.epsilon_archive_import), !busy && (count > 0 || !data.playlistOnly),
                 busy = busy) { confirm(choices.toMap(), replace) }
-        }, dismissButton = {
-            PillAction(dismiss, enabled = !busy) { ScriptText(stringResource(R.string.cancel)) }
-        })
+        }) {
+        TrackedColumn(Modifier.fillMaxWidth(), state = scroll) {
+            item("summary") {
+                SectionHeader(stringResource(R.string.epsilon_archive_summary, count, data.matches.size, data.lists.size, data.conflicts))
+                ScriptText(stringResource(R.string.epsilon_archive_notice), style = MaterialTheme.typography.body2,
+                    color = supportingColor())
+                if (!data.playlistOnly) {
+                    SectionHeader(stringResource(R.string.backup_contents))
+                    sections.forEachIndexed { i, label ->
+                        if (flags[i]) ScriptText("• " + stringResource(label), Modifier.padding(vertical = 3.dp),
+                            style = MaterialTheme.typography.body2)
+                    }
+                    if (data.options.config) ScriptText(stringResource(R.string.epsilon_archive_warning),
+                        Modifier.padding(top = 8.dp), color = MaterialTheme.colors.error, style = MaterialTheme.typography.body2)
+                    if (data.options.art || data.options.metadata || data.options.lyrics)
+                        SwitchRow(stringResource(R.string.epsilon_archive_replace), null, replace, !busy,
+                            "restore-replace") { replace = it }
+                }
+            }
+            if (data.lists.isNotEmpty()) {
+                item("playlists") {
+                    FoldPill(stringResource(R.string.backup_playlists, data.lists.size), showPlaylists,
+                        { showPlaylists = !showPlaylists }, Modifier.fillMaxWidth().padding(top = 12.dp))
+                }
+                if (showPlaylists) itemsIndexed(data.lists, key = { index, list -> "playlist-$index-${list.id}" }) { i, list ->
+                    ArchiveItem(i, data.lists.size, list.name,
+                        pluralStringResource(R.plurals.track_count, list.members.size, list.members.size))
+                }
+            }
+            if (skipped.isNotEmpty()) {
+                item("skipped") {
+                    FoldPill(stringResource(R.string.backup_skipped, skipped.size), showSkipped,
+                        { showSkipped = !showSkipped }, Modifier.fillMaxWidth().padding(top = 12.dp))
+                }
+                if (showSkipped) itemsIndexed(skipped, key = { _, row -> "skipped-${row.original.id}" }) { i, row ->
+                    ArchiveItem(i, skipped.size, row.original.trackLabel(), row.original.details())
+                }
+            }
+            if (review.isNotEmpty()) {
+                item("review") {
+                    SectionHeader(stringResource(R.string.backup_review, choices.size, review.size))
+                    ScriptText(stringResource(R.string.backup_choose_hint), color = supportingColor(),
+                        style = MaterialTheme.typography.body2)
+                }
+                itemsIndexed(review, key = { _, row -> "review-${row.original.id}" }) { i, row ->
+                    val original = row.original
+                    val chosen = row.candidates.find { it.id == choices[original.id] }
+                    val state = if (chosen == null) stringResource(R.string.backup_candidates, row.candidates.size)
+                        else stringResource(R.string.backup_matched, compactDetails(chosen.title, chosen.artist, chosen.folder))
+                    CandidateRow(i, review.size, original.trackLabel(), Modifier.testTag("restore-review-${original.id}"),
+                        subtitle = original.details(), detail = state, enabled = !busy) { active = row }
+                }
+            }
+        }
+    }
 }
+
+@Composable
+private fun MatchSelection(match: SongMatch, initial: String?, reserved: (String) -> Boolean,
+    dismiss: () -> Unit, confirm: (String?) -> Unit) {
+    val original = match.original
+    val candidates = remember(match) { match.candidates.distinctBy { it.id } }
+    var draft by remember(match) { mutableStateOf(initial) }
+    DetailPanel(stringResource(R.string.backup_choose), dismiss, footer = {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            PillAction({ confirm(null) }, Modifier.weight(1f)) { ScriptText(stringResource(R.string.backup_skip)) }
+            PrimaryAction(stringResource(R.string.done), draft != null, Modifier.weight(1f)) { confirm(draft) }
+        }
+    }) {
+        CandidateList(candidates, key = { it.id }, header = {
+            SectionHeader(original.trackLabel())
+            ScriptText(original.details(), color = supportingColor(), style = MaterialTheme.typography.body2)
+            SectionHeader(stringResource(R.string.backup_candidates, candidates.size))
+        }) { index, track ->
+            val taken = reserved(track.id)
+            val reason = if (taken) stringResource(R.string.backup_taken) else ""
+            CandidateRow(index, candidates.size, track.title, Modifier.testTag("restore-match-${original.id}-${track.id}"),
+                subtitle = track.artist, album = track.album,
+                detail = compactDetails(durationLabel(track.durationMs), track.folder, reason),
+                selected = draft == track.id, enabled = !taken) { draft = track.id }
+        }
+    }
+}
+
+@Composable
+private fun ArchiveItem(index: Int, count: Int, title: String, detail: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp, horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        CandidateNumber(index, count)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            ScriptText(title, style = MaterialTheme.typography.subtitle1)
+            if (detail.isNotBlank()) ScriptText(detail, style = MaterialTheme.typography.body2, color = supportingColor())
+        }
+    }
+    Divider(color = MaterialTheme.colors.onSurface.copy(.10f))
+}
+
+@Composable
+private fun SongIdentity.trackLabel() = tags.title.ifBlank { name.ifBlank { stringResource(R.string.unknown_title) } }
+private fun SongIdentity.details() = compactDetails(tags.artist, tags.album, durationLabel(duration), name)
+private fun durationLabel(duration: Long) = if (duration > 0) formatTime(duration) else ""
+private fun compactDetails(vararg details: String) = details.filter { it.isNotBlank() }.joinToString(" · ")

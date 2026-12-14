@@ -25,7 +25,7 @@ import kotlinx.coroutines.CancellationException
 private fun artistCoverId(key: String) = "artist-cover:$key"
 
 @Composable
-internal fun ArtistPortrait(model: MainViewModel, id: String, label: String, sample: String?, modifier: Modifier,
+internal fun ArtistPortrait(model: app.semplice.player.ExtensionHost, id: String, label: String, sample: String?, modifier: Modifier,
     pixels: Int, onCredit: (PhotoCredit?) -> Unit = {}) {
     val settings = LocalStyleSettings.current
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -66,7 +66,7 @@ internal fun ArtistRow(model: MainViewModel, id: String, name: String, sample: S
     val custom = artistCoverId(id)
     val choose = coverPicker(model, custom)
     var online by remember(id) { mutableStateOf(false) }
-    if (online) PortraitDialog(model, app.semplice.player.library.LibraryGroup(id, name, count, sample)) { online = false }
+    if (online) extensionPanels.PortraitDialog(model, app.semplice.player.library.LibraryGroup(id, name, count, sample)) { online = false }
     var menu by remember(id) { mutableStateOf(false) }
     var credit by remember(id) { mutableStateOf<PhotoCredit?>(null) }
     val grid = LocalCollectionGrid.current
@@ -88,7 +88,7 @@ internal fun ArtistRow(model: MainViewModel, id: String, name: String, sample: S
         Box {
             GlyphButton(Glyph.More, stringResource(R.string.more), { menu = true })
             GlassMenu(menu, { menu = false }) {
-                DropdownMenuItem({ menu = false; online = true }) { ScriptText(stringResource(R.string.epsilon_artist_search)) }
+                if (LocalStyleSettings.current.infoEnabled) DropdownMenuItem({ menu = false; online = true }) { ScriptText(stringResource(R.string.epsilon_artist_search)) }
                 DropdownMenuItem({ menu = false; choose() }) { ScriptText(stringResource(R.string.artist_photo_change)) }
                 DropdownMenuItem({ menu = false; model.changeCover(custom, null) }) {
                     ScriptText(stringResource(R.string.artist_photo_reset))

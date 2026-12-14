@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -15,6 +16,9 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import app.semplice.player.sempliceGraph
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import java.time.ZonedDateTime
 
 internal data class PlaybackAlarm(
@@ -50,10 +54,19 @@ internal object AlarmPlan {
     )
 
     fun current(context: Context): PlaybackAlarm? = with(store(context)) {
-        if (!contains("at")) return null
+        if (getLong("at", 0) <= 0L) return null
         PlaybackAlarm(getInt("hour", 0), getInt("minute", 0), getInt("days", 0),
             getString("track", null), getLong("playlist", -1).takeIf { it > 0 }, getString("label", "").orEmpty())
     }
+
+    // The receiver also consumes one-shot alarms while the player is open.
+    fun observe(context: Context) = callbackFlow<PlaybackAlarm?> {
+        val prefs = store(context)
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> trySend(current(context)) }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        trySend(current(context))
+        awaitClose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }.distinctUntilChanged()
 
     fun matches(context: Context, time: Long): Boolean =
         time > 0 && store(context).getLong("at", 0) == time
@@ -61,7 +74,8 @@ internal object AlarmPlan {
     fun update(context: Context, plan: PlaybackAlarm?) {
         if (plan == null) {
             manager(context).cancel(intent(context, 0))
-            store(context).edit().clear().apply()
+            // Android 10 does not notify listeners about clear() alone.
+            store(context).edit().clear().putLong("at", 0L).apply()
             return
         }
         if (Build.VERSION.SDK_INT >= 31 && !manager(context).canScheduleExactAlarms()) error("Alarms unavailable")

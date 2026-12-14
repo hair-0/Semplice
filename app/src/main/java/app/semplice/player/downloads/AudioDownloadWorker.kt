@@ -65,10 +65,18 @@ class PluginAudioDownloadWorker internal constructor(
 
     override suspend fun doWork(): Result {
         val graph = applicationContext.sempliceGraph
-        return transferAudio(applicationContext, inputData, attempts = runAttemptCount, plugin = true) { task, _, consume ->
+        graph.scripts.store.awaitReady()
+        val source = inputData.getString("source")?.removePrefix("plugin:") ?: return Result.failure()
+        val owner = graph.scripts.store.installed.value.firstOrNull { it.manifest.id == source }
+        fun authorized() = testProvider != null || owner != null &&
+            "download" in owner.manifest.capabilities &&
+            graph.scripts.store.allowed(source, owner.digest, "network") &&
+            graph.scripts.store.allowed(source, owner.digest, "downloads")
+        return transferAudio(applicationContext, inputData, attempts = runAttemptCount, plugin = true,
+            authorized = ::authorized) { task, _, consume ->
             val id = app.semplice.player.plugins.onlineMediaId(task.sourceId + ":" + task.trackId) ?: throw DownloadFailure(DownloadError.SOURCE_UNAVAILABLE)
+            if (!authorized()) throw PluginFailure(PluginIssue.DISABLED)
             val provider = testProvider ?: graph.pluginSearch.providerFor(id.providerId) ?: throw DownloadFailure(DownloadError.SOURCE_UNAVAILABLE)
-            val client = testClient ?: graph.pluginHttp
             val commonsPage = CommonsAudio.selectedPage(task.url)
             if (commonsPage != null && id.providerId == "youtube") {
                 if (!graph.settings.settings.first().youtubeEnabled) throw PluginFailure(PluginIssue.DISABLED)
@@ -86,24 +94,32 @@ class PluginAudioDownloadWorker internal constructor(
             val youtube = id.providerId == "youtube"
             val elapsedStart = SystemClock.elapsedRealtime()
             val report = app.semplice.player.plugins.AudioTransferProgress { bytes, total ->
+                if (!authorized()) throw PluginFailure(PluginIssue.DISABLED)
                 if (!graph.db.downloads().isTransferring(task.token)) throw DownloadSuperseded()
                 graph.db.downloads().progress(task.token, bytes, total)
             }
             val partial = ResumableAudio(java.io.File(applicationContext.cacheDir, "stream-parts"), task.token)
             var denied = false
             for (refresh in 0..1) {
-                if (testProvider == null && !graph.settings.settings.first().sourceEnabled(id.providerId)) {
-                    throw PluginFailure(PluginIssue.DISABLED)
-                }
+                if (!authorized()) throw PluginFailure(PluginIssue.DISABLED)
                 val audio = withContext(report) { provider.resolveAudio(id) }
-                if (youtube) graph.diagnostics.event("youtube_audio", if (audio.localAudio != null) "sabr_ready" else "direct_ready")
                 audio.localAudio?.let { file ->
-                    val mime = if (file.extension == "m4a") "audio/mp4" else "audio/webm"
-                    val body = file.source().buffer().asResponseBody(mime.toMediaType(), file.length())
-                    Response.Builder().request(Request.Builder().url(audio.referer).build()).protocol(okhttp3.Protocol.HTTP_1_1)
-                        .code(200).message("OK").header("Content-Type", mime).body(body).build().use { consume(it) }
+                    try {
+                        if (!authorized()) throw PluginFailure(PluginIssue.DISABLED)
+                        if (youtube) graph.diagnostics.event("youtube_audio", "sabr_ready")
+                        val mime = if (file.extension == "m4a") "audio/mp4" else "audio/webm"
+                        // This synthetic response describes the source page, never the private cache path.
+                        val request = Request.Builder().url(requireHttps(task.url)).build()
+                        val body = file.source().buffer().asResponseBody(mime.toMediaType(), file.length())
+                        Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                            .code(200).message("OK").header("Content-Type", mime).body(body).build().use { consume(it) }
+                    } finally {
+                        if (testProvider == null) file.delete()
+                    }
                     return@transferAudio
                 }
+                val client = testClient ?: graph.pluginHttp(audio, "downloads")
+                if (youtube) graph.diagnostics.event("youtube_audio", "direct_ready")
                 var expired = false
                 var failure: IOException? = null
                 for (url in audio.urls.take(3)) {
@@ -168,12 +184,13 @@ private suspend fun transferAudio(
     input: Data,
     attempts: Int,
     plugin: Boolean,
+    authorized: () -> Boolean = { true },
     send: suspend (DownloadTask, AudioType, consume: suspend (Response) -> Unit) -> Unit,
 ): Result = withContext(Dispatchers.IO) {
     val source = input.getString("source") ?: return@withContext Result.failure()
     val trackId = input.getString("track") ?: return@withContext Result.failure()
     val token = input.getString("token") ?: return@withContext Result.failure()
-    if (plugin != (source in setOf(BILI_DOWNLOAD_SOURCE, "plugin:youtube"))) return@withContext Result.failure()
+    if (plugin != source.startsWith("plugin:")) return@withContext Result.failure()
     val graph = context.sempliceGraph
     val dao = graph.db.downloads()
     val task = dao.get(source, trackId) ?: return@withContext Result.success()
@@ -185,6 +202,7 @@ private suspend fun transferAudio(
         currentCoroutineContext().ensureActive()
         withContext(NonCancellable) {
             graph.downloads.serializePublication {
+                if (!alreadyPublished && !authorized()) throw PluginFailure(PluginIssue.DISABLED)
                 if (dao.finish(token) == 0) throw DownloadSuperseded()
                 if (!alreadyPublished) audio.publish(uri)
                 val track = graph.library.indexPublished(uri)
@@ -213,6 +231,7 @@ private suspend fun transferAudio(
         }
         val type = AudioType.resolve(task.mimeType) ?: throw DownloadFailure(DownloadError.INVALID_AUDIO)
         send(task, type) { response ->
+            if (!authorized()) throw PluginFailure(PluginIssue.DISABLED)
             if (response.code in setOf(412, 429)) throw DownloadFailure(DownloadError.RATE_LIMITED)
             val body = response.body
             val expected = when (response.code) {
@@ -243,6 +262,7 @@ private suspend fun transferAudio(
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
                         currentCoroutineContext().ensureActive()
+                        if (!authorized()) throw PluginFailure(PluginIssue.DISABLED)
                         val read = stream.read(buffer)
                         if (read == -1) break
                         received += read
@@ -278,11 +298,16 @@ private suspend fun transferAudio(
     } catch (_: DownloadSuperseded) {
         Result.success()
     } catch (e: CancellationException) {
-        withContext(NonCancellable) { dao.requeue(token) }
+        val revoked = !authorized()
+        withContext(NonCancellable) { if (revoked) dao.cancel(token) else dao.requeue(token) }
+        if (revoked) {
+            currentCoroutineContext().ensureActive()
+            return@withContext Result.success()
+        }
         throw e
     } catch (e: Exception) {
         currentCoroutineContext().ensureActive()
-        if (e is PluginFailure && e.issue == PluginIssue.DISABLED) {
+        if (!authorized() || e is PluginFailure && e.issue == PluginIssue.DISABLED) {
             dao.cancel(token)
             return@withContext Result.success()
         }

@@ -1,7 +1,12 @@
 package app.semplice.player.design
 
 import android.app.TimePickerDialog
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -10,20 +15,27 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontWeight
+import androidx.paging.LoadState
+import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.compose.itemKey
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.semplice.player.MainViewModel
 import app.semplice.player.R
-import app.semplice.player.library.Track
 import app.semplice.player.library.TrackSelection
 import app.semplice.player.playback.*
-import app.semplice.player.plugins.onlineMediaId
-import app.semplice.player.plugins.youtubePage
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -34,17 +46,17 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-@Composable internal fun PlayerErrorMessage(song: QueueSong) {
-    val video = onlineMediaId(song.id)?.takeIf { it.providerId == "youtube" }
+@Composable internal fun PlayerErrorMessage(media: PlayerSource?) {
+    val label = media?.provider?.openOnErrorLabel
     val context = LocalContext.current
     val links = LocalUriHandler.current
-    if (video != null) {
+    if (media != null && label != null) {
         TextButton(onClick = {
-            runCatching { links.openUri(youtubePage(video.sourceId).toString()) }.onFailure {
+            runCatching { links.openUri(media.url) }.onFailure {
                 android.widget.Toast.makeText(context, R.string.action_failed, android.widget.Toast.LENGTH_SHORT).show()
             }
-        }, modifier = Modifier.testTag("youtube-open-on-error")) {
-            ScriptText(stringResource(R.string.media_eps_open_original))
+        }, modifier = Modifier.testTag(media.provider.providerId + "-open-on-error")) {
+            ScriptText(stringResource(label))
         }
     } else Text(stringResource(R.string.failed_playback), color = MaterialTheme.colors.error,
         style = MaterialTheme.typography.caption)
@@ -104,10 +116,11 @@ internal class PlaybackControl(scope: kotlinx.coroutines.CoroutineScope, initial
 }
 
 @Composable private fun ToggleOption(label: Int, checked: Boolean, onValueChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onValueChange(!checked) },
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp)
+        .toggleable(checked, role = Role.Switch, onValueChange = onValueChange),
         verticalAlignment = Alignment.CenterVertically) {
         ScriptText(stringResource(label), Modifier.weight(1f))
-        Switch(checked, onCheckedChange = onValueChange)
+        Switch(checked, onCheckedChange = null)
     }
 }
 
@@ -122,13 +135,11 @@ internal class PlaybackControl(scope: kotlinx.coroutines.CoroutineScope, initial
     if (status.sampleRate > 0) rendered.add(stringResource(R.string.media_eps_sample_rate, status.sampleRate))
     if (status.bits > 0) rendered.add(stringResource(R.string.media_eps_pcm_bits, status.bits))
     if (status.channels > 0) rendered.add(stringResource(R.string.media_eps_channels, status.channels))
-    ToolGroupHeading(stringResource(R.string.media_eps_quality))
     ScriptText(stringResource(R.string.media_eps_source) + "  " + source.joinToString(" · ").ifBlank { unknown })
     ScriptText(stringResource(R.string.media_eps_pcm) + "  " + rendered.joinToString(" · ").ifBlank { unknown })
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable internal fun PlaybackTools(model: MainViewModel, song: QueueSong?) {
+@Composable private fun AudioOptions(page: PlaybackPage) {
     val context = LocalContext.current
     val info by PlaybackStatus.output.collectAsStateWithLifecycle()
     val route = info.route
@@ -137,13 +148,30 @@ internal class PlaybackControl(scope: kotlinx.coroutines.CoroutineScope, initial
         options = value
         context.updateListening(route, value)
     }
+    if (page == PlaybackPage.HEADSET) {
+        ToggleOption(R.string.media_eps_resume, options.autoResume) { save(options.copy(autoResume = it)) }
+        HeadsetChooser(R.string.media_eps_tap, options.tap) { save(options.copy(tap = it)) }
+        HeadsetChooser(R.string.previous, options.previous) { save(options.copy(previous = it)) }
+        HeadsetChooser(R.string.next, options.next) { save(options.copy(next = it)) }
+        return
+    }
+    if (page == PlaybackPage.TRANSITIONS) {
+        var seconds by remember(route) { mutableIntStateOf(options.transition) }
+        SectionHeader(stringResource(R.string.media_eps_crossfade, seconds))
+        Slider(seconds.toFloat(), { seconds = it.roundToInt() }, Modifier.testTag("media-transition"),
+            valueRange = 0f..12f, steps = 11, onValueChangeFinished = { save(options.copy(transition = seconds)) })
+        ScriptText(stringResource(R.string.media_eps_crossfade_hint), style = MaterialTheme.typography.body2, color = supportingColor())
+        ToggleOption(R.string.media_eps_gentle, options.ramp) { save(options.copy(ramp = it)) }
+        ToggleOption(R.string.media_eps_shuffle, options.smartShuffle) { save(options.copy(smartShuffle = it)) }
+        return
+    }
     AudioDetails(info)
     val output = stringResource(when (route) {
         OutputRoute.SPEAKER -> R.string.media_eps_speaker
         OutputRoute.WIRED -> R.string.media_eps_wired
         OutputRoute.BLUETOOTH -> R.string.media_eps_bluetooth
     })
-    ToolGroupHeading(stringResource(R.string.media_eps_route) + " · " + output)
+    SectionHeader(stringResource(R.string.media_eps_route) + " · " + output)
     var pan by remember(route) { mutableIntStateOf(options.balance) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         ScriptText(stringResource(R.string.media_eps_balance), Modifier.weight(1f))
@@ -157,72 +185,215 @@ internal class PlaybackControl(scope: kotlinx.coroutines.CoroutineScope, initial
     }
     Slider(pan.toFloat(), { pan = it.roundToInt() }, Modifier.testTag("media-balance"),
         valueRange = -100f..100f, onValueChangeFinished = { save(options.copy(balance = pan)) })
-    ScriptText("ReplayGain")
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        for (gain in GainMode.entries) {
-            val label = when (gain) {
-                GainMode.OFF -> R.string.media_eps_off
-                GainMode.TRACK -> R.string.media_eps_track_mode
-                GainMode.ALBUM -> R.string.media_eps_album_mode
-            }
-            ChoicePill(stringResource(label), options.gain == gain, { save(options.copy(gain = gain)) })
-        }
-    }
+    SectionHeader("ReplayGain")
+    PlayerChoices(GainMode.entries, options.gain, { gain ->
+        stringResource(when (gain) {
+            GainMode.OFF -> R.string.media_eps_off
+            GainMode.TRACK -> R.string.media_eps_track_mode
+            GainMode.ALBUM -> R.string.media_eps_album_mode
+        })
+    }, { "playback-gain-$it" }) { save(options.copy(gain = it)) }
     if (!info.dsp || options.gain != GainMode.OFF && !info.hasGain)
         ScriptText(stringResource(if (!info.dsp) R.string.media_eps_dsp_hint else R.string.media_eps_gain_hint),
             style = MaterialTheme.typography.caption)
-    ToolGroupHeading(stringResource(R.string.media_eps_transitions))
-    var seconds by remember { mutableIntStateOf(options.transition) }
-    ScriptText(stringResource(R.string.media_eps_crossfade, seconds))
-    Slider(seconds.toFloat(), { seconds = it.roundToInt() }, Modifier.testTag("media-transition"),
-        valueRange = 0f..12f, steps = 11, onValueChangeFinished = { save(options.copy(transition = seconds)) })
-    ScriptText(stringResource(R.string.media_eps_crossfade_hint), style = MaterialTheme.typography.caption, color = supportingColor())
-    ToggleOption(R.string.media_eps_gentle, options.ramp) { save(options.copy(ramp = it)) }
-    ToggleOption(R.string.media_eps_shuffle, options.smartShuffle) { save(options.copy(smartShuffle = it)) }
-    var headset by rememberSaveable { mutableStateOf(false) }
-    TextButton(onClick = { headset = !headset }) {
-        ScriptText(stringResource(R.string.media_eps_headset) + if (headset) "  ▴" else "  ▾")
-    }
-    if (headset) {
-        ToggleOption(R.string.media_eps_resume, options.autoResume) { save(options.copy(autoResume = it)) }
-        HeadsetChooser(R.string.media_eps_tap, options.tap) { save(options.copy(tap = it)) }
-        HeadsetChooser(R.string.previous, options.previous) { save(options.copy(previous = it)) }
-        HeadsetChooser(R.string.next, options.next) { save(options.copy(next = it)) }
-    }
-    PlaybackSchedule(model, song)
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable private fun HeadsetChooser(key: Int, current: HeadsetAction, change: (HeadsetAction) -> Unit) {
-    ScriptText(stringResource(key), Modifier.padding(vertical = 8.dp))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        HeadsetAction.entries.forEach { action ->
-            val label = when (action) {
-                HeadsetAction.STANDARD -> R.string.media_eps_default_key
-                HeadsetAction.PLAY_PAUSE -> R.string.media_eps_play_pause
-                HeadsetAction.BACK -> R.string.media_eps_rewind
-                HeadsetAction.FORWARD -> R.string.media_eps_skip
-                HeadsetAction.NEXT -> R.string.next
-                HeadsetAction.PREVIOUS -> R.string.previous
+    SectionHeader(stringResource(key))
+    PlayerChoices(HeadsetAction.entries, current, { action ->
+        stringResource(when (action) {
+            HeadsetAction.STANDARD -> R.string.media_eps_default_key
+            HeadsetAction.PLAY_PAUSE -> R.string.media_eps_play_pause
+            HeadsetAction.BACK -> R.string.media_eps_rewind
+            HeadsetAction.FORWARD -> R.string.media_eps_skip
+            HeadsetAction.NEXT -> R.string.next
+            HeadsetAction.PREVIOUS -> R.string.previous
+        })
+    }, { "headset-$key-$it" }, change)
+}
+
+internal fun alarmText(hour: Int, minute: Int) = String.format(Locale.ROOT, "%02d:%02d", hour, minute)
+
+@Composable internal fun sleepStatus(deadline: Long): String? {
+    if (deadline == 0L) return null
+    if (deadline < 0L) return stringResource(R.string.sleep_end)
+    val minutes by key(deadline) {
+        produceState(0L) {
+            while (true) {
+                val ms = (deadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                value = (ms + 59_999L) / 60_000L
+                if (ms == 0L) break
+                delay((ms - 1L) % 60_000L + 1)
             }
-            ChoicePill(stringResource(label), current == action, { change(action) })
+        }
+    }
+    return if (minutes == 0L) null else stringResource(R.string.sleep_minutes, minutes)
+}
+
+private enum class PlaybackPage(val title: Int) {
+    MAIN(R.string.zeta_playback), SLEEP(R.string.sleep_timer), ALARM(R.string.media_eps_alarm),
+    OUTPUT(R.string.media_eps_quality), TRANSITIONS(R.string.media_eps_transitions),
+    HEADSET(R.string.media_eps_headset)
+}
+
+private enum class AlarmTarget(val title: Int) {
+    TRACK(R.string.media_eps_find_song), PLAYLIST(R.string.media_eps_choose_playlist)
+}
+
+@Composable
+internal fun PlaybackPanel(model: MainViewModel, now: NowPlaying, timer: String?, alarm: PlaybackAlarm?,
+    dismiss: () -> Unit, effects: () -> Unit) {
+    var page by rememberSaveable { mutableStateOf(PlaybackPage.MAIN) }
+    var choosing by rememberSaveable { mutableStateOf<AlarmTarget?>(null) }
+    val mainScroll = rememberScrollState()
+    var unmuted by rememberSaveable { mutableFloatStateOf(1f) }
+    val back: () -> Unit = {
+        when {
+            choosing != null -> choosing = null
+            page != PlaybackPage.MAIN -> page = PlaybackPage.MAIN
+            else -> dismiss()
+        }
+    }
+    DetailPanel(stringResource(choosing?.title ?: page.title), back, Modifier.testTag("playback-panel-" + page.name)) {
+        key(page) {
+            if (page == PlaybackPage.ALARM) {
+                PlaybackSchedule(model, now.song, alarm, choosing, { choosing = it }, back)
+            } else {
+                val scroll = if (page == PlaybackPage.MAIN) mainScroll else rememberScrollState()
+                Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(bottom = 8.dp)) {
+                    when (page) {
+                        PlaybackPage.MAIN -> {
+                            val info by PlaybackStatus.output.collectAsStateWithLifecycle()
+                            val output = stringResource(when (info.route) {
+                                OutputRoute.SPEAKER -> R.string.media_eps_speaker
+                                OutputRoute.WIRED -> R.string.media_eps_wired
+                                OutputRoute.BLUETOOTH -> R.string.media_eps_bluetooth
+                            })
+                            PlaybackAdjustments(model, now, unmuted) { unmuted = it }
+                            val off = stringResource(R.string.zeta_timer_off)
+                            PanelDivider()
+                            SectionHeader(stringResource(R.string.zeta_timers))
+                            PanelRow(stringResource(R.string.sleep_timer), timer ?: off,
+                                Modifier.testTag("player-timer"), Glyph.Timer) { page = PlaybackPage.SLEEP }
+                            PanelRow(stringResource(R.string.media_eps_alarm), alarm?.let { alarmText(it.hour, it.minute) } ?: off,
+                                Modifier.testTag("playback-schedule"), Glyph.Clock) { page = PlaybackPage.ALARM }
+                            PanelDivider()
+                            SectionHeader(stringResource(R.string.zeta_sound))
+                            PanelRow(stringResource(R.string.player_audio_effects), glyph = Glyph.Equalizer,
+                                modifier = Modifier.testTag("player-audio-effects"), onClick = effects)
+                            PanelRow(stringResource(R.string.media_eps_quality), output, Modifier.testTag("playback-output"),
+                                Glyph.Volume) { page = PlaybackPage.OUTPUT }
+                            PanelRow(stringResource(R.string.media_eps_transitions), glyph = Glyph.Next,
+                                modifier = Modifier.testTag("playback-transitions")) { page = PlaybackPage.TRANSITIONS }
+                            PanelRow(stringResource(R.string.media_eps_headset), glyph = Glyph.Controls,
+                                modifier = Modifier.testTag("playback-headset")) { page = PlaybackPage.HEADSET }
+                        }
+                        PlaybackPage.SLEEP -> SleepOptions(model, timer, back)
+                        PlaybackPage.ALARM -> Unit
+                        else -> AudioOptions(page)
+                    }
+                }
+            }
         }
     }
 }
 
-private fun alarmText(hour: Int, minute: Int) = String.format(Locale.ROOT, "%02d:%02d", hour, minute)
+@Composable private fun PanelDivider() {
+    Divider(Modifier.padding(top = 8.dp), color = MaterialTheme.colors.onSurface.copy(alpha = .1f))
+}
+
+@Composable private fun PlaybackAdjustments(model: MainViewModel, now: NowPlaying, unmuted: Float, rememberVolume: (Float) -> Unit) {
+    val client = model.playback
+    val level = rememberPlaybackControl(now.volume, client::volume)
+    val rate = rememberPlaybackControl(now.speed, client::speed)
+    val volume = level.visible
+    fun speedText(value: Float) = value.toString().removeSuffix(".0") + "×"
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        GlyphIcon(Glyph.Volume, size = 20.dp)
+        ScriptText(stringResource(R.string.app_volume), Modifier.weight(1f), style = MaterialTheme.typography.subtitle1)
+        ScriptText((volume * 100).roundToInt().toString() + "%", color = MaterialTheme.colors.primary)
+        TextButton({
+            if (volume == 0f) level.finish(unmuted)
+            else { rememberVolume(volume); level.finish(0f) }
+        }) { ScriptText(stringResource(if (volume == 0f) R.string.unmute_app else R.string.mute_app)) }
+    }
+    Slider(volume, { if (it > 0f) rememberVolume(it); level.move(it) }, Modifier.testTag("player-volume"),
+        onValueChangeFinished = { level.finish() })
+    Row(Modifier.heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        GlyphIcon(Glyph.Speed, size = 20.dp)
+        ScriptText(stringResource(R.string.speed_setting), Modifier.weight(1f), style = MaterialTheme.typography.subtitle1)
+        ScriptText(speedText(rate.visible), color = MaterialTheme.colors.primary)
+    }
+    Slider(rate.visible, { rate.move((it * 20).roundToInt() / 20f) }, Modifier.testTag("player-speed"),
+        valueRange = .5f..2f, steps = 29, onValueChangeFinished = { rate.finish() })
+    PlayerChoices(listOf(.75f, 1f, 1.25f, 1.5f), rate.visible, { speedText(it) },
+        { "playback-speed-$it" }, { rate.finish(it) })
+}
+
+/** A single quiet segmented control. At large font scales, give each choice a second row if needed. */
+@Composable
+internal fun <T> PlayerChoices(values: List<T>, selected: T?, label: @Composable (T) -> String, tag: (T) -> String,
+    choose: (T) -> Unit) {
+    val color = MaterialTheme.colors.primary
+    val text = MaterialTheme.colors.onSurface
+    val style = MaterialTheme.typography.body2
+    val measure = androidx.compose.ui.text.rememberTextMeasurer()
+    val labels = values.map { label(it) }
+    val minimumOptionWidth = with(LocalDensity.current) {
+        labels.maxOf { measure.measure(it, style).size.width }.toDp() + 16.dp
+    }.coerceAtLeast(48.dp)
+    BoxWithConstraints(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+        .background(text.copy(alpha = .055f)).padding(3.dp)) {
+        val columns = (minOf(values.size, 4) downTo 2).firstOrNull {
+            values.size % it == 0 && minimumOptionWidth * it <= maxWidth
+        } ?: 1
+        Column(Modifier.selectableGroup()) {
+            values.indices.chunked(columns).forEach { row ->
+                Row(Modifier.fillMaxWidth()) {
+                    row.forEach { index ->
+                        val option = values[index]
+                        val active = option == selected
+                        Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(13.dp))
+                            .then(if (active) Modifier.background(color.copy(alpha = .16f)) else Modifier)
+                            .selectable(active, role = Role.RadioButton, onClick = { choose(option) })
+                            .testTag(tag(option)).padding(horizontal = 4.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center) {
+                            ScriptText(labels[index], color = if (active) color else text, style = style,
+                                textAlign = TextAlign.Center, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SleepOptions(model: MainViewModel, active: String?, close: () -> Unit) {
+    var custom by rememberSaveable { mutableStateOf("") }
+    fun select(n: Int) { model.sleep.set(n); close() }
+    if (active != null) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ScriptText(active, Modifier.weight(1f), color = MaterialTheme.colors.primary)
+            TextButton({ select(0) }, Modifier.testTag("player-stop-timer")) { ScriptText(stringResource(R.string.timer_off)) }
+        }
+    }
+    PlayerChoices(listOf(15, 30, 45, 60), null, { stringResource(R.string.sleep_minutes, it) },
+        { "sleep-preset-$it" }, ::select)
+    PanelRow(stringResource(R.string.sleep_end), glyph = Glyph.Timer, modifier = Modifier.testTag("sleep-at-end")) { select(-1) }
+    OutlinedTextField(custom, { custom = it.filter { ch -> ch in '0'..'9' }.take(4) }, Modifier.fillMaxWidth(),
+        singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        label = { ScriptText(stringResource(R.string.sleep_custom)) })
+    PillAction({ custom.toIntOrNull()?.let(::select) }, Modifier.padding(top = 10.dp).fillMaxWidth(),
+        enabled = custom.toIntOrNull() in 1..1440) { ScriptText(stringResource(R.string.zeta_start_timer)) }
+}
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable private fun PlaybackSchedule(model: MainViewModel, song: QueueSong?) {
+@Composable
+private fun PlaybackSchedule(model: MainViewModel, song: QueueSong?, scheduled: PlaybackAlarm?, choosing: AlarmTarget?,
+    choose: (AlarmTarget?) -> Unit, close: () -> Unit) {
     val context = LocalContext.current
-    var selected by remember { mutableStateOf(AlarmPlan.current(context)) }
-    var edit by rememberSaveable { mutableStateOf(false) }
-    val scheduled = selected
-    PillAction({ edit = !edit }, Modifier.fillMaxWidth().padding(vertical = 10.dp).testTag("playback-schedule")) {
-        ScriptText(if (scheduled == null) stringResource(R.string.media_eps_alarm)
-            else stringResource(R.string.media_eps_scheduled_play, alarmText(scheduled.hour, scheduled.minute)))
-    }
-    if (!edit) return
     val localSong = song?.takeUnless { it.id.startsWith("plugin:") }
     val original = remember { LocalTime.now().plusMinutes(5) }
     var hour by rememberSaveable { mutableIntStateOf(scheduled?.hour ?: original.hour) }
@@ -230,80 +401,99 @@ private fun alarmText(hour: Int, minute: Int) = String.format(Locale.ROOT, "%02d
     var days by rememberSaveable { mutableIntStateOf(scheduled?.weekdays ?: 0) }
     var targetSong by rememberSaveable { mutableStateOf(if (scheduled == null) localSong?.id else scheduled.trackId) }
     var targetList by rememberSaveable { mutableStateOf(scheduled?.playlistId) }
-    var targetTitle by rememberSaveable { mutableStateOf(scheduled?.label ?: localSong?.title.orEmpty()) }
+    var title by rememberSaveable { mutableStateOf(scheduled?.label ?: localSong?.title.orEmpty()) }
     var message by remember { mutableIntStateOf(0) }
-    ScriptText(stringResource(R.string.media_eps_alarm_hint), style = MaterialTheme.typography.caption)
-    TextButton(onClick = { TimePickerDialog(context, { _, h, m -> hour = h; minute = m }, hour, minute, true).show() }) {
-        ScriptText(alarmText(hour, minute), style = MaterialTheme.typography.h5)
+    val scroll = rememberScrollState()
+    fun select(trackId: String?, playlistId: Long?, label: String) {
+        targetSong = trackId
+        targetList = playlistId
+        title = label
+        choose(null)
     }
-    ScriptText(stringResource(R.string.media_eps_alarm_days))
-    val locale = LocalConfiguration.current.locales[0]
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        DayOfWeek.values().forEach { day ->
-            val mask = 1 shl (day.value - 1)
-            ChoicePill(day.getDisplayName(TextStyle.SHORT, locale), days and mask != 0, { days = days xor mask })
+    when (choosing) {
+        AlarmTarget.TRACK -> {
+            AlarmTrackPicker(model, targetSong) { id, name -> select(id, null, name) }
+            return
         }
-    }
-    if (targetTitle.isNotBlank()) ToolGroupHeading(targetTitle)
-    localSong?.let {
-        ChoicePill(it.title, targetSong == it.id, { targetSong = it.id; targetList = null; targetTitle = it.title })
-    }
-    val playlists by model.playlists.collectAsStateWithLifecycle()
-    var choose by rememberSaveable { mutableStateOf(false) }
-    var search by rememberSaveable { mutableStateOf(false) }
-    FlowRow {
-        TextButton(onClick = { search = !search; choose = false }) { ScriptText(stringResource(R.string.media_eps_find_song)) }
-        TextButton(onClick = { choose = !choose; search = false }) { ScriptText(stringResource(R.string.media_eps_choose_playlist)) }
-    }
-    if (search) {
-        var query by rememberSaveable { mutableStateOf("") }
-        OutlinedTextField(query, { query = it.take(200) }, Modifier.fillMaxWidth(), singleLine = true,
-            label = { ScriptText(stringResource(R.string.media_eps_find_song)) })
-        val results by produceState<List<Track>>(emptyList(), query) {
-            value = emptyList()
-            delay(250)
-            val ids = model.library.selectionIds(TrackSelection(query = query.trim())).take(30)
-            val map = model.library.availableByIds(ids)
-            value = ids.mapNotNull { map[it]?.takeIf { song -> song.uri.startsWith("content://") } }
+        AlarmTarget.PLAYLIST -> {
+            val playlists by model.playlists.collectAsStateWithLifecycle()
+            if (playlists.isEmpty()) ScriptText(stringResource(R.string.zeta_no_playlists), Modifier.padding(vertical = 16.dp))
+            else CandidateList(playlists, { it.id.toString() }) { index, list ->
+                CandidateRow(index, playlists.size, list.name, subtitle = pluralStringResource(R.plurals.track_count, list.count, list.count),
+                    selected = targetList == list.id, enabled = list.count > 0) { select(null, list.id, list.name) }
+            }
+            return
         }
-        androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 190.dp)) {
-            items(results.size) { index ->
-                val item = results[index]
-                TextButton(onClick = {
-                    targetList = null
-                    targetSong = item.id
-                    targetTitle = item.title
-                    search = false
-                }) { ScriptText(listOf(item.title, item.artist).filter { it.isNotBlank() }.joinToString(" · ")) }
+        null -> Unit
+    }
+    Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(bottom = 12.dp)) {
+        PanelRow(stringResource(R.string.zeta_play_at), alarmText(hour, minute), glyph = Glyph.Clock) {
+            TimePickerDialog(context, { _, h, m -> hour = h; minute = m }, hour, minute, true).show()
+        }
+        SectionHeader(stringResource(R.string.media_eps_alarm_days))
+        val locale = LocalConfiguration.current.locales[0]
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            DayOfWeek.values().forEach { day ->
+                val mask = 1 shl (day.value - 1)
+                ChoicePill(day.getDisplayName(TextStyle.SHORT, locale), days and mask != 0, { days = days xor mask })
             }
         }
-    }
-    if (choose) androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 190.dp)) {
-        items(playlists.size) { index ->
-            val list = playlists[index]
-            TextButton(onClick = {
-                targetList = list.id
-                targetTitle = list.name
-                targetSong = null
-                choose = false
-            }, enabled = list.count > 0) { ScriptText(list.name) }
+        ScriptText(stringResource(R.string.media_eps_alarm_hint), Modifier.padding(top = 10.dp),
+            color = supportingColor(), style = MaterialTheme.typography.body2)
+        SectionHeader(stringResource(R.string.zeta_play_content))
+        if (title.isNotBlank()) ScriptText(title, Modifier.padding(vertical = 8.dp),
+            style = MaterialTheme.typography.subtitle1, color = MaterialTheme.colors.primary)
+        if (localSong != null && targetSong != localSong.id) {
+            PanelRow(stringResource(R.string.zeta_current_track), localSong.title, glyph = Glyph.Music) {
+                select(localSong.id, null, localSong.title)
+            }
         }
-    }
-    if (message != 0) ScriptText(stringResource(message))
-    if (message == R.string.media_eps_alarm_access) TextButton({
-        runCatching { AlarmPlan.requestAccess(context) }.onFailure { message = R.string.media_eps_alarm_failed }
-    }) { ScriptText(stringResource(R.string.media_eps_alarm_grant)) }
-    Row {
-        PillAction({
-            if (!AlarmPlan.canSchedule(context)) message = R.string.media_eps_alarm_access
-            else {
-                val value = PlaybackAlarm(hour, minute, days, targetSong, targetList, targetTitle)
-                runCatching { AlarmPlan.update(context, value) }.onSuccess { selected = value; edit = false }
+        PanelRow(stringResource(R.string.media_eps_find_song), glyph = Glyph.Search) { choose(AlarmTarget.TRACK) }
+        PanelRow(stringResource(R.string.media_eps_choose_playlist), glyph = Glyph.Playlist) { choose(AlarmTarget.PLAYLIST) }
+        if (message != 0) ScriptText(stringResource(message), color = MaterialTheme.colors.error)
+        if (message == R.string.media_eps_alarm_access) TextButton({
+            runCatching { AlarmPlan.requestAccess(context) }.onFailure { message = R.string.media_eps_alarm_failed }
+        }) { ScriptText(stringResource(R.string.media_eps_alarm_grant)) }
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+            if (scheduled != null) TextButton({
+                runCatching { AlarmPlan.update(context, null) }.onSuccess { close() }
                     .onFailure { message = R.string.media_eps_alarm_failed }
+            }) { ScriptText(stringResource(R.string.media_eps_alarm_cancel)) }
+            PillAction({
+                if (!AlarmPlan.canSchedule(context)) message = R.string.media_eps_alarm_access
+                else {
+                    val value = PlaybackAlarm(hour, minute, days, targetSong, targetList, title)
+                    runCatching { AlarmPlan.update(context, value) }.onSuccess { close() }
+                        .onFailure { message = R.string.media_eps_alarm_failed }
+                }
+            }, enabled = targetSong != null || targetList != null) { ScriptText(stringResource(R.string.save)) }
+        }
+    }
+}
+
+@Composable private fun AlarmTrackPicker(model: MainViewModel, selected: String?, select: (String, String) -> Unit) {
+    var query by rememberSaveable { mutableStateOf("") }
+    OutlinedTextField(query, { query = it.take(200) }, Modifier.fillMaxWidth(), singleLine = true,
+        label = { ScriptText(stringResource(R.string.media_eps_find_song)) })
+    val term by produceState(query.trim(), query) {
+        delay(240)
+        value = query.trim()
+    }
+    key(term) {
+        val results = remember(term) { model.library.tracks(TrackSelection(query = term)) }.collectAsLazyPagingItems()
+        TrackedColumn(Modifier.fillMaxWidth()) {
+            if (results.itemCount == 0 && results.loadState.refresh is LoadState.NotLoading) {
+                item { ScriptText(stringResource(R.string.no_results), Modifier.padding(vertical = 12.dp)) }
             }
-        }, enabled = targetSong != null || targetList != null) { ScriptText(stringResource(R.string.save)) }
-        if (scheduled != null) TextButton({ AlarmPlan.update(context, null); selected = null; edit = false }) {
-            ScriptText(stringResource(R.string.media_eps_alarm_cancel))
+            items(results.itemCount, key = results.itemKey { it.id }) { index ->
+                results[index]?.let { track ->
+                    CandidateRow(index, results.itemCount, track.title, subtitle = track.artist, album = track.album,
+                        enabled = query.trim() == term && track.uri.startsWith("content://"), selected = selected == track.id) {
+                        select(track.id, track.title)
+                    }
+                }
+            }
+            pageLoadState(results.loadState.refresh, results::retry)
         }
     }
 }

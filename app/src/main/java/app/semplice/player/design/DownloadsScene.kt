@@ -1,6 +1,7 @@
 package app.semplice.player.design
 
 import android.text.format.Formatter
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.clickable
 import androidx.compose.material.Checkbox
@@ -52,7 +53,20 @@ internal fun DownloadsScene(model: MainViewModel, bottom: Dp) {
     var confirm by rememberSaveable { mutableStateOf(false) }
     var clearAll by rememberSaveable { mutableStateOf(false) }
     var checkCopy by remember { mutableStateOf<DownloadTask?>(null) }
-    checkCopy?.let { CommonsCopyDialog(model, it) { checkCopy = null } }
+    checkCopy?.let { task ->
+        val plugins by model.scripts.store.installed.collectAsStateWithLifecycle()
+        val provider = plugins.firstOrNull { it.enabled && it.signed && it.manifest.id == "youtube" }
+        val track = app.semplice.player.plugins.onlineMediaId(task.sourceId + ":" + task.trackId)
+        if (provider != null && track != null) {
+            val input = kotlinx.serialization.json.buildJsonObject {
+                put("sourceId", kotlinx.serialization.json.JsonPrimitive(track.sourceId))
+            }
+            androidx.activity.compose.BackHandler { checkCopy = null }
+            PluginPage(provider, model, bottom, { checkCopy = null }, initialMethod="commons", initialData=input)
+            return
+        }
+        androidx.compose.runtime.LaunchedEffect(task.token) { checkCopy = null }
+    }
     val (active, finished) = remember(tasks) { tasks.partition { it.state in activeStages } }
     val history = remember(finished, ranks, order) {
         if (order == TrackOrder.RECENT) finished.sortedByDescending { ranks[it.trackId]?.pinned == true }
@@ -75,15 +89,20 @@ internal fun DownloadsScene(model: MainViewModel, bottom: Dp) {
         }
     }
     if (!editing && publications.isNotEmpty()) DownloadPictureChecks(model, publications)
-    LibraryItems(active + history, bottom, { it.trackId }, Modifier.fillMaxWidth().testTag("plugin-downloads"),
+    LibraryItems(active + history, bottom, { it.sourceId + "/" + it.trackId }, Modifier.fillMaxWidth().testTag("plugin-downloads"),
         empty = { EmptyScene(Glyph.DownloadManager, stringResource(R.string.download_empty)) },
-        header = if (active.isEmpty()) null else ({ Text(stringResource(R.string.download_in_progress),
-            Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.caption, color = supportingColor()) })) { task ->
+        header = if (active.isEmpty()) null else ({
+            SectionHeader(stringResource(R.string.download_in_progress) + " · " + active.size, Modifier.padding(horizontal = 20.dp))
+        })) { task ->
+            if (active.isNotEmpty() && task.token == history.firstOrNull()?.token) {
+                SectionHeader(stringResource(R.string.download_records) + " · " + history.size, Modifier.padding(horizontal = 20.dp))
+            }
             val state = task.state
             val checked = task.token in selected
             val toggle = { selected = if (checked) selected - task.token else selected + task.token }
             Column(Modifier.fillMaxWidth().then(if (editing) Modifier.clickable(onClick = toggle) else Modifier)
-                .padding(start = 20.dp, end = 8.dp, top = 9.dp, bottom = 9.dp)) {
+                .padding(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (editing) Checkbox(checked, { toggle() }, Modifier.testTag("download-select:" + task.trackId))
                     Text(task.title, Modifier.weight(1f), style = MaterialTheme.typography.subtitle1)
@@ -93,7 +112,9 @@ internal fun DownloadsScene(model: MainViewModel, bottom: Dp) {
                         PinOnlyMenu(pinned) { model.togglePin(scope, task.trackId) }
                     }
                 }
-                if (task.artist.isNotEmpty()) Text(task.artist, color = supportingColor(), style = MaterialTheme.typography.caption)
+                val origin = listOfNotNull(task.artist.takeIf(String::isNotBlank), task.sourceId.removePrefix("plugin:"),
+                    task.received.takeIf { state == DownloadStage.COMPLETE && it > 0 }?.let { Formatter.formatFileSize(context, it) })
+                Text(origin.joinToString(" · "), color = supportingColor(), style = MaterialTheme.typography.body2)
                 val status = when (state) {
                     DownloadStage.QUEUED -> R.string.download_queued
                     DownloadStage.DOWNLOADING -> R.string.download_active

@@ -11,13 +11,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EpsilonVisualTest {
-    @Test fun appearanceResetIsOneShotAndOnlyTouchesTheActiveTheme() = runTest {
+    @Test fun zetaDefaultsOnlyInitializeFreshDevices() = runTest {
         val defaults = AppSettings()
         val visual = defaults.visual
         assertEquals("crimson", visual.english)
         assertEquals("lxgw", visual.chinese)
         assertEquals("script", visual.numbers)
-        assertEquals(100, defaults.fontPercent)
+        assertEquals(95, defaults.fontPercent)
         assertTrue(defaults.showHistoryShortcut && defaults.showDownloadsShortcut && visual.inlineShortcuts)
         assertTrue(visual.gridLibrary.isEmpty())
         assertFalse(visual.banner.visible)
@@ -25,7 +25,7 @@ class EpsilonVisualTest {
         assertEquals(SurfaceMaterial.LIQUID, defaults.material)
         for (pack in ThemePack.entries) {
             val wall = requireNotNull(defaults.background(pack))
-            assertEquals("flow-orchid", wall.file)
+            assertEquals(if (pack == ThemePack.DARK) "flow-ocean" else "flow-orchid", wall.file)
             for (home in HomeCard.entries) assertEquals(CardTuning(25, 60, SurfaceMaterial.LIQUID),
                 visual.card(home, defaults.corners.radius, wall.surfaceOpacity))
         }
@@ -38,18 +38,26 @@ class EpsilonVisualTest {
         val scale = intPreferencesKey("app_font_percent")
         val previous = mutablePreferencesOf(key to "{}", background to "flow-ocean,5,66,85", scale to 130,
             presets to "[saved]", source to true, order to "ARTISTS", history to false)
-        assertTrue(EpsilonAppearanceMigration.shouldMigrate(previous))
-        val result = EpsilonAppearanceMigration.migrate(previous)
-        assertFalse(EpsilonAppearanceMigration.shouldMigrate(result))
+        val old = ZetaDefaults.migrate(previous)
+        assertFalse(ZetaDefaults.shouldMigrate(old))
+        for ((k, v) in previous.asMap()) assertEquals(v, old.asMap()[k])
+        val result = ZetaDefaults.migrate(emptyPreferences())
         assertEquals(visual, Json.decodeFromString<VisualStyle>(requireNotNull(result[key])))
         assertEquals(epsilonWallpaper, decodeBackground(result[background]))
-        assertNull(result[scale])
-        assertNull(result[history])
-        assertEquals("[saved]", result[presets])
-        assertEquals(true, result[source])
-        assertEquals("ARTISTS", result[order])
-        val changed = result.toMutablePreferences().apply { this[history] = false }
-        assertFalse(EpsilonAppearanceMigration.shouldMigrate(changed))
+        assertEquals(95, result[scale])
+        assertEquals(PlayerLayout.IMMERSIVE, visual.playerLayout)
+        assertTrue(visual.vinylCover && visual.vinylSpectrum)
+        assertEquals(SpectrumStyle.BARS, visual.spectrumStyle)
+        assertEquals("PLAYLISTS,ALBUMS,FAVORITES,ARTISTS,FOLDERS,DOWNLOADS", result[order])
+        assertEquals("DOWNLOADS", result[stringPreferencesKey("library_hidden_categories")])
+        assertEquals("BILIBILI,YOUTUBE,LYRICS,AI,BATCH,STATS,INFO,AI_STATS", result[stringPreferencesKey("discover_modules")])
+        val reset = old.toMutablePreferences().also { ZetaDefaults.applyAppearance(it) }
+        assertEquals("[saved]", reset[presets])
+        assertEquals(true, reset[source])
+        assertNull(reset[history])
+        assertFalse(ZetaDefaults.shouldMigrate(reset))
+        assertTrue(requireNotNull(app.semplice.player.updates.InstalledVersion.parse("0.1.7-zeta"))
+            .precedes(app.semplice.player.updates.StableVersion(0,1,7)))
     }
 
     @Test fun unifiedWallpaperMasksEveryPageWithoutForgettingIt() {
@@ -62,7 +70,7 @@ class EpsilonVisualTest {
         val separate = settings.copy(visual = settings.visual.copy(globalWallpaper = false))
         for (page in StylePage.entries) {
             assertEquals(epsilonWallpaper, settings.background(ThemePack.LIGHT, page))
-            assertEquals(epsilonWallpaper, separate.background(ThemePack.DARK, page))
+            assertEquals(base.darkBackground, separate.background(ThemePack.DARK, page))
             assertEquals(if (page == StylePage.GLOBAL) epsilonWallpaper else framed,
                 separate.background(ThemePack.LIGHT, page))
         }

@@ -2,13 +2,11 @@ package app.semplice.player.design
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.semantics.Role
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import app.semplice.player.plugins.PublishedTranslation
 import app.semplice.player.plugins.PublishedResult
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -20,8 +18,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.semplice.player.MainViewModel
 import app.semplice.player.R
+import app.semplice.player.data.DiscoverModule
 import app.semplice.player.playback.*
 import app.semplice.player.sempliceGraph
 import kotlinx.coroutines.CancellationException
@@ -37,7 +35,14 @@ internal fun songTitle(id: String, original: String): String {
 }
 
 @Composable
-internal fun SongLanguageDialog(model: MainViewModel, id: String?, title: String = "", close: () -> Unit) = key(id, title) {
+internal fun SongLanguageDialog(model: app.semplice.player.ExtensionHost, id: String?, title: String = "", close: () -> Unit) {
+    key(id, title) {
+        SongLanguagePanel(model, id, title, close)
+    }
+}
+
+@Composable
+private fun SongLanguagePanel(model: app.semplice.player.ExtensionHost, id: String?, title: String, close: () -> Unit) {
     val languages = model.languages
     var global by remember { mutableStateOf(id == null) }
     var globalState by remember { mutableStateOf((languages.own(null) ?: SongTextMode()).options) }
@@ -63,6 +68,10 @@ internal fun SongLanguageDialog(model: MainViewModel, id: String?, title: String
             catch (_: Exception) { error = R.string.player_lyrics_failed }
         }
     }
+    val settings by model.settings.collectAsStateWithLifecycle()
+    val aiEnabled by model.aiEnabled.collectAsStateWithLifecycle()
+    val online = settings.supports(DiscoverModule.LYRICS, Capability.TRANSLATION)
+    val ai = settings.supports(DiscoverModule.AI, Capability.MODEL, aiEnabled)
     val request = if (id == null) null else translationAction(model, id, title) { translating = it }
     val revision by languages.revision.collectAsStateWithLifecycle()
     val lyricRevision by model.lyrics.revision.collectAsStateWithLifecycle()
@@ -84,8 +93,15 @@ internal fun SongLanguageDialog(model: MainViewModel, id: String?, title: String
     val extra = listOf("off", "original")
     // Closing disposes the request scope, including on a track switch. A local file write
     // still runs to completion so that a cancellation cannot interrupt its confirmation.
-    GlassAlert({ if (!writing) close() }, title = { ScriptText(stringResource(R.string.song_language)) }, text = {
-        LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 510.dp),
+    val languageState = rememberLazyListState()
+    if (id != null && request == null) return
+    DetailPanel(stringResource(R.string.song_language), { if (!writing) close() }, footer = {
+        PrimaryAction(stringResource(R.string.save), !busy && valid, Modifier.testTag("language-save")) {
+            languages.choose(if (global) null else id, selection)
+            close()
+        }
+    }) {
+        TrackedColumn(modifier = Modifier.fillMaxWidth(), state = languageState,
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (id != null) item {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -101,6 +117,7 @@ internal fun SongLanguageDialog(model: MainViewModel, id: String?, title: String
                     update(display.copy(extraTitle = it.single().takeUnless { tag -> tag == "off" }))
                 }
                 Divider()
+                SectionHeader(stringResource(R.string.workflow_lyrics))
                 LanguageField(R.string.language_lyrics_1, listOf(display.main), primary, "lyrics-primary", enabled = !busy) {
                     update(display.copy(main = it.single()))
                 }
@@ -112,7 +129,7 @@ internal fun SongLanguageDialog(model: MainViewModel, id: String?, title: String
             }
             if (id != null) {
                 item {
-                    ScriptText(stringResource(R.string.language_local), style = MaterialTheme.typography.subtitle2)
+                    SectionHeader(stringResource(R.string.language_local))
                     ScriptText(remember(revision, selection) { languages.title(id, title, selection) }, color = MaterialTheme.colors.primary)
                     preview?.lines?.firstOrNull { it.text.isNotBlank() }?.let { line ->
                         ScriptText(line.text, maxLines = 2)
@@ -127,11 +144,12 @@ internal fun SongLanguageDialog(model: MainViewModel, id: String?, title: String
                         style = MaterialTheme.typography.caption, color = supportingColor())
                 }
                 if (!global) {
-                    if (display.targets.isNotEmpty()) item {
+                    val canLookUp = online && TextLanguage.CHINESE in display.lyricTargets
+                    if (display.targets.isNotEmpty() && (ai || canLookUp)) item {
                         PillAction({ request?.invoke(selection, false) }, Modifier.fillMaxWidth(), enabled = valid && !busy) {
                             ScriptText(stringResource(R.string.language_fill))
                         }
-                        if (TextLanguage.CHINESE in display.lyricTargets) TextButton({
+                        if (canLookUp) TextButton({
                             request?.invoke(selection, true)
                         }, enabled = !busy && valid) { ScriptText(stringResource(R.string.lookup_translation)) }
                     }
@@ -191,11 +209,7 @@ internal fun SongLanguageDialog(model: MainViewModel, id: String?, title: String
             }
             if (error != 0) item { ScriptText(stringResource(error), color = MaterialTheme.colors.error) }
         }
-    }, confirmButton = { PillAction({
-        languages.choose(if (global) null else id, selection)
-        close()
-    }, Modifier.testTag("language-save"), enabled = !busy && valid) { Text(stringResource(R.string.save)) } },
-        dismissButton = { TextButton(close, enabled = !writing) { Text(stringResource(R.string.cancel)) } })
+    }
 }
 
 private data class TranslationReview(
@@ -210,7 +224,7 @@ private data class TranslationPrompt(
 )
 
 @Composable
-private fun translationAction(model: MainViewModel, id: String, title: String, busy: (Boolean) -> Unit): (SongTextMode, Boolean) -> Unit = key(id, title) {
+private fun translationAction(model: app.semplice.player.ExtensionHost, id: String, title: String, busy: (Boolean) -> Unit): ((SongTextMode, Boolean) -> Unit)? {
     val scope = rememberCoroutineScope()
     val languages = model.languages
     var consent by remember { mutableStateOf<TranslationPrompt?>(null) }
@@ -244,7 +258,7 @@ private fun translationAction(model: MainViewModel, id: String, title: String, b
                 R.string.player_no_lyrics else R.string.language_ready)
             return
         }
-        if (!model.aiEnabled.value) {
+        if (!model.settings.value.supports(DiscoverModule.AI, Capability.MODEL, model.aiEnabled.value)) {
             model.showMessage(when {
                 review.result.disabled -> R.string.translation_disabled
                 review.result.unavailable -> R.string.translation_unavailable
@@ -289,8 +303,12 @@ private fun translationAction(model: MainViewModel, id: String, title: String, b
         } }, confirmButton = { PillAction({
             consent = null
             launch {
-                pending.parts.forEach { part ->
+                for (part in pending.parts) {
                     currentCoroutineContext().ensureActive()
+                    if (!model.settings.value.supports(DiscoverModule.AI, Capability.MODEL, model.aiEnabled.value)) {
+                        model.showMessage(R.string.ai_disabled)
+                        return@launch
+                    }
                     model.translateSong(id, title, part.target, pending.destination, part.title,
                         review.lines, part.existing, includeLyrics = part.missing > 0)
                 }
@@ -299,14 +317,19 @@ private fun translationAction(model: MainViewModel, id: String, title: String, b
         }) { ScriptText(stringResource(R.string.translate_one)) } },
             dismissButton = { TextButton({ consent = null }) { ScriptText(stringResource(R.string.cancel)) } })
     }
-    return@key { mode: SongTextMode, manual: Boolean ->
+    if (compare != null || consent != null) return null
+    return { mode: SongTextMode, manual: Boolean ->
         launch {
             val target = TextLanguage.CHINESE
             val lines = model.lyrics.load(id, model.library.grantedTreeDocument(id)).lines
             val needsChinese = target in mode.options.lyricTargets && !isSource(target, sourceLyricsTag(lines))
             val current = if (needsChinese) languages.equivalents(id, title, lines, target) else emptyList()
             val missing = current.indices.any { lines[it].text.isNotBlank() && current[it].isBlank() }
-            val result = if (needsChinese && (missing || manual)) model.publishedLyrics(id, title, lines) else PublishedResult()
+            val result = when {
+                !needsChinese || (!missing && !manual) -> PublishedResult()
+                !model.settings.value.supports(DiscoverModule.LYRICS, Capability.TRANSLATION) -> PublishedResult(disabled = true)
+                else -> model.publishedLyrics(id, title, lines)
+            }
             currentCoroutineContext().ensureActive()
             val review = TranslationReview(mode, lines, current, result, manual)
             val best = if (manual) result.candidates.firstOrNull() else result.verifiedFill(current)
@@ -346,45 +369,65 @@ private fun TranslationComparison(review: TranslationReview, close: () -> Unit,
     var selected by remember(candidate) { mutableStateOf(emptySet<Int>()) }
     var replaceAll by remember(candidate) { mutableStateOf(false) }
     val missing = changes.count { review.existing[it].isBlank() }
-    GlassAlert(close, title = { ScriptText(stringResource(R.string.compare_translation)) }, text = {
-        Column {
-            Row(Modifier.horizontalScroll(rememberScrollState())) {
-                review.result.candidates.forEachIndexed { i, item ->
-                    ChoicePill(item.source.label + " · " + item.remoteId, i == index, { index = i })
+    val list = rememberLazyListState()
+    var choosing by remember(review) { mutableStateOf(false) }
+    val options = review.result.candidates
+    if (choosing) {
+        DetailPanel(stringResource(R.string.candidate_sources), { choosing = false }) {
+            CandidateList(options, { it.source.name + "/" + it.remoteId }) { i, option ->
+                CandidateRow(i, options.size, option.source.label,
+                    subtitle = option.lines.firstOrNull { it.isNotBlank() }.orEmpty(),
+                    detail = stringResource(if (option.verified) R.string.translation_preview else R.string.translation_uncertain),
+                    selected = index == i) {
+                    index = i
+                    choosing = false
                 }
-            }
-            ScriptText(stringResource(if (candidate.verified) R.string.translation_preview else R.string.translation_uncertain),
-                style = MaterialTheme.typography.body2)
-            LazyColumn(Modifier.heightIn(max = 290.dp).fillMaxWidth().testTag("translation-comparison")) {
-                items(review.lines.indices.toList()) { i ->
-                    val checked = i in selected
-                    Row(Modifier.fillMaxWidth().toggleable(checked, enabled = i in changes, role = Role.Checkbox) {
-                        selected = if (it) selected + i else selected - i
-                    }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked, onCheckedChange = null, enabled = i in changes)
-                        Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                            ScriptText(review.lines[i].text, style = MaterialTheme.typography.subtitle2)
-                            ScriptText(stringResource(R.string.translation_current, review.existing[i].ifBlank { "—" }),
-                                color = supportingColor(), style = MaterialTheme.typography.body2)
-                            ScriptText(stringResource(R.string.translation_candidate, candidate.lines[i].ifBlank { "—" }),
-                                color = MaterialTheme.colors.primary, style = MaterialTheme.typography.body2)
-                        }
-                    }
-                }
-            }
-            if (changes.isEmpty()) ScriptText(stringResource(R.string.translation_identical))
-            PillAction({ apply(candidate, emptySet()) }, enabled = missing > 0) {
-                ScriptText(stringResource(R.string.translation_fill, missing))
-            }
-            TextButton({ apply(candidate, selected) }, enabled = selected.isNotEmpty()) {
-                ScriptText(stringResource(R.string.translation_selected, selected.size))
-            }
-            TextButton({ replaceAll = true }, enabled = changes.isNotEmpty()) {
-                ScriptText(stringResource(R.string.translation_replace_all))
             }
         }
-    }, confirmButton = { TextButton(close) { ScriptText(stringResource(R.string.cancel)) } },
-        dismissButton = skip?.let { { TextButton(it) { ScriptText(stringResource(R.string.translation_skip)) } } })
+        return
+    }
+    if (!replaceAll) DetailPanel(stringResource(R.string.compare_translation), close, footer = {
+        if (selected.isNotEmpty()) PrimaryAction(stringResource(R.string.translation_selected, selected.size), true) {
+            apply(candidate, selected)
+        } else PrimaryAction(stringResource(R.string.translation_fill, missing), missing > 0) {
+            apply(candidate, emptySet())
+        }
+    }) {
+        TrackedColumn(Modifier.fillMaxWidth().testTag("translation-comparison"), state = list) {
+            item {
+                if (options.size > 1) PanelRow(stringResource(R.string.candidate_sources),
+                    candidateOrdinal(index) + "  ·  " + candidate.source.label) { choosing = true }
+                else SectionHeader(candidate.source.label)
+                ScriptText(stringResource(if (candidate.verified) R.string.translation_preview else R.string.translation_uncertain),
+                    style = MaterialTheme.typography.body2, color = supportingColor())
+                if (changes.isEmpty()) ScriptText(stringResource(R.string.translation_identical))
+                TextButton({ replaceAll = true }, enabled = changes.isNotEmpty()) {
+                    ScriptText(stringResource(R.string.translation_replace_all))
+                }
+                if (skip != null) TextButton(skip) { ScriptText(stringResource(R.string.translation_skip)) }
+                Divider()
+            }
+            items(review.lines.size) { i ->
+                val checked = i in selected
+                Row(Modifier.fillMaxWidth().toggleable(checked, enabled = i in changes, role = Role.Checkbox) {
+                    selected = if (it) selected + i else selected - i
+                }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    CandidateNumber(i, review.lines.size)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        ScriptText(review.lines[i].text, style = MaterialTheme.typography.subtitle1)
+                        ScriptText(stringResource(R.string.translation_current, review.existing[i].ifBlank { "—" }),
+                            color = supportingColor(), style = MaterialTheme.typography.body2)
+                        ScriptText(stringResource(R.string.translation_candidate, candidate.lines[i].ifBlank { "—" }),
+                            color = if (i in changes) MaterialTheme.colors.primary else supportingColor(),
+                            style = MaterialTheme.typography.body2)
+                    }
+                    Checkbox(checked, onCheckedChange = null, enabled = i in changes)
+                }
+                Divider()
+            }
+        }
+    }
     if (replaceAll) ConfirmDialog(stringResource(R.string.translation_replace_all),
         pluralStringResource(R.plurals.translation_replace_warning, changes.size, changes.size), { replaceAll = false },
         { replaceAll = false; apply(candidate, changes.toSet()) }, R.string.translation_replace_all)

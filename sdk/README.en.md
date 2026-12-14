@@ -1,0 +1,112 @@
+# Build your first Semplice plug-in
+
+[中文](README.md) · [Type declarations](semplice.d.ts) · [Manifest schema](manifest.schema.json) · [Examples](examples) · [Project home](../README.en.md)
+
+**Plug-in API 1.0.0** lets JavaScript describe the content and actions for native Semplice pages. To get started, you need a text editor, this public repository and an Android device running Semplice 1.0.0.
+
+## Try the demos
+
+1. Go to **Settings → Plugin management → Import or update**. Choose a file or copy one of the raw HTTPS links below and select **Review link**.
+2. Check the ID, version, author, signature, sites and permissions. The demos are unsigned and their source is available for inspection. Grant only the access you trust and select **Import**.
+3. Open the plug-in from **Explore**. Expand its entry in the manager to review permissions, dependencies and the last error.
+
+| Importable file | Try this | Access |
+| --- | --- | --- |
+| [Hello Semplice](https://raw.githubusercontent.com/hair-0/Semplice/v1.0.0/sdk/examples/hello-semplice.js) | Tap **Say hello** and look for the success message | None |
+| [Local Music Inspector](https://raw.githubusercontent.com/hair-0/Semplice/v1.0.0/sdk/examples/local-music-inspector.js) | Search your library, then open a result to see its album, artist and duration | Library |
+| [Demo Lyrics Provider](https://raw.githubusercontent.com/hair-0/Semplice/v1.0.0/sdk/examples/demo-lyrics-provider.js) | Search for “Sea”, preview the sample lyrics, choose a test track and inspect the proposal. You can cancel at this point | Library and lyrics |
+
+All three work offline. The original sample lyrics are for demonstration only. Accepting the proposal changes the lyrics for the selected track in the player. Use a disposable test track.
+
+## Start with a single file
+
+Save the following as `hello.js` in UTF-8. Keep the complete manifest on the first line. Give it a unique ID and your own author name before importing it.
+
+```js
+// @semplice {"id":"example.my-greeting","name":"Daily greeting","version":"1.0.0","author":"Your name","description":"Show a short greeting.","apiVersion":"^1.0.0","capabilities":["explore"],"permissions":[]}
+definePlugin({
+  home({lang}) {
+    return {
+      title: lang === "zh" ? "每日问候" : "Daily greeting",
+      rows: [{title: "Hello, Semplice!"}],
+      actions: [{title: "♫", method: "wave"}]
+    };
+  },
+  wave() {
+    return {message: "♪ ♫ ♪"};
+  }
+});
+```
+
+Call `definePlugin` once when the script loads. The player invokes `home(input)` on entry and the selected method when a button is tapped. Returning a single `message` keeps the page visible. Each method runs in a fresh isolated environment. Pass state in an action's `data` object or request `storage` access for persistence.
+
+## Package a ZIP
+
+Copy the [template](template) and edit `manifest.json` and `index.js`. The sample form saves a local greeting. Use Python 3.10+ and Node.js 22+ for packaging, plus OpenSSL to sign or verify packages. Run these commands from the repository root.
+
+```sh
+python3 sdk/pack.py sdk/examples/hello-semplice.js
+python3 sdk/pack.py sdk/template -o build/my-first-plugin.zip
+python3 sdk/pack.py build/my-first-plugin.zip
+node sdk/test.mjs
+python3 sdk/test_pack.py
+```
+
+- The tool checks the manifest and JavaScript syntax. It includes the manifest, entry, declared icon and files under `assets/`. The example tests only run the checked-in demos.
+- The packer skips `node_modules`, `__pycache__` and `.pytest_cache` under `assets/` and rejects files with PEM private key headers. Inspect the ZIP for tokens and other credentials before sharing it.
+- Keep `manifest.json` and the default entry `index.js` at the archive root. Bundle JavaScript dependencies into one entry before packaging. The runtime provides no Node, DOM, `require` or native Android objects.
+- A 256 × 256 PNG works well as an icon. WEBP, JPG and JPEG are supported too. Assets may include JS, JSON, images, TXT and Markdown. Bundle any required data into the entry at build time. Additional scripts do not execute automatically.
+- Limits are 8 MiB compressed, 16 MiB expanded, 128 entries, 4 MiB per file or standalone script and 64 KiB for the manifest. Use slash-separated paths with letters, digits, underscores, dots or hyphens. Start each segment with an ASCII letter, digit or underscore.
+- Reference [semplice.d.ts](semplice.d.ts) in your editor for completion. Associate [manifest.schema.json](manifest.schema.json) externally in the editor to avoid inserting unsupported fields.
+
+## Pages and calls
+
+Page methods receive `lang`, `query`, `data`, `fields` and optionally `task`. With library access the input may contain `track` and `selected`. Return JSON-compatible values. See the [type declarations](semplice.d.ts) for the arguments and results.
+
+| Field | Player behavior |
+| --- | --- |
+| `rows` | Numbered rows with a `title`, optional `subtitle`, remote `image`, a `bar` from 0 to 1, actions and a `selectable` ID |
+| `actions` | Each button takes a `title`, `method` and optional `data` object. Method names use letters, digits and underscores, beginning with a letter or underscore |
+| `query` | Shows a search box with this placeholder. Submission invokes `search(input)` |
+| `fields` | Supply `key`, `label` and `value` for each field. Read submitted text from `input.fields[key]`. A masked field only hides the display. Use model settings for credentials |
+| `message` | Displays feedback. Include rows, actions, fields or a query to replace the page |
+
+A page displays up to 1,000 rows, 30 fields and 40 actions per group. Selection is capped at 500 items. Prefer paginated results and small action payloads.
+
+Bridge calls return promises. Permission names match the namespace except where noted. Handle denied or revoked permissions, cancellations and empty results.
+
+| Namespace | Operations |
+| --- | --- |
+| `semplice.library` | `list({query,offset,limit})` returns up to 250 tracks. Use `get({id})` for details, `propose`, `portrait` and `playlist` for reviewed changes |
+| `semplice.player` | `current()` returns the current track. `play({id})` plays a local song, or pass a remote media descriptor |
+| `semplice.lyrics` | `get({id})` reads lyrics. `propose({id,text})` asks for review and accepts an optional `translation` string. Set `writeBack:true` for a separate sidecar file confirmation |
+| `semplice.storage` | `get({key})` and `set({key,value})` use private JSON storage. A null value deletes a key. Each revision has up to 512 keys and 1 MiB |
+| `semplice.network` | `request({url})` returns status, selected headers and body. GET, HEAD and POST are available. Requests and redirects use declared hosts. `wait({ms})` pauses for up to 5 seconds |
+| `semplice.downloads` | `add(media)` queues a download after review |
+| `semplice.ai` | `configure()` opens model settings, `generate({task,prompt})` requests text and `transcribe({id})` requests transcription. Users review outgoing data. Providers may charge fees |
+| `semplice.statistics` | `listening({days})`, `ai({days})` and `history()` query local data. Budget changes and undo require approval |
+| `semplice.events` | `plugins()` and `progress({message})` require events permission. `current()` also requires player permission. Cross-plug-in `events.call` is reserved for the signed batch workspace |
+| `semplice.ui` | `message({message})` displays progress without a grant. `open({url})` requires network access and confirmation |
+
+### Network and media sources
+
+Use lowercase hosts such as `["music.example.org","*.cdn.example.org"]` in `domains`. Wildcards cover subdomains only. Use public HTTPS destinations. Keep passwords, cookies, model keys and access tokens out of plug-ins. Highlight domain changes in release notes.
+
+Media sources need the `stream` capability plus `network` and `player` permissions. To offer downloads, add the `download` capability and `downloads` permission. Return media descriptors from `tracks({sourceId})` and an object containing `urls` and optional `referer` from `resolveAudio({sourceId,trackId})`. Use 1 to 192 ASCII letters, digits or `._~-` for each ID. Store stable IDs and resolve temporary URLs at playback time. Only use authorized content and explain upstream restrictions to users.
+
+## Updates and distribution
+
+Keep a stable lowercase ID such as `org.example.lyrics`. Use three numeric version components, independently of the player. The API and dependency fields accept exact versions and caret ranges like `^1.0.0`. The `dependencies` object maps required IDs to version ranges. Missing, disabled or circular dependencies prevent execution.
+
+For an update, increment the version to e.g. `1.0.1` and reimport. Review requested permissions and domains. Semplice retains the previous package and a snapshot of its private settings. Rollback keeps revoked permissions revoked. Clearing data also clears the snapshot.
+
+Third-party authors can share unsigned JS or ZIP files alongside source, release notes and SHA-256 checksums. Users should verify the source. Reserved IDs and updates to signed plug-ins require a trusted publisher signature. Custom builds may replace the trusted public key. Keep private signing keys outside source control.
+
+```sh
+python3 sdk/pack.py sdk/template -o build/signed.zip --key "$SIGNING_KEY" --public-key "$PUBLIC_KEY"
+python3 sdk/pack.py build/signed.zip --require-signature --public-key "$PUBLIC_KEY"
+```
+
+Sign with P-256 and SHA-256. In ascending archive path order, append the lowercase SHA-256 of each file, two spaces, its path and LF. Sign the UTF-8 bytes and store the DER signature as `signature.der` at the root. Exclude the signature from the signed list. The default verification key is the [publisher public key](official-plugin.pem). Passing a custom key to the CLI has no effect on the key trusted by the stock app.
+
+[Contributing](../CONTRIBUTING.md) · [Security](../SECURITY.md) · [License](../LICENSE)

@@ -2,6 +2,9 @@ package app.semplice.player
 
 import app.semplice.player.info.MusicInfoRepository
 import android.app.Application
+import app.semplice.player.plugins.*
+import app.semplice.player.script.safeNetworkClient
+import app.semplice.player.script.ScriptHost
 import app.semplice.player.playback.DesktopLyricPreferences
 import android.content.Context
 import androidx.room.Room
@@ -38,10 +41,8 @@ import app.semplice.player.playback.SleepTimer
 import app.semplice.player.playback.SongLanguages
 import app.semplice.player.playback.LyricsStore
 import app.semplice.player.plugins.PluginSearchRegistry
-import app.semplice.player.plugins.BilibiliProvider
 import app.semplice.player.plugins.PublicSabr
 import app.semplice.player.downloads.CommonsAudio
-import app.semplice.player.plugins.YouTubeProvider
 import app.semplice.player.plugins.youtubeMedia
 import app.semplice.player.plugins.allowedBiliMedia
 import app.semplice.player.plugins.DirectLyrics
@@ -90,6 +91,7 @@ class AppGraph(private val app: Application) {
     val db = Room.databaseBuilder(app, SempliceDatabase::class.java, "semplice.db")
         .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration, RecordingDetailsMigration, WorkflowMigration, ReliabilityMigration, InfoMigration, LanguageMigration, EpsilonMigration).build()
     internal val diagnostics = LocalLog(app)
+    internal val scripts = ScriptHost(app)
     val settings = SettingsRepository(app)
     internal val themeImages = ThemeImages(app, settings)
     internal val launcherIcons = LauncherIcons(app, settings)
@@ -136,14 +138,20 @@ class AppGraph(private val app: Application) {
     private val searchCacheDir = java.io.File(app.cacheDir, "search-previews")
     internal val biliPacer = SearchPageCache(SavedSearchPages(searchCacheDir, "bilibili"))
     internal val youtubePacer = SearchPageCache(SavedSearchPages(searchCacheDir, "youtube"))
-    internal val bilibili = BilibiliProvider(isEnabled = { settings.settings.first().bilibiliEnabled })
-    internal val biliArtwork by lazy { BiliArtwork() }
+    internal val bilibili = ScriptSource(BILI_ID, scripts)
+    internal val biliArtwork by lazy { BiliArtwork(scripts) }
     internal val commonsAudio = CommonsAudio()
-    internal val publicAudio = PublicSabr(app, diagnostics)
-    internal val youtube = YouTubeProvider(enabled = { settings.settings.first().youtubeEnabled }, sabr = publicAudio, diagnostics = diagnostics)
-    internal val pluginHttp by lazy { biliMediaClient(allowed = { allowedBiliMedia(it) || youtubeMedia(it) }) }
-    val pluginSearch = PluginSearchRegistry(listOf(bilibili, youtube))
-    internal val lyricLookup by lazy { DirectLyrics() }
+    internal val publicAudio = PublicSabr(app)
+    internal val youtube = ScriptSource(YOUTUBE_ID, scripts)
+    internal fun pluginHttp(audio: PluginAudio, grant: String) = biliMediaClient(safeNetworkClient()) { url ->
+        scripts.allowedMedia(audio, grant, url)
+    }
+    val pluginSearch = PluginSearchRegistry(dynamicIds = {
+        scripts.store.installed.value.mapNotNullTo(mutableSetOf()) { p ->
+            p.manifest.id.takeIf { "stream" in p.manifest.capabilities && scripts.store.allowed(it, p.digest, "network") }
+        }
+    }, dynamic = scripts::provider)
+    internal val lyricLookup by lazy { DirectLyrics(scripts) }
     internal val aiTools by lazy { AiLibraryTools(AiProfiles(app), PublicMusicLookup()) }
     internal val musicInfo by lazy { MusicInfoRepository(app, db, settings) }
     internal val archive by lazy { ConfigArchive(app, settings, themeImages, aiTools.profiles, effects, musicInfo) }

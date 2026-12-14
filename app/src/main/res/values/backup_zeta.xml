@@ -1,0 +1,13 @@
+<resources>
+    <string name="backup_contents">Included in this backup</string>
+    <string name="backup_playlists">Playlists · %1$d</string>
+    <string name="backup_skipped">No match · %1$d</string>
+    <string name="backup_review">Manually matched · %1$d / %2$d</string>
+    <string name="backup_choose_hint">Tap a song to choose its local copy. Each local copy can be matched once.</string>
+    <string name="backup_candidates">Possible matches · %1$d</string>
+    <string name="backup_matched">Matched to %1$s</string>
+    <string name="backup_choose">Choose a local song</string>
+    <string name="backup_skip">Skip song</string>
+    <string name="backup_taken">Already matched to another song</string>
+    <string name="theme_preset_current">Current appearance</string>
+</resources>

@@ -1,0 +1,207 @@
+package app.semplice.player.script
+
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import app.semplice.player.plugins.*
+import app.semplice.player.library.Track
+import java.io.File
+import java.util.Base64
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import kotlinx.serialization.json.*
+import okhttp3.*
+import okhttp3.RequestBody.Companion.toRequestBody
+
+internal class MissingPluginAccess(val grant: String) : IllegalStateException()
+
+internal fun bufferedMediaExtension(file: File): String {
+    val prefix = java.io.DataInputStream(file.inputStream()).use { it.readInt() }
+    return if (prefix == 0x1a45dfa3) "webm" else "m4a"
+}
+
+internal object ScriptRegistry {
+    val packages = MutableStateFlow<List<InstalledPlugin>>(emptyList())
+    fun active(id: String, grant: String) = packages.value.any {
+        it.enabled && it.manifest.id == id && grant in it.permissions
+    }
+}
+
+internal fun JsonObject.str(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
+internal fun JsonObject.num(key: String) = str(key).toLongOrNull() ?: 0
+internal fun JsonObject.array(key: String) = this[key] as? JsonArray ?: JsonArray(emptyList())
+internal fun Track.asScriptItem() = buildJsonObject {
+    put("id", id); put("title", title); put("artist", artist); put("album", album); put("durationMs", durationMs)
+}
+internal typealias ScriptCallback = suspend (String, JsonObject) -> JsonElement
+internal fun decodeIcon(bytes: ByteArray, size: Int = 256): Bitmap? {
+    val opt = BitmapFactory.Options().apply { inJustDecodeBounds = true; inSampleSize = 1 }
+    BitmapFactory.decodeByteArray(bytes,0,bytes.size,opt)
+    if (opt.outWidth !in 1..13000 || opt.outHeight !in 1..13000) return null
+    opt.inJustDecodeBounds = false
+    while (maxOf(opt.outWidth, opt.outHeight) / opt.inSampleSize > size * 2) opt.inSampleSize *= 2
+    return BitmapFactory.decodeByteArray(bytes,0,bytes.size,opt)
+}
+
+/** Every host call belongs to one revision, including callbacks from a suspended script. */
+internal class ScriptHost(private val app: Context) {
+    val store = PackageStore(app)
+    val engine by lazy { ScriptEngine(app) }
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val media = File(app.cacheDir, "script-audio")
+    init {
+        scope.launch {
+            store.installed.collect { entries ->
+                ScriptRegistry.packages.value = entries
+                val component = android.content.ComponentName(app, app.packageName + ".ShareBilibili")
+                val manager = app.packageManager
+                val state = if (has("bilibili","network")) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                    else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                runCatching {
+                    if (manager.getComponentEnabledSetting(component) != state)
+                        manager.setComponentEnabledSetting(component, state, android.content.pm.PackageManager.DONT_KILL_APP)
+                }
+            }
+        }
+        scope.launch { media.listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 86400000L }?.forEach { it.delete() } }
+    }
+    fun has(id: String, permission: String) = store.installed.value.any {
+        it.enabled && it.manifest.id == id && permission in it.permissions
+    }
+    fun provider(id: String) = entry(id)?.takeIf { "stream" in it.manifest.capabilities }?.let { ScriptSource(id, this) }
+    private fun entry(id: String) = store.installed.value.firstOrNull { it.manifest.id == id && it.enabled }
+    fun allowedMedia(audio: PluginAudio, grant: String, url: HttpUrl? = null) =
+        store.mediaAllowed(audio, grant, url)
+    suspend fun image(p: InstalledPlugin, url: String): ByteArray {
+        check(store.allowed(p.manifest.id,p.digest,"network"))
+        return request(p, buildJsonObject { put("url",url) }, true).second
+    }
+
+    private suspend fun request(p: InstalledPlugin, input: JsonObject, image: Boolean = false): Pair<JsonObject,ByteArray> {
+        var target = pluginNetworkUrl(input.str("url"), p.manifest.domains)
+        val post = input.str("method").uppercase().ifEmpty { "GET" }
+        require(post in setOf("GET","POST","HEAD"))
+        val payload = if (input.str("bodyBase64").isNotEmpty()) Base64.getDecoder().decode(input.str("bodyBase64"))
+            else input.str("body").toByteArray()
+        require(payload.size <= 2097152)
+        val client = safeNetworkClient()
+        repeat(5) {
+            check(store.allowed(p.manifest.id,p.digest,"network"))
+            val builder = Request.Builder().url(target).header("User-Agent","Semplice/1.0 (Android; https://github.com/hair-0/Semplice)")
+            (input["headers"] as? JsonObject)?.forEach { (name, value) ->
+                if (name.lowercase() in setOf("user-agent","referer","accept","accept-language","origin","content-type","range","x-youtube-client-name","x-youtube-client-version"))
+                    builder.header(name,value.jsonPrimitive.content.take(2048))
+            }
+            val call = builder.method(post, if (post == "POST") payload.toRequestBody() else null).build()
+            val result = client.consume(call) { response ->
+                val bytes = response.body.byteStream().bounded(8 * 1024 * 1024)
+                if (image) require(response.isSuccessful || response.isRedirect)
+                buildJsonObject {
+                    put("status",response.code)
+                    putJsonObject("headers") {
+                        for (key in listOf("Content-Type","Retry-After","Location","Content-Length","Content-Range"))
+                            response.header(key)?.let { put(key.lowercase(), it) }
+                    }
+                } to bytes
+            }
+            if (result.first.num("status") !in listOf(301L,302L,303L,307L,308L) || post != "GET") return result
+            val location = result.first.getValue("headers").jsonObject.str("location")
+            target = pluginNetworkUrl(requireNotNull(target.resolve(location)).toString(), p.manifest.domains)
+        }
+        error("redirect")
+    }
+
+    suspend fun invoke(id: String, method: String, input: JsonObject, audio: File? = null, digest: String? = null,
+        callback: ScriptCallback? = null): JsonElement = withContext(Dispatchers.IO) {
+        store.awaitReady()
+        val p = entry(id) ?: throw PluginFailure(PluginIssue.DISABLED)
+        check(digest == null || p.digest == digest)
+        val job = currentCoroutineContext().job
+        val watcher = launch {
+            store.installed.first { entries -> entries.none { it.enabled && it.manifest.id == id &&
+                it.digest == p.digest && it.permissions == p.permissions } }
+            job.cancel(CancellationException("Plugin changed"))
+        }
+        val calls = AtomicInteger()
+        try {
+            val code = store.source(id,p.digest)
+            val result = engine.invoke(code,method,input.toString()) { name, json ->
+                check(calls.incrementAndGet() <= 4096)
+                val arg = Json.parseToJsonElement(json) as? JsonObject ?: buildJsonObject {}
+                val permission = when (name) {
+                    "ui.open", "downloads.append" -> "network"
+                    "ui.message", "ui.page" -> null
+                    else -> name.substringBefore('.')
+                }
+                if (permission != null && permission !in p.permissions) throw MissingPluginAccess(permission)
+                check(store.allowed(id,p.digest,permission))
+                val out: JsonElement = when (name) {
+                    "storage.get" -> store.readValue(id,arg.str("key"),p.digest)?.let(Json::parseToJsonElement) ?: JsonNull
+                    "storage.set" -> {
+                        store.writeValue(id,arg.str("key"),arg["value"]?.takeUnless { it == JsonNull }?.toString(),p.digest)
+                        JsonPrimitive(true)
+                    }
+                    "network.wait" -> { delay(arg.num("ms").coerceIn(0,5000)); JsonNull }
+                    "network.request" -> {
+                        val (info, bytes) = request(p,arg)
+                        val body = if (arg.str("base64") == "true") Base64.getEncoder().encodeToString(bytes) else bytes.decodeToString()
+                        JsonObject(info + ("body" to JsonPrimitive(body)))
+                    }
+                    "downloads.append" -> {
+                        check(method == "resolveAudio" && audio != null && audio.length() < 512L * 1024 * 1024)
+                        val data = Base64.getDecoder().decode(arg.str("base64"))
+                        audio.appendBytes(data)
+                        JsonPrimitive(data.size)
+                    }
+                    "events.plugins" -> JsonArray(store.installed.value.filter { it.enabled }.map { JsonPrimitive(it.manifest.id) })
+                    "ui.open" -> {
+                        val url = pluginNetworkUrl(arg.str("url"), p.manifest.domains)
+                        checkNotNull(callback)(name,buildJsonObject { put("url",url.toString()) })
+                    }
+                    else -> checkNotNull(callback)(name,arg)
+                }
+                check(store.allowed(id,p.digest,permission))
+                out.toString()
+            }
+            check(store.allowed(id,p.digest))
+            if (p.lastError != null) store.error(id,p.digest,null)
+            Json.parseToJsonElement(result)
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            store.error(id,p.digest, if (e is java.io.IOException) "NETWORK" else "EXECUTION")
+            throw e
+        } finally { watcher.cancel() }
+    }
+
+    suspend fun resolve(item: PluginTrackId): PluginAudio {
+        store.awaitReady()
+        val p = entry(item.providerId) ?: throw PluginFailure(PluginIssue.DISABLED)
+        if (!store.allowed(item.providerId, p.digest, "network") || "stream" !in p.manifest.capabilities)
+            throw PluginFailure(PluginIssue.DISABLED)
+        val tmp = withContext(Dispatchers.IO) { media.mkdirs(); File.createTempFile("audio-", ".part",media) }
+        try {
+            val result = invoke(item.providerId,"resolveAudio",buildJsonObject {
+                put("sourceId",item.sourceId); put("trackId",item.trackId)
+            },tmp,p.digest).jsonObject
+            val referer = result.str("referer").takeIf(String::isNotBlank)?.let {
+                require(it.length <= 2048)
+                pluginNetworkUrl(it, p.manifest.domains).newBuilder().fragment(null).build().toString()
+            }.orEmpty()
+            currentCoroutineContext().ensureActive()
+            if (!store.allowed(item.providerId, p.digest, "network")) throw PluginFailure(PluginIssue.DISABLED)
+            if (result.str("buffered") == "true" && tmp.length() > 0) {
+                val completed = File(media,tmp.nameWithoutExtension + "." + bufferedMediaExtension(tmp))
+                check(tmp.renameTo(completed))
+                return PluginAudio(emptyList(), referer, completed, item.providerId, p.digest)
+            }
+            val urls = result.array("urls").take(3).map { pluginNetworkUrl(it.jsonPrimitive.content,p.manifest.domains) }
+            require(urls.isNotEmpty())
+            return PluginAudio(urls, referer, providerId = item.providerId, revision = p.digest)
+        } catch(e: CancellationException) { throw e }
+        catch(e: PluginFailure) { throw e }
+        catch(_: Exception) { throw PluginFailure(PluginIssue.UNAVAILABLE) }
+        finally { tmp.delete() }
+    }
+}

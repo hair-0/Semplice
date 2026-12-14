@@ -23,7 +23,7 @@ internal data class SourceSearchView(
     val loading: Boolean = false,
     val issue: PluginIssue? = null,
     val stale: Boolean = false,
-    val cursor: YoutubeCursor? = null,
+    val cursor: SearchCursor? = null,
 )
 
 internal class SourceBrowser(
@@ -101,14 +101,14 @@ internal class SourceBrowser(
             }
             val cursor = previous.cursor
             val first = pacer.search(term, page, keyword, epoch, cursor) {
-                if (source is YouTubeProvider && cursor != null) source.next(term, page, cursor)
+                if (source is CursorSearchProvider && cursor != null) source.next(term, page, cursor)
                 else source.search(term, page)
             }
             val alternate = if (page == 1 && first.results.isEmpty() && !keyword.contains("://")) app.semplice.player.library.otherScript(keyword) else null
             val found = if (alternate != null) pacer.search(alternate, page, keyword, epoch) { source.search(alternate, page) } else first
             previous.copy(results = (previous.results + found.results).distinctBy { it.sourceId },
                 stale = previous.stale || found.stale, nextPage = found.nextPage, sourceKeyword = alternate ?: term,
-                cursor = found.youtubeCursor, loading = false, issue = null)
+                cursor = found.cursor, loading = false, issue = null)
         }
     }
 

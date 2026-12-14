@@ -20,6 +20,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okio.buffer
@@ -34,10 +35,10 @@ import okio.source
 @Serializable internal data class BackupList(val id: Long, val name: String, val starred: Boolean, val members: List<String>)
 @Serializable private data class LibraryIndex(val version: Int, val options: BackupOptions, val lists: List<BackupList>,
     val favorites: List<String>, val online: List<OnlineFavorite>, val ranks: List<ListRank>, val modes: List<ListMode>,
-    val profiles: InfoBackup?, val artists: List<String>, val history: List<RecentSong>, val study: Map<String, String>)
+    val profiles: InfoBackup?, val artists: List<String>, val history: List<RecentSong>, @SerialName("study") val layers: Map<String, String>)
 @Serializable private data class RecentSong(val id: String, val played: Long, val title: String, val artist: String, val source: String?, val part: String?)
 @Serializable private data class SongData(val lyrics: String? = null, val languages: SavedLanguages? = null,
-    val study: Map<Int, StudyLine> = emptyMap(), val edited: Boolean = false, val details: RecordingDetails? = null)
+    @SerialName("study") val extras: Map<Int, LyricExtra> = emptyMap(), val edited: Boolean = false, val details: RecordingDetails? = null)
 @Serializable private data class AssetUndo(val id: String, val title: String, val song: SongData? = null,
     val picture: String? = null, val credit: String? = null, val source: Boolean = false)
 internal data class SongMatch(val original: SongIdentity, val candidates: List<Track>, val certain: Boolean)
@@ -208,19 +209,19 @@ internal class LibraryArchive(private val context: Context, private val config: 
     private val dao get() = db.aiRecords()
     private val library get() = db.library()
     private val management get() = db.organizing()
-    private val study = context.getSharedPreferences("lyric-study", Context.MODE_PRIVATE)
+    private val layers = context.lyricLayerPreferences()
     private val credits = context.getSharedPreferences("artist-credits", Context.MODE_PRIVATE)
     private val gate get() = config.operation
     private val stage = File(context.filesDir, "library-restore")
     private suspend fun localData(id: String, title: String, sidecar: Boolean): SongData {
         val copy = graph.lyrics.copyForHistory(id)
         return SongData(lyrics = copy.local ?: copy.sibling.takeIf { sidecar && it?.isNotBlank() == true },
-            languages = graph.languages.exportVersionData(id, title), study = storedStudy(study, id))
+            languages = graph.languages.exportVersionData(id, title), extras = storedLyricExtras(layers, id))
     }
     private suspend fun restoreLocal(id: String, title: String, data: SongData) {
         graph.lyrics.restoreCopy(id, LyricCopy(data.lyrics, null))
         data.languages?.let { graph.languages.restoreVersionData(id, title, it) }
-        check(saveStudy(study, id, data.study))
+        check(saveLyricExtras(layers, id, data.extras))
     }
 
     suspend fun export(uri: Uri, choose: BackupOptions) = withContext(Dispatchers.IO) {
@@ -239,7 +240,7 @@ internal class LibraryArchive(private val context: Context, private val config: 
                     if (choose.metadata) graph.musicInfo.backup() else null, artists,
                     if (choose.history) db.history().recent().first().map { RecentSong(it.mediaId,it.playedAt,it.title,it.artist,it.videoId,it.cid) }
                     else emptyList(),
-                    if (choose.lyrics) study.all.filterKeys { !it.startsWith("lines:") }.mapValues { it.value.toString() } else emptyMap())
+                    if (choose.lyrics) layers.all.filterKeys { it in lyricLayerKeys }.mapValues { it.value.toString() } else emptyMap())
                 zip.json("library.json", index)
                 if (choose.config) {
                     val file = File.createTempFile("settings-", ".zip", context.cacheDir)
@@ -279,7 +280,7 @@ internal class LibraryArchive(private val context: Context, private val config: 
                                         data = data.copy(languages = null)
                                     if (choose.metadata) data = data.copy(edited = edit != null, details = details[song.id])
                                     if (data.lyrics != null || data.languages?.let { it.mode != null || it.versions.isNotEmpty() || it.titles.isNotEmpty() } == true ||
-                                        data.edited || data.details != null || data.study.isNotEmpty()) zip.json("song-$offset.json", data)
+                                        data.edited || data.details != null || data.extras.isNotEmpty()) zip.json("song-$offset.json", data)
                                 }
                                 if (choose.art) {
                                     graph.covers.coverBytes(song.id)?.let { bytes -> zip.entry("cover-$offset.png") { it.write(bytes) } }
@@ -562,21 +563,22 @@ internal class LibraryArchive(private val context: Context, private val config: 
                             cover(id, "cover-$i.png")
                             cover(id, "source-$i.jpg", source = true)
                         }
-                        val data = zip.data<SongData>("song-$i.json") ?: continue
+                        val record = zip.data<SongData>("song-$i.json") ?: continue
+                        val data = record.copy(extras = record.extras.retainedLyricExtras())
                         val applyEdit = index.options.metadata && data.edited && (replace || library.overrideFor(id) == null)
                         val next = if (applyEdit) song.withTags(old.tags.normalized()) else song
                         if (applyEdit || (data.details != null && index.options.metadata))
                             changes += next to data.details?.copy(trackId = id)
-                        if (index.options.lyrics && (data.lyrics != null || data.languages != null || data.study.isNotEmpty())) {
+                        if (index.options.lyrics && (data.lyrics != null || data.languages != null || data.extras.isNotEmpty())) {
                             val local = localData(id, next.title, false)
                             val languages = local.languages
-                            val existing = local.lyrics != null || local.study.isNotEmpty() || languages?.mode != null ||
+                            val existing = local.lyrics != null || local.extras.isNotEmpty() || languages?.mode != null ||
                                 languages?.titles?.isNotEmpty() == true || languages?.versions?.isNotEmpty() == true
                             if (!replace && existing) continue
                             rememberUndo(AssetUndo(id, next.title, local), count++)
                             restoreLocal(id, next.title, data.copy(
                                 lyrics = data.lyrics ?: local.lyrics,
-                                study = data.study.ifEmpty { local.study }))
+                                extras = data.extras.ifEmpty { local.extras }))
                         }
                     }
                     if (index.options.art) index.artists.forEachIndexed { i, key ->
@@ -615,11 +617,11 @@ internal class LibraryArchive(private val context: Context, private val config: 
                         success = true
                     }
                     if (index.options.lyrics) {
-                        val edit = study.edit()
+                        val edit = layers.edit()
                         for (key in listOf("lead","translated","kana","roman","back")) {
-                            index.study[key]?.toBooleanStrictOrNull()?.let { edit.putBoolean(key, it) }
+                            index.layers[key]?.toBooleanStrictOrNull()?.let { edit.putBoolean(key, it) }
                         }
-                        index.study["percent"]?.toIntOrNull()?.let { edit.putInt("percent", it.coerceIn(30, 150)) }
+                        index.layers["percent"]?.toIntOrNull()?.let { edit.putInt("percent", it.coerceIn(50, 110)) }
                         edit.apply()
                     }
                 } finally {

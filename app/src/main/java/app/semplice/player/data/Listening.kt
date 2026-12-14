@@ -13,6 +13,11 @@ internal data class ListeningTotal(val label: String, val elapsed: Long, val pla
 
 @Dao internal interface ListeningDao {
     @Upsert suspend fun save(value: ListeningDay)
+    @Query("""SELECT MIN(d.roundId) AS roundId,d.day,d.mediaId, COALESCE(t.title,d.title) AS title,
+        COALESCE(t.artist,d.artist) AS artist, COALESCE(t.album,d.album) AS album,SUM(d.elapsed) AS elapsed, SUM(d.plays) AS plays
+        FROM listening_days d LEFT JOIN tracks t ON d.mediaId=t.id WHERE d.day>=:since
+        GROUP BY d.day,d.mediaId ORDER BY d.day DESC,elapsed DESC LIMIT 5000""")
+    suspend fun byTrackDay(since:Long):List<ListeningDay>
     fun totals(since: Long, groupBy: String, through: Long = Long.MAX_VALUE): Flow<List<ListeningTotal>> =
         if (groupBy == "day") daily(since, through) else rankings(since, groupBy, through)
 

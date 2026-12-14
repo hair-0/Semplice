@@ -1,0 +1,13 @@
+<resources>
+    <string name="backup_contents">备份内容</string>
+    <string name="backup_playlists">歌单 · %1$d</string>
+    <string name="backup_skipped">未找到匹配 · %1$d 首</string>
+    <string name="backup_review">手动匹配 · %1$d / %2$d 首</string>
+    <string name="backup_choose_hint">点按歌曲，选择对应的本地文件。每个文件只能匹配一次。</string>
+    <string name="backup_candidates">可选歌曲 · %1$d 首</string>
+    <string name="backup_matched">已匹配到 %1$s</string>
+    <string name="backup_choose">选择本地歌曲</string>
+    <string name="backup_skip">跳过此曲</string>
+    <string name="backup_taken">已匹配到其他歌曲</string>
+    <string name="theme_preset_current">当前外观</string>
+</resources>

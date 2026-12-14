@@ -29,9 +29,5 @@
     <string name="desktop_highlight">播放高亮</string>
     <string name="desktop_highlight_hint">有逐字时间时按进度高亮，否则高亮当前行。</string>
     <string name="desktop_highlight_color">高亮颜色</string>
-    <string name="workflow_confirm_translation">本曲有未翻译的内容，需要单独确认。</string>
-    <string name="workflow_translation_prompt">仅发送本曲缺少译文的原文给 %1$s。若方案包括歌名翻译，还会发送未译的歌名。其他歌曲会单独询问。</string>
-    <string name="workflow_single_title">翻译本曲 (beta)</string>
-    <string name="translation_existing_only">只使用已有和在线译文</string>
     <string name="translation_title_only">只将这首歌的歌名发送给 %1$s 翻译吗？结果会缓存在本机。</string>
 </resources>

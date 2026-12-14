@@ -53,7 +53,7 @@ internal fun TrackMetadataScene(model: MainViewModel, id: String, song: QueueSon
         if (aiEnabled && track != null) GlyphButton(Glyph.AudioAI, stringResource(R.string.ai_fix_metadata),
             { findTags = true }, Modifier.testTag("metadata-ai"))
     }
-    if (aiEnabled && findTags && track != null) AiBatchDialog(model, setOf(id)) { findTags = false }
+    if (aiEnabled && findTags && track != null) extensionPanels.AiBatchDialog(model, setOf(id)) { findTags = false }
     val current = track
     if (current != null) EditableTags(model, current)
     else TrackedColumn(contentPadding = PaddingValues(20.dp), modifier = Modifier.navigationBarsPadding()) {

@@ -76,6 +76,7 @@ internal enum class Glyph(@DrawableRes val image: Int) {
     Translate(R.drawable.smp_translate),
     AudioAI(R.drawable.smp_audioai),
     Volume(R.drawable.smp_volume),
+    PlaybackControls(R.drawable.smp_playback_controls),
     Speed(R.drawable.smp_speed),
     Batch(R.drawable.smp_batch),
     Chart(R.drawable.smp_chart),
