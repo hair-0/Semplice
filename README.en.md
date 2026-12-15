@@ -1,9 +1,13 @@
+<p align="center">
+  <img src="docs/images/gram_light.png" width="96" height="96" alt="Semplice gramophone app icon">
+</p>
 <p align="center"><img src="docs/images/semplice.svg" alt="Semplice · Local music for Android" width="100%"></p>
 
 <p align="center"><strong>Pick a folder and put on a record. Listen offline, follow the lyrics and build your own collection.</strong></p>
 <p align="center">Android 10+　·　v1.0.0　·　GPL-3.0-only</p>
 <p align="center">
   <a href="https://github.com/hair-0/Semplice/releases"><b>Download APK</b></a> ·
+  <a href="https://github.com/hair-0/SempliceExtension-Public/blob/main/README.en.md">Companion plugins</a> ·
   <a href="sdk/README.en.md">Build a plugin</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="README.md">简体中文</a>
@@ -27,15 +31,17 @@
 
 **The APK ships with zero plugins.** Explore offers an importer, plugin management and a developer guide.
 
+Want to pick a cover, tidy up an album or see your most played songs this week? The [illustrated plugin guide](https://github.com/hair-0/SempliceExtension-Public/blob/main/README.en.md) offers **AI library, Batch workspace, Listening statistics and AI statistics** as separate signed ZIPs. Import the ones you need. Enable AI library before running a batch.
+
 <p align="center">
   <a href="docs/images/v1/library.png"><img src="docs/images/v1/library.png" alt="Album grid" width="31%"></a>
   <a href="docs/images/v1/explore.png"><img src="docs/images/v1/explore.png" alt="Explore on a new install" width="31%"></a>
   <a href="docs/images/v1/plugin-example.hello-semplice.png"><img src="docs/images/v1/plugin-example.hello-semplice.png" alt="Imported SDK example" width="31%"></a>
 </p>
 
-1. Read the [permission-free example](sdk/examples/hello-semplice.js). Go to Explore → Import plugin and choose a local `.js` or `.zip`, or paste the [direct HTTPS link](https://raw.githubusercontent.com/hair-0/Semplice/v1.0.0/sdk/examples/hello-semplice.js) and tap Review link.
+1. Go to Explore → Import plugin and choose a local `.js` or `.zip`, or paste a direct HTTPS link and tap Review link. To try the importer first, use the [permission-free example](https://raw.githubusercontent.com/hair-0/Semplice/v1.0.0/sdk/examples/hello-semplice.js).
 2. Check the author, version, signature, domains and permissions. Anyone can claim authorship of unsigned code. Import only code you trust.
-3. Open the example in Explore. Import a newer version with the same ID to update and retain settings. Use Settings → Plugin management to disable it, revoke access or roll back one version.
+3. Open the plugin in Explore. Import a newer version with the same ID to update and retain settings. Use Settings → Plugin management to disable it, revoke access or roll back one version.
 
 Plugins use the **Semplice JavaScript API** and have independent release cycles. Scripts for other players need porting. Start with the [tutorial](sdk/README.en.md), [template](sdk/template), [type definitions](sdk/semplice.d.ts) and [manifest schema](sdk/manifest.schema.json).
 

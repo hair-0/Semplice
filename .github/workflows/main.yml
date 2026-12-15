@@ -33,8 +33,24 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Install the Android build platform
-        run: sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
+      - name: Prepare the Android build platform
+        shell: bash
+        run: |
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK directory missing}}"
+          platform="$sdk/platforms/android-37.0/android.jar"
+          tools="$sdk/build-tools/36.0.0/aapt2"
+          if [[ ! -f "$platform" || ! -x "$tools" ]]; then
+            for manager in "$sdk"/cmdline-tools/{latest,*}/bin/sdkmanager; do
+              if [[ -x "$manager" ]]; then
+                "$manager" --sdk_root="$sdk" 'platforms;android-37.0' 'build-tools;36.0.0'
+                break
+              fi
+            done
+          fi
+          if [[ ! -f "$platform" || ! -x "$tools" ]]; then
+            echo "::error::Android Platform 37.0 or Build Tools 36.0.0 missing under $sdk"
+            exit 1
+          fi
       - name: Test and build the standalone player
         run: |
           test ! -d SempliceExtension

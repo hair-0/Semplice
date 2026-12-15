@@ -9,7 +9,7 @@ body:
     id: version
     attributes:
       label: Semplice 版本和安装包
-      placeholder: v0.1.7-epsilon arm64-v8a
+      placeholder: v1.0.0 arm64-v8a
     validations:
       required: true
   - type: input

@@ -1,9 +1,13 @@
+<p align="center">
+  <img src="docs/images/gram_light.png" width="96" height="96" alt="Semplice 留声机应用图标">
+</p>
 <p align="center"><img src="docs/images/semplice.svg" alt="Semplice · Android 本地音乐播放器" width="100%"></p>
 
 <p align="center"><strong>选一个音乐文件夹，放一张唱片。离线听歌，跟着歌词唱，把喜欢的歌收进歌单。</strong></p>
 <p align="center">Android 10+　·　v1.0.0　·　GPL-3.0-only</p>
 <p align="center">
   <a href="https://github.com/hair-0/Semplice/releases"><b>下载 APK</b></a>　·　
+  <a href="https://github.com/hair-0/SempliceExtension-Public">配套插件</a>　·　
   <a href="docs/releases/v1.0.0.md">升级指南</a>　·　
   <a href="sdk/README.md">编写插件</a>　·　
   <a href="CHANGELOG.md">更新日志</a>　·　
@@ -28,15 +32,17 @@
 
 v1.0.0 **不预装任何插件**。首次打开「探索」，可以导入插件、管理权限，或阅读开发指南。
 
+想给歌曲补封面、批量整理专辑，或看看这周最常播放的歌？[配套插件图文指南](https://github.com/hair-0/SempliceExtension-Public)提供 **AI 曲库工具、批量操作台、听歌统计、AI 统计** 四个独立的签名 ZIP。按需下载，直接导入即可。批量处理前请先启用 AI 曲库工具。
+
 <p align="center">
   <a href="docs/images/v1/library.png"><img src="docs/images/v1/library.png" alt="音乐库的专辑网格" width="31%"></a>
   <a href="docs/images/v1/explore.png"><img src="docs/images/v1/explore.png" alt="纯净安装的探索页" width="31%"></a>
   <a href="docs/images/v1/plugin-example.hello-semplice.png"><img src="docs/images/v1/plugin-example.hello-semplice.png" alt="手动导入的公开示例" width="31%"></a>
 </p>
 
-1. 试试[零权限示例](sdk/examples/hello-semplice.js)。在「探索 → 导入插件」选择本地 `.js`、`.zip`，或粘贴[示例直链](https://raw.githubusercontent.com/hair-0/Semplice/v1.0.0/sdk/examples/hello-semplice.js)并点「读取链接」。
+1. 在「探索 → 导入插件」选择本地 `.js` 或 `.zip`，也可粘贴下载直链并点「读取链接」。想先体验导入流程，可以使用[零权限示例](https://raw.githubusercontent.com/hair-0/Semplice/v1.0.0/sdk/examples/hello-semplice.js)。
 2. 查看来源、版本、权限与访问域名，确认后导入。未签名脚本的作者身份未经验证，请只导入你信任的代码。
-3. 回到「探索」，点开示例试一次。更新时重新导入同一插件的新版本，配置会随之保留。可在「设置 → 插件管理」停用、撤销权限或回退到上一版。
+3. 回到「探索」打开插件。更新时重新导入同一插件的新版本，配置会随之保留。可在「设置 → 插件管理」停用、撤销权限或回退到上一版。
 
 插件采用 **Semplice JavaScript API**，与播放器独立更新。其他播放器的脚本需要适配。想写自己的工具，可以从[中文开发指南](sdk/README.md)、[模板](sdk/template)、[类型声明](sdk/semplice.d.ts)和[清单规范](sdk/manifest.schema.json)开始。
 

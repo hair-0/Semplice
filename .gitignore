@@ -12,6 +12,8 @@
 *:Zone.Identifier
 /Semplice-*.zip
 /SempliceExtension/
+/SempliceExtension-Public/
+/.release-backups/
 
 # Local signing material and developer settings
 *.jks
