@@ -20,6 +20,12 @@ python3 tools/check_bundled_plugins.py app/build/outputs/apk/debug/app-debug.apk
 python3 tools/check_apk_resources.py --aapt2 "$ANDROID_HOME/build-tools/36.0.0/aapt2" app/build/outputs/apk/debug/app-debug.apk
 ```
 
+本机保留了 v1.0.1 和 v1.0.2 两份正式通用 APK 时，可以额外运行[旧插件升级测试](../app/src/test/java/app/semplice/player/script/ReleasedPluginsTest.kt)。它只读打开两份 APK，在临时目录用实际签名包模拟升级、授权、回退和卸载。没有设置环境变量时会跳过这一项，不影响单独检出的代码。用 `--rerun` 避免复用没有旧包时的测试结果。
+
+```sh
+SEMPLICE_TEST_RELEASES="$PWD/releases" ./gradlew :app:testDebugUnitTest --rerun
+```
+
 调试包位于 `app/build/outputs/apk/debug/`。调整资源目录后，如果 APK 缺少默认图标，请先运行 `./gradlew :app:clean` 再重建。CI 与正式签名、归档复核流程会读取实际资源表，检查 Android 10 的兼容图标、Android 13 的主题图标及所引用的图层。SDK 测试使用 Node.js 22 或更新版本、Python 3 和 OpenSSL。示例和模板只用于开发，不会被打进应用。
 
 ## 默认插件
@@ -39,6 +45,12 @@ adb shell am instrument -w -e class app.semplice.player.script.EngineDeviceTest,
 adb shell am instrument -w -e class app.semplice.player.LibraryUpgradeTest,app.semplice.player.LibrarySectionsTest,app.semplice.player.ArchiveTransferDeviceTest,app.semplice.player.CollectionDeviceTest app.semplice.player.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
+在独立进程中检查桌面小组件与本地日志。小组件测试会加载系统 `RemoteViews`，按横竖屏和文字方向反复切换尺寸，并在内存数据库中模拟关闭历史、取消收藏和清空记录。定时开播预览测试仅核对下次日期和无效目标，不设置系统闹钟。日志测试使用独立临时目录。
+
+```sh
+adb shell am instrument -w -e class app.semplice.player.WidgetLayoutDeviceTest,app.semplice.player.AlarmPreviewDeviceTest,app.semplice.player.LocalLogDeviceTest app.semplice.player.test/androidx.test.runner.AndroidJUnitRunner
+```
+
 冷启动检查要在独立的测试进程中执行。`coldWork` 用于核实打开界面前尚未初始化 WorkManager。测试会提交一个缺少用户下载标记的旧字体任务，确认它在离线状态下直接结束。
 
 ```sh
@@ -52,12 +64,12 @@ adb shell am instrument -w -e class 'app.semplice.player.PlayerSmokeTest#bundled
 adb shell am instrument -w -e showcase true -e pluginsOnly true -e class app.semplice.player.EpsilonShowcaseTest app.semplice.player.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-在同样的空白模拟器上，可为第二条命令增加 `-e chartDemo true`，用临时曲目信息和封面检查选歌、搜索与返回操作，并用模拟收听和调用记录检查趋势、占比和活动日历。测试收尾时会清理生成的记录和封面。可用 `-e showcaseLanguage zh-CN` 或 `-e showcaseLanguage en` 指定演示语言。
+在同样的空白模拟器上，可为第二条命令增加 `-e chartDemo true`，用临时曲目信息和封面检查选歌、搜索与返回操作，并用模拟收听和调用记录检查趋势、占比和活动日历。另会检查插件滚动区域是否与底栏重叠，分别记录统计首页及柱状图、折线图、环形图和日历。增加 `-e pillDemo true` 还会截取长按、拖动和取消后的底栏，核对取消手势后当前标签不变。观察气泡形变时，将专用模拟器的动画时长缩放设为 1 倍，启用页面动效并关闭省电模式。系统禁用动画时播放器会主动减少形变。测试收尾时会清理生成的记录和封面。可用 `-e showcaseLanguage zh-CN` 或 `-e showcaseLanguage en` 指定演示语言。
 
-以下两项使用另一台全新、无个人数据的模拟器。健康检查先从空曲库打开音乐文件夹管理，再写入两份测试音频，核对重复分组、只读对照和跨分类选择。AI 曲库工具先仅授予曲库和插件存储权限，选歌后再授权歌词，检查授权前后的歌曲和模式是否一致。测试停在发送前的确认页，不调用模型。退出时撤销插件权限，清理报告和测试音频。
+插件授权和健康检查使用另一台全新、无个人数据的模拟器。健康检查先从空曲库打开音乐文件夹管理，再写入两份测试音频，核对重复分组、只读对照和跨分类选择。AI 曲库工具先仅授予曲库和插件存储权限，选歌后再授权歌词，检查授权前后的歌曲和模式是否一致。测试停在发送前的确认页，不调用模型。退出时撤销插件权限，清理报告和测试音频。
 
 ```sh
-adb shell am instrument -w -e healthDemo true -e grantDemo true -e class app.semplice.player.HealthFlowDeviceTest,app.semplice.player.PluginAccessDeviceTest app.semplice.player.test/androidx.test.runner.AndroidJUnitRunner
+adb shell am instrument -w -e healthDemo true -e grantDemo true -e class app.semplice.player.PluginAccessDeviceTest,app.semplice.player.HealthFlowDeviceTest,app.semplice.player.LocalLogDeviceTest app.semplice.player.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
 ### 用系统选择器验证备份目录
@@ -100,7 +112,7 @@ python3 tools/sign_release_apks.py --build \
   --password-file "$signing/keystore-password"
 ```
 
-脚本从 Gradle 的 `output-metadata.json` 读取版本号，签名前核对 v1.0.0 官方证书指纹。使用同一签名并提高 versionCode 才能覆盖升级。独立发行的分支可用 `--expected-cert-sha256` 指定自己的证书指纹。密码只通过文件提供。
+使用 `--build` 时，脚本在编译前后检查工作区与 HEAD。它从 Gradle 的 `output-metadata.json` 读取版本和架构，签名前核对标签中的安装序号、内置插件、源码与 v1.0.0 官方证书指纹。五个 APK 和映射文件应为普通文件。使用同一签名并提高 versionCode 才能覆盖升级。独立发行的分支可用 `--expected-cert-sha256` 指定自己的证书指纹。密码只通过文件提供。
 
 已有对应标签的 `./gradlew -PsempliceAbiApks=true :app:assembleRelease` 产物时，可省略 `--build`。脚本会从 `app/build/outputs/apk/release/` 读取五个未签名包，并使用同一次构建的 R8 映射。自定义路径可用 `--input` 和 `--mapping`。
 
@@ -125,7 +137,13 @@ python3 -B tools/sign_release_apks.py --verify releases/v1.0.3 \
 | `core/` | 本地播放、曲库、歌词和共享界面 |
 | `extension-api/` | 播放器内部使用的 Kotlin 接口 |
 | `extension-host/` | 插件管理、授权和兼容旧数据的适配层 |
-| `app/src/main/java/app/semplice/player/script/` | 包校验、独立存储、隔离脚本进程和权限检查 |
+| [曲库页面](../app/src/main/java/app/semplice/player/design/LibraryScenes.kt) | 专辑、艺人、文件夹和收藏的入口 |
+| [歌曲页](../app/src/main/java/app/semplice/player/design/SongsScene.kt) | 本地检索、语言筛选和批量选择 |
+| [歌曲列表](../app/src/main/java/app/semplice/player/design/SongList.kt) | 分页、字母定位、列表行和重试 |
+| [歌单详情](../app/src/main/java/app/semplice/player/design/PlaylistDetail.kt) | 歌单内搜索、排序和添加歌曲 |
+| [插件宿主](../app/src/main/java/app/semplice/player/script/) | 包校验、独立存储、隔离脚本进程和权限检查 |
+| [应用更新](../app/src/main/java/app/semplice/player/updates/) | 版本检查、断点续传、校验和系统安装 |
+| [设备测试](../app/src/androidTest/java/app/semplice/player/) | 模拟器场景、备份恢复和升级验证 |
 | [plugins/](../plugins/README.md) | 内置五个插件的源码、使用指南和离线测试 |
 | [sdk/](../sdk/README.md) | 面向作者的 JavaScript API、可运行示例、模板及打包工具 |
 
