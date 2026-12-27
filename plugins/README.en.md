@@ -29,6 +29,8 @@ Tap a bar or drag along the line to inspect a date. Tap a ring segment or its le
 
 ## Updates and recovery
 
+Semplice adds Library health once on upgrade. Listening statistics now requests optional access to the library when you save a ranking as a playlist. Hourly totals and daily recommendations are separate, local opt-ins.
+
 Player upgrades update recognized original packages and keep settings, granted access and disabled states. New permissions or broader domain access require review. Rolling back a plugin keeps that revision until the player offers a newer update.
 
 Uninstalled plugins stay removed. In **Explore**, tap **+ → Restore built-in plugins** and review a package offline. If you kept the settings when uninstalling, the plugin will reuse them. The [app assets](../app/src/main/assets/plugins/) contain the signed packages and SHA-256 index.
@@ -37,8 +39,8 @@ Uninstalled plugins stay removed. In **Explore**, tap **+ → Restore built-in p
 
 Use **+** to choose a ZIP, a JS file with a manifest or a public HTTPS download link. For private releases, sign in with an authorized account in a browser and download the individual ZIP under **Assets**. Open or share the intact ZIP with Semplice. Private plugins are distributed separately.
 
-Library health is added once on upgrade. Uninstalled plugins stay removed. The new library permission in Listening statistics is optional and allows saving a local ranking as a playlist. Hourly totals and daily recommendations are separate, local opt-ins.
+Select or share up to 12 files at once, with a combined preview limit of 16 MiB. Review each package and choose its permissions individually. You can still inspect the other packages if a file is damaged or a cloud provider times out. Save the affected file on the phone and retry it separately. If another share arrives during review, you can keep the current import or switch to the new files.
 
-You can select or share up to 12 files (16 MiB combined) and review each package separately. In the plugin update center, compare an external package against your installed version or save a public HTTPS release page to open in the browser.
+In the plugin update center, compare an external package against your installed version or save a public HTTPS release page to open in the browser.
 
 [SDK](../sdk/README.en.md) · [GPL-3.0-only](LICENSE) · [Credits](THIRD_PARTY_NOTICES.md)

@@ -10,10 +10,10 @@
 
 1. 为插件授予统计权限，播放几首本地歌曲后打开「听歌统计」。
 2. 切到「近 7 天」和「曲目」，比较播放时长和次数。点歌曲可播放，点「隐藏封面」可精简列表。
-3. 切换柱状图和折线图，点数据查看数值。切换至艺人或专辑查看占比，横向滑动过去一年的日历，点日期查看记录。
+3. 在柱状图和折线图之间切换，点选日期查看数值。切换至艺人或专辑查看占比。横向滑动日历，点选圆点后按「查看所选日期」核对当天记录。
 
 <p align="center">
-  <a href="../../docs/images/listening-statistics.png"><img src="../../docs/images/listening-statistics.png" alt="听歌统计柱状图" width="31%"></a>
+  <a href="../../docs/images/listening-statistics-bar.png"><img src="../../docs/images/listening-statistics-bar.png" alt="听歌统计柱状图" width="31%"></a>
   <a href="../../docs/images/listening-statistics-ring.png"><img src="../../docs/images/listening-statistics-ring.png" alt="曲目收听占比" width="31%"></a>
   <a href="../../docs/images/listening-statistics-calendar.png"><img src="../../docs/images/listening-statistics-calendar.png" alt="收听点阵日历和排行" width="31%"></a>
 </p>
