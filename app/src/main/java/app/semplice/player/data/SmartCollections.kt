@@ -17,12 +17,19 @@ internal fun SmartRule.validate() {
     require(minPlays in 0..1_000_000 && recentDays in 0..3650)
 }
 
-internal suspend fun FeatureDao.smartIds(rule: SmartRule, day: Long = LocalDate.now().toEpochDay()): List<String> =
-    withContext(Dispatchers.Default) {
-        rule.validate()
-        matches(searchPattern(rule.query), searchPattern(rule.artist), rule.language, rule.minYear, rule.maxYear,
-            rule.favorites, rule.minPlays, if (rule.recentDays > 0) day - rule.recentDays + 1 else 0, day)
-    }
+private suspend fun <T> matchRule(rule: SmartRule, day: Long,
+    read: suspend (String, String, String, Int, Int, Boolean, Int, Long, Long) -> T,
+): T = withContext(Dispatchers.Default) {
+    rule.validate()
+    read(searchPattern(rule.query), searchPattern(rule.artist), rule.language, rule.minYear, rule.maxYear,
+        rule.favorites, rule.minPlays, if (rule.recentDays > 0) day - rule.recentDays + 1 else 0, day)
+}
+
+internal suspend fun FeatureDao.smartIds(rule: SmartRule, day: Long = LocalDate.now().toEpochDay()) =
+    matchRule(rule, day, ::matches)
+
+internal suspend fun FeatureDao.smartCount(rule: SmartRule, day: Long = LocalDate.now().toEpochDay()) =
+    matchRule(rule, day, ::matchCount)
 
 internal data class MixCandidate(val id: String, val artist: String, val favorite: Boolean, val plays: Long, val lastDay: Long)
 @Serializable internal enum class MixReason { FAVORITE, ARTIST, RETURN, DISCOVER }

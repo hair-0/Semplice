@@ -38,6 +38,9 @@ class LibrarySectionsTest {
             assertEquals(-1, repo.rankOf("item-0", selection))
             assertEquals(0, repo.rankOf("item-3", selection))
             assertEquals(3, repo.selectionCount(selection).first())
+            assertEquals(ids.take(2), repo.selectionIds(selection, 2))
+            assertEquals(ids.takeLast(1), repo.selectionIds(selection, 2, 2))
+            assertEquals(emptyList<String>(), repo.selectionIds(selection, 1, 3))
             val filtered = selection.copy(query = "bet")
             assertEquals(listOf("item-2"), repo.selectionIds(filtered))
             assertEquals(1, repo.selectionCount(filtered).first())
@@ -63,8 +66,16 @@ class LibrarySectionsTest {
                 val ids = sequence.map { it.toString() }
                 assertEquals(ids, repo.selectionIds(selection))
                 assertEquals(ids, repo.queueTracks(selection).map(Track::id))
-                assertEquals(2, repo.rankOf(ids[2], selection))
+                for ((index, id) in ids.withIndex()) {
+                    assertEquals(index, repo.rankOf(id, selection))
+                    assertEquals(ids.drop(index).take(2), repo.selectionIds(selection, 2, index))
+                }
+                assertEquals(emptyList<String>(), repo.selectionIds(selection, 0))
+                assertEquals(emptyList<String>(), repo.selectionIds(selection, 40, Int.MAX_VALUE))
                 assertEquals(-1, repo.rankOf("5", selection))
+                assertEquals(-1, repo.rankOf("unknown", selection))
+                val search = selection.copy(query = "B")
+                assertEquals(repo.queueTracks(search).map(Track::id).drop(1), repo.selectionIds(search, 2, 1))
             }
         } finally { db.close() }
     }

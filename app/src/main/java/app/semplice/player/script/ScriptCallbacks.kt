@@ -90,23 +90,41 @@ internal class ScriptCallbacks(
                 val kind = a.str("missing")
                 require(kind == "lyrics" || kind == "metadata")
                 if (kind == "lyrics") valid("lyrics")
-                val ids = model.library.selectionIds(TrackSelection(query = a.str("query").take(200)))
+                val index = model.lyrics.newScanIndex()
+                val selection = TrackSelection(query = a.str("query").take(200))
+                var total = model.library.selectionCount(selection).first()
                 val limit = (a.str("limit").toIntOrNull() ?: 100).coerceIn(1, 100)
-                var cursor = a.num("offset").coerceIn(0, ids.size.toLong()).toInt()
+                var cursor = a.num("offset").coerceIn(0, total.toLong()).toInt()
                 val matches = ArrayList<JsonObject>()
                 val deadline = android.os.SystemClock.elapsedRealtime() + 20_000
-                while (cursor < ids.size && matches.size < limit && android.os.SystemClock.elapsedRealtime() < deadline) {
+                while (cursor < total && matches.size < limit && android.os.SystemClock.elapsedRealtime() < deadline) {
                     currentCoroutineContext().ensureActive()
                     valid("library")
-                    val page = ids.subList(cursor, minOf(cursor + 100, ids.size))
+                    val page = model.library.selectionIds(selection, limit = minOf(250, total - cursor), offset = cursor)
+                    // The library may shrink while the script is checking files.
+                    if (page.isEmpty()) { total = cursor; break }
                     val rows = model.library.availableByIds(page)
                     for (trackId in page) {
+                        currentCoroutineContext().ensureActive()
+                        valid("library")
                         cursor++
                         val item = rows[trackId] ?: continue
                         if (trackId.startsWith("plugin:")) continue
                         val match = if (kind == "lyrics") {
                             valid("lyrics")
-                            model.lyrics.load(trackId, model.library.grantedTreeDocument(trackId)).lines.isEmpty()
+                            val doc = model.library.grantedTreeDocument(trackId)
+                            valid("lyrics")
+                            try {
+                                val companion = model.lyrics.companionForScan(trackId, doc, index) {
+                                    valid("library")
+                                    valid("lyrics")
+                                    true
+                                }
+                                !model.lyrics.hasLyricsForScan(trackId, doc, companion)
+                            } catch (_: java.io.IOException) {
+                                // An unreadable companion must not be offered as a missing lyric.
+                                false
+                            } catch (_: SecurityException) { false }
                         } else app.semplice.player.library.missingMetadata(item)
                         if (match) {
                             if (observed.size < 512) observed[item.id] = item
@@ -115,17 +133,17 @@ internal class ScriptCallbacks(
                         if (matches.size == limit || android.os.SystemClock.elapsedRealtime() >= deadline) break
                     }
                     withContext(Dispatchers.Main) {
-                        progress(t("已检查 ", "Checked ") + cursor + " / " + ids.size + t(" · 匹配 ", " · Found ") + matches.size)
+                        progress(t("已检查 ", "Checked ") + cursor + " / " + total + t(" · 匹配 ", " · Found ") + matches.size)
                     }
                 }
                 buildJsonObject {
-                    put("items", JsonArray(matches)); put("offset", cursor); put("total", ids.size)
+                    put("items", JsonArray(matches)); put("offset", cursor); put("total", total)
                 }
             }
             "library.list" -> {
-                val ids = model.library.selectionIds(TrackSelection(query=a.str("query").take(200)))
-                    .drop(a.num("offset").coerceIn(0,Int.MAX_VALUE.toLong()).toInt())
-                    .take((a.str("limit").toIntOrNull() ?: 100).coerceIn(1,250))
+                val ids = model.library.selectionIds(TrackSelection(query = a.str("query").take(200)),
+                    offset = a.num("offset").coerceIn(0, Int.MAX_VALUE.toLong()).toInt(),
+                    limit = (a.str("limit").toIntOrNull() ?: 100).coerceIn(1, 250))
                 val rows = model.library.availableByIds(ids)
                 JsonArray(ids.mapNotNull { rows[it]?.also { item -> if (observed.size<512) observed[item.id]=item }?.asScriptItem() })
             }

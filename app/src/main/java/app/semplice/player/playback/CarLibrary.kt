@@ -77,26 +77,26 @@ internal open class CarLibrary(private val context: Context, private val scope: 
 
     private suspend fun items(parent: String, offset: Int, size: Int): List<MediaItem> {
         if (parent == root.mediaId) return sections.drop(offset).take(size)
-        val count: Int
+        val hasNext: Boolean
         val page = if (parent == "playlists") {
             val playlists = library.playlists.first()
-            count = playlists.size
+            hasNext = offset + size < playlists.size
             playlists.drop(offset).take(size).map { folder("list/" + it.id, it.name) }
         } else {
             val ids = when {
-                parent == "songs" -> library.selectionIds(TrackSelection())
-                parent == "favorites" -> library.selectionIds(TrackSelection(TrackFilter.FAVORITES))
-                parent == "recent" -> context.sempliceGraph.db.history().recent().first().map { it.mediaId }
+                parent == "songs" -> library.selectionIds(TrackSelection(), size + 1, offset)
+                parent == "favorites" -> library.selectionIds(TrackSelection(TrackFilter.FAVORITES), size + 1, offset)
+                parent == "recent" -> context.sempliceGraph.db.history().recent().first().drop(offset).take(size + 1).map { it.mediaId }
                 parent.startsWith("list/") -> {
                     val number = parent.removePrefix("list/").toLongOrNull() ?: return emptyList()
-                    context.sempliceGraph.db.library().playlistTracksForQueue(number).map { it.id }
+                    library.selectionIds(TrackSelection(TrackFilter.PLAYLIST, number.toString()), size + 1, offset)
                 }
                 else -> return emptyList()
             }
-            count = ids.size
-            byIds(ids.drop(offset).take(size))
+            hasNext = ids.size > size
+            byIds(ids.take(size))
         }
-        return if (offset + size < count && size == 80)
+        return if (hasNext && size == 80)
             page + folder("more/${offset + size}/$parent", context.getString(R.string.bili_more))
         else page
     }
@@ -113,7 +113,7 @@ internal open class CarLibrary(private val context: Context, private val scope: 
     }
 
     private suspend fun search(query: String) = if (query.isBlank()) emptyList()
-        else library.selectionIds(TrackSelection(query = query.take(200))).take(80)
+        else library.selectionIds(TrackSelection(query = query.take(200)), limit = 80)
     override fun onSearch(session: MediaLibrarySession, browser: ControllerInfo, query: String, params: LibraryParams?) = async {
         session.notifySearchResultChanged(browser, query, search(query).size, params)
         LibraryResult.ofVoid(params)

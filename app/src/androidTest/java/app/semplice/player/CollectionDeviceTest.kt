@@ -36,6 +36,10 @@ class CollectionDeviceTest {
             val rule = SmartRule("r", "Smart", "1%", "艾达", "zh", 2023, 2024, 1, 2, true)
             val dao = database.features()
             assertEquals(listOf("one"), dao.smartIds(rule, today))
+            for (example in listOf(rule, SmartRule("all", "All"), rule.copy(language = "ja"),
+                rule.copy(artist = "%"), rule.copy(minPlays = 2), rule.copy(recentDays = 1))) {
+                assertEquals(dao.smartIds(example, today).size, dao.smartCount(example, today))
+            }
             assertEquals(emptyList<String>(), dao.smartIds(rule.copy(language = "ja"), today))
             assertEquals(emptyList<String>(), dao.smartIds(rule.copy(recentDays = 1), today))
             assertEquals(emptyList<String>(), dao.smartIds(rule.copy(minPlays = 2), today))

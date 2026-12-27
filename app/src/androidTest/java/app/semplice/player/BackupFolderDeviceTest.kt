@@ -7,6 +7,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import app.semplice.player.data.HealthRow
+import app.semplice.player.data.ScanState
+import app.semplice.player.library.CoverCache
+import app.semplice.player.library.HealthInspector
+import app.semplice.player.library.Track
 import app.semplice.player.library.BackupUnavailable
 import app.semplice.player.library.FolderGrants
 import app.semplice.player.library.OriginalBackups
@@ -121,6 +126,35 @@ class BackupFolderDeviceTest {
         fun write(uri: Uri, bytes: ByteArray) = requireNotNull(resolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
         fun companion() = children(tree).singleOrNull { it.first == "fixture.lrc" }?.second
         try {
+            // Change only the companion, including equal-length edits made in the same second.
+            val sample = InstrumentationRegistry.getInstrumentation().context.assets.open("audio/qa.mp3").use { it.readBytes() }
+            write(audio, sample)
+            val inspector = HealthInspector(context, CoverCache(context), store) { audio }
+            val track = Track(id, audio.toString(), audio.toString(), title = "Fixture", size = sample.size.toLong())
+            var previous: HealthRow? = null
+            suspend fun scan(token: Long, expectedMissing: Boolean) {
+                val row = inspector.read(track, null, previous, ScanState(token = token, total = 1, status = "running"),
+                    false, null, inspector.newScanIndex()) { true }
+                assertEquals(token, row.scan)
+                assertTrue(row.flags, row.stamp.isNotEmpty())
+                assertFalse(row.stamp.contains(nonce))
+                assertEquals(row.flags, expectedMissing, "|lyrics|" in row.flags)
+                previous = row
+            }
+            scan(1, true)
+            val sidecar = requireNotNull(DocumentsContract.createDocument(resolver, folder, "application/octet-stream", "fixture.lrc"))
+            val text = portableLyrics(rows)
+            write(sidecar, text)
+            scan(2, false)
+            scan(3, false)
+            write(sidecar, ByteArray(text.size) { 32 })
+            scan(4, true)
+            write(sidecar, text)
+            scan(5, false)
+            assertTrue(DocumentsContract.deleteDocument(resolver, sidecar))
+            scan(6, true)
+            assertArrayEquals(sample, read(audio))
+
             // Creating and undoing a new LRC requires proof of its identity.
             val fresh = LyricAudit(id)
             assertTrue(withContext(fresh) { store.saveDraft(id, rows, localOnly = false) })

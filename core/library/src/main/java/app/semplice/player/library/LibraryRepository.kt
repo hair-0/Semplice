@@ -188,18 +188,29 @@ class LibraryRepository(
         }
     }
 
-    internal suspend fun selectionIds(selection: TrackSelection): List<String> = with(selection) {
+    /** Callers requesting a page never materialize IDs from the rest of the library. */
+    internal suspend fun selectionIds(selection: TrackSelection, limit: Int = -1, offset: Int = 0): List<String> = with(selection) {
+        require(limit >= -1 && offset >= 0)
         when {
-            indexed && order == TrackOrder.TITLE -> dao.titleIds()
-            indexed && order == TrackOrder.RECENT -> dao.recentIds()
-            indexed -> dao.artistIds()
-            filter == TrackFilter.PLAYLIST -> dao.playlistOrder(key.toLong(), order.name, scope, searchPattern(query))
-            byLanguage -> dao.languageOrder(filter.name, key, searchPattern(query), order.name, scope, titles, mains, subs)
-            else -> dao.orderedIds(filter.name, key, searchPattern(query), order.name, scope)
+            limit == 0 -> emptyList()
+            indexed && order == TrackOrder.TITLE -> dao.titleIds(limit, offset)
+            indexed && order == TrackOrder.RECENT -> dao.recentIds(limit, offset)
+            indexed -> dao.artistIds(limit, offset)
+            filter == TrackFilter.PLAYLIST -> dao.playlistOrder(key.toLong(), order.name, scope, searchPattern(query), limit, offset)
+            byLanguage -> dao.languageOrder(filter.name, key, searchPattern(query), order.name, scope, titles, mains, subs, limit, offset)
+            else -> dao.orderedIds(filter.name, key, searchPattern(query), order.name, scope, limit, offset)
         }
     }
 
-    suspend fun rankOf(id: String, selection: TrackSelection): Int = selectionIds(selection).indexOf(id)
+    suspend fun rankOf(id: String, selection: TrackSelection): Int {
+        if (!selection.indexed) return selectionIds(selection).indexOf(id)
+        return when (selection.order) {
+            TrackOrder.TITLE -> dao.titleRank(id)
+            TrackOrder.ARTIST -> dao.artistRank(id)
+            TrackOrder.RECENT -> dao.recentRank(id)
+            TrackOrder.CUSTOM -> null
+        } ?: -1
+    }
 
     suspend fun availableByIds(ids: List<String>): Map<String, Track> =
         ids.distinct().chunked(500).flatMap { dao.availableTracks(it) }.associateBy { it.id }
@@ -209,6 +220,7 @@ class LibraryRepository(
     private suspend fun grantedTreeDocument(id: String, only: Uri?): Uri? = withContext(Dispatchers.IO) {
         val granted = folderGrants.music(only).filter { only == null || treeKey(only) == treeKey(it.uri) }
             .sortedByDescending { it.isWritePermission }
+        if (granted.isEmpty()) return@withContext null
         val track = dao.track(id) ?: return@withContext null
         val original = Uri.parse(track.documentUri ?: track.uri)
         val doc = if (original.authority == MediaStore.AUTHORITY) runCatching { MediaStore.getDocumentUri(context, original) }.getOrNull() else original

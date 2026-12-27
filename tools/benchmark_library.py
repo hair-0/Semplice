@@ -37,6 +37,15 @@ def indexed_pages(db, size):
             print(f"{size:>6} {order:6} {label:5} median {median(times):6.2f} ms, {len(rows)} rows")
         actual = [int(row[0]) for row in db.execute("SELECT id " + clause)]
         assert actual == ids
+        rank = constant("RANK_" + order)
+        timings = []
+        for index in [0, 1, size // 2, size - 2, size - 1]:
+            start = perf_counter()
+            found = db.execute(rank, {"id": str(ids[index])}).fetchone()
+            timings.append((perf_counter() - start) * 1000)
+            assert found == (index,), (order, index, found)
+        assert db.execute(rank, {"id": "missing"}).fetchone() is None
+        print(f"{size:>6} {order:6} rank  median {median(timings):6.2f} ms, 1 row")
 
 
 def exercise(size):

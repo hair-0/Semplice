@@ -12,6 +12,11 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 
+internal data class HealthComparison(val token: Long, val category: String, val id: String)
+internal data class HealthFile(val track: Track, val quality: String)
+internal data class HealthMatches(val anchor: HealthFile, val matches: List<HealthFile>, val more: Boolean)
+internal const val HEALTH_COMPARISON_PAGE = 5
+
 /** Local read-only audit. A short transaction commits each page and its cursor together. */
 internal class LibraryHealth(
     private val db: SempliceDatabase,
@@ -36,10 +41,42 @@ internal class LibraryHealth(
         db.withTransaction { dao.clearScan(); dao.clearHealth() }
     }
 
+    private fun canRead(plugin: InstalledPlugin) = plugin.signed && plugin.manifest.id == "library-health" &&
+        store.allowed("library-health", plugin.digest, "library") && store.allowed("library-health", plugin.digest, "lyrics")
+
+    /** Files and locations stay in the native comparison sheet. Never serialize them to the script. */
+    suspend fun compare(request: HealthComparison, offset: Int, plugin: InstalledPlugin): HealthMatches? = control.withLock {
+        if (!canRead(plugin) || offset < 0 || offset % HEALTH_COMPARISON_PAGE != 0) return@withLock null
+        val (token, category, id) = request
+        val result = db.withTransaction {
+            val report = dao.scan() ?: return@withTransaction null
+            if (report.token != token || report.status != "done") return@withTransaction null
+            val row = dao.cached(listOf(id)).singleOrNull() ?: return@withTransaction null
+            if (row.scan != token || category !in row.flags.split('|')) return@withTransaction null
+            val anchor = db.library().track(id) ?: return@withTransaction null
+            val limit = HEALTH_COMPARISON_PAGE + 1
+            val tracks = when (category) {
+                "same" -> dao.exactCopies(token, id, row.digest, limit, offset)
+                "similar" -> dao.alternateEditions(token, id, row.matchKey, row.duration, row.digest, limit, offset)
+                else -> return@withTransaction null
+            }
+            if (tracks.isEmpty()) return@withTransaction null
+            val details = dao.cached(tracks.map { it.id }).associateBy { it.trackId } + (id to row)
+            fun checked(track: Track): HealthFile? {
+                val scan = details[track.id] ?: return null
+                if (!scan.stamp.startsWith(track.hashCode().toString() + ":")) return null
+                return HealthFile(track, scan.quality)
+            }
+            HealthMatches(checked(anchor) ?: return@withTransaction null,
+                tracks.take(HEALTH_COMPARISON_PAGE).map { checked(it) ?: return@withTransaction null },
+                tracks.size > HEALTH_COMPARISON_PAGE)
+        }
+        result.takeIf { canRead(plugin) }
+    }
+
     suspend fun invoke(action: JsonObject, plugin: InstalledPlugin): JsonObject = control.withLock {
         require(plugin.signed && plugin.manifest.id == "library-health")
-        fun allowed() = store.allowed("library-health", plugin.digest, "library") &&
-            store.allowed("library-health", plugin.digest, "lyrics")
+        fun allowed() = canRead(plugin)
         if (!store.allowed("library-health", plugin.digest, "library")) throw MissingPluginAccess("library")
         if (!allowed()) throw MissingPluginAccess("lyrics")
         when (action.str("operation")) {
@@ -82,13 +119,19 @@ internal class LibraryHealth(
         val offset = action.num("offset").coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
         val items = if (category.isNotBlank()) dao.healthItems(token, category, offset) else emptyList()
         val counts = mutableMapOf<String, Int>()
-        for (group in dao.flagCounts(token)) for (flag in group.flags.split('|').filter(String::isNotEmpty))
-            counts[flag] = (counts[flag] ?: 0) + group.count
+        var flagged = 0
+        for (group in dao.flagCounts(token)) {
+            val flags = group.flags.split('|').filter(String::isNotEmpty)
+            if (flags.isNotEmpty()) flagged += group.count
+            for (flag in flags) counts[flag] = (counts[flag] ?: 0) + group.count
+        }
         check(allowed())
         buildJsonObject {
             put("status", if (current?.status == "running" && running?.isActive != true) "paused" else current?.status ?: "idle")
             put("total", current?.total ?: dao.localCount())
             put("done", current?.done ?: 0)
+            put("flagged", flagged)
+            if (current?.status == "done") put("report", token.toString())
             put("counts", Json.encodeToJsonElement(counts))
             put("more", items.size > 50)
             putJsonArray("items") {
@@ -105,6 +148,7 @@ internal class LibraryHealth(
         var checkpoint = initial
         val sizes = dao.repeatedSizes().toHashSet()
         val volumes = inspector.volumes()
+        val index = inspector.newScanIndex()
         while (true) {
             currentCoroutineContext().ensureActive()
             if (!allowed()) return
@@ -116,7 +160,7 @@ internal class LibraryHealth(
             val rows = tracks.map { track ->
                 currentCoroutineContext().ensureActive()
                 if (!allowed()) return
-                inspector.read(track, details[track.id], old[track.id], initial, track.size in sizes, volumes, allowed)
+                inspector.read(track, details[track.id], old[track.id], initial, track.size in sizes, volumes, index, allowed)
             }
             currentCoroutineContext().ensureActive()
             if (!allowed()) return

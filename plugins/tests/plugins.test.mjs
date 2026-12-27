@@ -566,3 +566,29 @@ test("Health interruptions keep a resumable checkpoint and a changed library ask
   assert.match(added.message,/增量/);
   assert.equal(added.toolbar[0].data.operation,"start");
 });
+test("Health shows a distinct count and only opens comparisons for scanned matches",async()=>{
+  const sample={status:"idle",total:0,done:0,counts:{},items:[]};
+  const {plugin}=load("library-health",{library:{health:async()=>sample}});
+  const home=()=>plugin.home({lang:"zh",features:{health:true}});
+  assert.equal((await home()).toolbar.length,0);
+  sample.total=16;
+  const intro=await home();
+  assert.equal(intro.rows.length,3);
+  assert.equal(intro.metrics.at(-1).value,"—");
+  Object.assign(sample,{status:"done",done:16,report:"8905900021208004135",flagged:4,
+    counts:{same:3,similar:2,lyrics:3},items:[{...track,available:true}]});
+  const results=await home();
+  assert.equal(results.metrics.at(-1).value,"4");
+  for (const group of results.rows) {
+    const item=(await plugin.show(group)).rows[0];
+    if (group.data.category==="lyrics") {
+      assert.equal(item.method,undefined);
+      assert.equal(item.selectable,track.id);
+    } else {
+      assert.equal(item.method,"compareCopies");
+      assert.equal(item.data.report,sample.report);
+      assert.equal(item.data.id,track.id);
+      assert.equal(item.selectable,undefined);
+    }
+  }
+});

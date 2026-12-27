@@ -213,11 +213,34 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
     private val resolver get() = app.contentResolver
     private val directory get() = File(app.filesDir, "track-lyrics")
 
-    suspend fun load(id: String, treeDocument: Uri?): LyricSheet = withContext(Dispatchers.IO) {
+    suspend fun load(id: String, treeDocument: Uri?): LyricSheet = readSheet(id, treeDocument, checkSidecar = true)
+
+    fun newScanIndex() = LyricFolderIndex(resolver)
+
+    /** null = no active companion. Only its effective presence belongs in a health report. */
+    suspend fun companionForScan(id: String, doc: Uri?, index: LyricFolderIndex, allowed: () -> Boolean): Boolean? =
+        withContext(Dispatchers.IO) {
+            if (doc == null || file(id).baseFile.isFile) return@withContext null
+            try {
+                val uri = index.find(doc, allowed, ::siblingLyrics) ?: return@withContext null
+                ensureActive()
+                if (!allowed()) throw CancellationException()
+                resolver.openInputStream(uri)?.use { readLyrics(it).isNotEmpty() }
+                    ?: throw IOException("Cannot read lyrics")
+            } catch (e: java.io.FileNotFoundException) {
+                // A stale LRC reference must not be classified as a missing audio file.
+                throw IOException("Companion changed during scan", e)
+            }
+        }
+
+    suspend fun hasLyricsForScan(id: String, doc: Uri?, companion: Boolean?): Boolean =
+        companion ?: readSheet(id, doc, checkSidecar = false).lines.isNotEmpty()
+
+    private suspend fun readSheet(id: String, treeDocument: Uri?, checkSidecar: Boolean): LyricSheet = withContext(Dispatchers.IO) {
         val manual = file(id)
         try {
             if (manual.baseFile.isFile) return@withContext LyricSheet(manual.openRead().use { parseBytes(readBounded(it, MAX_DRAFT)) }, imported = true)
-            val sideload = treeDocument?.let(::siblingLyrics)
+            val sideload = if (checkSidecar) treeDocument?.let(::siblingLyrics) else null
             if (sideload != null) return@withContext LyricSheet(resolver.openInputStream(sideload)?.use(::readLyrics).orEmpty())
             if (id.startsWith("plugin:")) return@withContext LyricSheet()
             val source = treeDocument ?: audioFor(id) ?: return@withContext LyricSheet()

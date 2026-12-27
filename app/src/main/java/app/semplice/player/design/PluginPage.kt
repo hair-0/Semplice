@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.*
@@ -21,6 +23,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.semplice.player.MainViewModel
+import app.semplice.player.library.HealthComparison
 import app.semplice.player.R
 import app.semplice.player.sempliceGraph
 import app.semplice.player.script.*
@@ -100,7 +103,16 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
     val list=rememberLazyListState()
     var job by remember { mutableStateOf<Job?>(null) }
     var zoom by remember { mutableStateOf<Bitmap?>(null) }
+    val healthPage = plugin.signed && m.id == "library-health"
+    fun sameCategory(result: JsonObject) = healthPage && result.str("healthCategory").isNotEmpty() &&
+        result.str("healthCategory") == page.str("healthCategory") && result.str("healthReport") == page.str("healthReport")
+    fun toggle(ids: Set<String>) {
+        val next = togglePluginSelection(selected, ids)
+        if (next != null) selected = next
+        else model.showMessage(R.string.plugin_selection_limit)
+    }
     fun display(result:JsonObject, previous: PluginHistory? = null, reset: Boolean = true) {
+        if (healthPage && !sameCategory(result)) selected = emptySet()
         page=result
         missingGrant = null
         if (previous == null && "queryValue" in result) query = result.str("queryValue").take(4096)
@@ -137,7 +149,7 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
                     } else put("data",data)
                     put("fields",Json.encodeToJsonElement(fields.toMap()))
                     if ("library" in plugin.permissions) {
-                        put("selected",Json.encodeToJsonElement(selected.take(500)))
+                        put("selected",Json.encodeToJsonElement(selected.take(PLUGIN_SELECTION_LIMIT)))
                         initialId?.let { model.library.track(it) }?.let { put("track",it.asScriptItem()) }
                     }
                 }
@@ -150,7 +162,7 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
                 } else response
                 if (listOf("rows", "actions", "fields", "query", "toolbar", "charts", "metrics", "track").any { it in answer }) {
                     val replace = answer.str("replace") == "true" && page.str("replace") == "true"
-                    if (!first && !replace && answer != page && page.isNotEmpty()) {
+                    if (!first && !replace && !sameCategory(answer) && answer != page && page.isNotEmpty()) {
                         if (stack.size == 8) stack.removeAt(0)
                         stack.add(PluginHistory(page, query, fields.toMap(), list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset))
                     }
@@ -189,13 +201,21 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
         run("home", it)
     }
     if (sharingReport && report != null) ShareStatistics(page) { sharingReport = false }
+    var comparison by remember(plugin.digest) { mutableStateOf<HealthComparison?>(null) }
+    comparison?.let { HealthComparisonDialog(model, plugin, it) { comparison = null } }
     fun trigger(action: JsonObject) {
         if (report != null) when (action.str("method")) {
             "pickPeriod" -> { dateRange = true; return }
             "shareReport" -> { sharingReport = true; return }
             "reportDetails" -> { viewDate((action["data"] as? JsonObject)?.str("label").orEmpty()); return }
         }
-        if (m.id == "library-health" && plugin.signed && action.str("method") == "reviewBatch" && selected.isNotEmpty()) {
+        if (healthPage && action.str("method") == "compareCopies") {
+            val data = action["data"] as? JsonObject ?: return
+            val token = data.str("report").toLongOrNull() ?: return
+            comparison = HealthComparison(token, data.str("category"), data.str("id"))
+            return
+        }
+        if (healthPage && action.str("method") == "reviewBatch" && selected.isNotEmpty()) {
             val batch = host.store.installed.value.firstOrNull { it.manifest.id == "batch-workspace" && it.enabled }
             if (batch != null) batchSelection = selected.toSet()
             else message = t("请先在插件管理中恢复或启用批量操作台。", "Restore or enable the batch workspace first.")
@@ -204,7 +224,7 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
     batchSelection?.let { ids ->
         ToolWindow(model, "batch-workspace", null, { batchSelection = null }, selected = ids)
     }
-    if (m.id == "library-health" && plugin.signed && page.containsKey("healthStatus")) {
+    if (healthPage && page.containsKey("healthStatus")) {
         val health = model.applicationContext.sempliceGraph.health
         val scan by health.state.collectAsStateWithLifecycle(initialValue = null)
         if (scan != null && scan?.status == "running" && page.str("healthStatus") == "running") {
@@ -375,18 +395,19 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
         if(page.array("actions").isNotEmpty()) item { PluginActions(page.array("actions"),!working,::trigger) }
         if(page.array("rows").any { it is JsonObject && it.containsKey("selectable") }) item {
             val ids=page.array("rows").filterIsInstance<JsonObject>().map { it.str("selectable") }.filter(String::isNotEmpty).toSet()
-            PillAction({selected=if(selected.containsAll(ids)) selected-ids else (selected+ids).take(500).toSet()}, enabled = !working) {
-                ScriptText(t("全选本页","Select page")+" · "+selected.size)
-            }
+            if (ids.isNotEmpty()) PluginSelectionBar(ids, selected, !working, ::toggle) { selected = emptySet() }
         }
         itemsIndexed(page.array("rows").filterIsInstance<JsonObject>().take(1000)) { index,row ->
             val choice=row.str("selectable")
-            val enabled=!working && (row.str("method").isNotBlank() || choice.isNotBlank())
-            val click:()->Unit = {
-                if(choice.isNotBlank()) selected=if(choice in selected) selected-choice else (selected+choice).take(500).toSet()
-                else trigger(row)
+            val interaction = when {
+                choice.isNotEmpty() -> Modifier.toggleable(choice in selected, enabled = !working,
+                    role = Role.Checkbox) { toggle(setOf(choice)) }
+                row.str("method").isNotBlank() -> Modifier.clickable(enabled = !working) { trigger(row) }
+                else -> Modifier
             }
-            Column(Modifier.fillMaxWidth().then(if(enabled) Modifier.clickable(onClick=click) else Modifier)
+            val target = if (healthPage && row.str("method") == "compareCopies")
+                Modifier.testTag("health-compare-$index") else Modifier
+            Column(Modifier.fillMaxWidth().then(target).then(interaction)
                 .heightIn(min=48.dp).padding(horizontal=6.dp,vertical=7.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                     if (choice.isBlank() && (m.id.endsWith("-statistics") || row.str("image").isNotBlank())) ScriptText((index+1).toString().padStart(2,'0'),color=supportingColor(),style=MaterialTheme.typography.caption)

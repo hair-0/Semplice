@@ -131,7 +131,7 @@ class PlayerActivity : AppCompatActivity() {
             }
             voiceSearch = lifecycleScope.launch {
                 try {
-                    val ids = model.library.selectionIds(TrackSelection(query = query)).take(80)
+                    val ids = model.library.selectionIds(TrackSelection(query = query), limit = 80)
                     val rows = model.library.availableByIds(ids)
                     val track = ids.mapNotNull(rows::get)
                         .filter { it.uri.startsWith("content://") && !it.id.startsWith("plugin:") }

@@ -170,11 +170,14 @@ private fun RuleEditor(initial: SmartRule, close: () -> Unit, submit: (SmartRule
     val valid = runCatching { rule.validate() }.isSuccess
     val dao = LocalContext.current.sempliceGraph.db.features()
     var count by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(rule, valid) {
+    // Names never change the match set. Preview filters before the user names the playlist.
+    val criteria = rule.copy(name = "preview")
+    val today = collectionDate()
+    LaunchedEffect(criteria, today) {
         count = null
-        if (valid) {
+        if (runCatching { criteria.validate() }.isSuccess) {
             kotlinx.coroutines.delay(250)
-            try { count = dao.smartIds(rule).size }
+            try { count = dao.smartCount(criteria, today.toEpochDay()) }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { count = null }
         }

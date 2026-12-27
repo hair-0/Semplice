@@ -101,6 +101,31 @@ internal data class HealthItem(val id: String, val title: String, val artist: St
     val durationMs: Long, val available: Boolean, val flags: String, val quality: String, val size: Long)
 internal data class FlagCount(val flags: String, val count: Int)
 
+private const val SMART_HISTORY = """WITH history AS (
+        SELECT mediaId, SUM(plays) AS plays, MAX(day) AS latest FROM listening_days
+        WHERE (:minPlays>0 OR :since>0) AND day <= :today AND elapsed>0 GROUP BY mediaId
+    )
+"""
+private const val SMART_FILTER = """
+    FROM tracks t
+    LEFT JOIN recording_details d ON t.id=d.trackId
+    LEFT JOIN track_languages l ON t.id=l.trackId
+    LEFT JOIN history h ON t.id=h.mediaId
+    WHERE t.available=1 AND t.id NOT LIKE 'plugin:%'
+        AND (:query='' OR t.searchKey LIKE :query ESCAPE '\' OR t.title LIKE :query ESCAPE '\'
+            OR t.album LIKE :query ESCAPE '\' OR t.artist LIKE :query ESCAPE '\')
+        AND (:artist='' OR t.artist LIKE :artist ESCAPE '\'
+            OR EXISTS (SELECT 1 FROM info_links il JOIN info_entities i ON i.uid=il.uid
+                WHERE il.kind='ARTIST' AND il.trackId=t.id AND i.aliases LIKE :artist ESCAPE '\'))
+        AND (:language='' OR :language IN (l.titleTag,l.extraTag,l.lyricTag,l.subTag)
+            OR (:language='zh' AND ('zh-Hans' IN (l.titleTag,l.extraTag,l.lyricTag,l.subTag)
+                OR 'zh-Hant' IN (l.titleTag,l.extraTag,l.lyricTag,l.subTag))))
+        AND (:lo=0 OR d.releaseYear>=:lo) AND (:hi=0 OR d.releaseYear<=:hi)
+        AND (:favorite=0 OR t.id IN (SELECT trackId FROM favorites))
+        AND (:minPlays=0 OR h.plays>=:minPlays)
+        AND (:since=0 OR h.latest>=:since)
+"""
+
 @Dao
 internal abstract class FeatureDao {
     @Query("SELECT count(*) FROM tracks WHERE id NOT LIKE 'plugin:%'") abstract suspend fun localCount(): Int
@@ -121,9 +146,21 @@ internal abstract class FeatureDao {
     abstract suspend fun flagIdentical(token: Long)
     @Query("""UPDATE health_cache SET flags=flags || 'similar|' WHERE scan=:token AND matchKey!='' AND duration>0
         AND EXISTS (SELECT 1 FROM health_cache other WHERE other.matchKey=health_cache.matchKey
-            AND other.scan=:token AND other.duration BETWEEN health_cache.duration-2500 AND health_cache.duration+2500
+            AND other.scan=:token AND other.duration>0 AND other.duration BETWEEN health_cache.duration-2500 AND health_cache.duration+2500
             AND other.trackId!=health_cache.trackId AND (other.digest='' OR other.digest!=health_cache.digest))""")
     abstract suspend fun flagSimilar(token: Long)
+    @Query("""SELECT t.* FROM health_cache h JOIN tracks t ON t.id=h.trackId
+        WHERE h.scan=:token AND h.digest=:digest AND h.digest!='' AND h.trackId!=:id
+        ORDER BY h.trackId LIMIT :limit OFFSET :offset""")
+    abstract suspend fun exactCopies(token: Long, id: String, digest: String, limit: Int, offset: Int): List<Track>
+
+    @Query("""SELECT t.* FROM health_cache h JOIN tracks t ON t.id=h.trackId
+        WHERE h.scan=:token AND h.matchKey=:key AND h.matchKey!='' AND h.trackId!=:id AND h.duration>0
+        AND h.duration BETWEEN :duration-2500 AND :duration+2500 AND (h.digest='' OR h.digest!=:digest)
+        ORDER BY h.duration, h.trackId LIMIT :limit OFFSET :offset""")
+    abstract suspend fun alternateEditions(token: Long, id: String, key: String, duration: Long, digest: String,
+        limit: Int, offset: Int): List<Track>
+
     @Query("SELECT * FROM scan_state WHERE slot=1") abstract suspend fun scan(): ScanState?
     @Query("SELECT * FROM scan_state WHERE slot=1") abstract fun observeScan(): Flow<ScanState?>
     @Upsert abstract suspend fun saveScan(row: ScanState)
@@ -163,30 +200,12 @@ internal abstract class FeatureDao {
     @Query("DELETE FROM library_tasks") abstract suspend fun clearTasks()
     @Query("DELETE FROM task_steps") abstract suspend fun clearSteps()
 
-    @Query("""WITH history AS (
-        SELECT mediaId, SUM(plays) AS plays, MAX(day) AS latest FROM listening_days
-        WHERE (:minPlays>0 OR :since>0) AND day <= :today AND elapsed>0 GROUP BY mediaId
-    )
-    SELECT t.id FROM tracks t
-    LEFT JOIN recording_details d ON t.id=d.trackId
-    LEFT JOIN track_languages l ON t.id=l.trackId
-    LEFT JOIN history h ON t.id=h.mediaId
-    WHERE t.available=1 AND t.id NOT LIKE 'plugin:%'
-        AND (:query='' OR t.searchKey LIKE :query ESCAPE '\' OR t.title LIKE :query ESCAPE '\'
-            OR t.album LIKE :query ESCAPE '\' OR t.artist LIKE :query ESCAPE '\')
-        AND (:artist='' OR t.artist LIKE :artist ESCAPE '\'
-            OR EXISTS (SELECT 1 FROM info_links il JOIN info_entities i ON i.uid=il.uid
-                WHERE il.kind='ARTIST' AND il.trackId=t.id AND i.aliases LIKE :artist ESCAPE '\'))
-        AND (:language='' OR :language IN (l.titleTag,l.extraTag,l.lyricTag,l.subTag)
-            OR (:language='zh' AND ('zh-Hans' IN (l.titleTag,l.extraTag,l.lyricTag,l.subTag)
-                OR 'zh-Hant' IN (l.titleTag,l.extraTag,l.lyricTag,l.subTag))))
-        AND (:lo=0 OR d.releaseYear>=:lo) AND (:hi=0 OR d.releaseYear<=:hi)
-        AND (:favorite=0 OR t.id IN (SELECT trackId FROM favorites))
-        AND (:minPlays=0 OR h.plays>=:minPlays)
-        AND (:since=0 OR h.latest>=:since)
-        ORDER BY t.titleSort,t.id""")
+    @Query(SMART_HISTORY + "SELECT t.id " + SMART_FILTER + "ORDER BY t.titleSort,t.id")
     abstract suspend fun matches(query: String, artist: String, language: String, lo: Int, hi: Int,
         favorite: Boolean, minPlays: Int, since: Long, today: Long): List<String>
+    @Query(SMART_HISTORY + "SELECT count(*) " + SMART_FILTER)
+    abstract suspend fun matchCount(query: String, artist: String, language: String, lo: Int, hi: Int,
+        favorite: Boolean, minPlays: Int, since: Long, today: Long): Int
 
     @Query("""WITH history AS (
         SELECT mediaId, SUM(plays) AS plays, MAX(day) AS latest FROM listening_days

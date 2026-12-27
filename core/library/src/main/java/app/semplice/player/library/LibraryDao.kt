@@ -51,11 +51,33 @@ private const val PLAYLIST_FROM = """
         OR EXISTS (SELECT 1 FROM info_links l JOIN info_entities i ON i.uid=l.uid
             WHERE l.trackId=t.id AND i.aliases LIKE :pattern ESCAPE '\'))
 """
-private const val PLAYLIST_SQL = "SELECT t.* " + PLAYLIST_FROM + """
+private const val PLAYLIST_ORDER = """
     ORDER BY COALESCE(r.pinned, 0) DESC,
         CASE WHEN :sort = 'CUSTOM' AND r.position IS NULL THEN 1 ELSE 0 END,
         CASE WHEN :sort = 'CUSTOM' THEN COALESCE(r.position, e.position) END,
         t.titleSort, t.id
+"""
+
+private const val PLAYLIST_SQL = "SELECT t.* " + PLAYLIST_FROM + PLAYLIST_ORDER
+private const val ID_PAGE = " LIMIT :limit OFFSET :offset"
+
+// Use exactly the same tie breakers as the full-library index, including the final ID.
+// A missing or unavailable target returns null rather than the first position.
+private const val RANK_TITLE = """
+    SELECT (SELECT count(*) FROM tracks t WHERE t.available=1
+        AND (t.titleSort,t.id)<(a.titleSort,a.id))
+    FROM tracks a WHERE a.id=:id AND a.available=1
+"""
+private const val RANK_ARTIST = """
+    SELECT (SELECT count(*) FROM tracks t WHERE t.available=1
+        AND (t.artistSort,t.titleSort,t.id)<(a.artistSort,a.titleSort,a.id))
+    FROM tracks a WHERE a.id=:id AND a.available=1
+"""
+private const val RANK_RECENT = """
+    SELECT (SELECT count(*) FROM tracks t WHERE t.available=1 AND t.dateAdded>a.dateAdded) +
+        (SELECT count(*) FROM tracks t WHERE t.available=1 AND t.dateAdded=a.dateAdded
+        AND (t.titleSort,t.id)<(a.titleSort,a.id))
+    FROM tracks a WHERE a.id=:id AND a.available=1
 """
 
 // Pinned items form a prefix. Count them for offsets, without assigning them a letter.
@@ -66,6 +88,10 @@ private const val COLLECTION_BUCKETS = """
 
 @Dao
 interface LibraryDao {
+    @Query(RANK_TITLE) suspend fun titleRank(id: String): Int?
+    @Query(RANK_ARTIST) suspend fun artistRank(id: String): Int?
+    @Query(RANK_RECENT) suspend fun recentRank(id: String): Int?
+
     @Query("SELECT * FROM tracks WHERE id > :after ORDER BY id LIMIT 256")
     suspend fun indexPage(after: String): List<Track>
     @Query("SELECT * FROM folder_audio WHERE trackId IN (:ids)")
@@ -111,22 +137,22 @@ interface LibraryDao {
     fun indexedTitle(): PagingSource<Int, Track>
     @Query("SELECT * " + INDEXED_TITLE)
     suspend fun titleQueue(): List<Track>
-    @Query("SELECT id " + INDEXED_TITLE)
-    suspend fun titleIds(): List<String>
+    @Query("SELECT id " + INDEXED_TITLE + ID_PAGE)
+    suspend fun titleIds(limit: Int = -1, offset: Int = 0): List<String>
 
     @Query("SELECT * " + INDEXED_ARTIST)
     fun indexedArtist(): PagingSource<Int, Track>
     @Query("SELECT * " + INDEXED_ARTIST)
     suspend fun artistQueue(): List<Track>
-    @Query("SELECT id " + INDEXED_ARTIST)
-    suspend fun artistIds(): List<String>
+    @Query("SELECT id " + INDEXED_ARTIST + ID_PAGE)
+    suspend fun artistIds(limit: Int = -1, offset: Int = 0): List<String>
 
     @Query("SELECT * " + INDEXED_RECENT)
     fun indexedRecent(): PagingSource<Int, Track>
     @Query("SELECT * " + INDEXED_RECENT)
     suspend fun recentQueue(): List<Track>
-    @Query("SELECT id " + INDEXED_RECENT)
-    suspend fun recentIds(): List<String>
+    @Query("SELECT id " + INDEXED_RECENT + ID_PAGE)
+    suspend fun recentIds(limit: Int = -1, offset: Int = 0): List<String>
 
     @Query("""SELECT substr(titleSort, 1, 1) AS bucket, COUNT(*) AS count FROM tracks
         WHERE available = 1 GROUP BY bucket ORDER BY bucket""")
@@ -144,9 +170,10 @@ interface LibraryDao {
     suspend fun languageQueue(kind: String, key: String, pattern: String, sort: String, scope: String,
         titles: String, mains: String, subs: String): List<Track>
 
-    @Query("SELECT id FROM (" + LANGUAGE_SQL + ")")
+    @Query("SELECT tracks.id " + TRACKS_FROM + BY_LANGUAGE + TRACK_ORDER + ID_PAGE)
     suspend fun languageOrder(kind: String, key: String, pattern: String, sort: String, scope: String,
-        titles: String, mains: String, subs: String): List<String>
+        titles: String, mains: String, subs: String,
+        limit: Int = -1, offset: Int = 0): List<String>
 
     @Query("SELECT COUNT(*) " + TRACKS_FROM + BY_LANGUAGE)
     fun languageCount(kind: String, key: String, pattern: String, scope: String,
@@ -161,11 +188,13 @@ interface LibraryDao {
     @Query(TRACKS_SQL)
     suspend fun tracksForQueue(kind: String, key: String, pattern: String, sort: String, scope: String): List<Track>
 
-    @Query("SELECT id FROM (" + TRACKS_SQL + ")")
-    suspend fun orderedIds(kind: String, key: String, pattern: String, sort: String, scope: String): List<String>
+    @Query("SELECT tracks.id " + TRACKS_FROM + TRACK_ORDER + ID_PAGE)
+    suspend fun orderedIds(kind: String, key: String, pattern: String, sort: String, scope: String,
+        limit: Int = -1, offset: Int = 0): List<String>
 
-    @Query("SELECT id FROM (" + PLAYLIST_SQL + ")")
-    suspend fun playlistOrder(playlistId: Long, sort: String, scope: String, pattern: String): List<String>
+    @Query("SELECT t.id " + PLAYLIST_FROM + PLAYLIST_ORDER + ID_PAGE)
+    suspend fun playlistOrder(playlistId: Long, sort: String, scope: String, pattern: String,
+        limit: Int = -1, offset: Int = 0): List<String>
     @Query("SELECT COUNT(*) " + PLAYLIST_FROM)
     fun playlistMatches(playlistId: Long, pattern: String, scope: String): Flow<Int>
 

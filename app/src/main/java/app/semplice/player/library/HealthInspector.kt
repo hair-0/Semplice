@@ -9,6 +9,7 @@ import androidx.core.net.toUri
 import app.semplice.player.data.HealthRow
 import app.semplice.player.data.RecordingDetails
 import app.semplice.player.data.ScanState
+import app.semplice.player.playback.LyricFolderIndex
 import app.semplice.player.playback.LyricsStore
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -42,11 +43,13 @@ internal class HealthInspector(
     private val lyrics: LyricsStore,
     private val documentFor: suspend (String) -> Uri?,
 ) {
+    fun newScanIndex() = lyrics.newScanIndex()
+
     fun volumes(): Set<String>? = try { MediaStore.getExternalVolumeNames(app) } catch (_: RuntimeException) { null }
 
     suspend fun read(
         track: Track, details: RecordingDetails?, cached: HealthRow?, scan: ScanState,
-        hash: Boolean, volumes: Set<String>?, allowed: () -> Boolean,
+        hash: Boolean, volumes: Set<String>?, index: LyricFolderIndex, allowed: () -> Boolean,
     ): HealthRow {
         val blank = HealthRow(track.id, "", "|", "", "", track.durationMs, "", scan.token)
         if (volumes != null && !track.volume.isNullOrBlank() && track.volume !in volumes &&
@@ -59,13 +62,18 @@ internal class HealthInspector(
                 it.statSize to stat?.let { info -> listOf(info.st_ino, info.st_mtime, info.st_ctime) }
             }
             if (size >= 0 && track.size > 0 && size != track.size) return blank.copy(flags = "|unindexed|")
-            val stamp = listOf(track.hashCode(), size, changed, covers.localStamp(track.id), lyrics.localStamp(track.id),
+            if (!allowed()) throw CancellationException()
+            val doc = documentFor(track.id)
+            if (!allowed()) throw CancellationException()
+            val companion = lyrics.companionForScan(track.id, doc, index, allowed)
+            if (!allowed()) throw CancellationException()
+            val stamp = listOf(track.hashCode(), size, changed, covers.localStamp(track.id), lyrics.localStamp(track.id), companion,
                 details?.releaseYear, details?.trackNumber, hash).joinToString(":")
             if (!scan.force && cached?.reusable(stamp, hash) == true) {
                 // Group membership is recomputed at the end of every scan.
                 cached.copy(scan = scan.token, flags = cached.flags.replace("|same|", "|").replace("|similar|", "|"))
             } else {
-                inspect(track, uri, blank.copy(stamp = stamp), hash, details?.releaseYear, details?.trackNumber, allowed)
+                inspect(track, uri, blank.copy(stamp = stamp), hash, details, doc, companion, allowed)
             }
         } catch (e: CancellationException) { throw e }
         catch (_: SecurityException) { blank.copy(flags = "|access|") }
@@ -75,16 +83,14 @@ internal class HealthInspector(
         } catch (_: Exception) { blank.copy(flags = "|unreadable|") }
     }
 
-    private suspend fun inspect(track: Track, uri: Uri, row: HealthRow, hash: Boolean, year: Int?, number: Int?,
-                                allowed: () -> Boolean): HealthRow {
+    private suspend fun inspect(track: Track, uri: Uri, row: HealthRow, hash: Boolean, details: RecordingDetails?,
+                                doc: Uri?, companion: Boolean?, allowed: () -> Boolean): HealthRow {
         val warnings = linkedSetOf<String>()
         if (!track.available) warnings += "unindexed"
         if (missingMetadata(track)) warnings += "metadata"
         if (covers.load(track, 96) == null) warnings += "cover"
         if (!allowed()) throw CancellationException()
-        val doc = documentFor(track.id)
-        if (!allowed()) throw CancellationException()
-        if (lyrics.load(track.id, doc).lines.isEmpty()) warnings += "lyrics"
+        if (!lyrics.hasLyricsForScan(track.id, doc, companion)) warnings += "lyrics"
         val tags = MediaMetadataRetriever()
         var quality = ""
         try {
@@ -94,8 +100,8 @@ internal class HealthInspector(
             val rate = if (android.os.Build.VERSION.SDK_INT >= 31)
                 tag(MediaMetadataRetriever.METADATA_KEY_SAMPLERATE).toIntOrNull() else null
             quality = listOfNotNull(bitrate?.let { "$it kbps" }, rate?.let { "$it Hz" }).joinToString(" · ")
-            if (year == null && tag(MediaMetadataRetriever.METADATA_KEY_YEAR).isEmpty()) warnings += "year"
-            if (number == null && tag(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER).isEmpty()) warnings += "number"
+            if (details?.releaseYear == null && tag(MediaMetadataRetriever.METADATA_KEY_YEAR).isEmpty()) warnings += "year"
+            if (details?.trackNumber == null && tag(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER).isEmpty()) warnings += "number"
             val fields = listOf(track.title to tag(MediaMetadataRetriever.METADATA_KEY_TITLE),
                 track.artist to tag(MediaMetadataRetriever.METADATA_KEY_ARTIST),
                 track.album to tag(MediaMetadataRetriever.METADATA_KEY_ALBUM))
