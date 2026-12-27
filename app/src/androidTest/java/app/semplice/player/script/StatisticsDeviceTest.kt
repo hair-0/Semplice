@@ -40,6 +40,31 @@ class StatisticsDeviceTest {
             assertEquals(5101L, music.getValue("total").jsonObject.num("plays"))
             assertEquals(50, music.array("rows").size)
             assertEquals(5101L, music.array("calendar").last().jsonObject.num("plays"))
+            assertEquals(5096.0, music["other"]!!.jsonPrimitive.double, 0.0)
+            suspend fun page(offset: Int, metric: String = "plays", mode: String = "title") = statisticsSummary(db,
+                buildJsonObject {
+                    put("kind", "listening"); put("mode", mode); put("metric", metric)
+                    put("days", 7); put("offset", offset)
+                }, zone, today)
+            fun ids(report: JsonObject) = report.array("rows").map { it.jsonObject.str("id") }
+            val all = (0..5100).map { "track" + it }.sorted()
+            assertEquals(all.take(50), ids(music))
+            val next = page(50)
+            assertEquals(all.subList(50, 100), ids(next))
+            assertEquals(music["shares"], next["shares"])
+            assertEquals(music["other"], next["other"])
+            assertTrue(next.getValue("more").jsonPrimitive.boolean)
+            val end = page(5100)
+            assertEquals(all.takeLast(1), ids(end))
+            assertFalse(end.getValue("more").jsonPrimitive.boolean)
+            val dates = page(0, mode = "date")
+            assertEquals(7, dates.array("rows").size)
+            assertEquals(1, dates.array("shares").size)
+            assertEquals(0.0, dates["other"]!!.jsonPrimitive.double, 0.0)
+            // Ranking by plays must sort the complete set before the SQL page limit.
+            db.listening().save(ListeningDay("round5100", today.toEpochDay(), "track5100", "New", "artist", "album", 123, 5))
+            assertEquals("track5100", ids(page(0)).first())
+            assertFalse(ids(page(0, "durationMs")).contains("track5100"))
             val day = run("ai", "model", "calls", 1).getValue("total").jsonObject
             assertEquals(5101L, day.num("calls"))
             assertEquals(0L, day.num("unknown"))

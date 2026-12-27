@@ -48,6 +48,40 @@ def indexed_pages(db, size):
         print(f"{size:>6} {order:6} rank  median {median(timings):6.2f} ms, 1 row")
 
 
+def listening_pages(db, size):
+    """Exercise the actual Room ranking SQL, including names retained after a track disappears."""
+    source = (ROOT / "src/main/java/app/semplice/player/data/Listening.kt").read_text()
+    query = re.search(r'@Query\("""(WITH totals AS \(.*?)"""\)\s+fun rankings\(', source, re.S)[1]
+
+    with db:
+        db.execute("""WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i+1 < :rows)
+            INSERT INTO listening_days(roundId, day, mediaId, title, artist, album, elapsed, plays)
+            SELECT 'round'||i, (i*97)%365, ''||(i%:size), 'Past '||i, 'Artist', 'Album', 10000+i, i%7
+            FROM n""", {"rows": 3 * size, "size": size})
+        db.execute("UPDATE tracks SET available=0 WHERE CAST(id AS INTEGER)%5=0")
+
+    # A separate reference rollup includes the full set but does not use the paged Room query.
+    for label, first, by_plays in (("week", 358, True), ("all", 0, False)):
+        reference = db.execute("""SELECT mediaId, SUM(elapsed), SUM(plays) FROM listening_days
+            WHERE day BETWEEN ? AND 364 GROUP BY mediaId""", (first,)).fetchall()
+        def expected(row):
+            media_id, duration, plays = row
+            i = int(media_id)
+            latest = max(range(i, 3 * size, size), key=lambda n: ((n * 97) % 365, n))
+            title = f"Song {i:06}" if i % 5 else f"Past {latest}"
+            return title, duration, plays, media_id, media_id
+        rows = sorted(map(expected, reference), key=lambda r: (-r[2 if by_plays else 1], r[0], r[4]))
+        for offset in (0, len(rows) - 10):
+            params = dict(since=first, through=364, groupBy="title", plays=by_plays, pageSize=51, pageOffset=offset)
+            plan = [r[3] for r in db.execute("EXPLAIN QUERY PLAN " + query, params)]
+            assert any("index_listening_days_mediaId_day" in r and "SEARCH" in r for r in plan), plan
+            start = perf_counter()
+            page = db.execute(query, params).fetchall()
+            ms = (perf_counter() - start) * 1000
+            assert page == rows[offset:offset + 51], (label, offset, page[:1], rows[offset:offset + 1])
+            print(f"{3 * size:>6} listens {label:<4} offset {offset:>5} {ms:6.1f} ms, {len(page)} rows")
+
+
 def exercise(size):
     db = sqlite3.connect(":memory:")
     for entity in json.loads(SCHEMA.read_text())["database"]["entities"]:
@@ -91,6 +125,7 @@ def exercise(size):
         ids.update(row[0] for row in batch)
         cursor = batch[-1][0]
     assert ids == set(map(str, range(size)))
+    listening_pages(db, size)
     db.close()
 
 

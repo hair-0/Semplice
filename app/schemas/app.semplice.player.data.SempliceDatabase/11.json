@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 11,
-    "identityHash": "e9700defed260df43f370d3d4032471f",
+    "identityHash": "afa6ca963f5ddc32cb2967feb83064bd",
     "entities": [
       {
         "tableName": "ai_usage",
@@ -2233,13 +2233,23 @@
             ],
             "orders": [],
             "createSql": "CREATE INDEX IF NOT EXISTS `index_listening_days_day` ON `${TABLE_NAME}` (`day`)"
+          },
+          {
+            "name": "index_listening_days_mediaId_day",
+            "unique": false,
+            "columnNames": [
+              "mediaId",
+              "day"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_listening_days_mediaId_day` ON `${TABLE_NAME}` (`mediaId`, `day`)"
           }
         ]
       }
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'e9700defed260df43f370d3d4032471f')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'afa6ca963f5ddc32cb2967feb83064bd')"
     ]
   }
 }

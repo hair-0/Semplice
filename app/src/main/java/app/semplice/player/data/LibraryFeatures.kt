@@ -68,6 +68,7 @@ internal data class ListeningHour(
 
 internal val LibraryFeaturesMigration = object : Migration(10, 11) {
     override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE INDEX index_listening_days_mediaId_day ON listening_days(mediaId, day)")
         db.execSQL("""CREATE INDEX index_tracks_available_dateAdded_titleSort_id
             ON tracks(available ASC, dateAdded DESC, titleSort ASC, id ASC)""")
         db.execSQL("""CREATE TABLE health_cache (trackId TEXT NOT NULL, stamp TEXT NOT NULL, flags TEXT NOT NULL,

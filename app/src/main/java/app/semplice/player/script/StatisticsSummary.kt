@@ -54,6 +54,10 @@ internal data class StatBucket(
 
 private data class Group(val label: String, val bucket: StatBucket, val id: String? = null)
 
+private const val PAGE_ROWS = 50
+private const val SHARE_ROWS = 5
+private data class RankingPage(val rows: List<Group>, val shares: List<Group>, val other: Double, val more: Boolean)
+
 internal fun timeSeries(data: Map<LocalDate, StatBucket>, first: LocalDate, today: LocalDate,
                         monthly: Boolean, trimLeading: Boolean = true): JsonArray {
     val start = if (monthly && trimLeading) data.keys.minOrNull()?.coerceAtLeast(first) ?: today else first
@@ -118,9 +122,15 @@ internal suspend fun statisticsSummary(db: SempliceDatabase, input: JsonObject,
             tracks = dao.trackCount(first.toEpochDay(), through)
             // The trend tab uses artist shares and lists its dates separately.
             val by = if (mode == "date") "artist" else mode
-            dao.rankings(first.toEpochDay(), by, through).first().map {
-                Group(it.label, StatBucket(it.elapsed, it.plays.toLong()), it.sampleTrackId.takeIf { mode == "title" })
-            }
+            suspend fun ranked(limit: Int, start: Int) = dao.rankings(first.toEpochDay(), by, through,
+                plays = metric == "plays", pageSize = limit, pageOffset = start).first().map {
+                    Group(it.label, StatBucket(it.elapsed, it.plays.toLong()), it.sampleTrackId.takeIf { mode == "title" })
+                }
+            val page = if (mode == "date") emptyList() else ranked(PAGE_ROWS + 1, offset)
+            // Shares always refer to the full period, even when looking at a later page.
+            val shares = if (mode == "date" || offset != 0) ranked(SHARE_ROWS, 0) else page.take(SHARE_ROWS)
+            val other = (total.value(metric) - shares.sumOf { it.bucket.value(metric) }).coerceAtLeast(0.0)
+            RankingPage(page.take(PAGE_ROWS), shares, other, page.size > PAGE_ROWS)
         } else {
             val start = since.atStartOfDay(zone).toInstant().toEpochMilli()
             val end = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
@@ -152,9 +162,12 @@ internal suspend fun statisticsSummary(db: SempliceDatabase, input: JsonObject,
                 cursor = page.last().at
                 last = page.last().id
             }
-            grouped.map { Group(it.key, it.value) }
+            val sorted = grouped.map { Group(it.key, it.value) }
+                .sortedWith(compareByDescending<Group> { it.bucket.value(metric) }.thenBy { it.label })
+            RankingPage(sorted.drop(offset).take(PAGE_ROWS), sorted.take(SHARE_ROWS),
+                sorted.asSequence().drop(SHARE_ROWS).sumOf { it.bucket.value(metric) }, offset + PAGE_ROWS < sorted.size)
         }
-    }.sortedWith(compareByDescending<Group> { it.bucket.value(metric) }.thenBy { it.label })
+    }
     val timeline = timeSeries(daily, first, lastDay, period.monthly, trimLeading = period.previous == null)
     fun comparison(range: ClosedRange<LocalDate>) = buildJsonObject {
         val bucket = StatBucket()
@@ -171,7 +184,7 @@ internal suspend fun statisticsSummary(db: SempliceDatabase, input: JsonObject,
         longest = maxOf(streak, longest)
         prev = day
     }
-    val rows = if (mode == "date") timeline.reversed() else groups.drop(offset).take(50).map {
+    val rows = if (mode == "date") timeline.asReversed().drop(offset).take(PAGE_ROWS) else groups.rows.map {
         it.bucket.json(it.label, it.id)
     }
     return buildJsonObject {
@@ -194,9 +207,9 @@ internal suspend fun statisticsSummary(db: SempliceDatabase, input: JsonObject,
         put("tracks", tracks)
         put("timeline", timeline)
         put("calendar", timeSeries(daily, heatStart, today, false))
-        put("rows", JsonArray(if (mode == "date") rows.drop(offset).take(50) else rows))
-        put("more", offset + 50 < if (mode == "date") timeline.size else groups.size)
-        put("shares", JsonArray(groups.take(5).map { it.bucket.json(it.label) }))
-        put("other", groups.asSequence().drop(5).sumOf { it.bucket.value(metric) })
+        put("rows", JsonArray(rows))
+        put("more", if (mode == "date") offset + PAGE_ROWS < timeline.size else groups.more)
+        put("shares", JsonArray(groups.shares.map { it.bucket.json(it.label) }))
+        put("other", groups.other)
     }
 }
