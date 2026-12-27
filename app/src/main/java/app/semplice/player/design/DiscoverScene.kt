@@ -1,10 +1,5 @@
 package app.semplice.player.design
 
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
@@ -18,8 +13,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.paging.compose.collectAsLazyPagingItems
-import androidx.paging.compose.itemKey
 import app.semplice.player.MainViewModel
 import app.semplice.player.R
 import app.semplice.player.script.PluginGroup
@@ -27,14 +20,6 @@ import app.semplice.player.script.matchesPlugin
 import app.semplice.player.script.inGroup
 import app.semplice.player.data.DiscoverModule
 import app.semplice.player.design.ScriptText as Text
-import app.semplice.player.library.TrackSelection
-import app.semplice.player.playback.NowPlaying
-import app.semplice.player.plugins.LyricMatch
-import app.semplice.player.plugins.LyricSource
-import app.semplice.player.plugins.LyricVersions
-import app.semplice.player.plugins.LyricsRateLimit
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 
 internal val DiscoverModule.label get() = when (this) {
     DiscoverModule.YOUTUBE -> R.string.youtube_name
@@ -57,6 +42,7 @@ internal val DiscoverModule.icon get() = when (this) {
     DiscoverModule.INFO -> Glyph.ArchiveMusic
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DiscoverScene(model: MainViewModel, bottom: Dp, open: (String) -> Unit, downloads: () -> Unit, plugins: () -> Unit) {
     val t = labels()
@@ -158,20 +144,25 @@ internal fun DiscoverScene(model: MainViewModel, bottom: Dp, open: (String) -> U
             val p=byId.getValue(id)
             Row(Modifier.fillMaxWidth().padding(bottom=10.dp).glassCard().clickable {
                 if(p.enabled) open(id) else plugins()
-            }.testTag("discover-"+id).padding(15.dp),verticalAlignment=Alignment.CenterVertically) {
+            }.testTag("discover-"+id).padding(horizontal = 15.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 PluginIcon(model,p)
                 Column(Modifier.weight(1f).padding(horizontal=12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (p.pinned) {
-                            GlyphIcon(Glyph.Pin, size = 16.dp)
-                            Spacer(Modifier.width(5.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.align(Alignment.CenterVertically), verticalAlignment = Alignment.CenterVertically) {
+                            if (p.pinned) {
+                                GlyphIcon(Glyph.Pin, size = 16.dp)
+                                Spacer(Modifier.width(5.dp))
+                            }
+                            Text(t.title(p.manifest), style = MaterialTheme.typography.subtitle1)
                         }
-                        Text(t.title(p.manifest),style=MaterialTheme.typography.subtitle1)
+                        if (p.enabled && p.pendingReview) Text(
+                            t("待确认权限", "Review access"), Modifier.align(Alignment.CenterVertically)
+                                .testTag("discover-pending-$id"),
+                            color = MaterialTheme.colors.primary, style = MaterialTheme.typography.caption,
+                        )
                     }
                     Text(if(p.enabled) t.detail(p.manifest) else stringResource(R.string.zeta_off),
                         color=supportingColor(),style=MaterialTheme.typography.body2)
-                    if (p.enabled && p.pendingReview) Text(t("首次使用前需确认权限","Review access before first use"),
-                        color=MaterialTheme.colors.primary,style=MaterialTheme.typography.caption)
                 }
                 GlyphIcon(Glyph.Forward,size=16.dp)
             }

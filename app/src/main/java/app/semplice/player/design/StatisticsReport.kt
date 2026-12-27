@@ -36,12 +36,23 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 
+/** Validate the signed script response before a date picker is composed. */
+internal fun JsonObject.validReportRange(): Boolean = runCatching {
+    val start = LocalDate.parse(str("from"))
+    val end = LocalDate.parse(str("to"))
+    val today = LocalDate.parse(str("today"))
+    this["params"] is JsonObject && start.toEpochDay() >= 0 && start <= end && end <= today && today.year <= 9999
+}.getOrDefault(false)
+
 internal fun reportDetails(page: JsonObject, label: String): JsonObject? = runCatching {
     val report = page.getValue("report").jsonObject
     val today = LocalDate.parse(report.str("today"))
     val month = if (label.length == 7) YearMonth.parse(label) else null
-    val first = month?.atDay(1) ?: LocalDate.parse(label)
-    val end = minOf(month?.atEndOfMonth() ?: first, today)
+    // Timeline months may be partial. Date cells also come from the independent annual calendar.
+    val first = if (month == null) LocalDate.parse(label)
+        else maxOf(month.atDay(1), LocalDate.parse(report.str("from")))
+    val end = if (month == null) minOf(first, today)
+        else minOf(month.atEndOfMonth(), today, LocalDate.parse(report.str("to")))
     require(first <= end && first.toEpochDay() >= 0)
     reportDates(report.getValue("details").jsonObject, first, end)
 }.getOrNull()
@@ -59,8 +70,8 @@ internal fun ReportPeriodDialog(report: JsonObject, dismiss: () -> Unit, apply: 
     val t = labels()
     val context = LocalContext.current
     val last = remember(report) { LocalDate.parse(report.str("today")) }
-    var from by remember(report) { mutableStateOf(LocalDate.parse(report.str("from"))) }
     var to by remember(report) { mutableStateOf(LocalDate.parse(report.str("to"))) }
+    var from by remember(report) { mutableStateOf(maxOf(LocalDate.parse(report.str("from")), to.minusDays(365))) }
     var target by remember { mutableIntStateOf(0) }
     if (target != 0) DisposableEffect(target) {
         val first = target == 1
@@ -77,7 +88,7 @@ internal fun ReportPeriodDialog(report: JsonObject, dismiss: () -> Unit, apply: 
     }
     val valid = ChronoUnit.DAYS.between(from, to) in 0..365
     GlassAlert(dismiss, title = { ScriptText(t("自选日期", "Date range")) }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).testTag("report-period"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             PillAction({ target = 1 }) { ScriptText(t("起始  ", "From  ") + from) }
             PillAction({ target = 2 }) { ScriptText(t("结束  ", "To  ") + to) }
             if (!valid) ScriptText(t("结束日不能早于起始日，最多选择 366 天。", "Choose 1 to 366 days in chronological order."),
@@ -95,8 +106,9 @@ internal fun statisticsCard(context: Context, page: JsonObject): Bitmap {
     val report = page.getValue("report").jsonObject
     val chart = page.array("charts").first().jsonObject
     val points = chartPoints(chart)
-    val metrics = page.array("metrics").filterIsInstance<JsonObject>().take(6)
-    val image = createBitmap(1080, 1320)
+    val metrics = page.array("metrics").filterIsInstance<JsonObject>().take(8)
+    val extra = if (metrics.size > 6) 152 else 0
+    val image = createBitmap(1080, 1320 + extra)
     val canvas = Canvas(image)
     val bg = Paint().apply {
         shader = LinearGradient(0f, 0f, 1080f, 1320f, 0xff112942.toInt(), 0xff153935.toInt(), Shader.TileMode.CLAMP)
@@ -122,6 +134,7 @@ internal fun statisticsCard(context: Context, page: JsonObject): Bitmap {
         text(value.str("label"), x + 26f, y + 43f, 26f, muted, 400f)
         text(value.str("value"), x + 26f, y + 98f, 42f, ink, 400f, Typeface.DEFAULT_BOLD)
     }
+    canvas.translate(0f, extra.toFloat())
     text(chart.str("title"), 72f, 882f, 36f, ink, 922f, Typeface.DEFAULT_BOLD)
     val groups = points.chunked((points.size + 47).coerceAtLeast(48) / 48)
     val series = groups.map { bucket -> bucket.sumOf { it.value } / bucket.size }
@@ -154,7 +167,7 @@ internal fun ShareStatistics(page: JsonObject, dismiss: () -> Unit) {
     GlassAlert(dismiss, title = { ScriptText(t("分享预览", "Share preview")) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             preview?.let { Image(it.asImageBitmap(), t("统计卡片", "Statistics card"),
-                Modifier.fillMaxWidth().aspectRatio(1080f / 1320f).testTag("report-preview")) }
+                Modifier.fillMaxWidth().aspectRatio(it.width.toFloat() / it.height).testTag("report-preview")) }
             if (failed) ScriptText(stringResource(R.string.action_failed), color = MaterialTheme.colors.error)
         }
     }, confirmButton = {

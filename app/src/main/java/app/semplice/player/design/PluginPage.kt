@@ -40,7 +40,8 @@ private data class Approval(val title:String,val body:String,val picture:ByteArr
 @Composable
 internal fun PluginPage(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,back:()->Unit,
     downloads:(()->Unit)?=null,initialId:String?=null,initialMethod:String="home",initialQuery:String="",
-    task:String="",initialSelection:Set<String> = emptySet(),initialData:JsonObject=buildJsonObject {}) {
+    task:String="",initialSelection:Set<String> = emptySet(),initialData:JsonObject=buildJsonObject {},
+    onFolders:(()->Unit)?=null) {
     val t = labels()
     if (plugin.pendingReview) {
         key(plugin.digest) {
@@ -69,14 +70,15 @@ internal fun PluginPage(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,bac
                     }
                 }
             }
-        } else PluginContent(plugin,model,bottom,back,downloads,initialId,initialMethod,initialQuery,task,initialSelection,initialData)
+        } else PluginContent(plugin,model,bottom,back,downloads,initialId,initialMethod,initialQuery,task,initialSelection,initialData,onFolders)
     }
 }
 
 @Composable
 private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,back:()->Unit,
     downloads:(()->Unit)?=null,initialId:String?=null,initialMethod:String="home",initialQuery:String="",
-    task:String="",initialSelection:Set<String> = emptySet(),initialData:JsonObject=buildJsonObject {}) {
+    task:String="",initialSelection:Set<String> = emptySet(),initialData:JsonObject=buildJsonObject {},
+    onFolders:(()->Unit)?=null) {
     val t=labels()
     val m=plugin.manifest
     val host=model.scripts
@@ -162,7 +164,10 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
                 } else response
                 if (listOf("rows", "actions", "fields", "query", "toolbar", "charts", "metrics", "track").any { it in answer }) {
                     val replace = answer.str("replace") == "true" && page.str("replace") == "true"
-                    if (!first && !replace && !sameCategory(answer) && answer != page && page.isNotEmpty()) {
+                    if (plugin.signed && m.id == "ai-library" && method == "save" && answer.str("saved") == "true") {
+                        // Keep the user's search and scroll position. Completed edit forms are obsolete.
+                        while (stack.isNotEmpty() && "searchData" !in stack.last().page) stack.removeAt(stack.lastIndex)
+                    } else if (!first && !replace && !sameCategory(answer) && answer != page && page.isNotEmpty()) {
                         if (stack.size == 8) stack.removeAt(0)
                         stack.add(PluginHistory(page, query, fields.toMap(), list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset))
                     }
@@ -173,24 +178,20 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
             catch(e:Exception) {
                 missingGrant = (e as? MissingPluginAccess)?.grant
                 list.requestScrollToItem(0)
-                message=when(e) {
-                    is MissingPluginAccess -> t("请在「插件管理 → 权限与签名」中授权","Grant access in Plugin management → Access and signature") + " · " + t.grant(e.grant)
-                    is app.semplice.player.ai.AiFailure -> when (e.issue) {
-                        app.semplice.player.ai.AiIssue.CHANGED -> t("歌曲或封面已改变，请重新预览","Song or cover changed. Review again.")
-                        app.semplice.player.ai.AiIssue.NETWORK -> t("模型连接失败，请稍后重试","Cannot reach the model. Try again later.")
-                        app.semplice.player.ai.AiIssue.RATE_LIMIT -> t("服务繁忙，请稍后重试","Rate limit reached. Try again later.")
-                        else -> t("检查模型和密钥配置","Check the model and key")
-                    }
-                    else -> t.error(e)
-                }
+                message = t.error(e)
             } finally { working=false; partial=null }
         }
     }
     fun search() = run("search", page["searchData"] as? JsonObject ?: buildJsonObject {})
     var batchSelection by remember { mutableStateOf<Set<String>?>(null) }
     val report = (page["report"] as? JsonObject)?.takeIf {
-        plugin.signed && m.id in setOf("ai-statistics", "listening-statistics") && "statistics" in plugin.permissions
+        plugin.signed && m.id in setOf("ai-statistics", "listening-statistics") && "statistics" in plugin.permissions && it.validReportRange()
     }
+    val toolbar = remember(page, report) {
+        val all = page.array("toolbar")
+        if (report == null) all else JsonArray(all.filterNot { (it as? JsonObject)?.str("method") == "shareReport" })
+    }
+    val shareReport = report != null && toolbar.size < page.array("toolbar").size
     var dateRange by remember(report) { mutableStateOf(false) }
     var sharingReport by remember(report) { mutableStateOf(false) }
     fun viewDate(label: String) {
@@ -285,6 +286,8 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
             })
     }
     TopLine(page.str("title").take(90).ifBlank {t.title(m)},::pop) {
+        if (shareReport) GlyphButton(Glyph.Share, t("分享报告", "Share report"), { sharingReport = true },
+            Modifier.testTag("report-share"), enabled = !working)
         if ("ai" in m.permissions && page.array("toolbar").isEmpty()) GlyphButton(Glyph.Controls,t("模型设置","Model settings"),{config=true})
         if(downloads!=null && "download" in m.capabilities) GlyphButton(Glyph.DownloadManager,stringResource(R.string.download_manager),downloads)
         GlyphButton(if(working) Glyph.Close else Glyph.Reload,t("停止或刷新","Stop or refresh"), {
@@ -323,15 +326,25 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
             }
         }
         if (report != null) item {
-            ScriptText(report.str("from") + "  –  " + report.str("to"),
-                Modifier.padding(horizontal = 4.dp), color = supportingColor(), style = MaterialTheme.typography.caption)
+            SmallAction({ dateRange = true }, Modifier.testTag("report-dates"), enabled = !working) {
+                ScriptText(report.str("from") + "  –  " + report.str("to"),
+                    Modifier.weight(1f, fill = false), style = MaterialTheme.typography.body2)
+                Spacer(Modifier.width(6.dp))
+                GlyphIcon(Glyph.Down, size = 14.dp)
+            }
         }
-        if (page.array("toolbar").isNotEmpty()) item {
-            PluginActions(page.array("toolbar"), !working, ::trigger)
-        }
+        if (toolbar.isNotEmpty()) item { PluginActions(toolbar, !working, ::trigger) }
         if (message.isNotBlank()) item {
             ScriptText(message, Modifier.padding(horizontal = 4.dp, vertical = 4.dp).testTag("plugin-message"),
                 style = MaterialTheme.typography.body2)
+        }
+        // Only the signed health page may navigate here. The system picker stays in the host.
+        if (healthPage && onFolders != null && page["showFolders"] == JsonPrimitive(true)) item {
+            PillAction(onFolders, Modifier.testTag("health-folders"), enabled = !working) {
+                GlyphIcon(Glyph.Folder, size = 18.dp)
+                Spacer(Modifier.width(8.dp))
+                ScriptText(stringResource(R.string.folder_settings))
+            }
         }
         if (missingGrant?.let { it in m.permissions } == true) item {
             PillAction({ grantDialog = true }, Modifier.testTag("plugin-review-access")) {

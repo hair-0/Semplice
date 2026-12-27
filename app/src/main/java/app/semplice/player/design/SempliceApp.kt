@@ -155,7 +155,7 @@ internal fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
         var libraryCategory by rememberSaveable { mutableStateOf<app.semplice.player.library.LibraryCategory?>(null) }
         var libraryPage by rememberSaveable { mutableStateOf<LibraryPage?>(null) }
         var settingsPage by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
-        var pluginsOpenedFromSearch by rememberSaveable { mutableStateOf(false) }
+        var returnToExplore by rememberSaveable { mutableStateOf(false) }
         var detailKey by rememberSaveable { mutableStateOf("") }
         var detailTitle by rememberSaveable { mutableStateOf("") }
         var group by rememberSaveable { mutableStateOf(TrackFilter.ALL) }
@@ -207,7 +207,7 @@ internal fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
         }
         val managePlugins = {
             showPluginDestination()
-            pluginsOpenedFromSearch = true
+            returnToExplore = true
             settingsPage = SettingsPage.PLUGINS
             selectTab(Tab.Settings)
         }
@@ -236,13 +236,13 @@ internal fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                 tab == Tab.Songs && songsPage != null -> songsPage = null
                 tab == Tab.Settings && settingsPage in setOf(SettingsPage.UPDATE, SettingsPage.LICENSES, SettingsPage.LOGS) -> settingsPage = SettingsPage.ABOUT
                 tab == Tab.Settings && settingsPage == SettingsPage.AI -> settingsPage = SettingsPage.PLUGINS
-                tab == Tab.Settings && settingsPage == SettingsPage.FOLDERS -> settingsPage = SettingsPage.PERMISSIONS
+                tab == Tab.Settings && settingsPage == SettingsPage.FOLDERS && !returnToExplore -> settingsPage = SettingsPage.PERMISSIONS
                 tab == Tab.Settings && settingsPage in visualPages + listOf(SettingsPage.BACKGROUND, SettingsPage.PRESETS, SettingsPage.PIXEL, SettingsPage.DESKTOP, SettingsPage.LIST_DENSITY, SettingsPage.LYRICS_STYLE) ->
                     settingsPage = SettingsPage.THEME
                 tab == Tab.Settings && settingsPage != null -> {
-                    if (pluginsOpenedFromSearch) selectTab(Tab.Search)
+                    if (returnToExplore) selectTab(Tab.Search)
                     settingsPage = null
-                    pluginsOpenedFromSearch = false
+                    returnToExplore = false
                 }
                 tab == Tab.Library && libraryPage != null -> libraryPage = null
                 tab == Tab.Search && searchDownloads -> searchDownloads = false
@@ -356,7 +356,11 @@ internal fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                                         null -> SongsScene(model, now.song?.id, bottomSpace,
                                             onHistory = { songsPage = SongsPage.HISTORY },
                                             onDownloads = { songsPage = SongsPage.DOWNLOADS },
-                                            onFolders = { settingsPage = SettingsPage.FOLDERS; selectTab(Tab.Settings) }, locateId = locateId, onLocated = { locateId = null })
+                                            onFolders = {
+                                                returnToExplore = false
+                                                settingsPage = SettingsPage.FOLDERS
+                                                selectTab(Tab.Settings)
+                                            }, locateId = locateId, onLocated = { locateId = null })
                                     }
                                     Tab.Settings -> SettingsScene(
                                         settingsPage, model, preferences, bottomSpace,
@@ -384,7 +388,12 @@ internal fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                                         DownloadsScene(model, bottomSpace)
                                     } else when (val module = discoverPage) {
                                         null -> DiscoverScene(model, bottomSpace, { discoverPage = it }, { searchDownloads = true }, managePlugins)
-                                        else -> ExtensionPage(module, model, now, bottomSpace, onBack, managePlugins) { searchDownloads = true }
+                                        else -> ExtensionPage(module, model, now, bottomSpace, onBack, managePlugins,
+                                            onFolders = {
+                                                returnToExplore = true
+                                                settingsPage = SettingsPage.FOLDERS
+                                                selectTab(Tab.Settings)
+                                            }, downloads = { searchDownloads = true })
                                     }
                                 }
                                 }
@@ -408,7 +417,7 @@ internal fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                             }
                             if (next == Tab.Settings || tab == Tab.Settings) {
                                 settingsPage = null
-                                pluginsOpenedFromSearch = false
+                                returnToExplore = false
                             }
                             selectTab(next, animatePage)
                         },
@@ -428,7 +437,7 @@ internal fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                         !(tab == Tab.Settings && settingsPage == SettingsPage.ABOUT)) updateDetails = true
                     else {
                         settingsPage = SettingsPage.UPDATE
-                        pluginsOpenedFromSearch = false
+                        returnToExplore = false
                         selectTab(Tab.Settings, false)
                     }
                 }

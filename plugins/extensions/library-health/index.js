@@ -38,7 +38,7 @@ async function home(i) {
     status==="done"&&done<total?text(i,"曲库中有新歌曲，请运行增量检查。","New tracks in your library. Check changes to include them."):
     status==="done"&&!rows.length?text(i,"检查完成，没有发现需要处理的曲目。","No issues found."):
     text(i,"仅在本机检查。重复文件只标记，修改前需确认。","Local scan only. Duplicates are flagged. Changes need approval.");
-  return {title,metrics:summary,rows,toolbar:total||paused||running?controls:[],message:notice,healthStatus:status,replace:true};
+  return {title,metrics:summary,rows,toolbar:total||paused||running?controls:[],message:notice,healthStatus:status,showFolders:(!total&&!running)||status==="failed",replace:true};
 }
 async function show(i) {
   const {category,offset=0}=i.data;
@@ -56,7 +56,8 @@ async function show(i) {
   if (more) actions.push(action(text(i,"下一页","Next"),{category,offset:offset+50},"show"));
   const message=category==="same"||category==="similar"?text(i,"点一首歌，对照文件位置、大小和音质。不会删除或合并文件。","Tap a track to compare locations, sizes and quality. Files are never merged or removed."):
     editable?"":text(i,"请在音乐文件夹中检查存储或重新授权，然后重新扫描。","Check the music folder and permissions, then rescan.");
-  return {title:text(i,...groups[category]),rows,actions,message,healthCategory:category,healthReport:report};
+  return {title:text(i,...groups[category]),rows,actions,message,healthCategory:category,healthReport:report,
+    showFolders:["lost","offline","access","unreadable","unindexed"].includes(category)};
 }
 definePlugin({home,show,
   compareCopies:i=>({message:text(i,"更新播放器后可对照文件。","Update the player to compare files.")}),

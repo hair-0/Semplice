@@ -60,9 +60,19 @@ internal fun chartPoints(chart: JsonObject): List<ChartPoint> {
 @Composable
 internal fun PluginMetrics(items: JsonArray) {
     BoxWithConstraints(Modifier.fillMaxWidth().glassCard().padding(14.dp)) {
-        val columns = if (maxWidth < 270.dp || androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.3f) 2 else 3
-        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            items.filterIsInstance<JsonObject>().take(12).chunked(columns).forEach { group ->
+        val values = items.filterIsInstance<JsonObject>().take(12)
+        val width = maxWidth / LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val columns = when {
+            width < 182.dp -> 1
+            width < 270.dp -> 2
+            width >= 342.dp && values.size in 7..8 -> 4
+            else -> 3
+        }
+        // The listening overview starts with three totals, followed by four comparisons.
+        val groups = if (columns == 4 && values.size == 7) listOf(values.take(3), values.drop(3))
+            else values.chunked(columns)
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            groups.forEach { group ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     group.forEach { metric ->
                         Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
@@ -72,7 +82,6 @@ internal fun PluginMetrics(items: JsonArray) {
                                 fontWeight = FontWeight.SemiBold)
                         }
                     }
-                    repeat(columns - group.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }

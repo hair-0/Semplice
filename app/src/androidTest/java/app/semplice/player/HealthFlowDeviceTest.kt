@@ -33,8 +33,6 @@ class HealthFlowDeviceTest : PlayerSmokeFixture() {
         }
         fun back() = compose.onNodeWithContentDescription(context.getString(R.string.back)).performClick()
         try {
-            val songs = List(2) { fixture("qa.wav", "audio/wav") }
-            val source = instrumentation.context.assets.open("audio/qa.wav").use { it.readBytes() }
             compose.onNodeWithTag("tab-Search").performClick()
             waitForTag("discover-list")
             compose.onNodeWithTag("discover-list").performScrollToNode(hasTestTag("discover-$id"))
@@ -44,7 +42,15 @@ class HealthFlowDeviceTest : PlayerSmokeFixture() {
                 compose.onNodeWithTag("plugin-grant-$permission").performScrollTo().assertIsOff().performClick()
             }
             compose.onNodeWithTag("plugin-confirm").performClick()
+            waitForTag("health-folders")
+            compose.onNodeWithTag("health-folders").performClick()
+            waitForTag("folder-management")
+            compose.onNodeWithTag("add-music-folder").assertIsDisplayed()
+            val songs = List(2) { fixture("qa.wav", "audio/wav") }
+            val source = instrumentation.context.assets.open("audio/qa.wav").use { it.readBytes() }
+            back()
             clickRow("开始检查", "Start scan")
+            compose.onNodeWithTag("health-folders").assertDoesNotExist()
             val scan = runBlocking { withTimeout(90_000) {
                 graph.health.state.first { it?.status == "done" }
             } }

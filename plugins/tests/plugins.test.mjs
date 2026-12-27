@@ -729,3 +729,16 @@ test("A failed provider call never copies private exception details into a batch
   assert.doesNotMatch(page.message,/secret|content:\/\//);
   assert.match(page.message,/重新预览/);
 });
+test("Library health offers folder management only where the user can act on file access",async()=>{
+  let total=0;
+  const {plugin}=load("library-health",{library:{health:async({category})=>category?
+    {items:[],more:false,report:"41"}:{status:"idle",total,done:0,counts:{}}}});
+  const features={health:true};
+  assert.equal((await plugin.home({features})).showFolders,true);
+  total=1;
+  assert.equal((await plugin.home({features})).showFolders,false);
+  for(const category of ["access","offline","lost","unreadable","unindexed","similar","same","lyrics"]) {
+    const page=await plugin.show({features,data:{category}});
+    assert.equal(page.showFolders,!["same","similar","lyrics"].includes(category));
+  }
+});

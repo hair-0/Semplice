@@ -287,7 +287,8 @@ internal fun PluginManager(model: MainViewModel, settings: AppSettings, bottom: 
 }
 
 @Composable
-internal fun ExtensionPage(id:String,model:MainViewModel,now:NowPlaying,bottom:Dp,back:()->Unit,manage:()->Unit,downloads:()->Unit) {
+internal fun ExtensionPage(id:String,model:MainViewModel,now:NowPlaying,bottom:Dp,back:()->Unit,manage:()->Unit,
+    onFolders:()->Unit,downloads:()->Unit) {
     val list by model.scripts.store.installed.collectAsStateWithLifecycle()
     val p = list.firstOrNull { it.manifest.id == id }
     if(p == null || !p.enabled || (!p.pendingReview && !model.scripts.store.allowed(id,p.digest))) {
@@ -295,5 +296,5 @@ internal fun ExtensionPage(id:String,model:MainViewModel,now:NowPlaying,bottom:D
         EmptyScene(Glyph.Puzzle, labels()("插件未启用或缺少依赖","Disabled or missing dependencies")) {
             PillAction(manage) { ScriptText(stringResource(R.string.plugin_management)) }
         }
-    } else key(p.digest,p.permissions) { PluginPage(p,model,bottom,back,downloads,now.song?.id) }
+    } else key(p.digest,p.permissions) { PluginPage(p,model,bottom,back,downloads,now.song?.id,onFolders=onFolders) }
 }

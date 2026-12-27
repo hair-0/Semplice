@@ -320,9 +320,16 @@ class EpsilonShowcaseTest {
                 capture("plugin-$id")
                 if (samples != null && id == "ai-library") checkLibraryPicker()
                 if (samples != null && id in setOf("listening-statistics", "ai-statistics")) {
+                    click("report-dates")
+                    ready("report-period")
+                    ui.onNodeWithText(ui.activity.getString(R.string.cancel)).performClick()
+                    click("report-share")
+                    ready("report-preview")
+                    ui.onNodeWithTag("report-preview").assertIsDisplayed()
+                    ui.onNodeWithText(ui.activity.getString(R.string.cancel)).performClick()
                     val page = ui.onNodeWithTag(done)
-                    for ((index, kind) in listOf("ring", "calendar").withIndex()) {
-                        page.performScrollToIndex(4 + index)
+                    for (kind in listOf("ring", "calendar")) {
+                        page.performScrollToNode(hasTestTag("plugin-chart-$kind"))
                         ready("plugin-chart-$kind")
                         ui.onNodeWithTag("plugin-chart-$kind").assertIsDisplayed()
                         capture("plugin-$id-$kind")
@@ -365,6 +372,16 @@ class EpsilonShowcaseTest {
     @Test fun recordScreens() {
         val args = InstrumentationRegistry.getArguments()
         assumeTrue(args.getString("showcase")=="true")
+        args.getString("showcaseLanguage")?.let { lang ->
+            require(lang in setOf("zh-CN", "en") && ("sdk" in android.os.Build.PRODUCT || "Emulator" in android.os.Build.MODEL))
+            ui.runOnUiThread {
+                androidx.appcompat.app.AppCompatDelegate.setApplicationLocales(
+                    androidx.core.os.LocaleListCompat.forLanguageTags(lang))
+            }
+            ui.waitUntil(60_000) {
+                ui.activity.resources.configuration.locales[0].language == lang.substringBefore('-')
+            }
+        }
         val demoIds = args.getString("pluginIds").orEmpty().split(',').map { it.trim() }
             .filter { it.isNotEmpty() }.toSet()
         val pluginsOnly = args.getString("pluginsOnly") == "true" || demoIds.isNotEmpty()

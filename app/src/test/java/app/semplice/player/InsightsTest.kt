@@ -2,6 +2,7 @@ package app.semplice.player
 
 import app.semplice.player.data.listeningHours
 import app.semplice.player.design.reportDetails
+import app.semplice.player.design.validReportRange
 import app.semplice.player.script.statPeriod
 import app.semplice.player.script.str
 import java.time.Instant
@@ -57,10 +58,50 @@ class InsightsTest {
         assertTrue(runCatching { period("custom", "2024-02-02", "2024-02-01") }.isFailure)
     }
 
+    @Test fun reportControlsRejectMalformedOrImpossibleDates() {
+        fun valid(from: String, to: String, params: JsonElement = buildJsonObject {}) = buildJsonObject {
+            put("today", "2024-03-03")
+            put("from", from)
+            put("to", to)
+            put("params", params)
+        }.validReportRange()
+        assertTrue(valid("1970-01-01", "2024-03-03"))
+        assertTrue(valid("2024-02-29", "2024-02-29"))
+        assertFalse(valid("2023-02-29", "2024-01-01"))
+        assertFalse(valid("1969-05-01", "2024-02-29"))
+        assertFalse(valid("2024-03-01", "2024-02-29"))
+        assertFalse(valid("2024-02-29", "2024-03-04"))
+        assertFalse(valid("2024-02-29", "2024-03-03", JsonNull))
+    }
+
+    @Test fun monthlyBreakdownMatchesPartialMonthsAndCalendarDatesStayIndependent() {
+        val page = buildJsonObject {
+            putJsonObject("report") {
+                put("from", "2023-11-18")
+                put("to", "2024-04-09")
+                put("today", "2024-05-11")
+                putJsonObject("details") { put("by", "plays") }
+            }
+        }
+        val first = requireNotNull(reportDetails(page, "2023-11"))
+        assertEquals("2023-11-18", first.str("from"))
+        assertEquals("2023-11-30", first.str("to"))
+        assertEquals("plays", first.str("by"))
+        assertEquals("2024-02-29", reportDetails(page, "2024-02")?.str("to"))
+        assertEquals("2024-04-09", reportDetails(page, "2024-04")?.str("to"))
+        assertNull(reportDetails(page, "2024-05"))
+        assertNull(reportDetails(page, "2023-10"))
+        val calendar = requireNotNull(reportDetails(page, "2024-05-10"))
+        assertEquals("2024-05-10", calendar.str("from"))
+        assertEquals(calendar.str("from"), calendar.str("to"))
+    }
+
     @Test fun zoomingIntoAMonthNeverRequestsFutureDays() {
         val page = buildJsonObject {
             putJsonObject("report") {
                 put("today", "2024-03-03")
+                put("from", "2023-01-01")
+                put("to", "2024-03-03")
                 putJsonObject("details") { put("mode", "title") }
             }
         }
