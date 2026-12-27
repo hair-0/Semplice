@@ -3,8 +3,10 @@
 from argparse import Namespace
 import gzip
 from hashlib import sha256
+from io import BytesIO
 import json
 from pathlib import Path
+import struct
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
@@ -22,6 +24,54 @@ def fake_sign(args, stage, inputs, version, version_code, tagged_plugins=None):
         suffix = "" if abi == "universal" else "-" + abi
         (stage / f"Semplice-{version}{suffix}.apk").write_bytes(abi.encode())
     return args.expected_cert_sha256
+
+
+def native_fixture(abi, alignment=None):
+    """Synthetic ELF header and a single PT_LOAD, with no executable code."""
+    kind, machine, page = release.ABI_LAYOUTS[abi]
+    header = bytearray(64 if kind == 2 else 52)
+    header[:7] = b"\x7fELF" + bytes((kind, 1, 1))
+    struct.pack_into("<HH", header, 16, 3, machine)
+    if kind == 2:
+        segment = struct.pack("<IIQQQQQQ", 1, 4, 0, 0, 0, 120, 120, alignment or page)
+        struct.pack_into("<Q", header, 32, len(header))
+        struct.pack_into("<HH", header, 54, len(segment), 1)
+    else:
+        segment = struct.pack("<IIIIIIII", 1, 0, 0, 0, 84, 84, 4, alignment or page)
+        struct.pack_into("<I", header, 28, len(header))
+        struct.pack_into("<HH", header, 42, len(segment), 1)
+    return bytes(header) + segment
+
+
+class NativeLibraryTests(unittest.TestCase):
+    def setUp(self):
+        self.libs = {f"lib/{abi}/{name}": native_fixture(abi) for abi in release.ABIS
+                     for name in ("libquickjs.so", "libtaglib.so", "libextra.so")}
+
+    def check(self, libraries):
+        data = BytesIO()
+        with ZipFile(data, "w") as apk:
+            for path, content in libraries.items():
+                apk.writestr(path, content)
+        with ZipFile(data) as apk:
+            release.check_native_libraries(apk)
+
+    def test_missing_one_copy_or_missing_engine_on_all_architectures(self):
+        self.check(self.libs)
+        with self.assertRaisesRegex(ValueError, "x86: libextra.so"):
+            self.check({k: v for k, v in self.libs.items() if k != "lib/x86/libextra.so"})
+        for name in ("libquickjs.so", "libtaglib.so"):
+            with self.assertRaisesRegex(ValueError, name):
+                self.check({k: v for k, v in self.libs.items() if not k.endswith(name)})
+
+    def test_mislabeled_misaligned_and_truncated_libraries(self):
+        name = "lib/arm64-v8a/libtaglib.so"
+        for data, error in [(native_fixture("x86_64"), "arm64-v8a"),
+                            (native_fixture("arm64-v8a", 4096), "16384-byte"),
+                            (self.libs[name][:-1], "program headers"),
+                            (b"", "shared library")]:
+            with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
+                self.check({**self.libs, name: data})
 
 
 class CertificateTests(unittest.TestCase):
@@ -180,7 +230,11 @@ class ReleaseTests(unittest.TestCase):
                 with ZipFile(target, "w") as z:
                     names = ["classes.dex", "assets/title"]
                     archs = release.ABIS if abi == "universal" else (abi,)
-                    names.extend(f"lib/{arch}/native.so" for arch in archs)
+                    for arch in archs:
+                        for library in ("libquickjs.so", "libtaglib.so"):
+                            z.writestr(f"lib/{arch}/{library}", native_fixture(arch))
+                        z.writestr(f"lib/{arch}/native.so", "different" if abi == "x86" and mismatch == "lib/x86/native.so"
+                                   else native_fixture(arch))
                     for name in names:
                         z.writestr(name, "different" if abi == "x86" and name == mismatch else "original")
             package = "package: name='app.semplice.player' versionCode='45' versionName='2.3.4'"

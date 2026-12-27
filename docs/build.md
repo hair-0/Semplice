@@ -17,6 +17,7 @@ for plugin in app/src/main/assets/plugins/*.zip; do
   python3 sdk/pack.py "$plugin" --require-signature
 done
 python3 tools/check_bundled_plugins.py app/build/outputs/apk/debug/app-debug.apk
+python3 tools/check_apk_libraries.py app/build/outputs/apk/debug/app-debug.apk
 python3 tools/check_apk_resources.py --aapt2 "$ANDROID_HOME/build-tools/36.0.0/aapt2" app/build/outputs/apk/debug/app-debug.apk
 ```
 
@@ -128,7 +129,25 @@ python3 -B tools/sign_release_apks.py --verify releases/v1.0.3 \
   --build-tools "$ANDROID_HOME/build-tools/36.0.0"
 ```
 
-完整复验会检查文件集合、摘要、签名证书、版本、16 KiB 对齐和 R8 映射标识。它会逐项比较通用包和四个架构包中的代码、资源与原生库，按标签核对源码 ZIP 和随包插件。将目录改成 `releases/v1.0.0` 等可复验旧版本。v1.0.0 未归档映射文件。
+完整复验会检查文件集合、摘要、签名证书、版本、ZIP 内的 16 KiB 对齐和 R8 映射标识。还会核对四种架构的原生库清单，确认 QuickJS 和 TagLib 齐全，检查 ELF 的目标架构与加载段。64 位库的加载段至少按 16 KiB 对齐。它会逐项比较通用包和四个架构包中的代码、资源与原生库，按标签核对源码 ZIP 和随包插件。将目录改成 `releases/v1.0.0` 等可复验旧版本。v1.0.0 未归档映射文件。
+
+### 检查正式版覆盖升级
+
+在无个人数据的专用模拟器上，用上表里的通用包或同架构安装包。每条升级路线都从独立的旧版环境开始。先安装旧包并打开「探索」，完成下表的准备，再用同一签名的 v1.0.3 覆盖安装。保留旧版数据，避免卸载播放器或清除存储。
+
+| 起始版本 | 升级前 | 升级后 |
+| --- | --- | --- |
+| v1.0.0（17） | 保持未安装插件 | 五个入口均启用，首次使用需确认权限 |
+| v1.0.1（18） | 确认有四个 1.0.0 插件，将其中一个卸载 | 剩余三个升级至 1.0.2，已卸载项缺席，新增曲库健康检查 |
+| v1.0.2（19） | 听歌统计只允许读取统计，停用批量操作台，卸载 AI 统计并保留配置 | 旧授权保留，新增的曲库权限未勾选。批量操作台保持停用，AI 统计没有重新安装 |
+
+升级前后各记录一次系统安装信息。在连接了多台设备的环境中，将 `$serial` 设为专用测试设备的序列号。
+
+```sh
+adb -s "$serial" shell dumpsys package app.semplice.player | grep -E 'versionName=|versionCode=|firstInstallTime=|lastUpdateTime='
+```
+
+确认版本为 1.0.3（20），首次安装时间未变。再打开「插件管理」查看完整安装清单和开关。停用的插件也应出现在管理页。打开「曲库健康检查」，确认权限默认未勾选，取消后再进入仍需确认。
 
 ## 代码位置
 

@@ -12,9 +12,11 @@ from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 
 if __package__:
+    from .check_apk_libraries import ABI_LAYOUTS, check_native_libraries
     from .check_apk_resources import check_apk_resources
     from .check_bundled_plugins import check_bundled_plugins
 else:
+    from check_apk_libraries import ABI_LAYOUTS, check_native_libraries
     from check_apk_resources import check_apk_resources
     from check_bundled_plugins import check_bundled_plugins
 
@@ -22,7 +24,7 @@ else:
 ROOT = Path(__file__).resolve().parents[1]
 APP_ID = "app.semplice.player"
 VERSION = r"[0-9]+\.[0-9]+\.[0-9]+(?:-(?:beta|gamma|delta|epsilon|zeta))?"
-ABIS = ("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+ABIS = tuple(ABI_LAYOUTS)
 # Public signing certificate shared by all five official v1.0.0 APKs.
 RELEASE_CERT = "b17603ab05ad28d5c7912af07764b8699747db4f064199bcbca788ece4744d6e"
 
@@ -97,13 +99,12 @@ def check_apks(build_tools, inputs, version, version_code, mapping, tagged_plugi
                 raise ValueError(f"Bundled packages differ from the tag in {source.name}")
             if map_id and map_id[1] not in apk.read("classes.dex"):
                 raise ValueError(f"R8 mapping does not match {source.name}")
-        if abi == "universal":
-            universal = contents
-            if {name.split("/")[1] for name in contents if re.fullmatch(r"lib/[^/]+/[^/]+\.so", name)} != set(ABIS):
-                raise ValueError("Universal APK does not contain all four native ABIs")
-        elif contents != {name: digest for name, digest in universal.items()
-                          if not name.startswith("lib/") or name.startswith(f"lib/{abi}/")}:
-            raise ValueError(f"{abi} APK payload differs from the universal APK")
+            if abi == "universal":
+                check_native_libraries(apk)
+                universal = contents
+            elif contents != {name: digest for name, digest in universal.items()
+                              if not name.startswith("lib/") or name.startswith(f"lib/{abi}/")}:
+                raise ValueError(f"{abi} APK payload differs from the universal APK")
         check_apk_resources(aapt2, source)
         badging = run(aapt2, "dump", "badging", source)
         if not badging.startswith(package) or "\napplication-debuggable" in badging:
