@@ -12,6 +12,8 @@ import app.semplice.player.updates.UpdateFailure
 import app.semplice.player.updates.UpdateFiles
 import app.semplice.player.updates.UpdateIssue
 import app.semplice.player.updates.UpdateState
+import app.semplice.player.updates.ReleaseCheck
+import app.semplice.player.updates.UpdateSource
 import app.semplice.player.updates.sha256
 import java.io.File
 import java.net.InetAddress
@@ -62,6 +64,49 @@ class UpdatePipelineTest {
             assertEquals(null, PartialDownload(dir).restore(next))
             assertTrue(dir.listFiles().orEmpty().isEmpty())
         } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun resumingWithoutSpaceRetainsTheOriginalPrefixAndOnlyDeletesOwnedFiles() = runBlocking {
+        val root = File(context.cacheDir, "qa-low-space-" + UUID.randomUUID())
+        val dir = object : File(root.path) {
+            @Volatile var available = 0L
+            override fun getUsableSpace(): Long = available
+        }
+        val offer = UpdateOffer(currentVersion.copy(patch = currentVersion.patch + 1),
+            "https://github.com/hair-0/Semplice/releases/download/v$next/$asset".toHttpUrl(), 32L, "ac".repeat(32), "")
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val offsets = mutableListOf<Long>()
+        try {
+            val prefix = PartialDownload(root).prepare(offer).apply { writeText("hello") }
+            val foreign = File(root, "update-unrelated.part.apk").apply { writeText("mine") }
+            val source = object : UpdateSource {
+                override suspend fun check(installed: InstalledVersion) = ReleaseCheck.Available(offer)
+                override suspend fun download(offer: UpdateOffer, destination: File, progress: (Long) -> Unit) {
+                    offsets.add(destination.length())
+                    throw UpdateFailure(UpdateIssue.NETWORK)
+                }
+            }
+            val updates = AppUpdateCoordinator(context, scope, source, dir)
+            updates.await { it is UpdateState.Available && it.partial == 5L }
+            withContext(Dispatchers.Main) { updates.download() }
+            updates.await { it is UpdateState.Available && it.issue == UpdateIssue.STORAGE && it.partial == 5L }
+            assertTrue(offsets.isEmpty())
+            assertEquals("hello", prefix.readText())
+            assertEquals(5L, PartialDownload(root).restore(BuildConfig.VERSION_NAME)?.partial)
+            dir.available = 16_384L
+            withContext(Dispatchers.Main) { updates.download() }
+            updates.await { it is UpdateState.Available && it.issue == UpdateIssue.NETWORK && it.partial == 5L }
+            assertEquals(listOf(5L), offsets)
+            assertEquals(0L, PartialDownload(root).retained(offer.copy(size = 64L)))
+            withContext(Dispatchers.Main) { updates.cancelDownload() }
+            updates.await { it is UpdateState.Available && it.issue == UpdateIssue.DOWNLOAD_CANCELED }
+            assertFalse(prefix.exists())
+            assertEquals("mine", foreign.readText())
+            assertEquals(null, PartialDownload(root).restore(BuildConfig.VERSION_NAME))
+        } finally {
+            scope.cancel()
+            root.deleteRecursively()
+        }
     }
 
     @Test fun corruptedMarkersDoNotResurrectOrLeakOldPackages() {

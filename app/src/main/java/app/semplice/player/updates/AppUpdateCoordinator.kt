@@ -179,7 +179,9 @@ internal class AppUpdateCoordinator(
                 // result. Keep both the cleanup and the final UI transition non-cancellable.
                 withContext(NonCancellable) {
                     val count = try {
-                        val bytes = withContext(Dispatchers.IO) { temporary?.length() ?: 0L }
+                        val bytes = withContext(Dispatchers.IO) {
+                            temporary?.length() ?: if (available.partial > 0) partial.retained(offer) else 0L
+                        }
                         if (promoted != null || bytes <= 0 || cancelRequested ||
                             issue in setOf(UpdateIssue.BAD_APK, UpdateIssue.BAD_RELEASE)) {
                             withContext(Dispatchers.IO) { partial.clean() }
@@ -214,9 +216,15 @@ internal class AppUpdateCoordinator(
         } else if (current is UpdateState.Available && current.partial > 0) {
             mutableState.value = UpdateState.Loading
             scope.launch {
-                withContext(Dispatchers.IO) { partial.clean() }
-                mutableState.value = fallback?.let { UpdateState.Ready(it) }
-                    ?: UpdateState.Available(current.offer, UpdateIssue.DOWNLOAD_CANCELED)
+                mutableState.value = try {
+                    withContext(Dispatchers.IO) { partial.clean() }
+                    fallback?.let { UpdateState.Ready(it) }
+                        ?: UpdateState.Available(current.offer, UpdateIssue.DOWNLOAD_CANCELED)
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    current.copy(issue = UpdateIssue.STORAGE)
+                }
             }
         }
     }
