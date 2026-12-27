@@ -108,7 +108,8 @@ internal abstract class FeatureDao {
     abstract suspend fun repeatedSizes(): List<Long>
     @Query("SELECT * FROM tracks WHERE id NOT LIKE 'plugin:%' AND id > :after ORDER BY id LIMIT 40")
     abstract suspend fun healthPage(after: String): List<Track>
-    @Query("SELECT flags, count(*) AS count FROM health_cache WHERE scan=:token GROUP BY flags")
+    @Query("""SELECT h.flags, count(*) AS count FROM health_cache h
+        JOIN tracks t ON t.id=h.trackId WHERE h.scan=:token GROUP BY h.flags""")
     abstract suspend fun flagCounts(token: Long): List<FlagCount>
     @Query("""SELECT t.id,t.title,t.artist,t.album,t.durationMs,t.available,h.flags,h.quality,t.size
         FROM health_cache h JOIN tracks t ON h.trackId=t.id WHERE h.scan=:token
@@ -128,10 +129,28 @@ internal abstract class FeatureDao {
     @Upsert abstract suspend fun saveScan(row: ScanState)
     @Upsert abstract suspend fun saveHealth(rows: List<HealthRow>)
     @Query("SELECT * FROM health_cache WHERE trackId IN (:ids)") abstract suspend fun cached(ids: List<String>): List<HealthRow>
-    @Query("DELETE FROM health_cache WHERE scan!=:token") abstract suspend fun trimScan(token: Long)
+    @Query("""DELETE FROM health_cache WHERE scan!=:token OR
+        NOT EXISTS(SELECT 1 FROM tracks t WHERE t.id=health_cache.trackId)""")
+    abstract suspend fun trimScan(token: Long)
+    @Query("""SELECT COUNT(*) FROM health_cache h JOIN tracks t ON t.id=h.trackId WHERE h.scan=:token""")
+    abstract suspend fun liveScanned(token: Long): Int
+    @Query("""UPDATE health_cache SET flags=replace(replace(flags,'|same|','|'),'|similar|','|')
+        WHERE scan=:token AND (instr(flags,'|same|')>0 OR instr(flags,'|similar|')>0)""")
+    abstract suspend fun resetDuplicates(token: Long)
+
+    /** A removed file must not leave its only remaining counterpart flagged as a duplicate. */
+    @Transaction
+    open suspend fun finishScan(result: ScanState): ScanState {
+        trimScan(result.token)
+        resetDuplicates(result.token)
+        flagIdentical(result.token)
+        flagSimilar(result.token)
+        val updated = result.copy(status = "done", done = liveScanned(result.token), total = localCount())
+        saveScan(updated)
+        return updated
+    }
     @Query("DELETE FROM health_cache") abstract suspend fun clearHealth()
     @Query("DELETE FROM scan_state") abstract suspend fun clearScan()
-    @Query("DELETE FROM health_cache WHERE trackId=:id") abstract suspend fun invalidate(id: String)
 
     @Upsert abstract suspend fun saveTask(value: LibraryTaskRecord)
     @Upsert abstract suspend fun saveStep(value: TaskStep)

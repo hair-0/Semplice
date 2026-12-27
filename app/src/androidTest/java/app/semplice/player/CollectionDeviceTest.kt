@@ -73,6 +73,7 @@ class CollectionDeviceTest {
         insights.hourly(true)
         insights.record(row.copy(elapsed = 3000), time+2000, time+3000, zone, false)
         insights.record(row.copy(elapsed = 4000), time+3000, time+4000, zone, true)
+        insights.hourly(false)
         val consumer = launch { insights.consume { error("Write failed") } }
         try {
             withTimeout(30_000) { db.listening().daily(day,day).first { it.singleOrNull()?.elapsed == 4000L } }
@@ -82,6 +83,46 @@ class CollectionDeviceTest {
             assertEquals(4000L, db.listening().daily(day,day).first().single().elapsed)
         } finally {
             consumer.cancelAndJoin()
+            db.close()
+            context.deleteSharedPreferences(unique)
+        }
+    }
+
+    @Test fun dailyMixRepairsMissingSongsAndClearsIndependently(): Unit = runBlocking {
+        val db = database()
+        val unique = "mix-test-" + UUID.randomUUID()
+        val sandbox = object : ContextWrapper(context) {
+            override fun getSharedPreferences(name: String, mode: Int) =
+                super.getSharedPreferences(unique, Context.MODE_PRIVATE)
+        }
+        val insights = LocalInsights(sandbox, db)
+        val date = LocalDate.parse("2024-02-29")
+        val songs = List(26) { i ->
+            Track("track-" + i, "content://sample/" + i, title = "Mix " + i, artist = "Artist " + (i % 13))
+        }
+        try {
+            db.library().upsertTracks(songs.take(2))
+            assertTrue(insights.suggestions(true, date).isEmpty())
+            insights.dailyMix(true)
+            val original = insights.suggestions(false, date)
+            assertEquals(2, original.size)
+            assertEquals(original, LocalInsights(sandbox, db).suggestions(false, date))
+            db.library().upsertTracks(songs.drop(2))
+            assertEquals(original, insights.suggestions(false, date))
+            val updated = insights.suggestions(false, date, refresh = true)
+            assertEquals(24, updated.size)
+            db.library().deleteTrack(updated.first().id)
+            val replaced = insights.suggestions(false, date)
+            assertEquals(24, replaced.size)
+            assertTrue(replaced.none { it.id == updated.first().id })
+            val next = insights.suggestions(false, date.plusDays(1))
+            assertNotEquals(replaced, next)
+            insights.hourly(true)
+            insights.dailyMix(false)
+            assertFalse(context.getSharedPreferences(unique, Context.MODE_PRIVATE).contains("suggestions"))
+            assertTrue(insights.suggestions(false, date).isEmpty())
+            assertTrue(insights.options.value.hourly)
+        } finally {
             db.close()
             context.deleteSharedPreferences(unique)
         }

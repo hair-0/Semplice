@@ -7,7 +7,7 @@ import java.time.ZoneId
 import java.time.LocalDate
 import kotlinx.serialization.json.Json
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -16,8 +16,7 @@ import kotlinx.coroutines.withContext
 
 /** Independently opt-in. No location, online suggestions or inference of historical hours. */
 internal data class InsightOptions(val hourly: Boolean = false, val dailyMix: Boolean = false)
-private data class HourWindow(val generation: Long, val from: Long)
-private data class ListeningWrite(val row: ListeningDay, val pieces: List<ListeningHour>, val generation: Long)
+private data class HourWindow(val generation: Long, val from: Long, val active: Boolean)
 
 /** Meter intervals are split by local date before they arrive here. A DST change can occur mid-hour. */
 internal fun listeningHours(start: Long, end: Long, zone: ZoneId): List<ListeningHour> = buildList {
@@ -44,24 +43,29 @@ internal class LocalInsights(context: Context, private val db: SempliceDatabase)
     private val state = MutableStateFlow(InsightOptions(prefs.getBoolean("hours", false), prefs.getBoolean("mix", false)))
     val options = state.asStateFlow()
     val hasHours = db.features().hasHours()
-    private val writes = Channel<ListeningWrite>(Channel.UNLIMITED)
+    private val writes = ListeningBuffer()
     private val lock = Mutex()
-    @Volatile private var window = HourWindow(0, System.currentTimeMillis())
+    @Volatile private var window = HourWindow(0, System.currentTimeMillis(), state.value.hourly)
 
     fun record(row: ListeningDay, start: Long, end: Long, zone: ZoneId, authorized: Boolean) {
         val current = window
-        val hours = if (authorized && state.value.hourly)
+        val hours = if (authorized && current.active)
             listeningHours(maxOf(start, current.from), end, zone) else emptyList()
-        writes.trySend(ListeningWrite(row, hours, current.generation))
+        writes.add(ListeningWrite(row, hours, current.generation))
     }
 
     suspend fun consume(onError: suspend () -> Unit) {
-        for (item in writes) {
+        while (true) {
+            val batch = writes.receive()
+            if (batch.overflow) onError()
+            if (batch.entries.isEmpty()) continue
             try {
                 db.withTransaction {
-                    db.listening().save(item.row)
-                    if (item.generation == window.generation && state.value.hourly)
-                        item.pieces.forEach { db.features().addHour(it) }
+                    for (item in batch.entries) {
+                        db.listening().save(item.row)
+                        if (item.generation == window.generation)
+                            item.pieces.forEach { db.features().addHour(it) }
+                    }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { onError() }
@@ -73,14 +77,15 @@ internal class LocalInsights(context: Context, private val db: SempliceDatabase)
             val next = value && !clear
             if (clear || state.value.hourly != next) {
                 check(prefs.edit().putBoolean("hours", next).commit())
-                window = HourWindow(window.generation + 1, System.currentTimeMillis())
+                // Disabling stops future events. Only clearing invalidates already heard intervals.
+                window = HourWindow(if (clear) window.generation + 1 else window.generation, System.currentTimeMillis(), next)
                 state.value = state.value.copy(hourly = next)
-                if (clear) db.features().clearHours()
+                if (clear) withContext(NonCancellable) { db.features().clearHours() }
             }
         }
     }
 
-    suspend fun suggestions(history: Boolean, date: LocalDate = LocalDate.now()): List<MixPick> =
+    suspend fun suggestions(history: Boolean, date: LocalDate = LocalDate.now(), refresh: Boolean = false): List<MixPick> =
         withContext(Dispatchers.IO) {
             lock.withLock {
                 if (!state.value.dailyMix) return@withLock emptyList()
@@ -88,10 +93,10 @@ internal class LocalInsights(context: Context, private val db: SempliceDatabase)
                 val stored = prefs.getString("suggestions", null)?.let { serialized ->
                     runCatching { Json.decodeFromString<DailyMix>(serialized) }.getOrNull()
                 }
-                if (stored?.day == day && stored.history == history && stored.picks.isNotEmpty()) {
-                    val live = db.library().availableTracks(stored.picks.map { it.id }).mapTo(hashSetOf()) { it.id }
-                    val kept = stored.picks.filter { it.id in live }
-                    if (kept.isNotEmpty()) return@withLock kept
+                if (!refresh && stored?.day == day && stored.history == history && stored.picks.size in 1..24) {
+                    val ids = stored.picks.map { it.id }
+                    if (ids.distinct().size == ids.size && db.library().availableTracks(ids).size == ids.size)
+                        return@withLock stored.picks
                 }
                 val next = DailyMix(day, history, dailyPicks(db.features().mixPool(day, history), day))
                 check(prefs.edit().putString("suggestions", Json.encodeToString(next)).commit())

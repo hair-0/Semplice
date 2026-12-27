@@ -46,6 +46,8 @@ interface OrganizingDao {
     fun recordingDetails(id: String): Flow<RecordingDetails?>
     @Query("SELECT * FROM recording_details WHERE trackId = :id")
     suspend fun recordingDetailsNow(id: String): RecordingDetails?
+    @Query("SELECT * FROM recording_details WHERE trackId IN (:ids)")
+    suspend fun recordingDetailsFor(ids: List<String>): List<RecordingDetails>
     @Upsert suspend fun saveRecordingDetails(item: RecordingDetails)
     @Query("DELETE FROM recording_details WHERE trackId = :id")
     suspend fun deleteRecordingDetails(id: String)

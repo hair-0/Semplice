@@ -552,3 +552,17 @@ test("Tied candidates retain source order across slow and fast responses",async(
     assert.deepEqual(Array.from(page.rows,r=>r.data.item.source),["Apple Music","Deezer"]);
   }
 });
+test("Health interruptions keep a resumable checkpoint and a changed library asks for an incremental scan",async()=>{
+  let status="failed";
+  const {plugin}=load("library-health",{library:{health:async()=>({status,total:10,done:6,counts:{}})}});
+  const ask=()=>plugin.home({features:{health:true}});
+  const failure=await ask();
+  assert.match(failure.message,/中断/);
+  assert.equal(failure.toolbar[0].data.operation,"resume");
+  status="access";
+  assert.match((await ask()).message,/权限/);
+  status="done";
+  const added=await ask();
+  assert.match(added.message,/增量/);
+  assert.equal(added.toolbar[0].data.operation,"start");
+});

@@ -14,7 +14,7 @@ async function home(i) {
   if (!i.features?.health) return {title,rows:[],message:text(i,"请先升级播放器。","Please update the player.")};
   const result=await semplice.library.health({operation:i.data?.operation||"read"});
   const {status,done,total,counts}=result;
-  const running=status==="running",paused=status==="paused"||status==="access";
+  const running=status==="running",paused=["paused","access","failed"].includes(status);
   const summary=[{label:text(i,"本地曲目","Local tracks"),value:String(total)},
     {label:text(i,"已检查","Checked"),value:String(done)},
     {label:text(i,"重复文件","Duplicates"),value:String(counts.same||0)}];
@@ -26,6 +26,9 @@ async function home(i) {
   const rows=Object.entries(groups).filter(([k])=>counts[k]>0).map(([k,n])=>({
     ...action(text(i,...n),{category:k},"show"),subtitle:counts[k]+text(i," 首"," tracks"),bar:counts[k]/Math.max(1,total)}));
   const notice=!total?text(i,"请先添加本地音乐文件夹。","Add a music folder to get started."):
+    status==="failed"?text(i,"检查中断。请检查本机存储，再从上次进度继续。","The scan stopped. Check device storage and resume from the last checkpoint."):
+    status==="access"?text(i,"访问权限已变化。确认权限后可以继续。","Access changed. Review permissions before resuming."):
+    status==="done"&&done<total?text(i,"曲库中有新歌曲，请运行增量检查。","New tracks in your library. Check changes to include them."):
     status==="done"&&!rows.length?text(i,"检查完成，没有发现需要处理的曲目。","No issues found."):
     text(i,"仅在本机检查。重复文件只标记，修改前需确认。","Local scan only. Duplicates are flagged. Changes need approval.");
   return {title,metrics:summary,rows,toolbar:controls,message:notice,healthStatus:status,replace:true};

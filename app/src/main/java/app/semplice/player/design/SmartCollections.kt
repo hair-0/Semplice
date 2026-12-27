@@ -1,5 +1,9 @@
 package app.semplice.player.design
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -21,6 +25,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.semplice.player.MainViewModel
 import app.semplice.player.R
@@ -48,6 +54,28 @@ internal fun CollectionTabs(model: MainViewModel, bottom: Dp, ordinary: @Composa
         3 -> SavedQueueList(model, bottom)
         else -> ordinary()
     }
+}
+
+/** Refresh at local midnight or a clock change, without polling when the player is in the background. */
+@Composable
+private fun collectionDate(): LocalDate {
+    val context = LocalContext.current
+    var date by remember { mutableStateOf(LocalDate.now()) }
+    LifecycleResumeEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) { date = LocalDate.now() }
+        }
+        val filter = IntentFilter(Intent.ACTION_DATE_CHANGED).apply {
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        }
+        val registered = runCatching {
+            ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        }.isSuccess
+        date = LocalDate.now()
+        onPauseOrDispose { if (registered) context.unregisterReceiver(receiver) }
+    }
+    return date
 }
 
 @Composable
@@ -86,7 +114,10 @@ private fun RuleList(model: MainViewModel, bottom: Dp) {
         }
     } else {
         BackHandler { selected = null }
-        MatchedSongs(model, bottom, active.name, active, { dao.smartIds(active).map { it to null } }) {
+        val today = collectionDate()
+        MatchedSongs(model, bottom, active.name, active to today, {
+            dao.smartIds(active, today.toEpochDay()).map { it to null }
+        }) {
             SmallAction({ selected = null }) { ScriptText(t("返回规则", "All rules")) }
             SmallAction({ edit = active }) { ScriptText(t("编辑", "Edit")) }
         }
@@ -216,9 +247,9 @@ private fun DailySuggestions(model: MainViewModel, bottom: Dp) {
         }
         return
     }
-    val today = LocalDate.now()
-    MatchedSongs(model, bottom, "$title · $today", today to history, {
-        graph.insights.suggestions(history, today).map { it.id to it.reason }
+    val today = collectionDate()
+    MatchedSongs(model, bottom, "$title · $today", today to history, { refresh ->
+        graph.insights.suggestions(history, today, refresh).map { it.id to it.reason }
     }) {
         SmallAction({ change(false) }, Modifier.testTag("mix-disable")) { ScriptText(t("关闭并清除", "Disable and clear")) }
     }
@@ -226,7 +257,7 @@ private fun DailySuggestions(model: MainViewModel, bottom: Dp) {
 
 @Composable
 private fun MatchedSongs(model: MainViewModel, bottom: Dp, title: String, key: Any,
-    find: suspend () -> List<Pair<String, MixReason?>>, controls: @Composable RowScope.() -> Unit) {
+    find: suspend (Boolean) -> List<Pair<String, MixReason?>>, controls: @Composable RowScope.() -> Unit) {
     val t = labels()
     var songs by remember(key) { mutableStateOf<List<Pair<String, MixReason?>>?>(null) }
     val ids = remember(songs) { songs.orEmpty().map { it.first } }
@@ -236,7 +267,7 @@ private fun MatchedSongs(model: MainViewModel, bottom: Dp, title: String, key: A
     val scope = rememberCoroutineScope()
     LaunchedEffect(key, refresh) {
         error = false
-        try { songs = find() }
+        try { songs = withContext(Dispatchers.Default) { find(refresh > 0) } }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { error = true }
     }
