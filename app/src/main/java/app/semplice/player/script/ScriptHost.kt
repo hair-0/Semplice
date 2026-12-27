@@ -189,7 +189,7 @@ internal class ScriptHost(private val app: Context) {
             })) else input
             val result = engine.invoke(code,method,params.toString()) { name, json ->
                 check(calls.incrementAndGet() <= 4096)
-                val arg = Json.parseToJsonElement(json) as? JsonObject ?: buildJsonObject {}
+                val arg = parseScriptJson(json) as? JsonObject ?: buildJsonObject {}
                 val permission = when (name) {
                     "ui.open", "downloads.append" -> "network"
                     "ui.message" -> null
@@ -198,7 +198,7 @@ internal class ScriptHost(private val app: Context) {
                 if (permission != null && permission !in p.permissions) throw MissingPluginAccess(permission)
                 check(store.allowed(id,p.digest,permission))
                 val out: JsonElement = when (name) {
-                    "storage.get" -> store.readValue(id,arg.str("key"),p.digest)?.let(Json::parseToJsonElement) ?: JsonNull
+                    "storage.get" -> store.readValue(id,arg.str("key"),p.digest)?.let(::parseScriptJson) ?: JsonNull
                     "storage.set" -> {
                         store.writeValue(id,arg.str("key"),arg["value"]?.takeUnless { it == JsonNull }?.toString(),p.digest)
                         JsonPrimitive(true)
@@ -252,7 +252,7 @@ internal class ScriptHost(private val app: Context) {
             }
             check(store.allowed(id,p.digest))
             if (p.lastError != null) store.error(id,p.digest,null)
-            Json.parseToJsonElement(result)
+            parseScriptJson(result)
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
             store.error(id,p.digest, if (e is java.io.IOException) "NETWORK" else "EXECUTION")

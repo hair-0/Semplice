@@ -76,11 +76,19 @@ internal fun catalogRetryMillis(status: Int, header: String?, now: Long = System
     return wait.coerceAtLeast(250L).takeIf { it <= 3000L }
 }
 
+internal fun catalogText(bytes: ByteArray): String =
+    bytes.decodeToString(throwOnInvalidSequence = true).checkScriptNesting()
+
 internal fun catalogError(error: Exception): String = when (error) {
+    is java.nio.charset.CharacterCodingException -> "invalid"
     is SSLException -> "tls"
     is UnknownHostException -> if (error.message == "address") "address" else "dns"
     is InterruptedIOException -> "timeout"
-    is IllegalArgumentException -> if (error.message == "size") "size" else "redirect"
+    is IllegalArgumentException -> when (error.message) {
+        "size" -> "size"
+        "invalid" -> "invalid"
+        else -> "redirect"
+    }
     else -> "connection"
 }
 
@@ -172,7 +180,7 @@ internal class CatalogTransport(context: Context, http: OkHttpClient = safeNetwo
                     if (attempt == 0 && wait != null) delay(wait)
                     else return@withTimeoutOrNull buildJsonObject {
                         put("status", response.code)
-                        put("body", response.bytes.decodeToString())
+                        put("body", catalogText(response.bytes))
                     }
                 } catch (cancel: CancellationException) {
                     throw cancel

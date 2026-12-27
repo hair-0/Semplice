@@ -17,7 +17,7 @@ private val digestPattern = Regex("[0-9a-f]{64}")
 
 private fun portableValue(id: String, key: String, raw: String): String? {
     if (raw.length > 512) return null
-    val value = try { Json.parseToJsonElement(raw) } catch (_: Exception) { return null }
+    val value = try { parseScriptJson(raw) } catch (_: Exception) { return null }
     fun JsonElement.task(accepted: Set<String>): Boolean =
         this is JsonPrimitive && isString && content in accepted
     fun validList(accepted: Set<String>): Boolean = value is JsonArray && value.size <= accepted.size &&

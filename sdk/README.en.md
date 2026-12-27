@@ -71,7 +71,7 @@ Page methods receive `lang`, `query`, `data`, `fields` and optionally `task`. Wi
 | `fields` | Supply `key`, `label` and `value` for each field. Read submitted text from `input.fields[key]`. A masked field only hides the display. Use model settings for credentials |
 | `message` | Displays feedback. Include rows, actions, fields or a query to replace the page |
 
-A page displays up to 1,000 rows, 30 fields and 40 actions per group. Selection is capped at 500 items. Prefer paginated results and small action payloads.
+A page displays up to 1,000 rows, 30 fields and 40 actions per group. Selection is capped at 500 items. Page results and arguments sent to the host can nest objects and arrays up to 64 levels deep. Prefer paginated results and small action payloads.
 
 Bridge calls return promises. Permission names match the namespace except where noted. Handle denied or revoked permissions, cancellations and empty results.
 

@@ -47,7 +47,9 @@ class CatalogDeviceTest {
     private val apple = "https://itunes.apple.com/search?term=test"
     private val good = """{"results":[{"trackId":12,"trackName":"Test"}]}"""
 
-    private fun client(body: (String) -> String) = CatalogTransport(
+    private fun client(body: (String) -> String) = byteClient { body(it).encodeToByteArray() }
+
+    private fun byteClient(body: (String) -> ByteArray) = CatalogTransport(
         InstrumentationRegistry.getInstrumentation().targetContext,
         OkHttpClient.Builder().addInterceptor { call ->
             val request = call.request()
@@ -81,6 +83,28 @@ class CatalogDeviceTest {
         assertEquals(0L, out.receive().num("index"))
         catalog.progressive(requests(both = true), domains, out) { true }
         repeat(2) { assertEquals("true", out.receive().str("cached")) }
+    }
+
+    @Test fun invalidUtf8IsIsolatedAndOnlyTheDamagedProviderNeedsAnotherRequest() = runBlocking {
+        val calls = AtomicInteger()
+        val catalog = byteClient { host ->
+            if (host == domains.first()) {
+                if (calls.incrementAndGet() == 1) byteArrayOf(0xc2.toByte()) else good.encodeToByteArray()
+            } else """{"data":[{"id":91,"title":"Test"}]}""".encodeToByteArray()
+        }
+        val out = Channel<JsonObject>(2)
+        suspend fun results(): List<JsonObject> {
+            catalog.progressive(requests(both = true), domains, out) { true }
+            return listOf(out.receive(), out.receive()).sortedBy { it.num("index") }
+        }
+        val first = results()
+        assertEquals("invalid", first[0].getValue("result").jsonObject.str("error"))
+        assertEquals(200L, first[1].getValue("result").jsonObject.num("status"))
+        val second = results()
+        assertEquals(good, second[0].getValue("result").jsonObject.str("body"))
+        assertEquals("false", second[0].str("cached"))
+        assertEquals("true", second[1].str("cached"))
+        assertEquals(2, calls.get())
     }
 
     @Test fun errorsAreNotCachedAndRefreshMakesOnlyOneNewRequest() = runBlocking {
