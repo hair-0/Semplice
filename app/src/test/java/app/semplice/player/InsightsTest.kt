@@ -1,5 +1,10 @@
 package app.semplice.player
 
+import app.semplice.player.data.DailyMix
+import app.semplice.player.data.InsightOptions
+import app.semplice.player.data.MixPick
+import app.semplice.player.data.MixReason
+import app.semplice.player.data.cachedDailyMix
 import app.semplice.player.data.listeningHours
 import app.semplice.player.design.reportDetails
 import app.semplice.player.design.validReportRange
@@ -13,6 +18,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class InsightsTest {
+    @Test fun invalidSettingsNeverImplyOptInOrBreakTheOtherSwitch() {
+        assertEquals(InsightOptions(), InsightOptions.read(emptyMap<String, Any>()))
+        for (wrong in listOf(1, 1L, "true", "1", setOf("true"))) {
+            assertEquals(InsightOptions(hourly = true), InsightOptions.read(mapOf("hours" to true, "mix" to wrong)))
+            assertEquals(InsightOptions(dailyMix = true), InsightOptions.read(mapOf("mix" to true, "hours" to wrong)))
+        }
+    }
+
+    @Test fun malformedOrMismatchedDailyMixIsRebuiltFromLocalSongs() {
+        val pick = MixPick("local", MixReason.FAVORITE)
+        fun record(vararg picks: MixPick) = Json.encodeToString(DailyMix(52, false, picks.toList()))
+        val saved = record(pick)
+        assertEquals(listOf(pick), cachedDailyMix(saved, 52, false))
+        assertNull(cachedDailyMix(saved, 53, false))
+        assertNull(cachedDailyMix(saved, 52, true))
+        for (invalid in listOf(null, 72, "bad", "x".repeat(262_145), record(), record(pick, pick),
+                record(pick.copy(id = " ")), record(pick.copy(id = "plugin:other")),
+                record(pick.copy(reason = MixReason.RETURN)))) {
+            assertNull(cachedDailyMix(invalid, 52, false))
+        }
+    }
+
     @Test fun midnightAndDaylightSavingDoNotInventOrLoseMinutes() {
         fun sample(start: String, end: String, zone: String) = listeningHours(
             Instant.parse(start).toEpochMilli(), Instant.parse(end).toEpochMilli(), ZoneId.of(zone))

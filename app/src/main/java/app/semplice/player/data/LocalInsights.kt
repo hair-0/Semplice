@@ -15,7 +15,25 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Independently opt-in. No location, online suggestions or inference of historical hours. */
-internal data class InsightOptions(val hourly: Boolean = false, val dailyMix: Boolean = false)
+internal data class InsightOptions(val hourly: Boolean = false, val dailyMix: Boolean = false) {
+    companion object {
+        // Settings are read during application startup. Never infer consent from another type.
+        fun read(saved: Map<String, *>) = InsightOptions(saved["hours"] == true, saved["mix"] == true)
+    }
+}
+
+internal fun cachedDailyMix(value: Any?, day: Long, history: Boolean): List<MixPick>? {
+    if (value !is String || value.length !in 1..262_144) return null
+    val mix = try { Json.decodeFromString<DailyMix>(value) } catch (_: IllegalArgumentException) { return null }
+    if (mix.day != day || mix.history != history || mix.picks.size !in 1..24) return null
+    val ids = HashSet<String>()
+    for (pick in mix.picks) {
+        if (pick.id.isBlank() || pick.id.startsWith("plugin:", ignoreCase = true) || !ids.add(pick.id)) return null
+        if (!history && pick.reason == MixReason.RETURN) return null
+    }
+    return mix.picks
+}
+
 private data class HourWindow(val generation: Long, val from: Long, val active: Boolean)
 
 /** Meter intervals are split by local date before they arrive here. A DST change can occur mid-hour. */
@@ -40,7 +58,7 @@ internal fun listeningHours(start: Long, end: Long, zone: ZoneId): List<Listenin
 
 internal class LocalInsights(context: Context, private val db: SempliceDatabase) {
     private val prefs = context.getSharedPreferences("local-insights", Context.MODE_PRIVATE)
-    private val state = MutableStateFlow(InsightOptions(prefs.getBoolean("hours", false), prefs.getBoolean("mix", false)))
+    private val state = MutableStateFlow(InsightOptions.read(prefs.all))
     val options = state.asStateFlow()
     val hasHours = db.features().hasHours()
     private val writes = ListeningBuffer()
@@ -90,13 +108,10 @@ internal class LocalInsights(context: Context, private val db: SempliceDatabase)
             lock.withLock {
                 if (!state.value.dailyMix) return@withLock emptyList()
                 val day = date.toEpochDay()
-                val stored = prefs.getString("suggestions", null)?.let { serialized ->
-                    runCatching { Json.decodeFromString<DailyMix>(serialized) }.getOrNull()
-                }
-                if (!refresh && stored?.day == day && stored.history == history && stored.picks.size in 1..24) {
-                    val ids = stored.picks.map { it.id }
-                    if (ids.distinct().size == ids.size && db.library().availableTracks(ids).size == ids.size)
-                        return@withLock stored.picks
+                if (!refresh) {
+                    val stored = cachedDailyMix(prefs.all["suggestions"], day, history)
+                    if (stored != null && db.library().availableTracks(stored.map { it.id }).size == stored.size)
+                        return@withLock stored
                 }
                 val next = DailyMix(day, history, dailyPicks(db.features().mixPool(day, history), day))
                 check(prefs.edit().putString("suggestions", Json.encodeToString(next)).commit())
