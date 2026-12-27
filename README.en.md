@@ -21,6 +21,8 @@
 
 ## Play your first song
 
+**Local releases** are grouped by version under `releases/` at the project root. The universal APK is `releases/v1.0.1/Semplice-1.0.1.apk`. Git checkouts exclude these local archives. See the [release instructions](docs/build.md#发布) to build them.
+
 1. Pick a published APK from [Releases](https://github.com/hair-0/Semplice/releases). Most phones use `arm64-v8a`. If unsure, choose the universal build, such as `Semplice-1.0.1.apk`.
 2. In Songs, tap the local library count and select a file or a music folder. Manage your folders under Settings → Permissions.
 3. Play a track and tap the mini player. Tap the cover to switch between still artwork and vinyl. Open Playback for volume, speed and the sleep timer. Open Lyrics to import LRC files, adjust timing or display lyrics over other apps.

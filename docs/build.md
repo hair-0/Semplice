@@ -9,6 +9,7 @@
 node sdk/test.mjs
 python3 sdk/test_pack.py
 python3 tools/test_bundled_plugins.py
+python3 tools/test_sign_release_apks.py
 for plugin in app/src/main/assets/plugins/*.zip; do
   python3 sdk/pack.py "$plugin" --require-signature
 done
@@ -40,13 +41,36 @@ adb shell am instrument -w -e showcase true -e pluginsOnly true -e class app.sem
 
 ## 发布
 
+正式包统一放在项目根目录的 `releases/v<版本号>/`。可以按版本和设备选择安装包。
+
+| 版本 | 通用安装包 | 多数 Android 手机 |
+| --- | --- | --- |
+| v1.0.1 | `releases/v1.0.1/Semplice-1.0.1.apk` | `releases/v1.0.1/Semplice-1.0.1-arm64-v8a.apk` |
+| v1.0.0 | `releases/v1.0.0/Semplice-1.0.0.apk` | `releases/v1.0.0/Semplice-1.0.0-arm64-v8a.apk` |
+
+本地归档不提交到 Git，执行 Gradle Clean 不会清理它。各版本另有 armeabi-v7a、x86、x86_64 安装包、对应 Git 标签的源码 ZIP 和 `SHA256SUMS`。从 v1.0.1 开始保留 `mapping.txt.gz`，供维护者还原混淆后的异常堆栈。分发 APK 时提供对应版本的源码及许可，参见 [LICENSE](../LICENSE)。
+
+### 构建并签名
+
+在包含新版发布脚本的干净工作区中，将 HEAD 对应的提交标记为 `v<版本号>`，设置 `ANDROID_HOME`，准备好 JDK 17、Git、Python 3 和项目外的 PKCS12 密钥库。以下命令一次完成 Gradle 构建、签名、校验和本地归档，不会推送或上传文件。
+
 ```sh
-./gradlew -PsempliceAbiApks=true :app:assembleRelease
-python3 tools/check_bundled_plugins.py app/build/outputs/apk/release/*.apk
-python3 tools/sign_release_apks.py --help
+signing="$HOME/.local/share/semplice-signing"
+python3 tools/sign_release_apks.py --build \
+  --build-tools "$ANDROID_HOME/build-tools/36.0.0" \
+  --keystore "$signing/semplice-release.p12" --alias semplice-release \
+  --password-file "$signing/keystore-password"
 ```
 
-Release 构建生成通用包和四个 ABI 的未签名 APK。签名工具会校验版本、包名、原生库、对齐与签名，输出文件和 `SHA256SUMS` 到 `build/deliverables/v<版本号>/`。正式签名材料必须单独保管。只有相同签名且版本号递增的 APK 可直接覆盖升级。分发时提供对应版本的源码及许可，参见 [LICENSE](../LICENSE)。
+脚本从 Gradle 的 `output-metadata.json` 读取版本号，签名前核对 v1.0.0 官方证书指纹。使用同一签名并提高 versionCode 才能覆盖升级。独立发行的分支可用 `--expected-cert-sha256` 指定自己的证书指纹。密码只通过文件提供。
+
+已有对应标签的 `./gradlew -PsempliceAbiApks=true :app:assembleRelease` 产物时，可省略 `--build`。脚本会从 `app/build/outputs/apk/release/` 读取五个未签名包，并使用同一次构建的 R8 映射。自定义路径可用 `--input` 和 `--mapping`。
+
+目标版本目录非空时脚本会停止，避免覆盖已发布文件。需要试打包时用 `--output` 指定另一个空目录。校验成功后再清理 `app/build/`。
+
+```sh
+(cd releases/v1.0.1 && sha256sum --check SHA256SUMS)
+```
 
 ## 代码位置
 

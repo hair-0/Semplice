@@ -14,6 +14,8 @@
 /SempliceExtension/
 /SempliceExtension-Public/
 /.release-backups/
+# Local release archives survive Gradle clean.
+/releases/
 
 # Local signing material and developer settings
 *.jks
@@ -35,6 +37,3 @@ __pycache__/
 .pytest_cache/
 node_modules/
 /sdk/**/*.zip
-
-# Local draft gallery, superseded by the v1 emulator captures
-/docs/images/zeta/
