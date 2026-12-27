@@ -782,3 +782,39 @@ test("Outdated library mode lists remain complete, ordered and selectable",async
   assert.equal(page.actions[0].method,"choose");
   assert.doesNotMatch(JSON.stringify(page),/private file path/);
 });
+test("Empty results and corrupt catalog rows produce different guidance without losing a healthy provider",async()=>{
+  let response=[json({results:[{trackId:1,trackName:"   "},null]}),json({recordings:[{title:"No ID"}]}),json({error:{code:17},data:[]})];
+  const {plugin}=load(ai,{library,network:{catalog:async()=>response}});
+  const input={features:{catalog:true},data:{track,task:"metadata"}};
+  const failed=await plugin.catalog(input);
+  assert.match(failed.message,/未完成检索/);
+  assert.match(failed.message,/返回数据异常/);
+  assert.doesNotMatch(failed.message,/未找到匹配/);
+  assert.deepEqual(Array.from(failed.actions.filter(a=>a.data.source),a=>a.data.source),["Apple Music","MusicBrainz","Deezer"]);
+  response[0]={status:200,body:"\uFEFF"+JSON.stringify({results:[null,editions[0]]})};
+  const partial=await plugin.catalog(input);
+  assert.match(partial.message,/部分来源/);
+  assert.ok(partial.actions.some(a=>a.method==="save"));
+  assert.equal(partial.actions.filter(a=>a.data.source).length,2);
+  assert.ok(partial.actions.every(a=>a.data.source!=="Apple Music"));
+});
+
+test("Lyric search ignores instrumental releases and never treats structured or blank values as lyrics",async()=>{
+  const row={id:17,trackName:track.title,artistName:track.artist,albumName:track.album};
+  let response=[{...row,instrumental:true}];
+  let detail;
+  const {plugin}=load(ai,{library,network:{catalog:async({urls})=>[json(urls[0].includes("/api/get/")?detail:response)]}});
+  const input={features:{catalog:true},data:{track,task:"search"}};
+  const empty=await plugin.catalog(input);
+  assert.match(empty.message,/未找到匹配/);
+  response=[{...row,syncedLyrics:{text:"invalid"},plainLyrics:"  "}];
+  assert.match((await plugin.catalog(input)).message,/返回数据异常/);
+  response=[{...row,syncedLyrics:[],plainLyrics:"fixture"}];
+  detail=response[0];
+  const page=await plugin.catalog(input);
+  assert.equal(page.actions[0].data.text,"fixture");
+  detail={...row,syncedLyrics:{},plainLyrics:17};
+  await assert.rejects(plugin.catalog(input),/CHANGED/);
+  detail={...row,id:18,plainLyrics:"another fixture"};
+  await assert.rejects(plugin.catalog(input),/CHANGED/);
+});

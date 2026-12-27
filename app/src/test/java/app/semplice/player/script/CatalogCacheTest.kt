@@ -35,6 +35,22 @@ class CatalogCacheTest {
         )) assertTrue(cacheableCatalogReply(endpoint.toHttpUrl(), response(body)))
     }
 
+    @Test fun byteOrderMarksAreAcceptedAndUnusableLyricRowsAreNotCached() {
+        assertTrue(cacheableCatalogReply(apple, response("\uFEFF" + good.str("body"))))
+        val endpoint = "https://lrclib.net/api/search".toHttpUrl()
+        fun accepts(plain: String, synced: JsonElement = JsonNull, instrumental: Boolean = false): Boolean {
+            val item = buildJsonObject {
+                put("id", 5); put("trackName", "Test")
+                put("plainLyrics", plain); put("syncedLyrics", synced); put("instrumental", instrumental)
+            }
+            return cacheableCatalogReply(endpoint, response(JsonArray(listOf(item)).toString()))
+        }
+        assertFalse(accepts("  ", buildJsonObject {}))
+        assertFalse(accepts("placeholder", instrumental = true))
+        assertFalse(accepts("x".repeat(170_001)))
+        assertTrue(accepts("fixture", buildJsonArray {}))
+    }
+
     @Test fun refreshExpiryAndPermissionChangesAreFinal() {
         val cache = CatalogCache()
         val old = cache.generation

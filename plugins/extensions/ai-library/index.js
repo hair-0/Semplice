@@ -45,7 +45,10 @@ async function requestAll(urls,features) {
 function decode(r) {
   if (r.error) throw Error(r.error);
   if (r.status!==200) throw Error(r.status===429 || r.status===503?"rate":"http");
-  try {return JSON.parse(r.body);} catch (_) {throw Error("invalid");}
+  let body;
+  try {body=JSON.parse(r.body.replace(/^\uFEFF/,""));} catch (_) {throw Error("invalid");}
+  if (body?.error!=null) throw Error("http");
+  return body;
 }
 async function json(url,features) {
   return decode((await requestAll([url],features))[0]);
@@ -79,19 +82,25 @@ function sources(t,task,alt=false) {
     ["Deezer","https://api.deezer.com/search?limit=16&q="+encode(term),deezer]
   ];
 }
+// A provider returning only malformed records is unavailable, not an empty search.
+function records(input,parsed) {
+  const valid=parsed.filter(r=>r.title);
+  if (input.length && !valid.length) throw Error("invalid");
+  return valid;
+}
 function apple({results}) {
   if (!Array.isArray(results)) throw Error("invalid");
-  return results.slice(0,40).filter(r=>Number.isSafeInteger(r?.trackId) && r.trackId>0 && typeof r.trackName==="string").map(r=>normalize({
+  return records(results,results.slice(0,40).filter(r=>Number.isSafeInteger(r?.trackId) && r.trackId>0 && typeof r.trackName==="string").map(r=>normalize({
     title:r.trackName,artist:r.artistName,album:r.collectionName,source:"Apple Music",recording:r.trackId,
     edition:r.collectionId,year:label(r.releaseDate).slice(0,4),trackNumber:r.trackNumber,durationMs:r.trackTimeMillis,
     artwork:validArt(r.artworkUrl100)?r.artworkUrl100.replace("100x100bb","600x600bb"):undefined,region:r.country
-  }));
+  })));
 }
 function deezer(raw) {
   if (!Array.isArray(raw?.data)) throw Error("invalid");
-  return raw.data.slice(0,40).filter(r=>Number.isSafeInteger(r?.id) && r.id>0 && typeof r.title==="string").map(r=>normalize({source:"Deezer",title:r.title,
+  return records(raw.data,raw.data.slice(0,40).filter(r=>Number.isSafeInteger(r?.id) && r.id>0 && typeof r.title==="string").map(r=>normalize({source:"Deezer",title:r.title,
     artist:r.artist?.name,album:r.album?.title,edition:r.album?.id,recording:r.id,version:r.title_version,
-    durationMs:numeric(r.duration)*1000,artwork:validArt(r.album?.cover_big)?r.album.cover_big:undefined}));
+    durationMs:numeric(r.duration)*1000,artwork:validArt(r.album?.cover_big)?r.album.cover_big:undefined})));
 }
 function brainz(raw) {
   if (!Array.isArray(raw?.recordings)) throw Error("invalid");
@@ -110,13 +119,16 @@ function brainz(raw) {
         artwork:id?"https://coverartarchive.org/release/"+id+"/front-500":undefined}));
     }
   }
-  return items;
+  return records(raw.recordings,items);
 }
+const lyricText=value=>typeof value==="string" && value.length<=170000 && value.trim() ? value : "";
 function lyrics(raw) {
   if (!Array.isArray(raw)) throw Error("invalid");
-  return raw.filter(r=>Number.isSafeInteger(r?.id) && r.id>0 && label(r.trackName) && (r.syncedLyrics || r.plainLyrics)).slice(0,16).map(r=>
+  const candidates=raw.filter(r=>r?.instrumental!==true);
+  return records(candidates,candidates.filter(r=>Number.isSafeInteger(r?.id) && r.id>0 && label(r.trackName) &&
+    (lyricText(r.syncedLyrics) || lyricText(r.plainLyrics))).slice(0,16).map(r=>
     normalize({source:"LRCLIB",recording:r.id,title:r.trackName,artist:r.artistName,album:r.albumName,
-      durationMs:1000*numeric(r.duration),timed:!!r.syncedLyrics}));
+      durationMs:1000*numeric(r.duration),timed:!!lyricText(r.syncedLyrics)})));
 }
 // Keep recording qualifiers for ranking even when a shorter fallback query is used.
 const versionTag=s=>[...new Set((String(s||"").normalize("NFKC").toLowerCase().match(/(?:\blive\b|现场|現場|演唱会|演唱會|ライブ|remix|混音|伴奏|カラオケ|instrumental|karaoke|翻唱|\bcover\b|remaster(?:ed)?|重制|重製|acoustic)/g)||[])
@@ -271,8 +283,8 @@ async function decide(track,task,rows) {
 async function proposal(task,item,features) {
   if (task==="search") {
     const raw=await json("https://lrclib.net/api/get/"+item.recording,features);
-    const text=raw.syncedLyrics||raw.plainLyrics;
-    if (raw.id!==item.recording || !text || text.length>170000) throw Error("CHANGED");
+    const text=lyricText(raw?.syncedLyrics)||lyricText(raw?.plainLyrics);
+    if (raw?.id!==item.recording || raw.instrumental===true || !text) throw Error("CHANGED");
     return {text};
   }
   if (task==="cover") return {artwork:item.artwork};

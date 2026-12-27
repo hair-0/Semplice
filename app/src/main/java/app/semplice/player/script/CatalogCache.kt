@@ -8,7 +8,7 @@ private val recordingId = Regex("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", R
 /** Several providers also use HTTP 200 for an error envelope. Do not cache it or an empty result. */
 internal fun cacheableCatalogReply(url: HttpUrl, response: JsonObject): Boolean {
     if (response.num("status") != 200L || "error" in response) return false
-    val data = try { Json.parseToJsonElement(response.str("body")) } catch (_: IllegalArgumentException) { return false }
+    val data = try { Json.parseToJsonElement(response.str("body").removePrefix("\uFEFF")) } catch (_: IllegalArgumentException) { return false }
     if (data is JsonObject && data["error"]?.let { it != JsonNull } == true) return false
     val (rows, title, identifier) = when (url.host) {
         "itunes.apple.com" -> Triple((data as? JsonObject)?.get("results"), "trackName", "trackId")
@@ -25,7 +25,9 @@ internal fun cacheableCatalogReply(url: HttpUrl, response: JsonObject): Boolean 
         val id = row[identifier] as? JsonPrimitive ?: return@any false
         if (url.host == "musicbrainz.org") return@any id.isString && recordingId.matches(id.content)
         if (id.isString || (id.longOrNull ?: 0L) !in 1L..9_007_199_254_740_991L) return@any false
-        url.host != "lrclib.net" || text("syncedLyrics") || text("plainLyrics")
+        fun lyric(key: String) = text(key) && row.getValue(key).jsonPrimitive.content.length <= 170_000
+        url.host != "lrclib.net" || row["instrumental"] != JsonPrimitive(true) &&
+            (lyric("syncedLyrics") || lyric("plainLyrics"))
     }
 }
 
