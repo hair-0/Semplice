@@ -56,6 +56,8 @@ def release_inputs(directory):
         raise ValueError(f"Unexpected release version {version}")
     if type(version_code) is not int or version_code < 1 or len(set(inputs.values())) != len(inputs):
         raise ValueError("Expected a positive version code and five distinct APKs")
+    if any(path.is_symlink() or not path.is_file() for path in inputs.values()):
+        raise ValueError("Expected five regular APK files in the Gradle output directory")
     return inputs, version, version_code
 
 
@@ -77,7 +79,7 @@ def apk_contents(apk):
     return result
 
 
-def check_apks(build_tools, inputs, version, version_code, mapping, tagged_plugins=None):
+def check_apks(build_tools, inputs, version, version_code, mapping, tagged_plugins=None, *, check_worktree=False):
     aapt2 = build_tools / "aapt2"
     package = f"package: name='{APP_ID}' versionCode='{version_code}' versionName='{version}'"
     map_id = re.search(rb"^# pg_map_id: (\S+)", mapping, re.MULTILINE) if mapping is not None else None
@@ -87,9 +89,11 @@ def check_apks(build_tools, inputs, version, version_code, mapping, tagged_plugi
         source = inputs[abi]
         with ZipFile(source) as apk:
             contents = apk_contents(apk)
-            if tagged_plugins is None:
+            if tagged_plugins is None or check_worktree:
                 check_bundled_plugins(apk)
-            elif tagged_plugins != {k: v for k, v in contents.items() if k.lower().startswith("assets/plugins/")}:
+            if tagged_plugins is not None and tagged_plugins != {
+                k: v for k, v in contents.items() if k.lower().startswith("assets/plugins/")
+            }:
                 raise ValueError(f"Bundled packages differ from the tag in {source.name}")
             if map_id and map_id[1] not in apk.read("classes.dex"):
                 raise ValueError(f"R8 mapping does not match {source.name}")
@@ -115,7 +119,7 @@ def verify_signature(build_tools, signed, expected_cert):
         raise ValueError(f"Unexpected signing certificate in {signed.name}")
 
 
-def sign_apks(args, stage, inputs, version, version_code):
+def sign_apks(args, stage, inputs, version, version_code, tagged_plugins=None):
     zipalign, apksigner = args.build_tools / "zipalign", args.build_tools / "apksigner"
     # Compare the public certificate before allowing the keystore to sign any APK.
     cert = subprocess.check_output([
@@ -127,7 +131,8 @@ def sign_apks(args, stage, inputs, version, version_code):
         raise ValueError("The selected key does not match the expected release certificate")
 
     with args.mapping.open("rb") as mapping:
-        check_apks(args.build_tools, inputs, version, version_code, mapping.read(4096))
+        check_apks(args.build_tools, inputs, version, version_code, mapping.read(4096), tagged_plugins,
+                   check_worktree=True)
 
     for abi, source in inputs.items():
         name = apk_name(version, abi)
@@ -223,12 +228,19 @@ def verify_release(directory, build_tools, expected_cert):
     print(f"Verified {len(inputs)} APKs and tagged sources for {APP_ID} {version} (versionCode {code})")
 
 
+def clean_head():
+    if run("git", "-C", ROOT, "status", "--porcelain", "--untracked-files=normal"):
+        raise ValueError("Build a release from a clean checkout of the version tag")
+    return run("git", "-C", ROOT, "rev-parse", "HEAD").strip()
+
+
 def sign_release(args):
     if args.build:
-        if run("git", "-C", ROOT, "status", "--porcelain"):
-            raise ValueError("Build a release from a clean checkout of the version tag")
+        start = clean_head()
         subprocess.run([ROOT / "gradlew", "-PsempliceAbiApks=true", ":app:assembleRelease"],
                        cwd=ROOT, check=True)
+        if clean_head() != start:
+            raise ValueError("The checkout changed during the release build")
 
     inputs, version, version_code = release_inputs(args.input)
     tag = f"v{version}"
@@ -236,22 +248,25 @@ def sign_release(args):
     if destination.is_symlink() or (destination.exists() and any(destination.iterdir())):
         raise FileExistsError(f"Refusing to overwrite {destination}. Use --output for a separate archive.")
     commit = run("git", "-C", ROOT, "rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}").strip()
-    if args.build and run("git", "-C", ROOT, "rev-parse", "HEAD").strip() != commit:
+    if args.build and start != commit:
         raise ValueError(f"Check out {tag} before building the release")
     if args.mapping is None:
         args.mapping = args.input.parent.parent / "mapping" / "release" / "mapping.txt"
-    if not args.mapping.stat().st_size:
-        raise ValueError("Empty R8 mapping")
+    if args.mapping.is_symlink() or not args.mapping.is_file() or not args.mapping.stat().st_size:
+        raise ValueError("Expected a nonempty regular R8 mapping file")
 
     # Only expose the version directory after all APKs and companion files have succeeded.
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".signing-", dir=destination.parent) as tmp:
         stage = Path(tmp) / tag
         stage.mkdir()
-        cert = sign_apks(args, stage, inputs, version, version_code)
         source = stage / f"Semplice-{version}-source.zip"
         run("git", "-C", ROOT, "archive", "--format=zip", f"--prefix=Semplice-{tag}/",
             "-o", source.resolve(), commit)
+        tagged_code, tagged_plugins = check_source(source, version)
+        if tagged_code != version_code:
+            raise ValueError(f"Android version code does not match {tag}")
+        cert = sign_apks(args, stage, inputs, version, version_code, tagged_plugins)
         with args.mapping.open("rb") as raw, gzip.GzipFile(stage / "mapping.txt.gz", "wb", mtime=0) as gz:
             shutil.copyfileobj(raw, gz)
         sums = "".join(f"{checksum(path)}  {path.name}\n" for path in sorted(stage.iterdir()))

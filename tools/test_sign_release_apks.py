@@ -17,7 +17,7 @@ else:
     import sign_release_apks as release
 
 
-def fake_sign(args, stage, inputs, version, version_code):
+def fake_sign(args, stage, inputs, version, version_code, tagged_plugins=None):
     for abi in inputs:
         suffix = "" if abi == "universal" else "-" + abi
         (stage / f"Semplice-{version}{suffix}.apk").write_bytes(abi.encode())
@@ -51,6 +51,8 @@ class ReleaseTests(unittest.TestCase):
                  filters=[] if abi == "universal" else [dict(filterType="ABI", value=abi)])
             for abi in ("universal", *release.ABIS)
         ]
+        for item in elements:
+            (inputs / item["outputFile"]).write_bytes(b"fixture")
         (inputs / "output-metadata.json").write_text(json.dumps(
             dict(applicationId=release.APP_ID, variantName="release", elements=elements)))
 
@@ -111,6 +113,39 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(args_file.read_text().splitlines(), ["-PsempliceAbiApks=true", ":app:assembleRelease"])
         self.assertTrue((self.destination / "Semplice-2.3.4.apk").is_file())
 
+    def test_invalid_or_changed_inputs_never_reach_signing(self):
+        with patch.object(release, "sign_apks") as sign:
+            inputs = self.args.input
+            apk = inputs / "universal.apk"
+            apk.unlink()
+            with self.assertRaisesRegex(ValueError, "regular APK"):
+                release.sign_release(self.args)
+            apk.symlink_to(inputs / "x86.apk")
+            with self.assertRaisesRegex(ValueError, "regular APK"):
+                release.sign_release(self.args)
+            apk.unlink()
+            apk.write_bytes(b"fixture")
+            metadata = inputs / "output-metadata.json"
+            values = json.loads(metadata.read_text())
+            for item in values["elements"]:
+                item["versionCode"] += 1
+            metadata.write_text(json.dumps(values))
+            with self.assertRaisesRegex(ValueError, "version code"):
+                release.sign_release(self.args)
+            sign.assert_not_called()
+        self.assertFalse(self.destination.exists())
+        self.assertFalse(any(self.destination.parent.iterdir()))
+
+    def test_changes_during_gradle_stop_the_build_before_signing(self):
+        self.args.build = True
+        with (release.ROOT / "gradlew").open("a") as gradle:
+            gradle.write("echo changed > README.md\n")
+        self.git("commit", "-qam", "Test concurrent change", "--no-gpg-sign")
+        with patch.object(release, "sign_apks") as sign, self.assertRaisesRegex(ValueError, "clean"):
+            release.sign_release(self.args)
+        sign.assert_not_called()
+        self.assertFalse(self.destination.exists())
+
     def test_read_only_verification_uses_the_tag_without_keystore(self):
         with patch("builtins.print"), patch.object(release, "verify_signature") as verify, \
                 patch.object(release, "check_apks") as check:
@@ -157,6 +192,16 @@ class ReleaseTests(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(ValueError, "x86 APK payload"):
                         release.check_apks(Path("tools"), inputs, version, code, None, {})
+
+    def test_worktree_validation_cannot_replace_the_tagged_plugin_index(self):
+        inputs, version, code = release.release_inputs(self.args.input)
+        with ZipFile(inputs["universal"], "w") as z:
+            z.writestr("assets/plugins/SHA256SUMS", "other build")
+        with patch.object(release, "check_bundled_plugins") as local_check, self.assertRaisesRegex(
+                ValueError, "Bundled packages differ from the tag"):
+            release.check_apks(Path("tools"), inputs, version, code, None,
+                               {"assets/plugins/SHA256SUMS": "tagged digest"}, check_worktree=True)
+        local_check.assert_called_once()
 
     def test_missing_map_id_is_rejected_before_signing(self):
         with self.assertRaisesRegex(ValueError, "R8 mapping ID"):
