@@ -20,6 +20,26 @@ class CollectionDeviceTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private fun database() = Room.inMemoryDatabaseBuilder(context, SempliceDatabase::class.java).build()
 
+    @Test fun aScheduledPlaylistMustContainAtLeastOneAvailableLocalFile(): Unit = runBlocking {
+        val database = database()
+        try {
+            val library = database.library()
+            val local = Track("local", "content://test/song", title = "One")
+            val list = library.createPlaylist(Playlist(name = "Mixed"))
+            val songs = listOf(local, local.copy(id = "missing", available = false),
+                local.copy(id = "plugin:example"), local.copy(id = "stream", uri = "https://example.invalid/track"))
+            library.upsertTracks(songs)
+            library.addPlaylistEntries(songs.mapIndexed { index, track -> PlaylistEntry(list, track.id, index) })
+            assertEquals(listOf(AlarmPlaylist(list, "Mixed", 1)), library.alarmPlaylists().first())
+            assertTrue(library.alarmAvailable(null, list).first())
+            for (song in songs) assertEquals(song == local, library.alarmAvailable(song.id, null).first())
+            library.upsertTracks(listOf(local.copy(available = false)))
+            assertEquals(0, library.alarmPlaylists().first().single().count)
+            assertFalse(library.alarmAvailable(null, list).first())
+            assertFalse(library.alarmAvailable(local.id, null).first())
+        } finally { database.close() }
+    }
+
     @Test fun smartRulesUseOnlyAvailableLocalFilesAndRespectAllConditions(): Unit = runBlocking {
         val database = database()
         try {

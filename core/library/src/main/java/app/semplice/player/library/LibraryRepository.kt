@@ -57,6 +57,8 @@ class LibraryRepository(
     val count = dao.count()
     val favorites = dao.favoriteIds().map(List<String>::toSet)
     val playlists = dao.playlists()
+    internal val alarmPlaylists = dao.alarmPlaylists()
+    internal fun alarmAvailable(track: String?, playlist: Long?) = dao.alarmAvailable(track, playlist)
     val folders = dao.musicFolders()
     internal val folderCounts = dao.folderCounts().map { rows -> rows.associate { it.folderUri to it.count } }
     internal val removedCount = dao.hiddenCount()

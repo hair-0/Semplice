@@ -9,6 +9,9 @@ import androidx.room.Query
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
+private const val ALARM_LOCAL =
+    "t.available = 1 AND t.uri GLOB 'content://?*' AND t.id NOT LIKE 'plugin:%'"
+
 private const val INDEXED_TITLE = "FROM tracks WHERE available = 1 ORDER BY titleSort, id"
 private const val INDEXED_ARTIST = "FROM tracks WHERE available = 1 ORDER BY artistSort, titleSort, id"
 private const val INDEXED_RECENT = "FROM tracks WHERE available = 1 ORDER BY dateAdded DESC, titleSort, id"
@@ -331,6 +334,23 @@ interface LibraryDao {
         GROUP BY p.id ORDER BY p.name COLLATE NOCASE, p.id
     """)
     fun playlists(): Flow<List<PlaylistSummary>>
+
+    @Query("""SELECT p.* FROM starred_playlists s JOIN playlists p ON p.id = s.playlistId
+        WHERE EXISTS (SELECT 1 FROM playlist_entries e JOIN tracks t ON t.id = e.trackId
+            WHERE e.playlistId = p.id AND (t.available = 1 OR t.id LIKE 'plugin:%'))
+        ORDER BY p.name COLLATE NOCASE, p.id LIMIT 1""")
+    fun firstStarredPlaylist(): Flow<Playlist?>
+
+    @Query("""SELECT p.id, p.name, COUNT(t.id) AS count FROM playlists p
+        LEFT JOIN playlist_entries e ON e.playlistId=p.id
+        LEFT JOIN tracks t ON t.id=e.trackId AND """ + ALARM_LOCAL + """
+        GROUP BY p.id ORDER BY p.name COLLATE NOCASE, p.id""")
+    fun alarmPlaylists(): Flow<List<AlarmPlaylist>>
+
+    @Query("""SELECT EXISTS(SELECT 1 FROM tracks t WHERE t.id=:track AND """ + ALARM_LOCAL + """)
+        OR EXISTS(SELECT 1 FROM playlist_entries e JOIN tracks t ON e.trackId=t.id
+            WHERE e.playlistId=:playlist AND """ + ALARM_LOCAL + ")")
+    fun alarmAvailable(track: String?, playlist: Long?): Flow<Boolean>
 
     @Insert
     suspend fun createPlaylist(playlist: Playlist): Long

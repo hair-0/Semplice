@@ -108,6 +108,7 @@ data class StarredPlaylist(@PrimaryKey val playlistId: Long)
 data class PlaylistEntry(val playlistId: Long, val trackId: String, val position: Int)
 
 data class LibraryGroup(val id: String, val name: String, val count: Int, val sampleTrackId: String)
+data class AlarmPlaylist(val id: Long, val name: String, val count: Int)
 data class PlaylistSummary(val id: Long, val name: String, val count: Int, val starred: Boolean, val coverTrackId: String?)
 
 enum class TrackOrder { TITLE, ARTIST, RECENT, CUSTOM }

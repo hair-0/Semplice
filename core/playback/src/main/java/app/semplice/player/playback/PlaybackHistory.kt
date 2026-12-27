@@ -28,6 +28,11 @@ interface HistoryDao {
     @Query("SELECT * FROM playback_history WHERE (mediaId NOT LIKE 'plugin:%' OR mediaId LIKE 'plugin:bilibili:%' OR mediaId LIKE 'plugin:youtube:%') ORDER BY playedAt DESC, mediaId")
     fun recent(): Flow<List<HistoryEntry>>
 
+    // Keep one alternative when the current track is already first.
+    @Query("""SELECT * FROM playback_history WHERE mediaId NOT LIKE 'plugin:%'
+        ORDER BY playedAt DESC, mediaId LIMIT 2""")
+    fun recentLocalTracks(): Flow<List<HistoryEntry>>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun save(value: HistoryEntry)
 
