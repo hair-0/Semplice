@@ -160,7 +160,10 @@ internal class PluginImport(
     fun resolve(offer: IncomingFiles, accept: Boolean) {
         if (accept && mutable.value?.let { it.step == ImportStep.REVIEW && it.busy } == true) return
         if (!waiting.compareAndSet(offer, null) || !accept || offer.files.size !in 1..MAX_IMPORT_FILES) return
-        close()
+        // Stay in the import flow. A transient null would signal that the sheet has
+        // closed and allow deferred work (e.g. binding the playback service) to start.
+        job?.cancel()
+        mutable.value = ImportState()
         openMany(offer.files, offer.inferType)
     }
 

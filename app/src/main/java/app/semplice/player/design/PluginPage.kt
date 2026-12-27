@@ -464,8 +464,11 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
                     }
                     if(row.str("method").isNotBlank()) GlyphIcon(Glyph.Forward,size=16.dp)
                 }
-                row.str("bar").toFloatOrNull()?.takeIf(Float::isFinite)?.let {
-                    LinearProgressIndicator(it.coerceIn(0f,1f),Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp)))
+                row.str("bar").toFloatOrNull()?.takeIf(Float::isFinite)?.let { fraction ->
+                    val tint = LocalDecorativeAccent.current
+                    LinearProgressIndicator(fraction.coerceIn(0f, 1f),
+                        Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(4.dp)),
+                        color = tint, backgroundColor = tint.copy(alpha = .16f))
                 }
                 if(row.array("actions").isNotEmpty()) PluginActions(row.array("actions"),!working,::trigger)
             }

@@ -5,7 +5,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.nio.file.Files
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -151,8 +153,12 @@ class PackageDeviceTest {
             val nextOffer = requireNotNull(controller.incoming.value)
             controller.resolve(firstOffer, true)
             assertSame(nextOffer, controller.incoming.value)
-            controller.resolve(nextOffer, true)
-            assertEquals(ids[1], ready().preview?.manifest?.id)
+            val closed = launch(Dispatchers.Unconfined) { controller.state.first { it == null } }
+            try {
+                controller.resolve(nextOffer, true)
+                assertEquals(ids[1], ready().preview?.manifest?.id)
+                assertTrue("Switching files must keep the import open", closed.isActive)
+            } finally { closed.cancel() }
             assertTrue(ready().grants.isEmpty())
             controller.receive(files)
             controller.resolve(requireNotNull(controller.incoming.value), true)
