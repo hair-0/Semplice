@@ -1,6 +1,7 @@
 package app.semplice.player.library
 
 import android.content.Context
+import android.text.format.Formatter
 import androidx.room.withTransaction
 import app.semplice.player.AppGraph
 import app.semplice.player.data.HealthItem
@@ -25,11 +26,13 @@ internal class LibraryHealth(
     private val store: PackageStore,
     private val inspector: HealthInspector,
     private val scope: CoroutineScope,
+    private val context: Context,
     private val onFailure: suspend () -> Unit,
 ) {
     constructor(app: Context, graph: AppGraph, scope: CoroutineScope) : this(
         graph.db, graph.scripts.store,
         HealthInspector(app, graph.covers, graph.lyrics, graph.library::grantedTreeDocument), scope,
+        app,
         { graph.diagnostics.event("health", "scan_failed") },
     )
 
@@ -137,6 +140,7 @@ internal class LibraryHealth(
                     put("id", it.id); put("title", it.title); put("artist", it.artist); put("album", it.album)
                     put("durationMs", it.durationMs); put("available", it.available)
                     put("flags", it.flags); put("quality", it.quality); put("size", it.size)
+                    if (it.size > 0) put("sizeLabel", Formatter.formatShortFileSize(context, it.size))
                 }
             }
         }

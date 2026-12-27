@@ -368,12 +368,13 @@ test("Health checks are read-only and paginate without exposing file paths",asyn
   const {plugin}=load("library-health",{library:{health:async request=>{
     calls.push(request);
     return {status:"done",total:101,done:101,counts:{same:2,cover:63},
-      items:[{...track,available:true,size:50000,quality:"256 kbps"}],more:true};
+      items:[{...track,available:true,size:1058502,sizeLabel:"1,1 MB",quality:"256 kbps"}],more:true};
   }}});
   const page=await plugin.home({features:{health:true}});
   assert.equal(page.rows.length,2);
   const same=await plugin.show(page.rows.find(r=>r.data.category==="same"));
   assert.equal(same.rows[0].selectable,undefined);
+  assert.ok(same.rows[0].subtitle.includes("1,1 MB"));
   const missing=await plugin.show(page.rows.find(r=>r.data.category==="cover"));
   assert.equal(missing.rows[0].selectable,track.id);
   assert.equal(missing.actions.at(-1).data.offset,50);

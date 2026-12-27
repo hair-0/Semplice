@@ -47,7 +47,7 @@ async function show(i) {
   const compare=(category==="same"||category==="similar")&&typeof report==="string";
   const editable=["metadata","year","number","cover","lyrics","conflict"].includes(category);
   const rows=items.map(t=>({title:t.title,subtitle:[t.artist,t.album,t.quality,
-    t.size>0?(t.size/1048576).toFixed(1)+" MB":"",t.durationMs>0?Math.round(t.durationMs/1000)+" s":""].filter(Boolean).join(" · "),
+    t.size>0?(t.sizeLabel||(t.size/1000000).toFixed(1)+" MB"):"",t.durationMs>0?Math.round(t.durationMs/1000)+" s":""].filter(Boolean).join(" · "),
     ...(editable&&t.available?{selectable:t.id}:{}),
     ...(compare?{method:"compareCopies",data:{category,id:t.id,report}}:{})}));
   const actions=[];

@@ -37,7 +37,7 @@ class LibraryHealthDeviceTest {
             beforeLyrics(key)
             null
         }
-        val health = LibraryHealth(db, packages, inspector, scope) { failures.add(Unit) }
+        val health = LibraryHealth(db, packages, inspector, scope, context) { failures.add(Unit) }
 
         fun audio(key: String, asset: String, title: String, duration: Long = 8000): Track {
             val file = File(root, key + "." + asset.substringAfterLast('.'))
@@ -96,6 +96,8 @@ class LibraryHealthDeviceTest {
         val copies = query(category = "same")
         assertEquals(setOf("a", "b"), copies.array("items").map { it.jsonObject.str("id") }.toSet())
         assertFalse(copies.toString().contains(root.path))
+        val label = android.text.format.Formatter.formatShortFileSize(context, a.size)
+        for (item in copies.array("items")) assertEquals(label, item.jsonObject.str("sizeLabel"))
         val cached = db.features().cached(listOf("c")).single()
         assertFalse(cached.flags.contains("|year|") || cached.flags.contains("|number|"))
         assertEquals(2L, completed("start").getValue("counts").jsonObject.num("same"))
