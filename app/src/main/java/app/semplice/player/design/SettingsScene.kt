@@ -152,7 +152,10 @@ internal fun SettingsScene(
         UpdateScene(model.updates, bottom)
         return
     }
-    if (page == SettingsPage.LOGS) { LogScene(model, bottom); return }
+    if (page == SettingsPage.LOGS) {
+        LogScene(model.diagnostics, bottom) { model.showMessage(R.string.action_failed) }
+        return
+    }
     if (page == SettingsPage.LICENSES) {
         LicensesScene(bottom)
         return

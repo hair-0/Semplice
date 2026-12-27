@@ -138,6 +138,7 @@ internal class AppUpdateCoordinator(
                 val issue = failure.issueOr(UpdateIssue.NETWORK)
                 if (automatic) startupChecked = false
                 mutableState.value = paused?.copy(issue = issue) ?: ready?.let { UpdateState.Ready(it, issue) } ?: UpdateState.Failed(issue)
+                log.event("updates", "check_" + issue.name.lowercase())
             }
         }
     }
@@ -200,6 +201,9 @@ internal class AppUpdateCoordinator(
                     mutableState.value = promoted?.let { fallback = it; UpdateState.Ready(it) }
                         ?: if (count > 0L) UpdateState.Available(offer, issue, count)
                         else fallback?.let { UpdateState.Ready(it, issue) } ?: UpdateState.Available(offer, issue)
+                    issue?.takeUnless { it == UpdateIssue.DOWNLOAD_CANCELED }?.let {
+                        log.event("updates", "download_" + it.name.lowercase())
+                    }
                 }
             }
         }
@@ -336,6 +340,7 @@ internal class AppUpdateCoordinator(
         }
         fallback = ready
         mutableState.value = UpdateState.Ready(ready, issue)
+        if (issue != UpdateIssue.INSTALL_CANCELED) log.event("updates", issue.name.lowercase())
     }
 
     internal fun onInstallerResult(id: Int, status: Int, continuation: Intent?): Job? {
