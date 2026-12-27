@@ -18,6 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
@@ -28,6 +29,8 @@ import androidx.lifecycle.withResumed
 import app.semplice.player.BuildConfig
 import app.semplice.player.R
 import app.semplice.player.updates.AppUpdateCoordinator
+import app.semplice.player.updates.RELEASES_PAGE
+import app.semplice.player.updates.releaseNotes
 import app.semplice.player.updates.UpdateIssue
 import app.semplice.player.updates.UpdateState
 
@@ -137,11 +140,22 @@ internal fun UpdateScene(updates: AppUpdateCoordinator, bottom: Dp) {
                 }
             }
         }
-        val notes = (state as? UpdateState.Available)?.offer?.notes
-        if (!notes.isNullOrBlank()) item {
+        val notes = state.releaseNotes
+        if (notes.isNotBlank()) item {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(stringResource(R.string.update_notes), style = MaterialTheme.typography.subtitle1)
                 Text(notes, style = MaterialTheme.typography.body2)
+            }
+        }
+        item {
+            val links = LocalUriHandler.current
+            val context = LocalContext.current
+            SmallAction({
+                runCatching { links.openUri(RELEASES_PAGE) }.onFailure {
+                    android.widget.Toast.makeText(context, R.string.action_failed, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }, Modifier.testTag("update-releases-page")) {
+                Text(t("在 GitHub 查看所有版本", "View releases on GitHub"))
             }
         }
     }

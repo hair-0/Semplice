@@ -5,8 +5,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.dp
@@ -15,6 +18,7 @@ import app.semplice.player.data.AppSettings
 import app.semplice.player.design.DownloadProgress
 import app.semplice.player.design.SempliceTheme
 import app.semplice.player.design.UpdateOverlay
+import app.semplice.player.design.UpdateScene
 import app.semplice.player.updates.*
 import java.io.File
 import java.util.UUID
@@ -64,7 +68,11 @@ class UpdateOverlayTest {
         val folder = File(context.cacheDir, id)
         val reminder = context.getSharedPreferences(id, Context.MODE_PRIVATE)
         val blocked = mutableStateOf(true)
-        var details = false
+        val details = mutableStateOf(false)
+        var opened: String? = null
+        val links = object : UriHandler {
+            override fun openUri(uri: String) { opened = uri }
+        }
         var checks = 0
         var downloads = 0
         val resumed = CompletableDeferred<Long>()
@@ -89,7 +97,10 @@ class UpdateOverlayTest {
             ui.setContent {
                 SempliceTheme(AppSettings(fontPercent = 130), false) {
                     Box(Modifier.widthIn(max = 275.dp).fillMaxSize()) {
-                        UpdateOverlay(updates, 0.dp, false, blocked.value) { details = true }
+                        CompositionLocalProvider(LocalUriHandler provides links) {
+                            if (details.value) UpdateScene(updates, 0.dp)
+                            UpdateOverlay(updates, 0.dp, details.value, blocked.value) { details.value = true }
+                        }
                     }
                 }
             }
@@ -100,9 +111,10 @@ class UpdateOverlayTest {
             awaitTag("update-details")
             ui.onNodeWithText(offer.notes).assertIsDisplayed()
             ui.onNodeWithTag("update-details").performClick()
-            ui.runOnIdle { assertTrue(details); assertNull(updates.prompt.value) }
+            awaitTag("update-download")
+            ui.runOnIdle { assertTrue(details.value); assertNull(updates.prompt.value) }
             runBlocking { withContext(Dispatchers.Main) { updates.checkOnStart() } }
-            ui.runOnIdle { assertEquals(1, checks) }
+            ui.runOnIdle { assertEquals(1, checks); details.value = false }
             scope.launch { updates.checkOnStart(force = true) }
             awaitTag("update-now")
             ui.onNodeWithTag("update-now").performClick()
@@ -111,6 +123,17 @@ class UpdateOverlayTest {
             ui.onNodeWithText("50%", substring = true).assertIsDisplayed()
             ui.onNodeWithTag("update-minimize").performClick()
             ui.onNodeWithTag("update-expand").performClick()
+            ui.onNodeWithTag("update-window-details").performClick()
+            awaitTag("update-progress")
+            ui.onNodeWithTag("settings-UPDATE").performScrollToNode(hasText(offer.notes))
+            ui.onNodeWithText(offer.notes).assertIsDisplayed()
+            ui.onNodeWithTag("settings-UPDATE").performScrollToNode(hasTestTag("update-releases-page"))
+            ui.onNodeWithTag("update-releases-page").performClick()
+            ui.runOnIdle {
+                assertEquals("https://github.com/hair-0/Semplice/releases", opened)
+                details.value = false
+            }
+            awaitTag("update-window-cancel")
             ui.onNodeWithTag("update-window-cancel").performClick()
             ui.waitUntil(30_000) { (updates.state.value as? UpdateState.Available)?.issue == UpdateIssue.DOWNLOAD_CANCELED }
             ui.onNodeWithTag("update-window").assertDoesNotExist()

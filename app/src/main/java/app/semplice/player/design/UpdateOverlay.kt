@@ -89,7 +89,7 @@ internal fun BoxScope.UpdateOverlay(
                     UpdatePackage(offer.version.toString(), offer.size)
                     if (offer.notes.isNotBlank()) {
                         ScriptText(stringResource(R.string.update_notes), style = MaterialTheme.typography.subtitle1)
-                        ScriptText(offer.notes.take(16_000), style = MaterialTheme.typography.body2)
+                        ScriptText(offer.notes, style = MaterialTheme.typography.body2)
                     }
                 }
             }, dismissButton = {
@@ -158,7 +158,7 @@ internal fun BoxScope.UpdateOverlay(
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        SmallAction(openDetails) { ScriptText(t("查看详情","Details")) }
+                        SmallAction(openDetails, Modifier.testTag("update-window-details")) { ScriptText(t("查看详情","Details")) }
                         when (current) {
                             is UpdateState.Downloading -> {
                                 GlyphButton(Glyph.Pause, t("暂停下载", "Pause download"), updates::pauseDownload,

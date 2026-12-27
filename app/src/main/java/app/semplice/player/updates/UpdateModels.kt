@@ -3,6 +3,7 @@ package app.semplice.player.updates
 import java.io.File
 import java.io.IOException
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import okhttp3.HttpUrl
 
 internal data class StableVersion(val major: Int, val minor: Int, val patch: Int) : Comparable<StableVersion> {
@@ -62,6 +63,8 @@ internal data class StagedUpdate(
     val size: Long,
     val sha256: String,
     val sessionId: Int? = null,
+    // Keep release text available during installation. The local marker stores identity only.
+    @Transient val notes: String = "",
 )
 
 internal data class ApkIdentity(
@@ -100,3 +103,23 @@ internal sealed interface UpdateState {
     data class Installing(val update: StagedUpdate) : UpdateState
     data class Failed(val issue: UpdateIssue) : UpdateState
 }
+
+/** A check can refresh the text without invalidating a newer verified download. */
+internal fun UpdateOffer.reconcile(ready: StagedUpdate?, paused: UpdateState.Available?): UpdateState {
+    if (ready != null && StableVersion.parse(ready.versionName)?.let { it >= version } == true) {
+        val matches = ready.versionName == version.toString() && ready.sha256 == sha256 && ready.size == size
+        return UpdateState.Ready(if (matches && notes.isNotBlank()) ready.copy(notes = notes) else ready)
+    }
+    val previous = paused?.takeIf { it.offer.version == version && it.offer.sha256 == sha256 && it.offer.size == size }
+    return UpdateState.Available(if (previous != null && notes.isBlank()) copy(notes = previous.offer.notes) else this,
+        partial = previous?.partial ?: 0)
+}
+
+internal val UpdateState.releaseNotes: String
+    get() = when (this) {
+        is UpdateState.Available -> offer.notes
+        is UpdateState.Downloading -> offer.notes
+        is UpdateState.Ready -> update.notes
+        is UpdateState.Installing -> update.notes
+        else -> ""
+    }

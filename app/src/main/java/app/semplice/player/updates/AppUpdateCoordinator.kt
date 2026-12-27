@@ -122,9 +122,7 @@ internal class AppUpdateCoordinator(
                 val next = when (result) {
                     ReleaseCheck.Current -> ready?.let { UpdateState.Ready(it) } ?: UpdateState.Current
                     ReleaseCheck.NoRelease -> ready?.let { UpdateState.Ready(it) } ?: UpdateState.NoRelease
-                    is ReleaseCheck.Available -> if (ready != null && StableVersion.parse(ready.versionName)?.let { it >= result.offer.version } == true)
-                        UpdateState.Ready(ready) else UpdateState.Available(result.offer, partial =
-                            paused?.takeIf { it.offer.sha256 == result.offer.sha256 && it.offer.size == result.offer.size }?.partial ?: 0)
+                    is ReleaseCheck.Available -> result.offer.reconcile(ready, paused)
                 }
                 if (paused != null && ((next as? UpdateState.Available)?.partial ?: 0) == 0L)
                     withContext(Dispatchers.IO) { partial.clean() }
@@ -170,6 +168,7 @@ internal class AppUpdateCoordinator(
                 }
                 withContext(Dispatchers.IO) {
                     val record = verifier.verify(download, offer.version.toString(), offer.size, offer.sha256)
+                        .copy(notes = offer.notes)
                     ensureActive()
                     files.promote(download, record)
                     promoted = record

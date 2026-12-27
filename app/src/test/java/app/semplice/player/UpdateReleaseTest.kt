@@ -4,6 +4,12 @@ import app.semplice.player.updates.ApkIdentity
 import app.semplice.player.updates.InstalledVersion
 import app.semplice.player.updates.ReleaseCheck
 import app.semplice.player.updates.StableVersion
+import app.semplice.player.updates.StagedUpdate
+import app.semplice.player.updates.UpdateState
+import app.semplice.player.updates.reconcile
+import app.semplice.player.updates.releaseExcerpt
+import app.semplice.player.updates.releaseNotes
+import kotlinx.serialization.json.Json
 import app.semplice.player.updates.UpdateFailure
 import app.semplice.player.updates.UpdateIssue
 import app.semplice.player.updates.canUpdate
@@ -38,6 +44,34 @@ class UpdateReleaseTest {
     private fun release(vararg assets: String, draft: Boolean = false, preview: Boolean = false, tag: String = "apk") =
         """{"tag_name":"$tag","draft":$draft,"prerelease":$preview,"body":"Release notes",
           "assets":[${assets.joinToString(",")}]}"""
+
+    @Test fun releaseDescriptionsRemainReadableThroughResumeAndInstallationWithoutPersistingText() {
+        val offer = (readRelease(release(asset()), installed) as ReleaseCheck.Available).offer
+        val record = StagedUpdate(offer.version.toString(), 10, offer.size, digest)
+        val ready = offer.reconcile(record, null) as UpdateState.Ready
+        val paused = UpdateState.Available(offer, partial = 1_234)
+        val resume = offer.copy(notes = "").reconcile(null, paused) as UpdateState.Available
+        assertEquals(1_234L, resume.partial)
+        listOf(paused, resume, UpdateState.Downloading(offer, 1_234L), ready, UpdateState.Installing(ready.update))
+            .forEach { assertEquals("Release notes", it.releaseNotes) }
+        val marker = Json.encodeToString(ready.update)
+        assertFalse(marker.contains("notes"))
+        assertEquals(record, Json.decodeFromString<StagedUpdate>(marker))
+        val older = offer.copy(version = StableVersion(0, 9, 2), notes = "Other")
+        assertEquals("Release notes", older.reconcile(ready.update, null).releaseNotes)
+        assertEquals(0L, (older.reconcile(null, paused) as UpdateState.Available).partial)
+        assertEquals("", offer.copy(sha256 = "ff".repeat(32)).reconcile(record, null).releaseNotes)
+    }
+
+    @Test fun unusuallyLongReleaseNotesDoNotSplitEmojiOrExpandWithoutBound() {
+        assertEquals("", releaseExcerpt(null))
+        assertEquals("a\nb\nc", releaseExcerpt(" a\r\nb\rc "))
+        val prefix = "文".repeat(4_095)
+        val body = prefix + "🎧Listening"
+        val release = readRelease(release(asset()).replace("Release notes", body), installed) as ReleaseCheck.Available
+        assertEquals(prefix + "…", release.offer.notes)
+        assertEquals(prefix + "X", releaseExcerpt(prefix + "X"))
+    }
 
     @Test fun selectsByNumericAssetVersionNotTheLegacyTag() {
         val result = readRelease(release(asset(), asset("Semplice-0.10.0.apk.sha256")), installed)

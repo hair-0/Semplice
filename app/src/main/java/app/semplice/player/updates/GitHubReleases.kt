@@ -82,7 +82,7 @@ internal class GitHubReleases(
     }
 
     private suspend fun checkWeb(installed: InstalledVersion, abis: List<String>): ReleaseCheck {
-        val root = "https://github.com/hair-0/Semplice/releases/".toHttpUrl()
+        val root = "$RELEASES_PAGE/".toHttpUrl()
         val route = execute(Request.Builder().url(root.resolve("latest")!!).build()) { response ->
             if (response.code == 404) return@execute null
             response.header("Location")?.let(root::resolve)?.takeIf { url ->
@@ -305,6 +305,17 @@ internal fun webAssets(html: String, base: HttpUrl, tag: String): Map<String, Pa
     }
 }
 
+internal const val RELEASES_PAGE = "https://github.com/hair-0/Semplice/releases"
+
+/** Bound text layout work in both the launch dialog and the detail page. */
+internal fun releaseExcerpt(body: String?): String {
+    val text = body.orEmpty().trim().replace("\r\n", "\n").replace('\r', '\n')
+    val limit = 4_096
+    if (text.length <= limit) return text
+    val end = if (text[limit - 1].isHighSurrogate()) limit - 1 else limit
+    return text.substring(0, end).trimEnd() + "…"
+}
+
 internal fun readRelease(
     json: String,
     installed: InstalledVersion,
@@ -341,7 +352,7 @@ internal fun readRelease(
     if (url == null || digest == null || !sha256Hex.matches(digest) || asset.size <= 0) {
         throw UpdateFailure(UpdateIssue.BAD_RELEASE)
     }
-    return ReleaseCheck.Available(UpdateOffer(version, url, asset.size, digest.lowercase(), release.body.orEmpty()))
+    return ReleaseCheck.Available(UpdateOffer(version, url, asset.size, digest.lowercase(), releaseExcerpt(release.body)))
 }
 
 private fun secureUrl(url: HttpUrl): Boolean =
