@@ -3,6 +3,8 @@ package app.semplice.player.library
 import android.content.Context
 import androidx.room.withTransaction
 import app.semplice.player.AppGraph
+import app.semplice.player.data.HealthItem
+import app.semplice.player.data.FlagCount
 import app.semplice.player.data.ScanState
 import app.semplice.player.data.SempliceDatabase
 import app.semplice.player.script.*
@@ -64,7 +66,7 @@ internal class LibraryHealth(
             val details = dao.cached(tracks.map { it.id }).associateBy { it.trackId } + (id to row)
             fun checked(track: Track): HealthFile? {
                 val scan = details[track.id] ?: return null
-                if (!scan.stamp.startsWith(track.hashCode().toString() + ":")) return null
+                if (!scan.stamp.startsWith(track.healthFingerprint() + ":")) return null
                 return HealthFile(track, scan.quality)
             }
             HealthMatches(checked(anchor) ?: return@withTransaction null,
@@ -109,29 +111,25 @@ internal class LibraryHealth(
                 if (action.str("operation") == "cancel") db.withTransaction { dao.clearScan(); dao.clearHealth() }
             }
         }
-        val current = dao.scan()?.let { scan ->
-            if (scan.status != "done") scan
-            else if (dao.liveScanned(scan.token) != scan.done) dao.finishScan(scan)
-            else scan.copy(total = dao.localCount())
-        }
-        val token = current?.token ?: -1
         val category = action.str("category").take(32)
         val offset = action.num("offset").coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
-        val items = if (category.isNotBlank()) dao.healthItems(token, category, offset) else emptyList()
+        val snapshot = report(category, offset)
+        val current = snapshot.scan
+        val items = snapshot.items
         val counts = mutableMapOf<String, Int>()
         var flagged = 0
-        for (group in dao.flagCounts(token)) {
+        for (group in snapshot.groups) {
             val flags = group.flags.split('|').filter(String::isNotEmpty)
             if (flags.isNotEmpty()) flagged += group.count
             for (flag in flags) counts[flag] = (counts[flag] ?: 0) + group.count
         }
         check(allowed())
         buildJsonObject {
-            put("status", if (current?.status == "running" && running?.isActive != true) "paused" else current?.status ?: "idle")
-            put("total", current?.total ?: dao.localCount())
+            put("status", current?.status ?: "idle")
+            put("total", snapshot.total)
             put("done", current?.done ?: 0)
             put("flagged", flagged)
-            if (current?.status == "done") put("report", token.toString())
+            if (current?.status == "done") put("report", current.token.toString())
             put("counts", Json.encodeToJsonElement(counts))
             put("more", items.size > 50)
             putJsonArray("items") {
@@ -142,6 +140,23 @@ internal class LibraryHealth(
                 }
             }
         }
+    }
+
+    private data class Report(val scan: ScanState?, val total: Int, val items: List<HealthItem>, val groups: List<FlagCount>)
+
+    /** Read one checkpoint, its categories and rows together, even while another page finishes. */
+    private suspend fun report(category: String, offset: Int) = db.withTransaction {
+        val current = dao.scan()?.let { scan ->
+            when {
+                scan.status == "running" && running?.isActive != true -> scan.copy(status = "paused")
+                scan.status != "done" -> scan
+                dao.liveScanned(scan.token) != scan.done -> dao.finishScan(scan)
+                else -> scan.copy(total = dao.localCount())
+            }
+        }
+        val token = current?.token ?: -1
+        val items = if (category.isNotBlank()) dao.healthItems(token, category, offset) else emptyList()
+        Report(current, current?.total ?: dao.localCount(), items, dao.flagCounts(token))
     }
 
     private suspend fun audit(initial: ScanState, allowed: () -> Boolean) {

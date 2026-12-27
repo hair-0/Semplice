@@ -140,6 +140,8 @@ class LibraryHealthDeviceTest {
         assertFalse(response.contains(root.path))
         assertFalse(response.contains("file://"))
         assertFalse(response.contains(db.features().cached(listOf(original.id)).single().digest))
+        db.library().upsertTracks(listOf(original.copy(searchKey = "rebuilt", titleSort = "new sort")))
+        assertNotNull(health.compare(same, 0, plugin))
         db.library().upsertTracks(listOf(original.copy(title = "Edited since scan")))
         assertNull(health.compare(same, 0, plugin))
         db.library().upsertTracks(listOf(original))

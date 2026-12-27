@@ -19,6 +19,7 @@ import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.serialization.json.Json
 
 internal fun healthMatchKey(title: String, artist: String): String {
     fun normalize(value: String) = Normalizer.normalize(value, Normalizer.Form.NFKC)
@@ -32,6 +33,14 @@ internal fun missingMetadata(track: Track) = track.artist.isBlank() || track.alb
     track.artist.trim().lowercase(Locale.ROOT) in setOf("<unknown>", "unknown", "unknown artist", "未知艺人", "未知艺术家")
 
 private val transientFlags = setOf("offline", "access", "unreadable", "lost", "unindexed")
+
+/** Rebuilding search and sort keys alone cannot change a scan result or invalidate a comparison. */
+internal fun Track.healthFingerprint(): String {
+    val fields = listOf(id, uri, documentUri, volume, ownedByApp.toString(), title, artist, album, folderKey,
+        folder, durationMs.toString(), dateAdded.toString(), dateModified.toString(), size.toString(), available.toString())
+    val bytes = Json.encodeToString(fields).encodeToByteArray()
+    return MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
+}
 
 internal fun HealthRow.reusable(stamp: String, hashNeeded: Boolean): Boolean =
     this.stamp == stamp && (!hashNeeded || digest.isNotEmpty()) && flags.split('|').none { it in transientFlags }
@@ -67,7 +76,7 @@ internal class HealthInspector(
             if (!allowed()) throw CancellationException()
             val companion = lyrics.companionForScan(track.id, doc, index, allowed)
             if (!allowed()) throw CancellationException()
-            val stamp = listOf(track.hashCode(), size, changed, covers.localStamp(track.id), lyrics.localStamp(track.id), companion,
+            val stamp = listOf(track.healthFingerprint(), size, changed, covers.localStamp(track.id), lyrics.localStamp(track.id), companion,
                 details?.releaseYear, details?.trackNumber, hash).joinToString(":")
             if (!scan.force && cached?.reusable(stamp, hash) == true) {
                 // Group membership is recomputed at the end of every scan.
