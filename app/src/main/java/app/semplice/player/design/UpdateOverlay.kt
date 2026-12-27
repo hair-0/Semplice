@@ -1,5 +1,7 @@
 package app.semplice.player.design
 
+import android.os.SystemClock
+import android.text.format.DateUtils
 import android.text.format.Formatter
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -35,7 +37,26 @@ internal fun DownloadProgress(current: UpdateState.Downloading, modifier: Modifi
         ScriptText("${(100 * progress).toInt().coerceAtMost(99)}%    " +
             Formatter.formatFileSize(context, current.received) + " / " +
             Formatter.formatFileSize(context, current.offer.size), style = MaterialTheme.typography.body2)
+        if (!paused) current.estimate?.let { DownloadEstimate(it) }
     }
+}
+
+@Composable
+private fun DownloadEstimate(estimate: TransferEstimate) {
+    var visible by remember(estimate) { mutableStateOf(estimate.visibleFor(SystemClock.elapsedRealtime()) > 0) }
+    LaunchedEffect(estimate) {
+        kotlinx.coroutines.delay(estimate.visibleFor(SystemClock.elapsedRealtime()))
+        visible = false
+    }
+    if (!visible) return
+    val t = labels()
+    val speed = Formatter.formatShortFileSize(LocalContext.current, estimate.bytesPerSecond)
+    val remaining = if (estimate.secondsLeft in 1..86_399) {
+        val duration = DateUtils.formatElapsedTime(estimate.secondsLeft)
+        t("  ·  预计剩余 $duration", "  ·  ~$duration left")
+    } else ""
+    ScriptText("$speed/s$remaining", Modifier.testTag("update-transfer-estimate"),
+        style = MaterialTheme.typography.caption)
 }
 
 @Composable

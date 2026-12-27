@@ -2,6 +2,7 @@ package app.semplice.player
 
 import android.content.Context
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.mutableStateOf
@@ -11,6 +12,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semplice.player.data.AppSettings
+import app.semplice.player.design.DownloadProgress
 import app.semplice.player.design.SempliceTheme
 import app.semplice.player.design.UpdateOverlay
 import app.semplice.player.updates.*
@@ -31,6 +33,30 @@ class UpdateOverlayTest {
 
     private fun awaitTag(tag: String) {
         ui.waitUntil(30_000) { ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun estimatesAreOnlyShownForLiveTransfers() {
+        val current = mutableStateOf(UpdateState.Downloading(offer, 1_024L))
+        val paused = mutableStateOf(false)
+        ui.setContent {
+            SempliceTheme(AppSettings(fontPercent = 130), false) {
+                Column(Modifier.widthIn(max = 245.dp)) { DownloadProgress(current.value, paused = paused.value) }
+            }
+        }
+        val estimate = ui.onNodeWithTag("update-transfer-estimate")
+        estimate.assertDoesNotExist()
+        ui.runOnIdle {
+            current.value = current.value.copy(estimate = TransferEstimate(1_024L, 1L, android.os.SystemClock.elapsedRealtime()))
+        }
+        estimate.assertIsDisplayed().assert(hasText("/s", substring = true))
+        ui.runOnIdle { paused.value = true }
+        estimate.assertDoesNotExist()
+        ui.runOnIdle {
+            paused.value = false
+            current.value = current.value.copy(estimate = TransferEstimate(1_024L, 1L, android.os.SystemClock.elapsedRealtime() - 6_000L))
+        }
+        estimate.assertDoesNotExist()
+        ui.onNodeWithText("50%", substring = true).assertIsDisplayed()
     }
 
     @Test fun foregroundPromptDetailsProgressMinimizeAndCancel() {

@@ -91,7 +91,11 @@ internal sealed interface UpdateState {
     data object Current : UpdateState
     data object NoRelease : UpdateState
     data class Available(val offer: UpdateOffer, val issue: UpdateIssue? = null, val partial: Long = 0) : UpdateState
-    data class Downloading(val offer: UpdateOffer, val received: Long) : UpdateState
+    data class Downloading(
+        val offer: UpdateOffer,
+        val received: Long,
+        val estimate: TransferEstimate? = null,
+    ) : UpdateState
     data class Ready(val update: StagedUpdate, val issue: UpdateIssue? = null) : UpdateState
     data class Installing(val update: StagedUpdate) : UpdateState
     data class Failed(val issue: UpdateIssue) : UpdateState

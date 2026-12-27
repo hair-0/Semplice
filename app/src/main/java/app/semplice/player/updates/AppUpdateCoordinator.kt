@@ -3,6 +3,7 @@ package app.semplice.player.updates
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.os.SystemClock
 import androidx.annotation.MainThread
 import androidx.core.content.edit
 import app.semplice.player.BuildConfig
@@ -158,9 +159,12 @@ internal class AppUpdateCoordinator(
                 val download = withContext(Dispatchers.IO) {
                     partial.prepare(offer).also { temporary = it }
                 }
+                val meter = UpdateTransferMeter(offer.size)
                 source.download(offer, download) { received ->
+                    val estimate = meter.sample(received, SystemClock.elapsedRealtime())
                     mutableState.update { current ->
-                        if (current is UpdateState.Downloading && current.offer == offer) current.copy(received = received)
+                        if (current is UpdateState.Downloading && current.offer == offer)
+                            current.copy(received = received, estimate = estimate)
                         else current
                     }
                 }
