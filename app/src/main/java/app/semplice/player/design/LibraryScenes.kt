@@ -596,7 +596,7 @@ internal fun PlaylistDetailScene(
             creating = false
             model.addBatchToPlaylist(null, it, selection, picked, closeSelection)
         })
-    if (removing) ConfirmDialog(stringResource(R.string.remove_from_playlist), stringResource(R.string.playlist_remove_batch, picked.size),
+    if (removing) ConfirmDialog(stringResource(R.string.remove_from_playlist), pluralStringResource(R.plurals.playlist_remove_batch, picked.size, picked.size),
         onClose = { removing = false }, confirm = {
             removing = false
             working = true

@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.runtime.LaunchedEffect
@@ -232,10 +232,10 @@ internal fun WallpaperEditor(model: MainViewModel, settings: AppSettings, page: 
             if (manual && transform.isTransformInProgress) started = true
             else if (manual && started) { started = false; framing?.let { persist(it) } }
         }
-        val config = LocalConfiguration.current
+        val window = LocalWindowInfo.current.containerSize
         val previewSize = if (current != null && current.kind != BackgroundKind.GRADIENT)
             Modifier.align(androidx.compose.ui.Alignment.CenterHorizontally).heightIn(max = if (manual) 350.dp else 215.dp)
-                .aspectRatio(config.screenWidthDp.toFloat() / config.screenHeightDp.coerceAtLeast(1), matchHeightConstraintsFirst = true)
+                .aspectRatio(window.width.coerceAtLeast(1).toFloat() / window.height.coerceAtLeast(1), matchHeightConstraintsFirst = true)
             else Modifier.fillMaxWidth().height(180.dp)
         Box(previewSize.clip(RoundedCornerShape(14.dp)).onSizeChanged { viewport = it }
             .then(if (manual) Modifier.ownZoomGestures().transformable(transform) else Modifier)) {

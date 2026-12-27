@@ -30,7 +30,6 @@
     <string name="files_grants">管理文件夹授权</string>
     <string name="files_grants_summary">已授权 %1$d 个 · 待授权 %2$d 个</string>
     <string name="files_no_scan">尚未扫描</string>
-    <string name="files_folder_summary">%1$d 首 · %2$s</string>
     <string name="files_authorized">已授权</string>
     <string name="files_unauthorized">需重新授权</string>
     <string name="files_last_scan">上次扫描 %1$s</string>

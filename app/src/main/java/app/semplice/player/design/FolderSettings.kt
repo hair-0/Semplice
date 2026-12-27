@@ -15,6 +15,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -244,7 +245,7 @@ private fun MusicSourceRow(folder: MusicFolder, count: Int, report: FolderScanRe
             DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(folder.lastScan)))
     val state = stringResource(if (access) R.string.files_authorized else R.string.files_unauthorized)
     FoldRow(folder.name, open, "folder-" + folder.uri,
-        stringResource(R.string.files_folder_summary, count, state) + " · " + whenScanned, toggle)
+        listOf(pluralStringResource(R.plurals.track_count, count, count), state, whenScanned).joinToString(" · "), toggle)
     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     if (report != null && (access || report.phase == FolderScanPhase.ACCESS_LOST)) {
         val status = when (report.phase) {

@@ -60,7 +60,9 @@
     <string name="playlist_details">歌单详情</string>
     <string name="playlist_play_all">全部播放</string>
     <string name="search_playlist">搜索此歌单</string>
-    <string name="playlist_remove_batch">确认从此歌单移出选中的 %1$d 首歌曲？本地音频和其他歌单都会保留。</string>
+    <plurals name="playlist_remove_batch">
+        <item quantity="other">确认从此歌单移出选中的 %1$d 首歌曲？本地音频和其他歌单都会保留。</item>
+    </plurals>
     <string name="library_pinch">双指缩放音乐库</string>
     <string name="library_pinch_detail">各个栏目分别记住列表和网格的显示密度</string>
     <string name="library_reset_zoom">重置音乐库显示密度</string>

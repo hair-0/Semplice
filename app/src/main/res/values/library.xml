@@ -61,7 +61,10 @@
     <string name="playlist_details">Playlist</string>
     <string name="playlist_play_all">Play all</string>
     <string name="search_playlist">Search this playlist</string>
-    <string name="playlist_remove_batch">Remove %1$d selected tracks from this playlist? Audio files and other playlists will stay intact.</string>
+    <plurals name="playlist_remove_batch">
+        <item quantity="one">Remove %1$d selected track from this playlist? Audio files and other playlists will stay intact.</item>
+        <item quantity="other">Remove %1$d selected tracks from this playlist? Audio files and other playlists will stay intact.</item>
+    </plurals>
     <string name="library_pinch">Pinch to resize library items</string>
     <string name="library_pinch_detail">Remember density separately for each section and layout</string>
     <string name="library_reset_zoom">Reset library density</string>
