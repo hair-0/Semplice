@@ -2,7 +2,6 @@ package app.semplice.player.playback
 
 import android.net.Uri
 import androidx.annotation.OptIn
-import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -28,10 +27,11 @@ internal data class QueuePlan(
 
 internal fun QueueSet.validate(members: List<QueueMember>) {
     require(id.isNotBlank() && id.length <= 128 && title.isNotBlank() && title.length <= 100)
-    require(members.size in 1..50_000 && current in members.indices && atMs >= 0 && repeatMode in 0..2)
+    require(members.size in 1..50_000 && current in members.indices && atMs in 0..Long.MAX_VALUE / 1000 && repeatMode in 0..2)
     val seen = BooleanArray(members.size)
     members.forEachIndexed { index, member ->
         require(member.owner == id && member.position == index && member.playOrder in members.indices && !seen[member.playOrder])
+        require(shuffle || member.playOrder == index)
         require(member.mediaId.length in 1..2048 && member.title.length <= 512 && member.album.length <= 512 && member.artist.length <= 512)
         seen[member.playOrder] = true
     }
@@ -49,9 +49,17 @@ internal fun planQueue(saved: QueueSet, members: List<QueueMember>, available: S
         if (remaining[index].position == saved.current) saved.atMs else 0L, play)
 }
 
+/** Internal review identity. A change outside the displayed five examples must also invalidate confirmation. */
+internal data class QueueTarget(
+    val id: String, val rank: Int, val localId: String?, val location: String?, val modified: Long?, val size: Long?,
+)
+
+internal data class SkippedTrack(val title: String, val online: Boolean)
+
 internal data class QueuePreview(
     val saved: QueueSet, val available: Int, val total: Int, val nextTitle: String,
-    val position: Long, val offlineCopies: Int, val missing: List<String>,
+    val position: Long, val offlineCopies: Int, val missing: List<SkippedTrack>,
+    private val targets: List<QueueTarget>,
 )
 
 @OptIn(UnstableApi::class)
@@ -106,15 +114,15 @@ internal class SavedQueues(private val graph: AppGraph) {
         val (saved, members) = db.withTransaction { checkNotNull(dao.queue(id)) to dao.members(id) }
         saved.validate(members)
         graph.scripts.store.awaitReady()
-        val tracks = graph.library.availableByIds(members.map { it.mediaId }).toMutableMap()
+        val ids = members.map { it.mediaId }.distinct()
+        val tracks = graph.library.availableByIds(ids.filterNot { it.startsWith("plugin:") }).toMutableMap()
         val available = enabled()
         val sources = mutableMapOf<String, Uri>()
-        for (key in members.map { it.mediaId }.distinct()) {
+        for (key in ids) {
             currentCoroutineContext().ensureActive()
             val remote = onlineMediaId(key) ?: continue
             val copy = graph.downloads.published("plugin:" + remote.providerId, remote.downloadKey())
                 ?.let { graph.library.track(it) }?.takeIf { it.available && !it.id.startsWith("plugin:") }
-            tracks.remove(key)
             if (copy != null) tracks[key] = copy
             else if (remote.providerId in available)
                 sources[key] = Uri.Builder().scheme(PLUGIN_SCHEME).authority(remote.providerId)
@@ -123,10 +131,19 @@ internal class SavedQueues(private val graph: AppGraph) {
         val playable = tracks.keys + sources.keys
         val plan = planQueue(saved, members, playable)
         val next = plan?.let { members[it.positions[it.current]] }
-        val missing = members.asSequence().filter { it.mediaId !in playable }.take(5).map { it.title }.toList()
+        val missing = members.asSequence().filter { it.mediaId !in playable }.take(5).map {
+            SkippedTrack(it.title, it.mediaId.startsWith("plugin:"))
+        }.toList()
+        val targets = members.map {
+            val local = tracks[it.mediaId]
+            QueueTarget(it.mediaId, it.playOrder, local?.id, local?.uri ?: sources[it.mediaId]?.toString(),
+                local?.dateModified, local?.size)
+        }
+        val currentTrack = tracks[next?.mediaId]
+        val duration = currentTrack?.durationMs?.takeIf { it > 0 } ?: Long.MAX_VALUE
         val preview = QueuePreview(saved, plan?.positions?.size ?: 0, members.size,
-            tracks[next?.mediaId]?.title ?: next?.title.orEmpty(), plan?.atMs ?: 0L,
-            members.count { it.mediaId.startsWith("plugin:") && it.mediaId in tracks }, missing)
+            currentTrack?.title ?: next?.title.orEmpty(), minOf(plan?.atMs ?: 0L, duration),
+            members.count { it.mediaId.startsWith("plugin:") && it.mediaId in tracks }, missing, targets)
         val items = if (!prepare || plan == null) emptyList() else plan.positions.map { index ->
             val row = members[index]
             val item = tracks[row.mediaId]?.asMediaItem() ?: run {
@@ -156,7 +173,7 @@ internal class SavedQueues(private val graph: AppGraph) {
             })
             val player = active.player
             player.pause()
-            player.setMediaItems(items, plan.current, plan.atMs)
+            player.setMediaItems(items, plan.current, verified.position)
             player.repeatMode = verified.saved.repeatMode
             player.shuffleModeEnabled = verified.saved.shuffle
             if (verified.saved.shuffle) active.tuning.restoreOrder(items, plan.order.toIntArray())

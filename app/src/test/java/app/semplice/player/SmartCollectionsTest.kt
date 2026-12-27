@@ -32,6 +32,9 @@ class SmartCollectionsTest {
     @Test fun importedQueuesAndRulesMustPassBounds() {
         assertTrue(runCatching { saved.validate(members.map { it.copy(playOrder = 0) }) }.isFailure)
         assertTrue(runCatching { saved.copy(current = 5).validate(members) }.isFailure)
+        assertTrue(runCatching { saved.copy(atMs = Long.MAX_VALUE).validate(members) }.isFailure)
+        assertTrue(runCatching { saved.copy(shuffle = false).validate(members) }.isFailure)
+        saved.copy(shuffle = false).validate(members.map { it.copy(playOrder = it.position) })
         assertTrue(runCatching { saved.validate(members.reversed()) }.isFailure)
         assertTrue(runCatching { SmartRule("a", "Demo", minYear = 2021, maxYear = 2020).validate() }.isFailure)
         assertTrue(runCatching { SmartRule("a", "Demo", language = "bad|tag").validate() }.isFailure)

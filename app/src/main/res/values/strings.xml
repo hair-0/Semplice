@@ -52,7 +52,7 @@
     <string name="now_playing">Now playing</string>
     <string name="open_player">Open full player</string>
     <string name="close_player">Collapse player</string>
-    <string name="player_connecting">The player is still connecting. Try again in a moment.</string>
+    <string name="player_connecting">Could not connect to the player. Try again.</string>
     <string name="failed_playback">This track could not be played.</string>
     <string name="empty_queue">The queue is empty</string>
     <string name="seek">Playback position</string>

@@ -13,6 +13,12 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -45,6 +51,7 @@ class PlaybackClient(private val app: Context) {
     val queue = mutableQueue.asStateFlow()
     private var future: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
+    private var connecting: CompletableDeferred<MediaController?>? = null
 
     private val clockRevision = MutableStateFlow(0L)
     internal val positionChanges = clockRevision.asStateFlow()
@@ -59,32 +66,56 @@ class PlaybackClient(private val app: Context) {
     }
 
     fun connect() {
+        if (controller?.isConnected == false) close()
         if (future != null) return
-        val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
-        val pending = MediaController.Builder(app, token).setListener(object : MediaController.Listener {
-            override fun onDisconnected(controller: MediaController) {
-                if (this@PlaybackClient.controller == controller) {
-                    close()
-                    mutableNow.value = mutableNow.value.copy(connected = false, buffering = false,
-                        showPause = false, error = true, problem = PlaybackProblem.CONNECTION)
+        val waiting = CompletableDeferred<MediaController?>()
+        connecting = waiting
+        val pending = try {
+            val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
+            MediaController.Builder(app, token).setListener(object : MediaController.Listener {
+                override fun onDisconnected(controller: MediaController) {
+                    if (this@PlaybackClient.controller === controller) connectionFailed()
                 }
-            }
-        }).buildAsync()
+            }).buildAsync()
+        } catch (_: RuntimeException) {
+            connectionFailed()
+            return
+        }
         future = pending
         pending.addListener({
             if (future !== pending) return@addListener
             val active = runCatching { pending.get() }.getOrNull()
-            if (active == null) {
-                close()
-                mutableNow.value = NowPlaying(error = true, problem = PlaybackProblem.CONNECTION)
+            if (active == null || !active.isConnected) {
+                connectionFailed()
             } else {
                 controller = active
                 active.addListener(events)
                 readQueue(active)
                 readNow(active)
                 clockRevision.value++
+                connecting = null
+                waiting.complete(active)
             }
         }, ContextCompat.getMainExecutor(app))
+    }
+
+    private fun connectionFailed() {
+        close()
+        mutableNow.value = mutableNow.value.copy(connected = false, buffering = false,
+            showPause = false, error = true, problem = PlaybackProblem.CONNECTION)
+    }
+
+    /** A cancelled tap cannot fire when the shared service connection eventually arrives. */
+    private suspend fun connectedPlayer(): MediaController? {
+        currentCoroutineContext().ensureActive()
+        controller?.takeIf { it.isConnected }?.let { return it }
+        connect()
+        controller?.takeIf { it.isConnected }?.let { return it }
+        val pending = connecting ?: return null
+        val active = withTimeoutOrNull(15_000) { pending.await() }
+        if (active == null && connecting === pending) connectionFailed()
+        currentCoroutineContext().ensureActive()
+        return active?.takeIf { controller === it && it.isConnected }
     }
 
     fun close() {
@@ -92,6 +123,9 @@ class PlaybackClient(private val app: Context) {
         controller = null
         val pending = future
         future = null
+        val waiting = connecting
+        connecting = null
+        waiting?.complete(null)
         if (pending != null) MediaController.releaseFuture(pending)
     }
 
@@ -115,21 +149,28 @@ class PlaybackClient(private val app: Context) {
     fun volume(value: Float) { controller?.volume = value.coerceIn(0f, 1f) }
     fun speed(value: Float) { controller?.setPlaybackSpeed(value.coerceIn(.5f, 2f)) }
 
-    fun play(items: List<MediaItem>, start: Int, shuffled: Boolean? = null): Boolean {
-        val player = controller ?: return false
+    suspend fun play(items: List<MediaItem>, start: Int, shuffled: Boolean? = null): Boolean {
+        if (start !in items.indices) return false
+        val entries = if (items.size < 64) items.map { it.withQueueIdentity() } else withContext(Dispatchers.Default) {
+            items.map {
+                currentCoroutineContext().ensureActive()
+                it.withQueueIdentity()
+            }
+        }
+        val player = connectedPlayer() ?: return false
         if (shuffled != null) {
             player.shuffleModeEnabled = shuffled
             if (player.repeatMode == Player.REPEAT_MODE_ONE) player.repeatMode = Player.REPEAT_MODE_OFF
         }
-        player.setMediaItems(items.map { it.withQueueIdentity() }, start, C.TIME_UNSET)
+        player.setMediaItems(entries, start, C.TIME_UNSET)
         player.prepare()
         player.play()
         return true
     }
 
     /** A local tap starts immediately. Only the original, unedited one-entry queue may be extended. */
-    internal fun beginSelection(item: MediaItem): String? {
-        val player = controller ?: return null
+    internal suspend fun beginSelection(item: MediaItem): String? {
+        val player = connectedPlayer() ?: return null
         val entry = item.withQueueIdentity()
         player.setMediaItem(entry)
         player.prepare()
@@ -178,8 +219,8 @@ class PlaybackClient(private val app: Context) {
         if (player.currentMediaItem?.queueIdentity() == entry) player.pause()
     }
 
-    fun add(item: MediaItem, next: Boolean): Boolean {
-        val player = controller ?: return false
+    suspend fun add(item: MediaItem, next: Boolean): Boolean {
+        val player = connectedPlayer() ?: return false
         if (next && player.mediaItemCount > 0) player.addMediaItem(player.currentMediaItemIndex + 1, item.withQueueIdentity())
         else player.addMediaItem(item.withQueueIdentity())
         return true

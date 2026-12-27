@@ -21,9 +21,7 @@ import app.semplice.player.script.PLUGIN_FILE_TYPES
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 
 class PlayerActivity : AppCompatActivity() {
     private val model: MainViewModel by viewModels()
@@ -143,8 +141,6 @@ class PlayerActivity : AppCompatActivity() {
                                 (if (it.album.equals(album, true)) 1 else 0)
                         }
                     if (track == null) model.showMessage(R.string.no_results)
-                    else if (withTimeoutOrNull(8_000) { model.playback.now.first { it.connected } } == null)
-                        model.showMessage(R.string.player_connecting)
                     else model.play(track)
                 } catch (cancel: CancellationException) {
                     throw cancel

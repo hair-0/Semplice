@@ -362,7 +362,6 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
             val first = playableItem(track)
             val entry = playback.beginSelection(first)
             if (entry == null) {
-                playback.connect()
                 showMessage(R.string.player_connecting)
                 return@runAction
             }

@@ -103,7 +103,12 @@ internal fun SavedQueueList(model: MainViewModel, bottom: Dp, restored: () -> Un
                 if (row.offlineCopies > 0) ScriptText(t("优先使用已下载版本 ", "Using downloaded copies · ") + row.offlineCopies)
                 if (row.available < row.total) {
                     ScriptText(t("跳过暂不可用的曲目 ", "Skipping unavailable tracks · ") + (row.total - row.available))
-                    row.missing.filter(String::isNotBlank).forEach { ScriptText(it, color = supportingColor()) }
+                    row.missing.forEach { track ->
+                        val reason = if (track.online) t("请检查来源插件及其权限", "Check the source plugin and permissions")
+                            else t("请检查文件或重新扫描曲库", "Check the file or rescan the library")
+                        ScriptText(listOf(track.title, reason).filter(String::isNotBlank).joinToString(" · "),
+                            color = supportingColor())
+                    }
                 }
                 ScriptText(t("将替换当前队列，保持暂停。", "Replaces your current queue and stays paused."))
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
