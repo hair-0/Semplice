@@ -103,7 +103,7 @@ internal fun LyricLineActions(model: MainViewModel, title: String, lines: List<L
                 SectionHeader(current.text)
                 current.translation?.let { ScriptText(it, color = supportingColor(), style = MaterialTheme.typography.body2) }
                 if (canLoop) PanelRow(stringResource(if (state.loop == index) R.string.eps_unloop else R.string.eps_loop),
-                    current.timeMs?.let(::formatTime), Modifier.testTag("lyric-line-loop"), Glyph.RepeatOne) {
+                    Modifier.testTag("lyric-line-loop"), detail = current.timeMs?.let(::formatTime), glyph = Glyph.RepeatOne) {
                     if (state.loop == index) state.loop = -1 else {
                         state.loop = index
                         model.playback.audition(song.entryId, requireNotNull(current.timeMs))

@@ -280,7 +280,7 @@ internal fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
 
         LaunchedEffect(model) { model.textMessages.collect { snackbar.showSnackbar(it) } }
 
-        val capturedLayer = pageLayers.source()
+        val capturedLayer = Modifier.glassSource(pageLayers)
         val nestedPage = if (infoVisible) true else if (expandedPlayer) metadataId != null else when (tab) {
             Tab.Library -> libraryPage != null
             Tab.Settings -> settingsPage != null
@@ -298,7 +298,7 @@ internal fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                 Box(Modifier.fillMaxSize().then(capturedLayer)) {
                     ScreenWallpaper(model.themeImages, wallpaper, pageWallpapers, dark, pager,
                         !expandedPlayer && !infoVisible && metadataId == null, motion,
-                        Modifier.matchParentSize().then(wallpaperLayers.source()))
+                        Modifier.matchParentSize().glassSource(wallpaperLayers))
                     if (nestedPage && LocalGlassEnabled.current) {
                         Box(Modifier.matchParentSize().background(MaterialTheme.colors.surface.copy(alpha = .17f)))
                     }

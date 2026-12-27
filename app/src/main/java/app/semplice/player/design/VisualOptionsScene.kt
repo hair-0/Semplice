@@ -382,7 +382,7 @@ internal fun PresetSample(model: MainViewModel, style: ThemeAppearance, dark: Bo
         CompositionLocalProvider(LocalWallpaperLayers provides layers,
             LocalStylePage provides app.semplice.player.data.StylePage.SONGS) {
             Box(modifier.height(if (small) 126.dp else 232.dp).clip(RoundedCornerShape(14.dp))) {
-                Wallpaper(model.themeImages, background, dark, Modifier.matchParentSize().then(layers.source()), posterOnly = true)
+                Wallpaper(model.themeImages, background, dark, Modifier.matchParentSize().glassSource(layers), posterOnly = true)
                 Column(Modifier.fillMaxSize().padding(if (small) 7.dp else 14.dp),
                     verticalArrangement = Arrangement.SpaceBetween) {
                     Text("Semplice", style = if (small) MaterialTheme.typography.subtitle1 else MaterialTheme.typography.h5)

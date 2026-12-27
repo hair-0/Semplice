@@ -28,7 +28,7 @@ internal val LocalChineseFont = staticCompositionLocalOf<FontFamily?> { null }
 internal val LocalWenKai = androidx.compose.runtime.compositionLocalOf<FontFamily> { FontFamily.Default }
 internal val LocalWenKaiRequest = androidx.compose.runtime.compositionLocalOf<androidx.compose.runtime.MutableState<Boolean>?> { null }
 
-@Composable private fun requestWenKai() {
+@Composable private fun RequestWenKai() {
     val request = LocalWenKaiRequest.current ?: return
     androidx.compose.runtime.SideEffect { request.value = true }
 }
@@ -119,7 +119,7 @@ internal fun ScriptText(text: String, modifier: Modifier = Modifier, color: Colo
     val annotated = remember(text, chinese, hanSize) {
         if (chinese == null && !hanSize.isSp) AnnotatedString(text) else styledScripts(text, chinese ?: FontFamily.Default, hanSize)
     }
-    if (useWenKai && annotated.spanStyles.isNotEmpty()) requestWenKai()
+    if (useWenKai && annotated.spanStyles.isNotEmpty()) RequestWenKai()
     MaterialText(annotated, modifier, color = color, onTextLayout = onTextLayout,
         fontSize = if (choice != null && baseSize.isSp) baseSize * (choice.englishSize / 100f) else fontSize,
         fontWeight = layers.firstNotNullOfOrNull { it.weight }?.let { FontWeight(it.coerceIn(1, 1000)) } ?: fontWeight,
@@ -130,7 +130,7 @@ internal fun ScriptText(text: String, modifier: Modifier = Modifier, color: Colo
 @Composable
 internal fun scriptInput(): androidx.compose.ui.text.input.VisualTransformation {
     val chinese = LocalChineseFont.current
-    if (LocalStyleSettings.current.visual.chinese == "lxgw") requestWenKai()
+    if (LocalStyleSettings.current.visual.chinese == "lxgw") RequestWenKai()
     return remember(chinese) {
         if (chinese == null) androidx.compose.ui.text.input.VisualTransformation.None else
             androidx.compose.ui.text.input.VisualTransformation { original ->

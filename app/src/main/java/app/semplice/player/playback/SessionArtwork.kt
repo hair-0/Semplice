@@ -6,6 +6,7 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.annotation.OptIn
+import androidx.appcompat.content.res.AppCompatResources
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.BitmapLoader
@@ -87,7 +88,7 @@ internal fun sessionCoverLoader(context: Context): BitmapLoader {
         val cover = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(cover)
         canvas.drawColor(if (night) 0xff292a2d.toInt() else 0xffeeeeef.toInt())
-        context.getDrawable(R.drawable.aria_mark)?.mutate()?.apply {
+        AppCompatResources.getDrawable(context, R.drawable.aria_mark)?.mutate()?.apply {
             setTint(if (night) android.graphics.Color.WHITE else android.graphics.Color.DKGRAY)
             setBounds(64, 64, 192, 192)
             draw(canvas)

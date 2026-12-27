@@ -404,7 +404,7 @@ private fun TranslationComparison(review: TranslationReview, close: () -> Unit,
         TrackedColumn(Modifier.fillMaxWidth().testTag("translation-comparison"), state = list) {
             item {
                 if (options.size > 1) PanelRow(stringResource(R.string.candidate_sources),
-                    candidateOrdinal(index) + "  ·  " + candidate.source.label) { choosing = true }
+                    detail = candidateOrdinal(index) + "  ·  " + candidate.source.label) { choosing = true }
                 else SectionHeader(candidate.source.label)
                 ScriptText(stringResource(if (candidate.verified) R.string.translation_preview else R.string.translation_uncertain),
                     style = MaterialTheme.typography.body2, color = supportingColor())

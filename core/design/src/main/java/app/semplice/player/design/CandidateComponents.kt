@@ -33,7 +33,7 @@ internal fun SectionHeader(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun PanelRow(title: String, detail: String? = null, modifier: Modifier = Modifier,
+internal fun PanelRow(title: String, modifier: Modifier = Modifier, detail: String? = null,
     glyph: Glyph? = null, enabled: Boolean = true, onClick: () -> Unit) {
     Row(modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,

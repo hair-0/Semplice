@@ -30,9 +30,14 @@ import dev.chrisbanes.haze.*
 internal data class GlassLayers(val liquid: LayerBackdrop?, val frost: HazeState?,
     val android12Blur: LayerBackdrop? = null, val uniformWallpaper: Boolean = false) {
     val hasFrost get() = frost != null || android12Blur != null
-    fun source() = Modifier.then((liquid ?: android12Blur)?.let { Modifier.layerBackdrop(it) } ?: Modifier)
-        .then(if (frost != null) Modifier.hazeSource(frost) else Modifier)
 }
+
+internal fun Modifier.glassSource(layers: GlassLayers): Modifier {
+    val backdrop = layers.liquid ?: layers.android12Blur
+    val base = if (backdrop == null) this else layerBackdrop(backdrop)
+    return if (layers.frost == null) base else base.hazeSource(layers.frost)
+}
+
 internal val LocalWallpaperLayers = staticCompositionLocalOf { GlassLayers(null, null) }
 internal val LocalPageLayers = staticCompositionLocalOf { GlassLayers(null, null) }
 internal val LocalEditTrack = staticCompositionLocalOf<(String) -> Unit> { {} }

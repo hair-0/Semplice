@@ -296,15 +296,15 @@ internal fun PlaybackPanel(model: MainViewModel, now: NowPlaying, timer: String?
                             val off = stringResource(R.string.zeta_timer_off)
                             PanelDivider()
                             SectionHeader(stringResource(R.string.zeta_timers))
-                            PanelRow(stringResource(R.string.sleep_timer), timer ?: off,
-                                Modifier.testTag("player-timer"), Glyph.Timer) { page = PlaybackPage.SLEEP }
-                            PanelRow(stringResource(R.string.media_eps_alarm), alarm?.let { alarmText(it.hour, it.minute) } ?: off,
-                                Modifier.testTag("playback-schedule"), Glyph.Clock) { page = PlaybackPage.ALARM }
+                            PanelRow(stringResource(R.string.sleep_timer), Modifier.testTag("player-timer"),
+                                detail = timer ?: off, glyph = Glyph.Timer) { page = PlaybackPage.SLEEP }
+                            PanelRow(stringResource(R.string.media_eps_alarm), Modifier.testTag("playback-schedule"),
+                                detail = alarm?.let { alarmText(it.hour, it.minute) } ?: off, glyph = Glyph.Clock) { page = PlaybackPage.ALARM }
                             PanelDivider()
                             SectionHeader(stringResource(R.string.zeta_sound))
                             PanelRow(stringResource(R.string.player_audio_effects), glyph = Glyph.Equalizer,
                                 modifier = Modifier.testTag("player-audio-effects"), onClick = effects)
-                            PanelRow(stringResource(R.string.media_eps_quality), output, Modifier.testTag("playback-output"),
+                            PanelRow(stringResource(R.string.media_eps_quality), Modifier.testTag("playback-output"), detail = output,
                                 Glyph.Volume) { page = PlaybackPage.OUTPUT }
                             PanelRow(stringResource(R.string.media_eps_transitions), glyph = Glyph.Next,
                                 modifier = Modifier.testTag("playback-transitions")) { page = PlaybackPage.TRANSITIONS }
@@ -450,7 +450,7 @@ private fun PlaybackSchedule(model: MainViewModel, song: QueueSong?, scheduled: 
         null -> Unit
     }
     Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(bottom = 12.dp)) {
-        PanelRow(stringResource(R.string.zeta_play_at), alarmText(hour, minute), glyph = Glyph.Clock) {
+        PanelRow(stringResource(R.string.zeta_play_at), detail = alarmText(hour, minute), glyph = Glyph.Clock) {
             TimePickerDialog(context, { _, h, m -> hour = h; minute = m }, hour, minute, true).show()
         }
         SectionHeader(stringResource(R.string.media_eps_alarm_days))
@@ -467,7 +467,7 @@ private fun PlaybackSchedule(model: MainViewModel, song: QueueSong?, scheduled: 
         if (title.isNotBlank()) ScriptText(title, Modifier.padding(vertical = 8.dp),
             style = MaterialTheme.typography.subtitle1, color = MaterialTheme.colors.primary)
         if (localSong != null && targetSong != localSong.id) {
-            PanelRow(stringResource(R.string.zeta_current_track), localSong.title, glyph = Glyph.Music) {
+            PanelRow(stringResource(R.string.zeta_current_track), detail = localSong.title, glyph = Glyph.Music) {
                 select(localSong.id, null, localSong.title)
             }
         }
