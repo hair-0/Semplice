@@ -16,11 +16,15 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.semplice.player.script.array
 import app.semplice.player.script.str
 import java.time.LocalDate
@@ -269,7 +273,9 @@ private fun ActivityGrid(points: List<ChartPoint>, focus: Int, modifier: Modifie
     val max = points.maxOf { it.value }.coerceAtLeast(.000001)
     // Snap the canvas to the same pixel grid as the month labels, even at fractional densities.
     val density = LocalDensity.current
-    val cellPx = with(density) { 15.dp.roundToPx() }
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val cellPx = with(density) { maxOf(15.dp.roundToPx(), 14.sp.roundToPx()) }.coerceAtLeast(1)
+    val monthHeight = with(density) { maxOf(23.dp, 18.sp.toDp()) }
     val step = with(density) { cellPx.toDp() }
     val scroll = rememberScrollState()
     LaunchedEffect(scroll.maxValue, focus, cellPx) {
@@ -281,18 +287,26 @@ private fun ActivityGrid(points: List<ChartPoint>, focus: Int, modifier: Modifie
     }
     val pattern = remember(t.zh) { DateTimeFormatter.ofPattern(if (t.zh) "M月" else "MMM", Locale.ENGLISH) }
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Column(Modifier.padding(top = 23.dp).height(step * 7), verticalArrangement = Arrangement.SpaceBetween) {
+        Column(Modifier.padding(top = monthHeight).height(step * 7), verticalArrangement = Arrangement.SpaceBetween) {
             listOf(t("一","Mon"),t("四","Thu"),t("日","Sun")).forEach {
                 ScriptText(it, color = supportingColor(), style = MaterialTheme.typography.caption)
             }
         }
-        Column(Modifier.horizontalScroll(scroll)) {
+        // An odd remainder at the end of the scroll range used to show slivers
+        // of a week behind the weekday labels. Keep the viewport a whole number of weeks.
+        Column(Modifier.testTag("chart-weeks").layout { measurable, constraints ->
+            val limit = if (constraints.hasBoundedWidth && constraints.maxWidth >= cellPx)
+                (constraints.maxWidth / cellPx * cellPx).coerceAtLeast(constraints.minWidth)
+            else constraints.maxWidth
+            val child = measurable.measure(constraints.copy(maxWidth = limit))
+            layout(child.width, child.height) { child.placeRelative(0, 0) }
+        }.horizontalScroll(scroll)) {
             Row {
                 var lastMonth = -1
                 repeat(weeks) { week ->
                     val date = first.plusDays((week * 7 - offset).toLong())
                     val month = date.monthValue
-                    Box(Modifier.width(step).height(23.dp)) {
+                    Box(Modifier.width(step).height(monthHeight)) {
                         if (month != lastMonth && week < weeks - 1 &&
                             (week != 0 || date.plusWeeks(2).monthValue == month)) {
                             ScriptText(date.format(pattern), Modifier.wrapContentWidth(Alignment.Start, unbounded = true)
@@ -303,16 +317,22 @@ private fun ActivityGrid(points: List<ChartPoint>, focus: Int, modifier: Modifie
                     lastMonth = month
                 }
             }
-            Canvas(modifier.width(step * weeks).height(step * 7).pointerInput(points) {
+            Canvas(modifier.width(step * weeks).height(step * 7).pointerInput(points, rtl, cellPx) {
                 detectTapGestures { pos ->
-                    val cell = step.toPx()
-                    val index = (pos.x / cell).toInt() * 7 + (pos.y / cell).toInt() - offset
+                    val column = (pos.x / cellPx).toInt()
+                    val row = (pos.y / cellPx).toInt()
+                    if (column !in 0 until weeks || row !in 0..6 || pos.x < 0 || pos.y < 0) return@detectTapGestures
+                    val week = if (rtl) weeks - 1 - column else column
+                    val index = week * 7 + row - offset
                     if (index in points.indices) pick(index)
                 }
             }) {
                 val cell = step.toPx()
                 points.forEachIndexed { i, point ->
-                    val center = Offset(((i + offset) / 7 + .5f) * cell, ((i + offset) % 7 + .5f) * cell)
+                    val week = (i + offset) / 7
+                    // Row and horizontalScroll already adapt to RTL. Canvas coordinates do not.
+                    val column = if (rtl) weeks - 1 - week else week
+                    val center = Offset((column + .5f) * cell, ((i + offset) % 7 + .5f) * cell)
                     val level = ceil(sqrt(point.value / max) * 4).toFloat()
                     drawCircle(if (level == 0f) empty else accent.copy(alpha = .16f + .21f * level), cell * .37f, center)
                     if (point.unknown) drawCircle(outline.copy(.6f), cell * .14f, center)
