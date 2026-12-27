@@ -65,7 +65,8 @@ class ReleaseTests(unittest.TestCase):
         gradlew = root / "gradlew"
         gradlew.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > app/build/arguments\ntest ! -f app/build/fail\n')
         gradlew.chmod(0o755)
-        git("add", "README.md", ".gitignore", "gradlew")
+        (root / "app/build.gradle.kts").write_text('val playerVersion = "2.3.4"\nversionCode = 45\n')
+        git("add", "README.md", ".gitignore", "gradlew", "app/build.gradle.kts")
         git("commit", "-q", "--no-gpg-sign", "-m", "Release")
         git("tag", "-a", "--no-sign", "v2.3.4", "-m", "Release")
         self.commit = git("rev-parse", "HEAD")
@@ -109,6 +110,63 @@ class ReleaseTests(unittest.TestCase):
             release.sign_release(self.args)
         self.assertEqual(args_file.read_text().splitlines(), ["-PsempliceAbiApks=true", ":app:assembleRelease"])
         self.assertTrue((self.destination / "Semplice-2.3.4.apk").is_file())
+
+    def test_read_only_verification_uses_the_tag_without_keystore(self):
+        with patch("builtins.print"), patch.object(release, "verify_signature") as verify, \
+                patch.object(release, "check_apks") as check:
+            release.sign_release(self.args)
+            (release.ROOT / "README.md").write_text("unrelated working copy")
+            release.verify_release(self.destination, Path("tools"), release.RELEASE_CERT)
+        self.assertEqual(verify.call_count, 5)
+        self.assertEqual(check.call_args.args[2:], ("2.3.4", 45, self.args.mapping.read_bytes(), {}))
+        with ZipFile(self.destination / "Semplice-2.3.4-source.zip", "a") as z:
+            z.writestr("Semplice-v2.3.4/extra", b"unexpected")
+        with self.assertRaisesRegex(ValueError, "Source archive"):
+            release.check_source(self.destination / "Semplice-2.3.4-source.zip", "2.3.4")
+
+    def test_manifest_must_cover_exactly_the_archived_files(self):
+        with patch("builtins.print"):
+            release.sign_release(self.args)
+        manifest = self.destination / "SHA256SUMS"
+        original = manifest.read_text()
+        for changed in (original + original, original.split("\n", 1)[1], original.replace("Semplice", "../Semplice")):
+            manifest.write_text(changed)
+            with self.assertRaisesRegex(ValueError, "SHA256SUMS"):
+                release.release_files(self.destination)
+        manifest.write_text(original)
+        (self.destination / "Semplice-2.3.4-x86.apk").write_bytes(b"unrelated")
+        with self.assertRaisesRegex(ValueError, "SHA256SUMS"):
+            release.release_files(self.destination)
+
+    def test_same_named_native_library_or_dex_from_another_build_is_rejected(self):
+        inputs, version, code = release.release_inputs(self.args.input)
+        for mismatch in (None, "lib/x86/native.so", "classes.dex", "assets/title"):
+            for abi, target in inputs.items():
+                with ZipFile(target, "w") as z:
+                    names = ["classes.dex", "assets/title"]
+                    archs = release.ABIS if abi == "universal" else (abi,)
+                    names.extend(f"lib/{arch}/native.so" for arch in archs)
+                    for name in names:
+                        z.writestr(name, "different" if abi == "x86" and name == mismatch else "original")
+            package = "package: name='app.semplice.player' versionCode='45' versionName='2.3.4'"
+            with patch.object(release, "run", return_value=package):
+                if mismatch is None:
+                    release.check_apks(Path("tools"), inputs, version, code, None, {})
+                else:
+                    with self.assertRaisesRegex(ValueError, "x86 APK payload"):
+                        release.check_apks(Path("tools"), inputs, version, code, None, {})
+
+    def test_missing_map_id_is_rejected_before_signing(self):
+        with self.assertRaisesRegex(ValueError, "R8 mapping ID"):
+            release.check_apks(Path("tools"), {}, "2.3.4", 45, b"unrelated mapping")
+
+    def test_duplicate_output_filename_is_not_a_complete_set(self):
+        path = self.args.input / "output-metadata.json"
+        outputs = json.loads(path.read_text())
+        outputs["elements"][1]["outputFile"] = outputs["elements"][0]["outputFile"]
+        path.write_text(json.dumps(outputs))
+        with self.assertRaisesRegex(ValueError, "distinct APKs"):
+            release.release_inputs(self.args.input)
 
     def test_existing_release_is_untouched(self):
         self.destination.mkdir(parents=True)

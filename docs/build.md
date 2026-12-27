@@ -10,6 +10,7 @@ node sdk/test.mjs
 node plugins/tests/plugins.test.mjs
 python3 sdk/test_pack.py
 python3 tools/test_bundled_plugins.py
+python3 tools/test_app_resources.py
 python3 tools/benchmark_library.py
 python3 tools/test_sign_release_apks.py
 for plugin in app/src/main/assets/plugins/*.zip; do
@@ -44,7 +45,13 @@ adb shell am instrument -w -e class 'app.semplice.player.PlayerSmokeTest#bundled
 adb shell am instrument -w -e showcase true -e pluginsOnly true -e class app.semplice.player.EpsilonShowcaseTest app.semplice.player.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-在同样的空白模拟器上，可为第二条命令增加 `-e chartDemo true`，用临时曲目信息和封面检查选歌、搜索与返回操作，并用模拟收听和调用记录检查趋势、占比和活动日历。测试收尾时会清理生成的记录和封面。
+在同样的空白模拟器上，可为第二条命令增加 `-e chartDemo true`，用临时曲目信息和封面检查选歌、搜索与返回操作，并用模拟收听和调用记录检查趋势、占比和活动日历。测试收尾时会清理生成的记录和封面。可用 `-e showcaseLanguage zh-CN` 或 `-e showcaseLanguage en` 指定演示语言。
+
+单独使用另一台全新、无个人数据的模拟器检查曲库健康流程。测试会在空曲库中写入两份测试音频，授权曲库健康检查，核对重复分组、只读对照和跨分类选择。退出时撤销插件权限，清理报告和测试音频。
+
+```sh
+adb shell am instrument -w -e healthDemo true -e class app.semplice.player.HealthFlowDeviceTest app.semplice.player.test/androidx.test.runner.AndroidJUnitRunner
+```
 
 ### 用系统选择器验证备份目录
 
@@ -59,7 +66,7 @@ adb shell am instrument -w -e qaBackupFolder "$nonce" \
 adb shell rmdir "/sdcard/Documents/Semplice-QA-$nonce"
 ```
 
-在系统文件选择器中选取该空目录并允许访问。测试会核对实际路径、写入并回读两份测试副本，验证摘要错误与目录断开的行为。结束时仅删除本次生成的文件，最后一条命令只移除空目录。
+在系统文件选择器中选取该空目录并允许访问。测试会核对实际路径、写入并回读两份测试副本，验证摘要错误与目录断开的行为。还会检查新建与已有的空白 LRC 文件、仅应用内的歌词修改、写入冲突与同名导出。结束时仅删除本次生成的文件，最后一条命令只移除空目录。
 
 ## 发布
 
@@ -92,9 +99,17 @@ python3 tools/sign_release_apks.py --build \
 
 目标版本目录非空时脚本会停止，避免覆盖已发布文件。需要试打包时用 `--output` 指定另一个空目录。校验成功后再清理 `app/build/`。
 
+### 复验归档
+
+仅检查文件传输是否完整时用第一条命令。在保留对应 Git 标签的仓库中用第二条命令完整复验。两种检查均不需要私钥，也不会更改归档。
+
 ```sh
 (cd releases/v1.0.3 && sha256sum --check SHA256SUMS)
+python3 -B tools/sign_release_apks.py --verify releases/v1.0.3 \
+  --build-tools "$ANDROID_HOME/build-tools/36.0.0"
 ```
+
+完整复验会检查文件集合、摘要、签名证书、版本、16 KiB 对齐和 R8 映射标识。它会逐项比较通用包和四个架构包中的代码、资源与原生库，按标签核对源码 ZIP 和随包插件。将目录改成 `releases/v1.0.0` 等可复验旧版本。v1.0.0 未归档映射文件。
 
 ## 代码位置
 
