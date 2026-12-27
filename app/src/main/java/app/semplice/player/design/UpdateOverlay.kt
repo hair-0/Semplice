@@ -22,13 +22,14 @@ import app.semplice.player.R
 import app.semplice.player.updates.*
 
 @Composable
-internal fun DownloadProgress(current: UpdateState.Downloading, modifier: Modifier = Modifier) {
+internal fun DownloadProgress(current: UpdateState.Downloading, modifier: Modifier = Modifier, paused: Boolean = false) {
     val context = LocalContext.current
     val t = labels()
     val progress = (current.received.toDouble() / current.offer.size.coerceAtLeast(1)).toFloat().coerceIn(0f, 1f)
     if (current.received >= current.offer.size) {
-        LinearProgressIndicator(modifier.fillMaxWidth())
-        ScriptText(t("正在校验安装包…","Verifying APK…"), style = MaterialTheme.typography.body2)
+        if (paused) LinearProgressIndicator(1f, modifier.fillMaxWidth()) else LinearProgressIndicator(modifier.fillMaxWidth())
+        ScriptText(if (paused) t("下载完成，继续以校验安装包","Downloaded. Resume to verify the APK.")
+            else t("正在校验安装包…","Verifying APK…"), style = MaterialTheme.typography.body2)
     } else {
         LinearProgressIndicator(progress, modifier.fillMaxWidth())
         ScriptText("${(100 * progress).toInt().coerceAtMost(99)}%    " +
@@ -88,7 +89,7 @@ internal fun BoxScope.UpdateOverlay(
         is UpdateState.Downloading -> current.offer.version.toString()
         is UpdateState.Ready -> current.update.versionName
         is UpdateState.Installing -> current.update.versionName
-        is UpdateState.Available -> if (current.issue != null && current.issue != UpdateIssue.DOWNLOAD_CANCELED)
+        is UpdateState.Available -> if (current.partial > 0 || current.issue != null && current.issue != UpdateIssue.DOWNLOAD_CANCELED)
             current.offer.version.toString() else return
         else -> return
     }
@@ -99,10 +100,10 @@ internal fun BoxScope.UpdateOverlay(
     if (hidden) return
     val label = when (current) {
         is UpdateState.Downloading -> if (current.received >= current.offer.size) t("校验中","Verifying") else
-            "${(current.received * 100 / current.offer.size.coerceAtLeast(1)).coerceIn(0L, 99L)}%"
+            "${(100.0 * current.received / current.offer.size.coerceAtLeast(1)).toInt().coerceIn(0, 99)}%"
         is UpdateState.Installing -> t("正在安装", "Installing")
         is UpdateState.Ready -> t("可以安装", "Ready")
-        else -> t("下载失败","Download failed")
+        is UpdateState.Available -> if (current.partial > 0) t("已暂停","Paused") else t("下载失败","Download failed")
     }
     Box(Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp)
         .padding(bottom = if (bottom > 0.dp) bottom + 10.dp else 12.dp)
@@ -117,7 +118,7 @@ internal fun BoxScope.UpdateOverlay(
         } else {
             Surface(shape = RoundedCornerShape(24.dp), elevation = 6.dp, modifier = Modifier.fillMaxWidth()
                 .testTag("update-window")) {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         ScriptText("Semplice v$version", Modifier.weight(1f).clickable(onClick = openDetails),
                             style = MaterialTheme.typography.subtitle1)
@@ -129,19 +130,27 @@ internal fun BoxScope.UpdateOverlay(
                         is UpdateState.Ready -> if (current.issue == null) ScriptText(stringResource(R.string.update_ready))
                             else UpdateProblem(current.issue)
                         is UpdateState.Installing -> ScriptText(stringResource(R.string.update_installing))
-                        is UpdateState.Available -> UpdateProblem(current.issue)
+                        is UpdateState.Available -> {
+                            if (current.partial > 0) DownloadProgress(UpdateState.Downloading(current.offer, current.partial), paused = true)
+                            UpdateProblem(current.issue)
+                        }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         SmallAction(openDetails) { ScriptText(t("查看详情","Details")) }
                         when (current) {
-                            is UpdateState.Downloading -> PillAction(updates::cancelDownload, Modifier.testTag("update-window-cancel")) {
-                                ScriptText(t("取消下载","Cancel download"))
+                            is UpdateState.Downloading -> {
+                                GlyphButton(Glyph.Pause, t("暂停下载", "Pause download"), updates::pauseDownload,
+                                    Modifier.testTag("update-window-pause"), enabled = current.received in 1 until current.offer.size)
+                                PillAction(updates::cancelDownload, Modifier.testTag("update-window-cancel")) {
+                                    ScriptText(t("取消下载","Cancel download"))
+                                }
                             }
                             is UpdateState.Ready -> PillAction(LocalUpdateInstall.current, Modifier.testTag("update-window-install"), primary = true) {
                                 ScriptText(stringResource(R.string.update_install))
                             }
                             is UpdateState.Available -> PillAction(updates::download, Modifier.testTag("update-window-retry")) {
-                                ScriptText(t("重新下载","Retry"))
+                                ScriptText(if (current.partial > 0) t("继续下载","Resume") else t("重新下载","Retry"))
                             }
                             else -> Unit
                         }

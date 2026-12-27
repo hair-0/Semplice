@@ -92,6 +92,14 @@ private fun QueueScene(model: MainViewModel, now: NowPlaying, onBack: () -> Unit
     val scroll = androidx.compose.runtime.rememberCoroutineScope()
     val keys = remember(queue) { queue.map { it.entryId } }
     var editing by rememberSaveable { mutableStateOf(false) }
+    var saved by rememberSaveable { mutableStateOf(false) }
+    val t = labels()
+    if (saved) {
+        androidx.activity.compose.BackHandler { saved = false }
+        TopLine(t("保存的队列", "Saved queues"), { saved = false })
+        SavedQueueList(model, 12.dp) { saved = false }
+        return
+    }
     var selected by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var confirm by remember { mutableStateOf(emptySet<String>()) }
     val chosen = remember(selected) { selected.toSet() }
@@ -117,6 +125,9 @@ private fun QueueScene(model: MainViewModel, now: NowPlaying, onBack: () -> Unit
             GlyphButton(Glyph.Edit, stringResource(R.string.queue_edit), { editing = true },
                 Modifier.testTag("queue-edit"), enabled = queue.isNotEmpty())
         }
+    }
+    if (!editing) SmallAction({ saved = true }, Modifier.padding(horizontal = 12.dp).testTag("queue-snapshots")) {
+        Text(t("保存与恢复队列", "Save or restore queue"))
     }
     if (editing) Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(R.string.selected_count, selected.size), Modifier.weight(1f))

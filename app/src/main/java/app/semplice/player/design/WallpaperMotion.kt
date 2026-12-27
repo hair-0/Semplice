@@ -1,14 +1,8 @@
 package app.semplice.player.design
 
-import android.animation.ValueAnimator
-import android.app.KeyguardManager
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.graphics.drawable.AnimatedImageDrawable
 import android.net.Uri
-import android.os.PowerManager
 import android.view.TextureView
 import android.widget.ImageView
 import androidx.compose.foundation.Canvas
@@ -22,7 +16,6 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
@@ -97,31 +90,6 @@ internal fun WallpaperMotionLayer(prefs: ThemeBackground?, preview: Boolean, pos
         visible && owners.isCurrent(key) && state.isAtLeast(Lifecycle.State.RESUMED) &&
         LocalStyleSettings.current.visual.pageMotion && allowWallpaperMotion()
     content(Modifier.onGloballyPositioned { visible = !it.boundsInWindow().isEmpty }, active)
-}
-
-@Composable
-internal fun allowWallpaperMotion(): Boolean {
-    val app = LocalContext.current.applicationContext
-    val enabled by produceState(false, app) {
-        val power = app.getSystemService(PowerManager::class.java)
-        val keys = app.getSystemService(KeyguardManager::class.java)
-        fun refresh() {
-            value = power?.isInteractive == true && !power.isPowerSaveMode && keys?.isKeyguardLocked != true &&
-                ValueAnimator.areAnimatorsEnabled()
-        }
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) = refresh()
-        }
-        val filter = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED).apply {
-            addAction(Intent.ACTION_SCREEN_ON)
-            addAction(Intent.ACTION_SCREEN_OFF)
-            addAction(Intent.ACTION_USER_PRESENT)
-        }
-        ContextCompat.registerReceiver(app, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-        refresh()
-        awaitDispose { app.unregisterReceiver(receiver) }
-    }
-    return enabled
 }
 
 @Composable

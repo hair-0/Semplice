@@ -43,23 +43,46 @@ import java.time.DayOfWeek
 import java.time.LocalTime
 import java.time.format.TextStyle
 import java.util.Locale
+import app.semplice.player.playback.PlaybackProblem
+import androidx.compose.foundation.horizontalScroll
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-@Composable internal fun PlayerErrorMessage(media: PlayerSource?) {
-    val label = media?.provider?.openOnErrorLabel
+@Composable internal fun PlayerErrorMessage(media: PlayerSource?, problem: PlaybackProblem?, retry: () -> Unit) {
+    val t = labels()
+    val message = when (problem) {
+        PlaybackProblem.ACCESS -> t("无法读取文件，请重新授权音乐或所在目录。", "Restore access to music or its folder.")
+        PlaybackProblem.MISSING -> t("找不到文件，请检查存储设备并重新扫描。", "File missing. Check storage and rescan.")
+        PlaybackProblem.OFFLINE -> t("网络连接失败，请检查网络后重试。", "Connection failed. Check your network and retry.")
+        PlaybackProblem.FORMAT -> t("文件损坏或格式不受支持。", "File damaged or format unsupported.")
+        PlaybackProblem.SOURCE -> t("来源暂不可用，请检查插件权限或登录状态。", "Check source availability and plugin access.")
+        PlaybackProblem.OUTPUT -> t("音频输出失败，请重新连接设备。", "Audio output failed. Reconnect your device.")
+        PlaybackProblem.CONNECTION -> stringResource(R.string.player_connecting)
+        else -> stringResource(R.string.failed_playback)
+    }
     val context = LocalContext.current
     val links = LocalUriHandler.current
-    if (media != null && label != null) {
-        SmallAction(onClick = {
-            runCatching { links.openUri(media.url) }.onFailure {
-                android.widget.Toast.makeText(context, R.string.action_failed, android.widget.Toast.LENGTH_SHORT).show()
+    val label = media?.provider?.openOnErrorLabel
+    fun failed() = android.widget.Toast.makeText(context, R.string.action_failed, android.widget.Toast.LENGTH_SHORT).show()
+    Column {
+        Text(message, color = MaterialTheme.colors.error, style = MaterialTheme.typography.caption)
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
+            SmallAction(retry, Modifier.testTag("playback-retry")) { ScriptText(stringResource(R.string.retry)) }
+            if (problem == PlaybackProblem.ACCESS) SmallAction({
+                runCatching {
+                    context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.fromParts("package", context.packageName, null)))
+                }.onFailure { failed() }
+            }) { ScriptText(t("检查权限", "Permissions")) }
+            if (media != null && label != null) {
+                SmallAction(onClick = {
+                    runCatching { links.openUri(media.url) }.onFailure { failed() }
+                }, modifier = Modifier.testTag(media.provider.providerId + "-open-on-error")) {
+                    ScriptText(stringResource(label))
+                }
             }
-        }, modifier = Modifier.testTag(media.provider.providerId + "-open-on-error")) {
-            ScriptText(stringResource(label))
         }
-    } else Text(stringResource(R.string.failed_playback), color = MaterialTheme.colors.error,
-        style = MaterialTheme.typography.caption)
+    }
 }
 
 /** A drag owns the thumb. Coalesce previews to one per frame and commit the exact final value. */

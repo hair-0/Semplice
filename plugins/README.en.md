@@ -1,4 +1,5 @@
 <p align="center">
+  <a href="extensions/library-health/"><img src="extensions/library-health/icon.png" width="54" alt="Library health"></a>　
   <a href="extensions/ai-library/"><img src="extensions/ai-library/icon.png" width="54" alt="AI library"></a>　
   <a href="extensions/batch-workspace/"><img src="extensions/batch-workspace/icon.png" width="54" alt="Batch workspace"></a>　
   <a href="extensions/listening-statistics/"><img src="extensions/listening-statistics/icon.png" width="54" alt="Listening statistics"></a>　
@@ -8,14 +9,15 @@
 
 [简体中文](README.md) · [Player](../README.en.md) · [Development](docs/development.md) · [Changes](CHANGELOG.md)
 
-Semplice 1.0.2 includes four signed plugins. Each asks for access on first use. Local playback works without granting access.
+Semplice 1.0.3 includes five signed plugins. Each asks for access on first use. Local playback works without granting access.
 
 | Plugin | What you can do | Version |
 | --- | --- | --- |
-| [AI library](extensions/ai-library/) | Review the current track or choose another, compare editions and artwork, edit lyrics and build playlists | 1.0.1 |
-| [Batch workspace](extensions/batch-workspace/) | Edit steps, select tracks, review the queue and resume interrupted work | 1.0.1 |
-| [Listening statistics](extensions/listening-statistics/) | Explore time, plays, trends, track and artist shares and a year of listening activity | 1.0.1 |
-| [AI statistics](extensions/ai-statistics/) | Track calls, failures, tokens and known costs, set a budget and review changes | 1.0.1 |
+| [Library health](extensions/library-health/) | Find missing information, inaccessible files and possible duplicates on this device | 1.0.0 |
+| [AI library](extensions/ai-library/) | Review the current track or choose another, compare editions and artwork, edit lyrics and build playlists | 1.0.2 |
+| [Batch workspace](extensions/batch-workspace/) | Edit steps, select tracks, review the queue and resume interrupted work | 1.0.2 |
+| [Listening statistics](extensions/listening-statistics/) | Explore time, plays, trends, track and artist shares and a year of listening activity | 1.0.2 |
+| [AI statistics](extensions/ai-statistics/) | Track calls, failures, tokens and known costs, set a budget and review changes | 1.0.2 |
 
 <p align="center">
   <a href="docs/images/listening-statistics.png"><img src="docs/images/listening-statistics.png" alt="Seven days of listening" width="31%"></a>
@@ -34,5 +36,9 @@ Uninstalled plugins stay removed. In **Explore**, tap **+ → Restore built-in p
 ## Other plugins
 
 Use **+** to choose a ZIP, a JS file with a manifest or a public HTTPS download link. For private releases, sign in with an authorized account in a browser and download the individual ZIP under **Assets**. Open or share the intact ZIP with Semplice. Private plugins are distributed separately.
+
+Library health is added once on upgrade. Uninstalled plugins stay removed. The new library permission in Listening statistics is optional and allows saving a local ranking as a playlist. Hourly totals and daily recommendations are separate, local opt-ins.
+
+You can select or share up to 12 files (16 MiB combined) and review each package separately. In the plugin update center, compare an external package against your installed version or save a public HTTPS release page to open in the browser.
 
 [SDK](../sdk/README.en.md) · [GPL-3.0-only](LICENSE) · [Credits](THIRD_PARTY_NOTICES.md)

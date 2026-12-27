@@ -50,7 +50,7 @@ function decode(r) {
 async function json(url,features) {
   return decode((await requestAll([url],features))[0]);
 }
-const validArt=url=>typeof url==="string" && url.length<=2048 && /^https:\/\/(?:[\w-]+\.)+(?:mzstatic\.com|dzcdn\.net)\//i.test(url||"");
+const validArt=url=>typeof url==="string" && url.length<=1024 && /^https:\/\/(?:[\w-]+\.)+(?:mzstatic\.com|dzcdn\.net)\//i.test(url||"");
 const uuid=/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const label=value=>typeof value==="string"?clip(value):"";
 const list=value=>Array.isArray(value)?value:[];
@@ -113,6 +113,7 @@ function brainz(raw) {
   return items;
 }
 function lyrics(raw) {
+  if (!Array.isArray(raw)) throw Error("invalid");
   return raw.filter(r=>Number.isSafeInteger(r?.id) && r.id>0 && label(r.trackName) && (r.syncedLyrics || r.plainLyrics)).slice(0,16).map(r=>
     normalize({source:"LRCLIB",recording:r.id,title:r.trackName,artist:r.artistName,album:r.albumName,
       durationMs:1000*numeric(r.duration),timed:!!r.syncedLyrics}));
@@ -144,22 +145,61 @@ function normalizeTrack(track,features) {
   t.alias=clip(features?.alternateTitle || (alias && !versionTag(alias)?alias:""));
   return t;
 }
-async function candidates(track,task,features) {
+function confidence(i,track,item) {
+  const t=normalizeTrack(track), reasons=[], warnings=[];
+  const comparable=v=>key(simpleTitle(v));
+  if ([t.title,t.alias].filter(Boolean).some(v=>comparable(v) && comparable(v)===comparable(item.title)))
+    reasons.push(local(i,"歌名相符","Title matches"));
+  else warnings.push(local(i,"歌名不同","Title differs"));
+  if (t.artist && item.artist) {
+    if (key(t.artist)===key(item.artist)) reasons.push(local(i,"艺人相符","Artist matches"));
+    else warnings.push(local(i,"艺人不同","Different artist"));
+  }
+  if (versionTag(t.title)!==versionTag(item.title+" "+(item.version||"")))
+    warnings.push(local(i,"录音版本不同","Different recording"));
+  if (t.durationMs && item.durationMs) {
+    const gap=Math.abs(t.durationMs-item.durationMs);
+    (gap>15000?warnings:reasons).push(local(i,"时长差 ","Time difference ")+(gap/1000).toFixed(1)+" s");
+  }
+  const low=!!warnings.length || rank(t,item)<55;
+  return {low,detail:[low?local(i,"请手动核对","Review carefully"):
+    reasons.length>=2?local(i,"高度匹配","Strong match"):local(i,"可能匹配","Possible match"),
+    ...warnings,...reasons].join(" · ")};
+}
+function choice(i,track,task,item) {
+  return {...action(item.title,"compare",{track,task,item}),image:item.artwork,
+    subtitle:[item.artist,item.album,item.year,item.version,item.region,item.source,item.timed?local(i,"同步","Synced"):"",
+      confidence(i,track,item).detail].filter(Boolean).join(" · ")};
+}
+async function candidates(track,task,features,options={}) {
   const t=normalizeTrack(track,features);
   if (!t.title) return {items:[],issues:[["","empty"]],available:0};
-  const found=[],issues=[],available=new Set();
+  const found=[...(options.keep||[])],issues=[...(options.issues||[])],available=new Set(found.map(r=>r.source));
   async function search(term,alt) {
     let list=sources(term,task,alt);
+    if (options.source) list=list.filter(([name])=>name===options.source);
     if (alt) list=list.filter(([name])=>available.has(name));
     if (!list.length) return;
-    const responses=await requestAll(list.map(([,url])=>url),features);
+    const urls=list.map(([,url])=>url);
+    const progressive=features?.progressive && options.page;
+    const responses=progressive?null:await requestAll(urls,features);
     for (let n=0;n<list.length;n++) {
-      const [name,,parseRows]=list[n];
+      const response=progressive?await semplice.network.catalogNext(n===0?{urls,refresh:!!options.source}:{}):
+        {index:n,result:responses[n]};
+      const [name,,parseRows]=list[response.index];
       try {
-        const rows=parseRows(decode(responses[n]));
+        const rows=parseRows(decode(response.result));
         available.add(name);
         for (const row of rows) if (row.title && (task!=="cover" || row.artwork)) found.push(row);
       } catch (e) {issues.push([name,e.message||"invalid"]);}
+      if (progressive && n+1<list.length) {
+        const early=ranked().slice(0,5);
+        await semplice.network.preview({
+          message:local(options.page,"已查询 ","Checked ")+(n+1)+" / "+list.length+" · "+name+
+            (response.cached?local(options.page," · 缓存"," · Cached"):""),
+          rows:early.map(r=>choice(options.page,options.page.data.track,task,r))
+        });
+      }
     }
   }
   await search(t,false);
@@ -168,16 +208,23 @@ async function candidates(track,task,features) {
     const title=simplified && simplified!==t.title?simplified:t.alias||t.title;
     if (title!==t.title || t.artist || task!=="search") await search({...t,title,artist:""},true);
   }
-  const seen=new Set(),editions=new Set(),items=[];
-  for (const r of found.sort((a,b)=>rank(t,b)-rank(t,a))) {
-    const identity=JSON.stringify([r.source,r.recording,r.edition,r.region,r.year]);
-    const edition=JSON.stringify([key(r.title),key(r.artist),key(r.album),r.year,r.trackNumber,
-      r.region,key(r.version),r.timed,Math.round(r.durationMs/1000)]);
-    if (seen.has(identity) || (task!=="search" && r.album && editions.has(edition))) continue;
-    seen.add(identity);editions.add(edition);items.push(r);
-    if (items.length===30) break;
+  // Provider completion order must not reshuffle equal matches or change which source survives deduplication.
+  function ranked() {
+    const priority=sources(t,task).map(([name])=>name);
+    const scores=found.map(row=>({row,score:rank(t,row),source:priority.indexOf(row.source)}));
+    scores.sort((a,b)=>b.score-a.score || a.source-b.source);
+    const seen=new Set(),editions=new Set(),items=[];
+    for (const {row:r} of scores) {
+      const identity=JSON.stringify([r.source,r.recording,r.edition,r.region,r.year]);
+      const edition=JSON.stringify([key(r.title),key(r.artist),key(r.album),r.year,r.trackNumber,
+        r.region,key(r.version),r.timed,Math.round(r.durationMs/1000)]);
+      if (seen.has(identity) || (task!=="search" && r.album && editions.has(edition))) continue;
+      seen.add(identity);editions.add(edition);items.push(r);
+      if (items.length===30) break;
+    }
+    return items;
   }
-  return {items,issues,available:available.size};
+  return {items:ranked(),issues,available:available.size};
 }
 function sourceNotice(i,issues,available) {
   if (!issues.length) return "";
@@ -238,6 +285,7 @@ async function process(i) {
     if (index<0) throw Error("NO_MATCH");
     const row=options[index];
     if (track.durationMs && row.durationMs && Math.abs(track.durationMs-row.durationMs)>15000) throw Error("DURATION_MISMATCH");
+    if (confidence(i,track,row).low) return {error:confidence(i,track,row).detail,review:row};
     return proposal(task,row,i.features);
   }
   if (task==="transcribe") {
@@ -275,7 +323,7 @@ function controls(i,task,track) {
     action(promptName(i,"assistant"),"assistant"),
     action(local(i,"提示词","Prompts"),"prompts"),
     action(local(i,"模型设置","Models"),"configure")
-  ];
+  ].map((a,index)=>({...a,group:"tools",selected:index===0}));
 }
 async function home(i) {
   const selected=i.data?.task||await semplice.storage.get({key:"mode"})||i.task;
@@ -334,24 +382,54 @@ async function prepare(i) {
 }
 async function catalog(i) {
   const {track,task}=i.data;
-  const lookup={...track,title:clip(i.fields?.title??i.data.lookup?.title??track.title),artist:clip(i.fields?.artist??i.data.lookup?.artist??track.artist)};
-  const {items,issues,available}=await candidates(lookup,task,i.features);
+  const lookup=i.data.source?i.data.lookup:{...track,title:clip(i.fields?.title??i.data.lookup?.title??track.title),artist:clip(i.fields?.artist??i.data.lookup?.artist??track.artist)};
+  const {items,issues,available}=await candidates(lookup,task,i.features,{page:i,source:i.data.source,
+    keep:i.data.keep,issues:i.data.issues});
   const notice=sourceNotice(i,issues,available);
-  const retry=action(local(i,"重新检索","Retry"),"catalog",{track,task,lookup});
+  const retry=[...new Set(issues.map(([name])=>name).filter(Boolean))].map(source=>
+    action(local(i,"重试 ","Retry ")+source,"catalog",{track,task,lookup,source,keep:items,issues:issues.filter(([n])=>n!==source)}));
   if (!items.length) {
     const page=await prepare({...i,data:{track,task,lookup}});
-    return {...page,message:notice||local(i,"未找到匹配版本，请调整歌名或艺人。","No matches. Try editing the title or artist.")};
+    return {...page,actions:[...page.actions,...retry],message:notice||local(i,"未找到匹配版本，请调整歌名或艺人。","No matches. Try editing the title or artist.")};
   }
   if (items.length===1) {
     const page=await compare({...i,data:{track,task,item:items[0]}});
     return {...page,message:[notice,page.message].filter(Boolean).join("\n"),
-      actions:notice?[...page.actions,retry]:page.actions};
+      actions:[...page.actions,...retry]};
   }
   const actions=[action(local(i,"请模型推荐","Ask a model"),"recommend",{track,task,items})];
-  if (notice) actions.push(retry);
+  if (task==="metadata") actions.push(action(local(i,"组合不同来源的字段","Combine fields"),"merge",{track,items,picks:{}}));
+  actions.push(...retry);
   return {title:promptName(i,task),message:notice||local(i,"选择发行版本预览","Select a version to compare"),actions,
-    rows:items.map(r=>({...action(r.title,"compare",{track,task,item:r}),image:r.artwork,
-      subtitle:[r.artist,r.album,r.year,r.version,r.region,r.source,r.timed?local(i,"同步","Synced"):""].filter(Boolean).join(" · ")}))};
+    rows:items.map(r=>choice(i,track,task,r))};
+}
+
+// Make the origin of every selected value explicit. No field is initially selected.
+function merge(i) {
+  const {track,items,picks={}}=i.data;
+  const fields={title:["歌名","Title"],artist:["艺人","Artist"],album:["专辑","Album"],
+    year:["年份","Year"],trackNumber:["曲序","Track"],artwork:["封面","Artwork"]};
+  const rows=[],params={id:track.id};
+  for (const [field,label] of Object.entries(fields)) {
+    const seen=new Set(), indexes=[];
+    for (let index=0;index<items.length;index++) {
+      const value=items[index][field];
+      if (!value || value===track[field] || seen.has(value)) continue;
+      seen.add(value);indexes.push(index);
+    }
+    if (!indexes.length) continue;
+    const selected=indexes.indexOf(picks[field]), from=items[picks[field]];
+    const next=indexes[selected+1]??-1;
+    const chosen=selected>=0?from[field]:null;
+    if (chosen) params[field]=chosen;
+    const value=field==="artwork"?from?.album:chosen;
+    rows.push({...action(local(i,...label)+"  "+(selected+1)+" / "+indexes.length,"merge",
+      {track,items,picks:{...picks,[field]:next}}),image:field==="artwork"?chosen:undefined,
+      subtitle:chosen?[value,from.source,confidence(i,track,from).detail].filter(Boolean).join(" · "):local(i,"保留原值","Keep original")});
+  }
+  return {title:local(i,"组合字段","Combine fields"),rows,message:local(i,"点字段切换来源，循环至保留原值。","Tap each field to cycle through sources and the original value."),
+    actions:Object.keys(params).length>1?[action(local(i,"仅应用内","App only"),"save",params),
+      action(local(i,"写入原文件","Write to file"),"save",{...params,writeBack:true})]:[]};
 }
 async function recommend(i) {
   const {track,task,items}=i.data;
@@ -360,15 +438,19 @@ async function recommend(i) {
   return compare({...i,data:{track,task,item:items[index]}});
 }
 async function compare(i) {
-  const {track,task,item,skip=[]}=i.data;
+  const {track,task,item}=i.data;
+  const match=confidence(i,track,item);
   const changes=await proposal(task,item,i.features);
   if (task==="search") return preview(i,changes);
   const rows=[],approved={};
   if (task==="cover") {
     rows.push({title:item.album||item.title,subtitle:[item.artist,item.year,item.source].filter(Boolean).join(" · "),image:item.artwork});
-    approved.artwork=item.artwork;
+    const use=i.data.use??!match.low;
+    Object.assign(rows[0],action((use?"✓  ":"○  ")+rows[0].title,"compare",{track,task,item,use:!use}));
+    if (use) approved.artwork=item.artwork;
   } else {
     const labels={title:local(i,"歌名","Title"),artist:local(i,"艺人","Artist"),album:local(i,"专辑","Album"),year:local(i,"年份","Year"),trackNumber:local(i,"曲序","Track")};
+    const skip=i.data.skip??(match.low?Object.keys(changes):[]);
     for (const [k,v] of Object.entries(changes)) {
       if (track[k]===v || !v) continue;
       const checked=!skip.includes(k);
@@ -378,7 +460,7 @@ async function compare(i) {
     }
   }
   const params={id:track.id,...approved};
-  return {title:track.title,rows,message:[item.source,item.album,item.year,item.version,item.region,!rows.length?local(i,"无需修改","No changes"):""].filter(Boolean).join(" · "),
+  return {title:track.title,rows,message:[match.detail,item.source,item.album,item.year,item.version,item.region,!rows.length?local(i,"无需修改","No changes"):""].filter(Boolean).join(" · "),
     actions:Object.keys(approved).length?[
       action(local(i,"仅应用内","App only"),"save",params),
       action(local(i,"写入原文件","Write to file"),"save",{...params,writeBack:true})
@@ -409,17 +491,39 @@ async function plan(i) {
   const result=parse(await generate("assistant",'Return JSON only with {"query":"literal title or artist, empty for all","limit":1..100,"playlist":"optional playlist name","missing":"optional metadata or lyrics"}',{request}));
   const query=clip(result.query);
   const limit=Math.min(100,Math.max(1,Math.trunc(Number(result.limit)||30)));
-  let list=await semplice.library.list({query,limit,offset:0});
-  if (result.missing==="metadata") list=list.filter(t=>!t.artist || !t.album);
-  if (result.missing==="lyrics") {
-    const filtered=[];
-    for (const track of list) if (!await semplice.lyrics.get({id:track.id})) filtered.push(track);
-    list=filtered;
+  return matches({...i,data:{result,query,limit,offset:0}});
+}
+async function matches(i) {
+  const {result,query,limit}=i.data;
+  let list=[], offset=i.data.offset||0, more=true;
+  const missing=["metadata","lyrics"].includes(result.missing)?result.missing:"";
+  if (i.features?.filterMissing && missing) {
+    for (let page=0;page<12 && more && list.length<limit;page++) {
+      const found=await semplice.library.filterMissing({query,limit:limit-list.length,offset,missing});
+      if (!Array.isArray(found?.items) || !Number.isSafeInteger(found.offset) || found.offset<offset) throw Error("INVALID");
+      list.push(...found.items);
+      more=found.offset<found.total && found.offset>offset;
+      offset=found.offset;
+    }
+  } else {
+    for (let page=0;page<30 && more && list.length<limit;page++) {
+      const batch=await semplice.library.list({query,limit:100,offset});
+      more=batch.length===100;
+      for (const track of batch) {
+        offset++;
+        if (missing==="metadata" && track.artist && track.album) continue;
+        if (missing==="lyrics" && await semplice.lyrics.get({id:track.id})) continue;
+        list.push(track);
+        if (list.length===limit) {more=more||track!==batch.at(-1); break;}
+      }
+    }
   }
   const name=typeof result.playlist==="string"?clip(result.playlist).slice(0,80):"";
   return {title:name||query||promptName(i,"assistant"),rows:list.map(track=>({
     ...action(track.title,"prepare",{track,task:result.missing==="lyrics"?"search":"metadata"}),subtitle:track.artist
-  })),actions:name&&list.length?[action(local(i,"创建歌单","Create playlist"),"playlist",{name,ids:list.map(t=>t.id)})]:[]};
+  })),message:list.length?"":local(i,"本次未找到匹配歌曲。","No matches in this scan."),actions:[
+    ...(name&&list.length?[action(local(i,"创建歌单","Create playlist"),"playlist",{name,ids:list.map(t=>t.id)})]:[]),
+    ...(more?[action(local(i,"继续查找","Find more"),"matches",{result,query,limit,offset})]:[])]};
 }
 async function playlist(i) {
   await semplice.library.playlist(i.data);
@@ -436,7 +540,7 @@ async function setPrompt(i) {
   await semplice.storage.set({key:"prompt."+t,value:i.data.reset?null:i.fields.prompt.trim().slice(0,4000)});
   return edit(i);
 }
-definePlugin({home,choose,process,prepare,modes,pin,switchMode,catalog,compare,recommend,run,save,assistant,plan,playlist,edit,setPrompt,
+definePlugin({home,choose,process,prepare,modes,pin,switchMode,catalog,compare,merge,recommend,run,save,assistant,plan,matches,playlist,edit,setPrompt,
   search:i=>choose({...i,data:{query:i.query,task:i.data?.task}}),
   prompts:i=>({title:local(i,"提示词","Prompts"),rows:Object.keys(prompts).map(task=>action(promptName(i,task),"edit",{task}))}),
   async configure(){await semplice.ai.configure({});return {};}

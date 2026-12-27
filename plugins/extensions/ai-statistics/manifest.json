@@ -2,7 +2,7 @@
   "id": "ai-statistics",
   "name": "AI 统计",
   "nameEn": "AI statistics",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "author": "hair-0",
   "description": "了解模型用量、费用与任务记录，管理预算或撤销修改。",
   "descriptionEn": "Review model usage, estimated costs, budgets and change history.",

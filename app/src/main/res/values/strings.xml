@@ -105,7 +105,7 @@
     <string name="failed_audio_import">Could not add this audio file.</string>
     <string name="empty_songs_detail">Add audio files or pick a music folder in Settings to populate your library.</string>
     <string name="settings_basic">General</string>
-    <string name="settings_basic_summary">Language, audio access, and library scanning</string>
+    <string name="settings_basic_summary">Language, music import, playback history and daily mixes</string>
     <string name="settings_theme_summary">Light or dark theme, liquid glass, and accents</string>
     <string name="settings_plugins_summary">Import, update and review access</string>
     <string name="settings_language">App language</string>
@@ -527,4 +527,15 @@
     <string name="source_audio_missing">The provider did not offer a downloadable audio track.</string>
     <string name="source_audio_restricted">The provider restricted access to this audio.</string>
     <string name="source_audio_protocol">The provider returned an unsupported audio response.</string>
+    <string name="original_backup_folder">Choose a backup folder</string>
+    <string name="original_backup_hint">Choose a folder outside your library. Before overwriting, Semplice saves and verifies a .bak copy. Keep these backups safe.</string>
+    <string name="original_backup_failed">Backup verification failed. Original unchanged. Check folder access and free space.</string>
+    <string name="original_backup_confirm">Back up and write original</string>
+    <string name="lyric_write_sidecar">Also write companion lyrics</string>
+    <string name="archive_collections">Smart playlists and saved queues</string>
+    <string name="archive_low_space">Free up space on this device and try again.</string>
+    <string name="archive_no_access">Select the file and location again to grant access.</string>
+    <string name="archive_size_limit">Backup size or item limit exceeded. Export and restore smaller groups.</string>
+    <string name="archive_invalid">Choose an intact Semplice backup or M3U playlist.</string>
+    <string name="archive_track_changed">A track changed or moved. Match it again before restoring.</string>
 </resources>

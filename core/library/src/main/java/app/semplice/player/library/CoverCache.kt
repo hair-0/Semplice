@@ -41,6 +41,7 @@ class CoverCache(private val context: Context) {
 
     // Refreshing a thumbnail after inspecting downloads does not invalidate a user's review.
     // Actual embedded changes are guarded separately by FileTags.pictureStamp.
+    internal fun localStamp(id: String) = maxOf(file(id).lastModified(), sourceFile(id).lastModified())
     internal fun version(id: String) = revisions.value[id]?.edit ?: 0L
     private fun imageVersion(id: String) = revisions.value[id]?.image ?: 0L
 

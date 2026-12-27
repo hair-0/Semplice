@@ -14,7 +14,7 @@ internal val PLUGIN_FILE_TYPES = setOf(
     "application/javascript", "application/x-javascript", "text/javascript",
 )
 
-internal enum class ImportStep { CHOOSE, LINK, RESTORE, HELP, REVIEW, COMPLETE }
+internal enum class ImportStep { CHOOSE, LINK, RESTORE, HELP, BATCH, REVIEW, COMPLETE }
 internal data class ImportState(
     val step: ImportStep = ImportStep.CHOOSE,
     val url: String = "",
@@ -24,6 +24,9 @@ internal data class ImportState(
     val preview: PackagePreview? = null,
     val grants: Set<String> = emptySet(),
     val duplicate: Boolean = false,
+    val previous: InstalledPlugin? = null,
+    val queue: List<ImportItem> = emptyList(),
+    val reviewing: Int? = null,
 )
 
 internal data class ImportLink(val download: String?, val browser: String?)
@@ -64,10 +67,10 @@ internal fun importFailure(e: Exception): String = when (e) {
         else -> "network"
     }
     else -> e.message?.takeIf { it in setOf("uri", "signature", "changed", "conflict", "version", "domain",
-        "address", "api", "webpage", "source_zip", "size", "header", "github", "https", "installed") } ?: "damaged"
+        "address", "api", "webpage", "source_zip", "size", "header", "github", "https", "installed", "limit", "count") } ?: "damaged"
 }
 
-/** A single import survives rotation and the system document picker. Keep links and bytes only in memory. */
+/** An import survives rotation and the system document picker. Keep links and bytes only in memory. */
 internal class PluginImport(
     private val store: PackageStore,
     private val scope: CoroutineScope,
@@ -116,14 +119,43 @@ internal class PluginImport(
 
     private fun review(pkg: PackagePreview): ImportState {
         val existing = store.installed.value.firstOrNull { it.manifest.id == pkg.manifest.id }
-        val unchanged = existing?.manifest?.domains.orEmpty().containsAll(pkg.manifest.domains)
-        val grants = if (existing?.signed == true && pkg.signed) {
-            val prior = existing.permissions.intersect(pkg.manifest.permissions.toSet())
-            if (unchanged) prior else prior - "network"
-        } else emptySet()
         val same = existing?.digest == pkg.digest
         return ImportState(if (same) ImportStep.COMPLETE else ImportStep.REVIEW, preview = pkg,
-            grants = grants, duplicate = same)
+            grants = inheritedGrants(existing, pkg), duplicate = same, previous = existing)
+    }
+
+    fun openMany(uris: List<Uri>, inferType: Boolean = false) {
+        if (mutable.value?.busy == true) return
+        if (uris.size > MAX_IMPORT_FILES) {
+            mutable.value = ImportState(issue = "limit")
+            return
+        }
+        val files = uris.distinct()
+        if (files.size <= 1) return open(files.singleOrNull(), inferType)
+        show(ImportStep.BATCH)
+        perform {
+            val rows = inspectPackages(files.size) { store.preview(files[it], inferType) }
+            ImportState(ImportStep.BATCH, queue = rows)
+        }
+    }
+
+    fun inspect(number: Int) {
+        val start = mutable.value ?: return
+        if (start.busy || start.step != ImportStep.BATCH) return
+        val item = start.queue.firstOrNull { it.number == number } ?: return
+        val pkg = item.preview ?: return
+        val next = review(pkg)
+        if (item.problem(next.previous) == null)
+            mutable.value = next.copy(queue = start.queue, reviewing = number)
+    }
+
+    fun back() {
+        val s = mutable.value ?: return
+        when {
+            s.busy || s.step in setOf(ImportStep.CHOOSE, ImportStep.COMPLETE, ImportStep.BATCH) -> close()
+            s.reviewing != null -> mutable.value = ImportState(ImportStep.BATCH, queue = s.queue)
+            else -> show()
+        }
     }
 
     fun open(uri: Uri?, inferType: Boolean = false) {
@@ -149,7 +181,10 @@ internal class PluginImport(
     fun confirm() = perform { state ->
         val pkg = requireNotNull(state.preview)
         require(state.step == ImportStep.REVIEW)
-        store.install(pkg, state.grants, validate)
-        state.copy(step = ImportStep.COMPLETE, issue = null)
+        store.installReviewed(pkg, state.grants, state.previous, validate)
+        if (state.reviewing == null) state.copy(step = ImportStep.COMPLETE, issue = null)
+        else ImportState(ImportStep.BATCH, queue = state.queue.map {
+            if (it.number == state.reviewing) it.copy(preview = null, installed = true) else it
+        })
     }
 }

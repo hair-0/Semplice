@@ -98,7 +98,7 @@ private fun renderCard(context: Context, title: String, artist: String, words: S
     return result
 }
 
-private suspend fun shareCard(context: Context, bitmap: Bitmap) {
+internal suspend fun shareCard(context: Context, bitmap: Bitmap) {
     val image = withContext(Dispatchers.IO) {
         val root = File(context.cacheDir,"lyric-cards").apply { mkdirs() }
         root.listFiles().orEmpty().sortedByDescending { it.lastModified() }.drop(4).forEach { it.delete() }
@@ -108,7 +108,7 @@ private suspend fun shareCard(context: Context, bitmap: Bitmap) {
     }
     val intent = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM,image)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    intent.clipData = ClipData.newRawUri("lyrics",image)
+    intent.clipData = ClipData.newRawUri("Semplice",image)
     context.startActivity(Intent.createChooser(intent,context.getString(R.string.player_share)))
 }
 

@@ -34,6 +34,8 @@ internal class AppUpdateCoordinator(
 ) {
     private val log = app.semplice.player.data.LocalLog(context.applicationContext)
     private val files = UpdateFiles(directory)
+    private val partial = PartialDownload(directory)
+    private var cancelRequested = false
     private val verifier = UpdateArchiveVerifier(context)
     private val installer = UpdateInstaller(context)
     private val mutableState = MutableStateFlow<UpdateState>(UpdateState.Loading)
@@ -59,7 +61,10 @@ internal class AppUpdateCoordinator(
                     record.copy(sessionId = null).also { files.record(it) }
                 else record
             }
-            mutableState.value = if (saved == null) UpdateState.Idle else UpdateState.Ready(saved)
+            val paused = withContext(Dispatchers.IO) { partial.restore(BuildConfig.VERSION_NAME) }
+            if (saved != null && paused != null) fallback = saved
+            mutableState.value = if (saved?.sessionId == null && paused != null) paused
+                else saved?.let { UpdateState.Ready(it) } ?: UpdateState.Idle
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
@@ -99,6 +104,8 @@ internal class AppUpdateCoordinator(
         if (state.value is UpdateState.Loading || state.value is UpdateState.Checking ||
             state.value is UpdateState.Downloading || state.value is UpdateState.Installing
         ) return
+        val paused = (state.value as? UpdateState.Available)?.takeIf { it.partial > 0 }
+        if (automatic && paused != null) return
         val ready = (state.value as? UpdateState.Ready)?.update ?: fallback
         if (ready?.sessionId != null) return
         fallback = ready
@@ -115,8 +122,11 @@ internal class AppUpdateCoordinator(
                     ReleaseCheck.Current -> ready?.let { UpdateState.Ready(it) } ?: UpdateState.Current
                     ReleaseCheck.NoRelease -> ready?.let { UpdateState.Ready(it) } ?: UpdateState.NoRelease
                     is ReleaseCheck.Available -> if (ready != null && StableVersion.parse(ready.versionName)?.let { it >= result.offer.version } == true)
-                        UpdateState.Ready(ready) else UpdateState.Available(result.offer)
+                        UpdateState.Ready(ready) else UpdateState.Available(result.offer, partial =
+                            paused?.takeIf { it.offer.sha256 == result.offer.sha256 && it.offer.size == result.offer.size }?.partial ?: 0)
                 }
+                if (paused != null && ((next as? UpdateState.Available)?.partial ?: 0) == 0L)
+                    withContext(Dispatchers.IO) { partial.clean() }
                 mutableState.value = next
                 if (automatic && generation == startupGeneration && next is UpdateState.Available &&
                     !updateSnoozed(next.offer.version.toString(), reminder.getString("version", null),
@@ -128,54 +138,87 @@ internal class AppUpdateCoordinator(
             } catch (failure: Exception) {
                 val issue = failure.issueOr(UpdateIssue.NETWORK)
                 if (automatic) startupChecked = false
-                mutableState.value = ready?.let { UpdateState.Ready(it, issue) } ?: UpdateState.Failed(issue)
+                mutableState.value = paused?.copy(issue = issue) ?: ready?.let { UpdateState.Ready(it, issue) } ?: UpdateState.Failed(issue)
             }
         }
     }
 
     @MainThread
     fun download() {
-        val offer = (state.value as? UpdateState.Available)?.offer ?: return
+        val available = state.value as? UpdateState.Available ?: return
+        val offer = available.offer
+        cancelRequested = false
         mutablePrompt.value = null
-        mutableState.value = UpdateState.Downloading(offer, 0)
-        downloadJob = scope.launch {
+        mutableState.value = UpdateState.Downloading(offer, available.partial)
+        downloadJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
             var temporary: File? = null
             var promoted: StagedUpdate? = null
-            val next = try {
-                val download = withContext(Dispatchers.IO) { files.temporary(offer.size).also { temporary = it } }
+            var issue: UpdateIssue? = null
+            try {
+                val download = withContext(Dispatchers.IO) {
+                    partial.prepare(offer).also { temporary = it }
+                }
                 source.download(offer, download) { received ->
                     mutableState.update { current ->
                         if (current is UpdateState.Downloading && current.offer == offer) current.copy(received = received)
                         else current
                     }
                 }
-                val verified = withContext(Dispatchers.IO) {
+                withContext(Dispatchers.IO) {
                     val record = verifier.verify(download, offer.version.toString(), offer.size, offer.sha256)
                     ensureActive()
                     files.promote(download, record)
                     promoted = record
-                    record
                 }
-                fallback = verified
-                UpdateState.Ready(verified)
             } catch (_: CancellationException) {
-                promoted?.let { UpdateState.Ready(it) } ?: fallback?.let { UpdateState.Ready(it, UpdateIssue.DOWNLOAD_CANCELED) } ?: UpdateState.Available(offer, UpdateIssue.DOWNLOAD_CANCELED)
+                if (cancelRequested) issue = UpdateIssue.DOWNLOAD_CANCELED
             } catch (failure: Exception) {
-                val issue = failure.issueOr(UpdateIssue.NETWORK)
-                fallback?.let { UpdateState.Ready(it, issue) } ?: UpdateState.Available(offer, issue)
+                issue = failure.issueOr(if (temporary == null) UpdateIssue.STORAGE else UpdateIssue.NETWORK)
             } finally {
+                // Returning directly from an IO context to a cancelled dispatcher drops the
+                // result. Keep both the cleanup and the final UI transition non-cancellable.
                 withContext(NonCancellable) {
-                    withContext(Dispatchers.IO) { temporary?.delete() }
+                    val count = try {
+                        val bytes = withContext(Dispatchers.IO) { temporary?.length() ?: 0L }
+                        if (promoted != null || bytes <= 0 || cancelRequested ||
+                            issue in setOf(UpdateIssue.BAD_APK, UpdateIssue.BAD_RELEASE)) {
+                            withContext(Dispatchers.IO) { partial.clean() }
+                            0L
+                        } else bytes
+                    } catch (_: Exception) {
+                        issue = UpdateIssue.STORAGE
+                        0L
+                    }
+                    if (cancelRequested && promoted == null && issue != UpdateIssue.STORAGE)
+                        issue = UpdateIssue.DOWNLOAD_CANCELED
                     downloadJob = null
+                    mutableState.value = promoted?.let { fallback = it; UpdateState.Ready(it) }
+                        ?: if (count > 0L) UpdateState.Available(offer, issue, count)
+                        else fallback?.let { UpdateState.Ready(it, issue) } ?: UpdateState.Available(offer, issue)
                 }
             }
-            mutableState.value = next
         }
     }
 
     @MainThread
-    fun cancelDownload() {
+    fun pauseDownload() {
         if (state.value is UpdateState.Downloading) downloadJob?.cancel()
+    }
+
+    @MainThread
+    fun cancelDownload() {
+        val current = state.value
+        if (current is UpdateState.Downloading) {
+            cancelRequested = true
+            downloadJob?.cancel()
+        } else if (current is UpdateState.Available && current.partial > 0) {
+            mutableState.value = UpdateState.Loading
+            scope.launch {
+                withContext(Dispatchers.IO) { partial.clean() }
+                mutableState.value = fallback?.let { UpdateState.Ready(it) }
+                    ?: UpdateState.Available(current.offer, UpdateIssue.DOWNLOAD_CANCELED)
+            }
+        }
     }
 
     /** Returns true when the foreground UI needs to open Android's source permission settings. */

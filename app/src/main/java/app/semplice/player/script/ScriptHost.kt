@@ -11,6 +11,7 @@ import java.util.Base64
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.channels.Channel
 import kotlinx.serialization.json.*
 import okhttp3.*
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -49,13 +50,21 @@ internal fun decodeIcon(bytes: ByteArray, size: Int = 256): Bitmap? {
 internal class ScriptHost(private val app: Context) {
     val store = PackageStore(app)
     val engine by lazy { ScriptEngine(app) }
-    private val catalog by lazy { CatalogTransport(app) }
+    private val catalogDelegate = lazy { CatalogTransport(app) }
+    private val catalog by catalogDelegate
+    fun trimMemory() {
+        if (catalogDelegate.isInitialized()) catalog.clear()
+    }
     private val InstalledPlugin.usesCatalog get() = signed && manifest.id == "ai-library" && manifest.bundledUi
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val media = File(app.cacheDir, "script-audio")
     init {
         scope.launch {
             store.installed.collect { entries ->
+                val old = ScriptRegistry.packages.value.firstOrNull { it.manifest.id == "ai-library" }
+                val next = entries.firstOrNull { it.manifest.id == "ai-library" }
+                if (old != null && (old.digest != next?.digest || old.permissions != next.permissions || !next.readyToRun))
+                    trimMemory()
                 ScriptRegistry.packages.value = entries
                 val component = android.content.ComponentName(app, app.packageName + ".ShareBilibili")
                 val manager = app.packageManager
@@ -132,11 +141,19 @@ internal class ScriptHost(private val app: Context) {
             job.cancel(CancellationException("Plugin changed"))
         }
         val calls = AtomicInteger()
+        val progressive = p.usesCatalog && method == "catalog" && input.str("progressive") == "true"
+        var pending: Channel<JsonObject>? = null
+        var searchJob: Job? = null
+        var remaining = 0
         try {
             val code = store.source(id,p.digest)
-            val params = if (p.usesCatalog || "statistics" in p.manifest.permissions)
+            val params = if (p.signed && p.manifest.bundledUi || "statistics" in p.manifest.permissions || "library" in p.permissions)
                 JsonObject(input + ("features" to buildJsonObject {
+                put("health", p.signed && id == "library-health")
+                put("tasks", p.signed && id == "batch-workspace")
+                put("filterMissing", "library" in p.permissions)
                 put("catalog", p.usesCatalog)
+                put("progressive", progressive)
                 if (p.usesCatalog && (method == "catalog" || method == "process")) {
                     val data = input["data"] as? JsonObject
                     val title = ((input["fields"] as? JsonObject)?.str("title")
@@ -152,13 +169,16 @@ internal class ScriptHost(private val app: Context) {
                     }
                 }
                 put("statsSummary", "statistics" in p.manifest.permissions)
+                put("statsPeriods", "statistics" in p.manifest.permissions)
+                put("reports", p.signed && id in setOf("listening-statistics", "ai-statistics"))
+                put("reportPlaylist", p.signed && id == "listening-statistics" && "library" in p.permissions)
             })) else input
             val result = engine.invoke(code,method,params.toString()) { name, json ->
                 check(calls.incrementAndGet() <= 4096)
                 val arg = Json.parseToJsonElement(json) as? JsonObject ?: buildJsonObject {}
                 val permission = when (name) {
                     "ui.open", "downloads.append" -> "network"
-                    "ui.message", "ui.page" -> null
+                    "ui.message" -> null
                     else -> name.substringBefore('.')
                 }
                 if (permission != null && permission !in p.permissions) throw MissingPluginAccess(permission)
@@ -170,6 +190,25 @@ internal class ScriptHost(private val app: Context) {
                         JsonPrimitive(true)
                     }
                     "network.wait" -> { delay(arg.num("ms").coerceIn(0,5000)); JsonNull }
+                    "network.catalogNext" -> {
+                        require(progressive)
+                        if (arg.containsKey("urls")) {
+                            require(remaining == 0)
+                            val channel = Channel<JsonObject>(3)
+                            pending = channel
+                            remaining = arg.array("urls").size.also { require(it in 1..3) }
+                            searchJob = launch {
+                                try { catalog.progressive(arg, p.manifest.domains, channel) {
+                                    store.allowed(id, p.digest, "network")
+                                } } catch (e: Exception) {
+                                    channel.close(e)
+                                } finally { channel.close() }
+                            }
+                        }
+                        require(remaining > 0)
+                        remaining--
+                        checkNotNull(pending).receive()
+                    }
                     "network.catalog" -> {
                         require(p.usesCatalog)
                         catalog.search(arg, p.manifest.domains) { store.allowed(id, p.digest, "network") }
@@ -204,7 +243,7 @@ internal class ScriptHost(private val app: Context) {
         catch (e: Exception) {
             store.error(id,p.digest, if (e is java.io.IOException) "NETWORK" else "EXECUTION")
             throw e
-        } finally { watcher.cancel() }
+        } finally { searchJob?.cancel(); pending?.cancel(); watcher.cancel() }
     }
 
     suspend fun resolve(item: PluginTrackId): PluginAudio {

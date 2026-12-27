@@ -3,6 +3,7 @@ package app.semplice.player
 import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
@@ -40,6 +41,7 @@ class UpdateOverlayTest {
         var details = false
         var checks = 0
         var downloads = 0
+        val resumed = CompletableDeferred<Long>()
         val source = object : UpdateSource {
             override suspend fun check(installed: InstalledVersion): ReleaseCheck {
                 checks++
@@ -47,15 +49,20 @@ class UpdateOverlayTest {
             }
             override suspend fun download(offer: UpdateOffer, destination: File, progress: (Long) -> Unit) {
                 if (++downloads == 2) throw UpdateFailure(UpdateIssue.NETWORK)
-                progress(offer.size / 2)
+                val bytes = offer.size / 2
+                withContext(Dispatchers.IO) {
+                    if (downloads == 4) resumed.complete(destination.length())
+                    else destination.writeBytes(ByteArray(bytes.toInt()))
+                }
+                progress(bytes)
                 awaitCancellation()
             }
         }
         try {
             val updates = AppUpdateCoordinator(context, scope, source, folder, reminder)
             ui.setContent {
-                SempliceTheme(AppSettings(), false) {
-                    Box(Modifier.fillMaxSize()) {
+                SempliceTheme(AppSettings(fontPercent = 130), false) {
+                    Box(Modifier.widthIn(max = 275.dp).fillMaxSize()) {
                         UpdateOverlay(updates, 0.dp, false, blocked.value) { details = true }
                     }
                 }
@@ -74,6 +81,7 @@ class UpdateOverlayTest {
             awaitTag("update-now")
             ui.onNodeWithTag("update-now").performClick()
             awaitTag("update-window-progress")
+            ui.waitUntil(30_000) { (updates.state.value as? UpdateState.Downloading)?.received == offer.size / 2 }
             ui.onNodeWithText("50%", substring = true).assertIsDisplayed()
             ui.onNodeWithTag("update-minimize").performClick()
             ui.onNodeWithTag("update-expand").performClick()
@@ -85,8 +93,16 @@ class UpdateOverlayTest {
             awaitTag("update-window-retry")
             ui.onNodeWithTag("update-window-retry").performClick()
             awaitTag("update-window-cancel")
+            ui.waitUntil(30_000) { (updates.state.value as? UpdateState.Downloading)?.received == offer.size / 2 }
             ui.runOnIdle { assertEquals(3, downloads) }
-            ui.onNodeWithTag("update-window-cancel").performClick()
+            ui.onNodeWithTag("update-window-pause").assertIsDisplayed().assertIsEnabled().performClick()
+            ui.waitUntil(30_000) { (updates.state.value as? UpdateState.Available)?.partial == offer.size / 2 }
+            awaitTag("update-window-retry")
+            ui.onNodeWithTag("update-window-retry").assertIsDisplayed().performClick()
+            awaitTag("update-window-cancel")
+            ui.waitUntil(30_000) { resumed.isCompleted }
+            assertEquals(offer.size / 2, runBlocking { resumed.await() })
+            ui.onNodeWithTag("update-window-cancel").assertIsDisplayed().performClick()
             ui.waitUntil(30_000) { updates.state.value is UpdateState.Available }
             scope.launch { updates.checkOnStart(force = true) }
             awaitTag("update-remind")

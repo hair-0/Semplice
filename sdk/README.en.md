@@ -96,6 +96,12 @@ Send up to 12 `metrics` and four `charts`, each with optional `controls`. A `bar
 
 With statistics permission and `input.features?.statsSummary`, use `semplice.statistics.summary` for today, seven days, 30 days or all time (`days: 0`) in local time. All-time trends are monthly. The calendar always covers the past year. For rankings, increment `offset` by 50 if `more` is true. Shares include the top five and the combined remainder. Costs exclude unpriced calls, counted in `unknown`. See [types](semplice.d.ts) and [Listening statistics](../plugins/extensions/listening-statistics/index.js).
 
+### Optional features in 1.0.3
+
+- With `input.features?.filterMissing`, call `semplice.library.filterMissing({missing: "metadata", query: "", offset: 0, limit: 100})`. For `"lyrics"`, request lyrics access too. The host returns up to 100 matches in `items`. Pass the returned `offset` back until it reaches `total`. A scan yields after about 20 seconds, so even an empty page may have a continuation. Reset the offset when changing filters.
+- With `input.features?.statsPeriods`, summaries accept `days: 90`, `days: 365`, or a `period` of `week`, `month`, `year` or `custom`. For custom periods, supply inclusive `from` and `to` dates in `YYYY-MM-DD` format. The range can span up to 366 days through today. Weeks start on Monday. Calendar periods compare the same elapsed part of the preceding period. Rolling and custom periods compare the preceding interval of equal length. Check for `previous` and `yearAgo` before using them.
+- The API stays at 1.0.0. Hourly totals, health scans, batch recovery, catalog searches and report sharing are reserved for their designated signed built-ins. Third-party plug-ins can use the public methods above. Feature flags still require the relevant permissions.
+
 ### Network and media sources
 
 Use lowercase hosts such as `["music.example.org","*.cdn.example.org"]` in `domains`. Wildcards cover subdomains only. Use public HTTPS destinations. Keep passwords, cookies, model keys and access tokens out of plug-ins. Highlight domain changes in release notes.

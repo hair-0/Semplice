@@ -96,6 +96,12 @@ python3 sdk/test_pack.py
 
 已声明并获得统计权限的插件可在 `input.features?.statsSummary` 为真时调用 `semplice.statistics.summary`。按本地日历统计今日、近 7 天、近 30 天或全部时间（`days: 0`）。全部时间的趋势按月汇总。日历始终覆盖过去一年。每页返回最多 50 条排行，`more` 为真时将 `offset` 增加 50。占比按所选指标取前五项及其余合计。费用只加总已知值，`unknown` 是费用未知的次数。详见[类型声明](semplice.d.ts)和[听歌统计示例](../plugins/extensions/listening-statistics/index.js)。
 
+### 1.0.3 的可选能力
+
+- `input.features?.filterMissing` 为真时，可调用 `semplice.library.filterMissing({missing: "metadata", query: "", offset: 0, limit: 100})`。筛选缺少歌词的歌曲用 `"lyrics"`，同时需要歌词权限。返回的 `items` 最多 100 条。下一次将返回的 `offset` 原样传回，直到达到 `total`。每次调用最多检查约 20 秒，空页也可能还有后续结果。切换条件时从头开始。
+- `input.features?.statsPeriods` 为真时，统计汇总支持 `days: 90` 和 `days: 365`，也可用 `period` 选择 `week`、`month`、`year` 或 `custom`。自定义范围需要 `from` 和 `to`，格式为 `YYYY-MM-DD`，含首尾两天，上限 366 天，截止日期不能超过今天。周从周一开始。自然周期比较上期同一进度，滚动和自定义范围比较紧邻的等长区间。读取 `previous` 和 `yearAgo` 前请判断是否存在。
+- 插件 API 仍为 1.0.0。分时数据、扫描任务、批量恢复、版本检索和报告分享由宿主限制给对应的内置签名插件。其他插件可使用上述公开方法。扩展能力标志不会跳过权限检查。
+
 ### 网络与音源
 
 清单中的 `domains` 使用小写主机名，例如 `["music.example.org","*.cdn.example.org"]`。通配符只匹配子域名。仅可使用公开 HTTPS 地址。不要附带密码、Cookie、模型密钥或访问令牌。域名变更时也应提示用户重新核对。

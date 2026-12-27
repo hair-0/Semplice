@@ -24,6 +24,7 @@ import app.semplice.player.MainViewModel
 import app.semplice.player.R
 import app.semplice.player.data.ContrastMode
 import app.semplice.player.data.VisualStyle
+import app.semplice.player.data.GlassQuality
 import com.kyant.backdrop.BackdropEffectScope
 import com.kyant.backdrop.effects.runtimeShaderEffect
 
@@ -49,6 +50,7 @@ internal fun screenDown(x: Float, y: Float, rotation: Int): Offset = when (rotat
             private var previous = Offset.Zero
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
             override fun onSensorChanged(event: SensorEvent) {
+                if (event.values.size < 3 || !event.values[0].isFinite() || !event.values[1].isFinite() || !event.values[2].isFinite()) return
                 val vector = event.sensor.type == Sensor.TYPE_GAME_ROTATION_VECTOR
                 if (vector) SensorManager.getRotationMatrixFromVector(matrix, event.values)
                 val x = if (vector) matrix[6] else event.values[0] / SensorManager.GRAVITY_EARTH
@@ -119,18 +121,35 @@ internal fun BackdropEffectScope.prismaticRim(pull: Offset, intensity: Float) {
         model.editVisual { it.copy(tabHaptics = v) }
     }
     Column {
+        val t = labels()
+        val policy = LocalRenderPolicy.current
+        val choices = listOf(t("省电", "Eco"), t("均衡", "Balanced"), t("精细", "High"))
+        AppearanceHeading(t("玻璃效果", "Glass quality"))
+        BubbleTabs(choices, style.glassQuality.ordinal) { index ->
+            model.editVisual { it.withGlassQuality(GlassQuality.entries[index]) }
+        }
+        val hint = when {
+            policy.quality != style.glassQuality -> {
+                val actual = choices[policy.quality.ordinal]
+                t("受省电模式或系统版本限制，当前使用「$actual」。", "Power saving or this Android version limits rendering to $actual.")
+            }
+            policy.efficient -> t("保留轮廓和触摸反馈，关闭实时模糊与倾斜感应。",
+                "Keep outlines and touch feedback without live blur or tilt sensing.")
+            policy.detailed -> t("增强折射、边缘色散和按压高光，耗电可能增加。",
+                "Stronger refraction, dispersion and highlights can use more power.")
+            else -> t("底栏保留动态折射，常用按钮简化光效。",
+                "Live refraction in the dock with simpler lighting on controls.")
+        }
+        ScriptText(hint, Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.body2, color = supportingColor())
         AppearanceHeading(stringResource(R.string.gravity_glass))
         SwitchRow(stringResource(R.string.tilt_glass), stringResource(R.string.tilt_detail), style.glassGravity,
-            !style.efficientGlass, "tilt_glass") { v -> model.editVisual { it.copy(glassGravity = v) } }
-        if (style.glassGravity && !style.efficientGlass) ValueSlider(stringResource(R.string.gravity_gain),
+            !policy.efficient, "tilt_glass") { v -> model.editVisual { it.copy(glassGravity = v) } }
+        if (style.glassGravity && !policy.efficient) ValueSlider(stringResource(R.string.gravity_gain),
             style.gravityPower, 0..100, "%", { n -> model.editVisual { it.copy(gravityPower = n) } }, "gravity-gain")
         ValueSlider(stringResource(R.string.glass_dispersion), style.dispersion, 0..100, "%",
             { n -> model.editVisual { it.copy(dispersion = n) } }, "dispersion")
         ValueSlider(stringResource(R.string.glass_rebound), style.rebound, 0..100, "%",
             { n -> model.editVisual { it.copy(rebound = n) } }, "rebound")
-        SwitchRow(stringResource(R.string.efficient_glass), null, style.efficientGlass, true, "efficient_glass") {
-            v -> model.editVisual { it.copy(efficientGlass = v) }
-        }
         AppearanceHeading(stringResource(R.string.contrast_controls))
         LazyRow { items(ContrastMode.entries) { mode ->
             val label = when (mode) {

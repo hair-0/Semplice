@@ -20,8 +20,15 @@ declare namespace Semplice {
   }
   interface Input {
     lang: "zh" | "en"; query: string; track?: Track; task?: string;
-    /** Optional on players before 1.0.2. Summary still requires user-granted statistics access. */
-    features?: {statsSummary?: boolean};
+    /** Optional host capabilities. Always handle permission refusal and revocation. */
+    features?: {
+      /** Available since player 1.0.2. */
+      statsSummary?: boolean;
+      /** Date ranges and period comparisons since player 1.0.3. */
+      statsPeriods?: boolean;
+      /** Library permission required. Missing lyrics also requires lyrics permission. */
+      filterMissing?: boolean;
+    };
     /** JSON passed back from the selected row or action. */
     data: Record<string, any>; fields: Record<string, string>; selected?: string[];
   }
@@ -72,7 +79,11 @@ declare namespace Semplice {
     model: string; task: string; calls: number; success: boolean; tokens: number;
     durationMs: number; cost?: number; date: string;
   }
-  type SummaryQuery = {days: 0 | 1 | 7 | 30; offset?: number} & (
+  type SummaryPeriod =
+    | {period?: "rolling"; days: 0 | 1 | 7 | 30 | 90 | 365}
+    | {period: "week" | "month" | "year"; days?: number}
+    | {period: "custom"; from: string; to: string; days?: number};
+  type SummaryQuery = SummaryPeriod & {offset?: number} & (
     {kind: "listening"; mode: "artist" | "album" | "title" | "date"; metric: "durationMs" | "plays"} |
     {kind: "ai"; mode: "model" | "task"; metric: "calls" | "tokens" | "cost"}
   );
@@ -80,11 +91,15 @@ declare namespace Semplice {
     label?: string; id?: string; durationMs: number; plays: number; calls: number; failures: number;
     tokens: number; cost: number; unknown: number;
   }
+  interface Comparison {from: string; to: string; total: StatBucket}
   interface Summary {
+    /** Local dates use YYYY-MM-DD. A streak is the longest active run in the selected period. */
+    from?: string; to?: string; today?: string; activeDays?: number; streak?: number;
+    previous?: Comparison; yearAgo?: Comparison; issues?: Array<{name: string; count: number}>;
     total: StatBucket; tracks: number; timeline: StatBucket[]; calendar: StatBucket[];
     shares: StatBucket[]; other: number; rows: StatBucket[]; more: boolean;
   }
-  interface History {id: string; title: string; detail: string; time: number}
+  interface History {id: string; title: string; detail: string; time: number; localTime?: string}
   interface Budget {budget: number; prices: string}
   interface Host {
     player: {
@@ -93,6 +108,9 @@ declare namespace Semplice {
     };
     library: {
       list(input?: {query?: string; limit?: number; offset?: number}): Promise<Track[]>;
+      /** The returned offset is the next library position, including skipped items. */
+      filterMissing(input: {missing: "metadata" | "lyrics"; query?: string; limit?: number; offset?: number}):
+        Promise<{items: Track[]; offset: number; total: number}>;
       get(input: {id: string}): Promise<Track>;
       playlist(input: {name: string; ids: string[]}): Promise<boolean>;
       propose(input: Metadata): Promise<boolean>;

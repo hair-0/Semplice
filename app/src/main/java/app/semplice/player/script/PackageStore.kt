@@ -3,6 +3,8 @@ package app.semplice.player.script
 import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
+import androidx.room.withTransaction
+import app.semplice.player.sempliceGraph
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
@@ -29,14 +31,15 @@ import kotlinx.serialization.json.Json
 internal data class BundledRelease(val version: String, val previous: Set<String> = emptySet())
 
 internal val BUNDLED_RELEASES = mapOf(
-    "ai-library" to BundledRelease("1.0.1", setOf("ec424cf66ef304e57a7390ced14962e3eb29d8fa49e33328999d0ae9ba113545")),
-    "batch-workspace" to BundledRelease("1.0.1", setOf("6f1a844f70756bef385d196470f72f1fe39fb896346214eee29a7738922c48d2")),
-    "listening-statistics" to BundledRelease("1.0.1", setOf("995723ab60585f8da89ece7b7e1d1ffe6f9ef948ce93092cd11707ce01b7f5c9")),
-    "ai-statistics" to BundledRelease("1.0.1", setOf("9607f7be59c885010f49dda01252c0a2e67d0f0d9ff803e514bf68b2a79bb79f")),
+    "ai-library" to BundledRelease("1.0.2", setOf("30acde3f329cf0e73db66cda5972c60f8680f2e298b74952463e0024e6f76ef8", "ec424cf66ef304e57a7390ced14962e3eb29d8fa49e33328999d0ae9ba113545")),
+    "batch-workspace" to BundledRelease("1.0.2", setOf("b7beba88d6564b999aa7110f0e1055283fcc2fd9473c0580061279983b847827", "6f1a844f70756bef385d196470f72f1fe39fb896346214eee29a7738922c48d2")),
+    "listening-statistics" to BundledRelease("1.0.2", setOf("d006dc4f6ca6201f1aef51716c1cb94e1db8f66f4a6e7a346c41ec48860216fa", "995723ab60585f8da89ece7b7e1d1ffe6f9ef948ce93092cd11707ce01b7f5c9")),
+    "ai-statistics" to BundledRelease("1.0.2", setOf("bc005bb8f2ba510d8ce6be6ec40a875dbc30c7e0e10513f249f5e1a7c2cc5e23", "9607f7be59c885010f49dda01252c0a2e67d0f0d9ff803e514bf68b2a79bb79f")),
+    "library-health" to BundledRelease("1.0.0"),
 )
 internal val BUNDLED_PLUGIN_IDS = BUNDLED_RELEASES.keys
 internal val PluginManifest.bundledUi: Boolean
-    get() = id in BUNDLED_PLUGIN_IDS && (version == "1.0.0" || version == BUNDLED_RELEASES[id]?.version)
+    get() = id in BUNDLED_PLUGIN_IDS && (version == BUNDLED_RELEASES[id]?.version || id != "library-health" && version in setOf("1.0.0", "1.0.1"))
 internal val BATCH_PROVIDERS = setOf("online-lyrics", "ai-library")
 
 internal class PackagePreview internal constructor(
@@ -55,6 +58,8 @@ internal data class InstalledPlugin(
     val canRollback: Boolean,
     val lastError: String?,
     val pendingReview: Boolean = false,
+    val pinned: Boolean = false,
+    val releasePage: String? = null,
 ) {
     // An enabled default is visible in Explore before it can run or accept calls.
     val readyToRun: Boolean get() = enabled && !pendingReview
@@ -80,9 +85,11 @@ private data class Install(
     val previous: Revision? = null,
     val enabled: Boolean = true,
     val error: String? = null,
+    val pinned: Boolean = false,
+    val releasePage: String? = null,
 ) {
     fun view() = InstalledPlugin(current.manifest, current.signed, current.digest, current.grants,
-        enabled, previous != null, error, current.pendingReview)
+        enabled, previous != null, error, current.pendingReview, pinned, releasePage)
 }
 
 private fun File.replaceAtomically(bytes: ByteArray) {
@@ -125,9 +132,19 @@ internal class PackageStore internal constructor(
     private val resolver: ContentResolver? = null,
     private val bundledAssets: ((String) -> InputStream)? = null,
     private val releases: Map<String, BundledRelease> = BUNDLED_RELEASES,
+    private val clearHostData: suspend (String) -> Unit = {},
 ) {
     constructor(context: Context) : this(context.noBackupFilesDir.resolve("extensions-v1"),
-        PLUGIN_PUBLIC_KEY, context.contentResolver, context.assets::open)
+        PLUGIN_PUBLIC_KEY, context.contentResolver, context.assets::open, clearHostData = { id ->
+            when (id) {
+                "library-health" -> context.sempliceGraph.health.clear()
+                "listening-statistics" -> context.sempliceGraph.insights.hourly(false, clear = true)
+                "ai-library" -> context.sempliceGraph.scripts.trimMemory()
+                "batch-workspace" -> with(context.sempliceGraph.db) {
+                    withTransaction { features().clearSteps(); features().clearTasks() }
+                }
+            }
+        })
 
     private val gate = Mutex()
     private val index = linkedMapOf<String, Install>()
@@ -143,7 +160,11 @@ internal class PackageStore internal constructor(
             if (file.isFile) {
                 // One damaged extension must not prevent restoration of all other entries.
                 val restored = runCatching {
-                    val value = Json.decodeFromString<Install>(file.readText())
+                    require(file.length() in 1..(512L * 1024))
+                    val decoded = Json.decodeFromString<Install>(file.readText())
+                    val value = decoded.copy(releasePage = decoded.releasePage?.let {
+                        runCatching { releasePage(it) }.getOrNull()
+                    })
                     val current = value.current.takeIf { validRevision(dir, it) }
                     val prior = value.previous?.takeIf { validRevision(dir, it) }
                     when {
@@ -249,7 +270,7 @@ internal class PackageStore internal constructor(
 
     private fun publish() { state.value = index.values.map { it.view() } }
 
-    private suspend fun <T> locked(block: () -> T): T = withContext(Dispatchers.IO) {
+    private suspend fun <T> locked(block: suspend () -> T): T = withContext(Dispatchers.IO) {
         awaitReady()
         gate.withLock { block() }
     }
@@ -339,23 +360,36 @@ internal class PackageStore internal constructor(
         require(comparison > 0) { "version" }
     }
 
-    suspend fun install(preview: PackagePreview, granted: Set<String>, validate: suspend (String) -> Unit = {}) =
-        withContext(Dispatchers.IO) {
-            awaitReady()
-            val bytes = preview.bytes.copyOf()
-            val grants = granted.toSet()
-            require(bytes.packageDigest() == preview.digest) { "changed" }
-            val record = parseTemporary(bytes)
-            require(record.manifest == preview.manifest && record.signed == preview.signed) { "changed" }
-            require(record.manifest.permissions.containsAll(grants)) { "permissions" }
-            validate(record.source)
-            currentCoroutineContext().ensureActive()
-            gate.withLock {
-                checkUpdate(preview)
-                savePackage(Revision(record.manifest, record.signed, preview.digest, grants), bytes)
-                publish()
-            }
+    suspend fun install(preview: PackagePreview, granted: Set<String>, validate: suspend (String) -> Unit = {}) {
+        awaitReady()
+        val current = installed.value.firstOrNull { it.manifest.id == preview.manifest.id }
+        installReviewed(preview, granted, current, validate)
+    }
+
+    suspend fun installReviewed(
+        preview: PackagePreview,
+        granted: Set<String>,
+        expected: InstalledPlugin?,
+        validate: suspend (String) -> Unit,
+    ) = withContext(Dispatchers.IO) {
+        awaitReady()
+        val bytes = preview.bytes.copyOf()
+        val grants = granted.toSet()
+        require(bytes.packageDigest() == preview.digest) { "changed" }
+        val record = parseTemporary(bytes)
+        require(record.manifest == preview.manifest && record.signed == preview.signed) { "changed" }
+        require(record.manifest.permissions.containsAll(grants)) { "permissions" }
+        validate(record.source)
+        currentCoroutineContext().ensureActive()
+        gate.withLock {
+            // Revocation, removal or a different package arriving during review invalidates consent.
+            val current = index[preview.manifest.id]?.view()
+            require(current?.copy(lastError = null) == expected?.copy(lastError = null)) { "changed" }
+            checkUpdate(preview)
+            savePackage(Revision(record.manifest, record.signed, preview.digest, grants), bytes)
+            publish()
         }
+    }
 
     private fun savePackage(revision: Revision, bytes: ByteArray) {
         val id = revision.manifest.id
@@ -371,7 +405,18 @@ internal class PackageStore internal constructor(
         else Files.deleteIfExists(revision.settings(path).toPath())
         // A transition to a signed distribution must not be reversible to arbitrary code.
         saveRecord(id, Install(revision, old?.current?.takeIf { it.signed == revision.signed },
-            enabled = old?.enabled ?: true))
+            enabled = old?.enabled ?: true, pinned = old?.pinned ?: false, releasePage = old?.releasePage))
+    }
+
+    suspend fun pin(id: String, pinned: Boolean) = locked {
+        val record = requireNotNull(index[id])
+        commit(id, record.copy(pinned = pinned))
+    }
+
+    suspend fun setReleasePage(id: String, digest: String, url: String) = locked {
+        val record = requireNotNull(index[id])
+        require(id !in BUNDLED_PLUGIN_IDS && record.current.digest == digest) { "changed" }
+        commit(id, record.copy(releasePage = releasePage(url)))
     }
 
     suspend fun enable(id: String, enabled: Boolean) = locked {
@@ -400,11 +445,15 @@ internal class PackageStore internal constructor(
         require(validRevision(dir(id), prior) && record.current.signed == prior.signed) { "damaged" }
         // Revoked permissions must stay revoked when an older version is restored.
         releases[id]?.let { bundledMarker(id).replaceAtomically(it.version.encodeToByteArray()) }
-        commit(id, Install(prior.copy(grants = prior.grants.intersect(record.current.grants)), enabled = record.enabled))
+        val shared = prior.grants.intersect(record.current.grants)
+        val grants = if (record.current.manifest.domains.containsAll(prior.manifest.domains)) shared else shared - "network"
+        commit(id, Install(prior.copy(grants = grants), enabled = record.enabled,
+            pinned = record.pinned, releasePage = record.releasePage))
     }
 
     suspend fun remove(id: String, clearData: Boolean) = locked {
         val path = dir(id)
+        if (clearData) clearHostData(id)
         val active = index[id]?.current?.settings(path)
         // A manual install can follow a failed attempt to read this bundled package.
         if (id in BUNDLED_PLUGIN_IDS && active != null) bundledMarker(id).createNewFile()
@@ -455,7 +504,9 @@ internal class PackageStore internal constructor(
     }
 
     private fun values(file: File): Map<String, String> {
-        return if (!file.exists()) emptyMap() else Json.decodeFromString<Map<String, String>>(file.readText())
+        if (!file.exists()) return emptyMap()
+        require(file.length() in 1..MAX_STORAGE.toLong()) { "size" }
+        return Json.decodeFromString<Map<String, String>>(file.readText())
     }
 
     suspend fun readValue(id: String, key: String, digest: String? = null): String? = locked {
@@ -472,7 +523,35 @@ internal class PackageStore internal constructor(
         file.replaceAtomically(encoded)
     }
 
+    suspend fun exportPreferences(): List<PortablePluginSettings> = locked {
+        index.mapNotNull { (id, record) ->
+            val current = record.current
+            if (!current.signed || !current.manifest.bundledUi) return@mapNotNull null
+            val stored = values(current.settings(dir(id)))
+            PortablePluginSettings(id, current.digest, record.pinned, portableValues(id, stored))
+        }
+    }
+
+    suspend fun restorePreferences(entries: List<PortablePluginSettings>) = locked {
+        validatePluginSettings(entries)
+        for (entry in entries) {
+            val record = index[entry.id] ?: continue
+            val current = record.current
+            if (!current.signed || !current.manifest.bundledUi) continue
+            // Settings migrate forward from a recognized earlier built-in. Never install code.
+            if (entry.digest != current.digest &&
+                entry.digest !in releases[entry.id]?.previous.orEmpty()) continue
+            val file = current.settings(dir(entry.id))
+            val merged = values(file) + entry.preferences
+            val encoded = Json.encodeToString(merged).encodeToByteArray()
+            if (merged.size > 512 || encoded.size > MAX_STORAGE) continue
+            if (entry.preferences.isNotEmpty()) file.replaceAtomically(encoded)
+            if (record.pinned != entry.pinned) commit(entry.id, record.copy(pinned = entry.pinned))
+        }
+    }
+
     suspend fun clearData(id: String) = locked {
+        clearHostData(id)
         dir(id).listFiles().orEmpty().filter { it.name == VALUES || it.extension == "kv" }
             .forEach { Files.deleteIfExists(it.toPath()) }
     }

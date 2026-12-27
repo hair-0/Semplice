@@ -18,6 +18,8 @@ import app.semplice.player.playback.*
 import app.semplice.player.sempliceGraph
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.util.concurrent.atomic.AtomicLong
@@ -110,7 +112,8 @@ internal object WidgetPlayback {
         val listener = object : Player.Listener {
             override fun onEvents(p: Player, events: Player.Events) {
                 if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED,
-                        Player.EVENT_POSITION_DISCONTINUITY, Player.EVENT_MEDIA_METADATA_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED)) refresh()
+                        Player.EVENT_POSITION_DISCONTINUITY, Player.EVENT_MEDIA_METADATA_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED,
+                        Player.EVENT_PLAYBACK_PARAMETERS_CHANGED, Player.EVENT_PLAYER_ERROR)) refresh()
             }
         }
         running = scope.launch {
@@ -133,12 +136,23 @@ internal object WidgetPlayback {
                             graph.lyrics.load(song.id,graph.library.grantedTreeDocument(song.id)),rememberSource=false)
                             else LyricSheet()
                         val name = graph.languages.title(song.id,song.title)
-                        while (isActive) {
-                            val position = player.currentPosition.coerceAtLeast(0)
-                            draw(app, Snapshot(song.id,name,song.artist,player.isPlaying,position,player.duration,cover,sheet))
-                            if (!player.isPlaying) break
-                            val next = sheet.lines.getOrNull(sheet.activeAt(position)+1)?.timeMs
-                            delay(if (next == null) 15_000 else ((next-position)/player.playbackParameters.speed).toLong().coerceIn(750,15000))
+                        coroutineScope {
+                            val watcher = launch {
+                                combine(graph.covers.revision(song.id), graph.lyrics.revision, graph.languages.revision) {
+                                    coverRev, lyricRev, languageRev -> Triple(coverRev, lyricRev, languageRev)
+                                }.drop(1).collect { refresh() }
+                            }
+                            try {
+                                while (isActive) {
+                                    val position = player.currentPosition.coerceAtLeast(0)
+                                    draw(app, Snapshot(song.id,name,song.artist,player.isPlaying,position,player.duration,cover,sheet))
+                                    if (!player.isPlaying) break
+                                    val next = sheet.lines.getOrNull(sheet.activeAt(position)+1)?.timeMs
+                                    delay(if (next == null) 15_000 else ((next-position)/player.playbackParameters.speed).toLong().coerceIn(750,15000))
+                                }
+                                // Keep observing edits while paused without polling the playback position.
+                                awaitCancellation()
+                            } finally { watcher.cancel() }
                         }
                     } catch (e: CancellationException) { throw e }
                     catch (_: Exception) { draw(app, null) }

@@ -339,7 +339,7 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
                             .padding(bottom = if (compact) 8.dp else 24.dp)) {
                             Box(Modifier.padding(horizontal = gutter)) { tools() }
                             Column(Modifier.padding(horizontal = gutter)) {
-                                if (now.error) PlayerErrorMessage(media)
+                                if (now.error) PlayerErrorMessage(media, now.problem, model.playback::retry)
                                 PlayerSeek(model.playback, song.entryId, duration, position, palette, preview)
                                 Spacer(Modifier.height(if (compact) 4.dp else 12.dp))
                                 installControls(if (compact) 56.dp else 64.dp, availableWidth < 284.dp)

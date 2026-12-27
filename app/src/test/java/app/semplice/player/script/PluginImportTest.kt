@@ -56,6 +56,19 @@ class PluginImportTest {
         }
     }
 
+    @Test fun shortcutsOnlyKeepBrowserPagesAndDropGithubDownloadPaths() {
+        assertEquals("https://github.com/a/repo/releases", releasePage("https://github.com/a/repo/releases/tag/v2"))
+        assertEquals("https://github.com/a/repo/releases", releasePage("https://github.com/a/repo/releases/download/v2/demo.zip"))
+        assertEquals("https://example.org/updates/", releasePage(" https://example.org/updates/ "))
+        assertNull(releasePage("  "))
+        for (address in listOf("http://example.org/", "https://localhost", "https://corp.local/",
+            "https://example.org:8080/", "https://1.1.1.1/", "https://127.0.0.1/", "file:///home",
+            "https://example.org/?token=secret", "https://example.org/#secret", "https://token@example.org/",
+            "https://example.org/%0Dsecret", "https://example.org/\nnext", "https://github.com/")) {
+            assertThrows(IllegalArgumentException::class.java) { releasePage(address) }
+        }
+    }
+
     @Test fun separatesSignInFromNetworkAndInvalidFileFailuresWithoutLeakingDetails() {
         for (status in listOf(401, 403, 404)) assertEquals("access", importFailure(IOException("http_$status")))
         assertEquals("network", importFailure(UnknownHostException("host")))

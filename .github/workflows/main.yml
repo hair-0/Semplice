@@ -31,6 +31,8 @@ jobs:
           node plugins/tests/plugins.test.mjs
           python3 sdk/test_pack.py
           python3 tools/test_sign_release_apks.py
+      - name: Verify indexed ordering on 10k and 50k tracks
+        run: python3 tools/benchmark_library.py
       - name: Verify the bundled public plugins
         run: |
           python3 tools/test_bundled_plugins.py

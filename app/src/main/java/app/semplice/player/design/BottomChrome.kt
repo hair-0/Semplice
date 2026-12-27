@@ -8,16 +8,11 @@ package app.semplice.player.design
 // keeps high-contrast labels sharp, and has a four-destination local nav bar.
 
 import androidx.annotation.StringRes
-import android.animation.ValueAnimator
-import android.database.ContentObserver
-import android.os.Handler
-import android.os.Looper
 import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
@@ -110,7 +105,7 @@ internal fun BottomChrome(
     modifier: Modifier = Modifier,
 ) {
     val visualEffects = LocalStyleSettings.current.visual
-    val gravity = rememberGlassGravity(backdrop != null && animate && visualEffects.glassGravity && !visualEffects.efficientGlass)
+    val gravity = rememberGlassGravity(backdrop != null && animate && visualEffects.glassGravity && !LocalRenderPolicy.current.efficient)
     Column(
         modifier.navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 12.dp)
             .widthIn(max = 544.dp).fillMaxWidth(),
@@ -188,6 +183,7 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, gravity: androi
     val scope = rememberCoroutineScope()
     val latestPosition = rememberUpdatedState(pagePosition)
     val style = LocalStyleSettings.current.visual
+    val quality = LocalRenderPolicy.current
     val motion = remember(scope, animate, style.rebound) {
         DampedNavPill(scope, { latestPosition.value() }, animate, style.rebound.coerceIn(0, 100))
     }
@@ -212,7 +208,7 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, gravity: androi
     val exportedBar = if (glass) rememberLayerBackdrop() else null
     // An independent tab layer gives the lens real icons and text to refract.
     // Never record the lens into its own input or paint duplicate focus targets.
-    val tabsBackdrop = if (glass && !style.efficientGlass) rememberLayerBackdrop() else null
+    val tabsBackdrop = if (glass && !quality.efficient) rememberLayerBackdrop() else null
     val pillBackdrop = if (pageBackdrop != null && exportedBar != null) {
         if (tabsBackdrop == null) rememberCombinedBackdrop(pageBackdrop, exportedBar)
         else rememberCombinedBackdrop(pageBackdrop, exportedBar, tabsBackdrop)
@@ -222,10 +218,10 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, gravity: androi
         shape = { shape },
         effects = {
             padding = 40.dp.toPx()
-            if (!style.efficientGlass) sceneBloom(.31f)
+            if (quality.detailed) sceneBloom(.38f)
             vibrancy()
             blur(4.dp.toPx())
-            lens(24.dp.toPx(), 24.dp.toPx(), depthEffect = true, chromaticAberration = style.dispersion > 0 && !style.efficientGlass)
+            lens(24.dp.toPx(), 24.dp.toPx(), depthEffect = true, chromaticAberration = style.dispersion > 0 && quality.detailed)
         },
         highlight = { Highlight.Default.copy(alpha = .75f) },
         exportedBackdrop = exportedBar,
@@ -269,14 +265,15 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, gravity: androi
                     effects = {
                         val pressure = motion.pressProgress
                         padding = maxOf(padding, 18.dp.toPx())
-                        val curvature = .22f + .78f * pressure
-                        if (!style.efficientGlass) lens((10.dp * curvature).toPx(), (14.dp * curvature).toPx(),
-                            depthEffect = true, chromaticAberration = style.dispersion > 0)
-                        if (!style.efficientGlass) {
+                        val curvature = (.22f + .78f * pressure) * (1f + .12f * motion.compression)
+                        if (!quality.efficient) lens((10.dp * curvature).toPx(), (14.dp * curvature).toPx(),
+                            depthEffect = true, chromaticAberration = quality.detailed && style.dispersion > 0)
+                        if (!quality.efficient) {
                             val down = gravity.value * (style.gravityPower.coerceIn(0, 100) / 60f)
                             val speed = motion.impulse * if (direction == LayoutDirection.Ltr) 1f else -1f
                             prismaticRim(down + Offset(motion.panelOffset + speed * .52f, 0f),
-                                style.dispersion / 70f * (.65f + .4f * pressure + .45f * kotlin.math.abs(motion.impulse)))
+                                style.dispersion / (if (quality.detailed) 64f else 88f) *
+                                    (.65f + .4f * motion.compression + .45f * kotlin.math.abs(motion.impulse)))
                         }
                     },
                     highlight = { Highlight.Default.copy(alpha = .28f + .72f * motion.pressProgress) },
@@ -291,8 +288,15 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, gravity: androi
                         val pressure = motion.pressProgress
                         drawRect(bubble ?: if (dark) Color.White else Color.Black,
                             alpha = if (bubble == null) .105f - .045f * pressure else .21f + .05f * pressure)
-                        if (!style.efficientGlass) {
+                        if (!quality.efficient) {
                             val g = gravity.value
+                            if (quality.detailed && pressure > .001f) {
+                                val lateral = motion.impulse * if (direction == LayoutDirection.Ltr) 1f else -1f
+                                val point = center + Offset(size.width * lateral * .32f, -size.height * .28f)
+                                drawRect(Brush.radialGradient(
+                                    listOf(Color.White.copy(alpha = .18f * motion.compression), Color.Transparent),
+                                    center = point, radius = (size.minDimension * .8f).coerceAtLeast(1f)))
+                            }
                             // A narrow meniscus stretches toward the next segment as the lens crosses its border.
                             val drift = (motion.value - kotlin.math.round(motion.value)) * 2f
                             if (kotlin.math.abs(drift) > .01f) {
@@ -326,7 +330,7 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, gravity: androi
             Row(Modifier.fillMaxWidth().selectableGroup().then(recordTabs), verticalAlignment = Alignment.CenterVertically) {
                 Tab.entries.forEach { tab ->
                     val isSelected = tab == selected
-                    val tabInk = if (tab == visualTab) decorative else colors.onSurface
+                    val tabInk = if (tab == visualTab) controlInk(decorative) else colors.onSurface
                     Column(
                         Modifier.weight(1f).heightIn(min = 56.dp).clip(shape)
                             .selectable(selected = isSelected, onClick = { motion.followPage(); onTab(tab, true) }, role = Role.Tab)
@@ -364,14 +368,15 @@ private fun MiniPlayerFrame(backdrop: Backdrop?, gravity: androidx.compose.runti
     val base = colors.surface
     val tint = base.copy(alpha = if (colors.isLight) .56f else .66f)
     val style = LocalStyleSettings.current.visual
+    val quality = LocalRenderPolicy.current
     val edge = if (style.artworkPalette) LocalDecorativeAccent.current.copy(alpha = .40f)
         else if (colors.isLight) Color.Black.copy(alpha = .12f) else Color.White.copy(alpha = .16f)
     val material = if (backdrop == null) Modifier.glassMaterial(shape, LocalStyleSettings.current.material, 1f, LocalPageLayers.current) else Modifier.drawBackdrop(
         backdrop = backdrop, shape = { shape },
         effects = {
-            if (!style.efficientGlass) sceneBloom()
+            if (quality.detailed) sceneBloom()
             vibrancy(); blur(4.dp.toPx()); lens(20.dp.toPx(), 24.dp.toPx())
-            if (!style.efficientGlass) prismaticRim(gravity.value * (style.gravityPower.coerceIn(0,100) / 60f), style.dispersion / 85f)
+            if (!quality.efficient) prismaticRim(gravity.value * (style.gravityPower.coerceIn(0,100) / 60f), style.dispersion / 85f)
         },
         onDrawSurface = { drawRect(tint) },
     )
@@ -388,18 +393,4 @@ private fun MiniPlayerFrame(backdrop: Backdrop?, gravity: androidx.compose.runti
             drawRect(fill, size = androidx.compose.ui.geometry.Size(size.width * progress(), size.height))
         }) { content() }
     }
-}
-
-@Composable
-internal fun miniMarqueeEnabled(): Boolean {
-    val resolver = LocalContext.current.contentResolver
-    val enabled = remember { mutableStateOf(ValueAnimator.areAnimatorsEnabled()) }
-    DisposableEffect(resolver) {
-        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
-            override fun onChange(selfChange: Boolean) { enabled.value = ValueAnimator.areAnimatorsEnabled() }
-        }
-        resolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, observer)
-        onDispose { resolver.unregisterContentObserver(observer) }
-    }
-    return enabled.value
 }

@@ -27,11 +27,12 @@ private fun portraitCredit(raw: String): PhotoCredit? {
 
 internal class ScriptCallbacks(
     private val p: InstalledPlugin, private val model: MainViewModel, private val t: Labels,
-    private val review: suspend (String,String,ByteArray?)->Boolean,
+    private val review: suspend (String,String,ByteArray?,Boolean)->Boolean,
     private val authorize: WorkflowAuthorization,
     private val progress: (String)->Unit,
     private val open: (String)->Unit,
-    private val configure: ()->Unit
+    private val configure: ()->Unit,
+    private val previewPage: (JsonObject) -> Unit = {}
 ) {
     private val id = p.manifest.id
     private val host = model.scripts
@@ -44,8 +45,8 @@ internal class ScriptCallbacks(
         if (grant !in p.permissions) throw MissingPluginAccess(grant)
         check(host.store.allowed(id,p.digest,grant))
     }
-    private suspend fun ask(title:String,text:String,image:ByteArray?=null) {
-        if (!withContext(Dispatchers.Main) { review(title,text,image) }) throw CancellationException("Declined")
+    private suspend fun ask(title:String,text:String,image:ByteArray?=null,backup:Boolean=false) {
+        if (!withContext(Dispatchers.Main) { review(title,text,image,backup) }) throw CancellationException("Declined")
         check(host.store.allowed(id,p.digest) && host.store.granted(id)==p.permissions)
     }
     private suspend fun local(key:String):Track = requireNotNull(model.library.track(key)?.takeIf { it.available })
@@ -61,11 +62,66 @@ internal class ScriptCallbacks(
         return host.image(owner,url).also { require(decodeIcon(it)!=null) }
     }
 
-    suspend fun call(name:String, a:JsonObject): JsonElement {
+    private val tasks = BatchTasks(db)
+    private fun requireBatch() {
+        check(id == "batch-workspace" && p.signed)
+        valid("events"); valid("library"); valid("storage")
+    }
+    suspend fun call(name: String, a: JsonObject): JsonElement {
+        if (name in setOf("library.propose", "lyrics.propose") && a.str("batch").isNotBlank()) {
+            requireBatch()
+            return tasks.write(a) { dispatch(name, a) }
+        }
+        return dispatch(name, a)
+    }
+
+    private suspend fun dispatch(name:String, a:JsonObject): JsonElement {
+        if (name.startsWith("statistics.") && id in setOf("ai-statistics", "listening-statistics")) {
+            val listening = name == "statistics.listening" || name == "statistics.hours" ||
+                name == "statistics.summary" && a.str("kind") == "listening"
+            check(p.signed && listening == (id == "listening-statistics"))
+        }
         val key = a.str("id")
         val days = a.num("days").coerceIn(0,3650)
         val since = if(days==0L) LocalDate.of(1970,1,1) else LocalDate.now().minusDays(days-1)
         return when(name) {
+            "library.health" -> graph.health.invoke(a, p)
+            "library.filterMissing" -> {
+                val kind = a.str("missing")
+                require(kind == "lyrics" || kind == "metadata")
+                if (kind == "lyrics") valid("lyrics")
+                val ids = model.library.selectionIds(TrackSelection(query = a.str("query").take(200)))
+                val limit = (a.str("limit").toIntOrNull() ?: 100).coerceIn(1, 100)
+                var cursor = a.num("offset").coerceIn(0, ids.size.toLong()).toInt()
+                val matches = ArrayList<JsonObject>()
+                val deadline = android.os.SystemClock.elapsedRealtime() + 20_000
+                while (cursor < ids.size && matches.size < limit && android.os.SystemClock.elapsedRealtime() < deadline) {
+                    currentCoroutineContext().ensureActive()
+                    valid("library")
+                    val page = ids.subList(cursor, minOf(cursor + 100, ids.size))
+                    val rows = model.library.availableByIds(page)
+                    for (trackId in page) {
+                        cursor++
+                        val item = rows[trackId] ?: continue
+                        if (trackId.startsWith("plugin:")) continue
+                        val match = if (kind == "lyrics") {
+                            valid("lyrics")
+                            model.lyrics.load(trackId, model.library.grantedTreeDocument(trackId)).lines.isEmpty()
+                        } else app.semplice.player.library.missingMetadata(item)
+                        if (match) {
+                            if (observed.size < 512) observed[item.id] = item
+                            matches.add(item.asScriptItem())
+                        }
+                        if (matches.size == limit || android.os.SystemClock.elapsedRealtime() >= deadline) break
+                    }
+                    withContext(Dispatchers.Main) {
+                        progress(t("已检查 ", "Checked ") + cursor + " / " + ids.size + t(" · 匹配 ", " · Found ") + matches.size)
+                    }
+                }
+                buildJsonObject {
+                    put("items", JsonArray(matches)); put("offset", cursor); put("total", ids.size)
+                }
+            }
             "library.list" -> {
                 val ids = model.library.selectionIds(TrackSelection(query=a.str("query").take(200)))
                     .drop(a.num("offset").coerceIn(0,Int.MAX_VALUE.toLong()).toInt())
@@ -155,7 +211,7 @@ internal class ScriptCallbacks(
                 val label=if (stream==null) t("保存歌词","Save lyrics")
                     else t("在线歌曲的歌词仅保存在应用内","Save streaming lyrics in the app only")
                 ask(label,title+"\n\n"+text+"\n\n"+a.str("translation"))
-                if(write) ask(t("写入音频旁的歌词文件","Write a sidecar file"),title)
+                if(write) ask(t("写入音频旁的歌词文件","Write a sidecar file"),title,backup=true)
                 if (stream!=null) model.saveLyricDraft(stream,lines,before)
                 else model.saveTrackDraft(key,lines,before,localOnly=!write)
                 lyricsSeen.remove(key)
@@ -184,13 +240,68 @@ internal class ScriptCallbacks(
                 val lines=AudioTranscriptionSkill(meter=profiles.meter).run(model.applicationContext,track,audio,profiles.prompts.snapshot().text(PromptKind.SPEECH))
                 JsonPrimitive(portableLyrics(lines).decodeToString())
             }
+            "events.task" -> {
+                requireBatch()
+                if (a.str("op") != "undo") tasks.handle(a)
+                else {
+                    val record = requireNotNull(db.features().task(key))
+                    val changes = db.aiRecords().batch(record.id)
+                    val completed = db.features().steps(key).count { it.state == "done" }
+                    if (changes.any { it.kind == "LYRICS" }) valid("lyrics")
+                    val files = changes.count { it.file }
+                    if (changes.isNotEmpty()) {
+                        ask(t("撤销整批修改", "Undo batch"),
+                            record.title + "\n" + t("可用记录 ", "Available changes ") + changes.size +
+                                t(" · 完成步骤 ", " · Completed steps ") + completed +
+                                t(" · 文件修改 ", " · File edits ") + files +
+                                t("\n已过期或冲突的记录将跳过。", "\nExpired or conflicting changes will be skipped."))
+                        if (files > 0) ask(t("还原文件内容", "Restore file contents"), record.title, backup=true)
+                    }
+                    val conflicts = model.changeJournal.undo(changes) { withContext(Dispatchers.Main) { authorize(it) } }
+                    if (changes.isNotEmpty() && conflicts == 0)
+                        db.features().saveTask(record.copy(state = "undone", updated = System.currentTimeMillis()))
+                    buildJsonObject {
+                        put("count", changes.size - conflicts); put("conflicts", conflicts)
+                        put("missing", (completed - changes.size).coerceAtLeast(0))
+                    }
+                }
+            }
             "events.call" -> {
                 check(id=="batch-workspace" && p.signed && key in BATCH_PROVIDERS && a.str("method")=="process")
                 val target=host.store.installed.value.first { it.manifest.id==key && it.availableToBatch && it.signed }
                 val other=ScriptCallbacks(target,model,t,review,authorize,progress,open,configure)
                 host.invoke(key,"process",a.getValue("input").jsonObject,digest=target.digest,callback=other::call)
             }
-            "statistics.summary" -> statisticsSummary(db, a)
+            "statistics.summary" -> {
+                val music = p.signed && id == "listening-statistics"
+                val input = JsonObject(a + ("includeHours" to JsonPrimitive(music)))
+                val summary = statisticsSummary(db, input)
+                val extra = buildJsonObject {
+                    if (music) {
+                        put("hourly", graph.insights.options.value.hourly)
+                        val settings = graph.settings.settings.first()
+                        put("recording", settings.recordHistory &&
+                            app.semplice.player.data.DiscoverModule.STATS !in settings.disabledModules)
+                    }
+                    if (p.signed && id == "ai-statistics") {
+                        val now = LocalDate.now()
+                        put("budget", profiles.meter.options.value.budget)
+                        put("spent", db.aiRecords().costBetween(now.withDayOfMonth(1).startMs(), now.plusDays(1).startMs()))
+                    }
+                }
+                JsonObject(summary + extra)
+            }
+            "statistics.hours" -> {
+                check(id == "listening-statistics" && p.signed)
+                val operation = a.str("action")
+                require(operation in setOf("enable", "disable", "clear"))
+                if (operation == "enable") ask(t("开启分时统计", "Enable hourly statistics"),
+                    t("仅在本机记录之后每小时的累计收听时长。可随时关闭和清除。", "Store future hourly totals on this device. Turn off or clear at any time."))
+                if (operation == "clear") ask(t("关闭并清除分时统计", "Disable and clear hourly statistics"),
+                    t("保留原有的每日收听记录。", "Daily listening history will be kept."))
+                graph.insights.hourly(operation == "enable", operation == "clear")
+                JsonPrimitive(true)
+            }
             "statistics.listening" -> {
                 JsonArray(db.listening().byTrackDay(since.toEpochDay()).map { row ->
                     buildJsonObject {
@@ -207,25 +318,38 @@ internal class ScriptCallbacks(
                 }
             })
             "statistics.history" -> JsonArray(db.aiRecords().allChanges().take(500).map { row ->
-                buildJsonObject { put("id",row.seq.toString());put("title",row.title);put("detail",row.kind+" · "+row.source);put("time",row.at) }
+                buildJsonObject { put("id",row.seq.toString());put("title",row.title);put("detail",row.kind+" · "+row.source);put("time",row.at)
+                    put("localTime",Instant.ofEpochMilli(row.at).atZone(ZoneId.systemDefault()).toLocalDateTime().toString().take(16).replace('T',' ')) }
             })
             "statistics.configure" -> {
                 if(a.containsKey("budget") || a.containsKey("prices")) {
                     val budget=a.str("budget").toDouble()
                     val prices=Json.decodeFromString<Map<String,AiRate>>(a.str("prices").ifBlank{"{}"})
+                    profiles.meter.options.value.copy(budget = budget, rates = prices).validate()
                     ask(t("保存月预算和单价","Save monthly budget and rates"),budget.toString()+"\n"+a.str("prices"))
                     profiles.meter.update { it.copy(budget=budget,rates=prices) }
                 }
                 val options=profiles.meter.options.value
-                buildJsonObject { put("budget",options.budget);put("prices",Json.encodeToString(options.rates)) }
+                val keys = if (id == "ai-statistics" && p.signed) db.aiRecords().rateKeys() else emptyList()
+                buildJsonObject {
+                    put("budget",options.budget)
+                    put("prices",Json.encodeToString(options.rates))
+                    put("models", Json.encodeToJsonElement(keys))
+                }
             }
             "statistics.undo" -> {
                 val row=db.aiRecords().allChanges().first { it.seq.toString()==key }
                 val preview=model.changeJournal.preview(row)
                 check(preview.second)
                 ask(t("撤销此次更改","Undo this change"),row.title+"\n"+preview.first)
-                if(row.file) ask(t("还原原始文件","Restore original file"),row.title)
+                if(row.file) ask(t("还原原始文件","Restore original file"),row.title,backup=true)
                 JsonPrimitive(model.changeJournal.undo(listOf(row)) { withContext(Dispatchers.Main){authorize(it)} } == 0)
+            }
+            "network.preview" -> {
+                require(id == "ai-library" && p.signed && a.array("rows").size <= 30)
+                valid("network")
+                withContext(Dispatchers.Main) { previewPage(a) }
+                JsonNull
             }
             "events.progress","ui.message" -> { withContext(Dispatchers.Main) { progress(a.str("message").take(1000)) }; JsonNull }
             "ui.open" -> { ask(t("打开外部网页","Open in browser"),a.str("url"));withContext(Dispatchers.Main){open(a.str("url"))};JsonNull }
@@ -251,7 +375,7 @@ internal class ScriptCallbacks(
             throw CancellationException("File tags disabled")
         }
         ask(t("核对修改","Review changes"),old.title+"\n"+diff+listOfNotNull(year,number).joinToString(" · ","\n"),bytes)
-        if(write) ask(t("写入原始音频文件","Write to original audio"),old.title)
+        if(write) ask(t("写入原始音频文件","Write to original audio"),old.title,backup=true)
         check(local(key)==old)
         val grant:WorkflowAuthorization={ withContext(Dispatchers.Main){ authorize(it) } }
         if (hasMetadata) {

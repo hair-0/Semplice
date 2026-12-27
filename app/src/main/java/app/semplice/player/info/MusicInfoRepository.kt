@@ -6,6 +6,7 @@ import androidx.room.withTransaction
 import app.semplice.player.data.SempliceDatabase
 import app.semplice.player.data.SettingsRepository
 import app.semplice.player.library.Track
+import app.semplice.player.library.sameContentAs
 import app.semplice.player.library.searchScript
 import com.kyant.taglib.TagLib
 import java.security.MessageDigest
@@ -157,9 +158,7 @@ internal class MusicInfoRepository(
         val live = ids.chunked(400).flatMap { db.library().availableTracks(it) }.associateBy { it.id }
         // Room may rebuild derived search/sort fields without changing the file or the tags being confirmed.
         require(selected.all { track ->
-            live[track.id]?.let { stored ->
-                stored.copy(searchKey = track.searchKey, titleSort = track.titleSort, artistSort = track.artistSort) == track
-            } == true
+            track.sameContentAs(live[track.id])
         }) { "The selected track changed before confirmation" }
         val before = ids.chunked(400).flatMap { dao.links(kind, it) }
         val previousEditions = before.filter { it.uid == item.uid }.associate { it.trackId to it.edition }

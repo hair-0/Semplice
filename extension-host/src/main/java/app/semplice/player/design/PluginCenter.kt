@@ -9,6 +9,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,6 +63,7 @@ internal fun PluginManifest.homePermissions(): Set<String> {
     if (!bundledUi) return emptySet()
     return when (id) {
         "ai-library" -> setOf("storage", "library")
+        "library-health" -> setOf("library", "lyrics")
         "batch-workspace" -> setOf("storage", "library", "events")
         "ai-statistics", "listening-statistics" -> setOf("statistics")
         else -> emptySet()
@@ -168,15 +170,37 @@ internal fun GuideLink() {
     }
 }
 
+private class PluginConfirmation(
+    val title: String,
+    val description: String,
+    val execute: suspend () -> Unit,
+)
+
 @Composable
-internal fun PluginManager(model:MainViewModel,settings:AppSettings,bottom:Dp) {
+internal fun PluginManager(model: MainViewModel, settings: AppSettings, bottom: Dp, playerUpdate: () -> Unit) {
     val t = labels()
     val scope=rememberCoroutineScope()
     val store=model.scripts.store
     val plugins by store.installed.collectAsStateWithLifecycle()
+    var section by rememberSaveable { mutableIntStateOf(0) }
+    var query by rememberSaveable { mutableStateOf("") }
+    val issues = remember(plugins, t.zh) {
+        val byId = plugins.associateBy { it.manifest.id }
+        plugins.associate { it.manifest.id to t.pluginIssues(it, byId, store) }
+    }
+    val reviewCount = issues.count { it.value.isNotEmpty() }
+    val listed = remember(plugins, section, query, issues) {
+        plugins.filter { plugin ->
+            when (section) {
+                1 -> true
+                2 -> issues[plugin.manifest.id].orEmpty().isNotEmpty()
+                else -> plugin.matchesPlugin(query)
+            }
+        }.sortedByDescending { it.pinned }
+    }
     var editing by remember { mutableStateOf<InstalledPlugin?>(null) }
     var expanded by remember { mutableStateOf<String?>(null) }
-    var pending by remember { mutableStateOf<Pair<String,suspend () -> Unit>?>(null) }
+    var pending by remember { mutableStateOf<PluginConfirmation?>(null) }
     var config by remember { mutableStateOf(false) }
     if (config) ModelSettings(model) { config=false }
     fun run(task:suspend ()->Unit) {
@@ -186,27 +210,48 @@ internal fun PluginManager(model:MainViewModel,settings:AppSettings,bottom:Dp) {
         }
     }
     editing?.let { PluginAccessDialog(model, { editing = null }, it) }
-    pending?.let { request -> ConfirmDialog(request.first,t("确认执行此操作？","Continue?"),{pending=null},
-        {pending=null;run(request.second)},android.R.string.ok) }
+    pending?.let { request -> ConfirmDialog(request.title,request.description,{pending=null},
+        {pending=null;run(request.execute)},android.R.string.ok) }
     TrackedColumn(contentPadding=PaddingValues(16.dp,10.dp,16.dp,bottom+16.dp),modifier=Modifier.testTag("settings-PLUGINS")) {
         item {
-            PillAction({ model.pluginImport.show() },Modifier.fillMaxWidth().testTag("plugin-import")) {
-                GlyphIcon(Glyph.Import); Spacer(Modifier.width(10.dp));ScriptText(t("导入或更新插件","Import or update"))
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                BubbleTabs(listOf(t("已安装","Installed"), t("更新中心","Updates"), t("待检查 · $reviewCount","Review · $reviewCount")),
+                    section) { section = it; expanded = null }
+                if (section == 1) UpdateChannels(model, plugins, playerUpdate)
+                if (section == 0) {
+                    PillAction({ model.pluginImport.show() },Modifier.fillMaxWidth().testTag("plugin-import")) {
+                        GlyphIcon(Glyph.Import); Spacer(Modifier.width(10.dp)); ScriptText(t("导入或更新插件","Import or update"))
+                    }
+                    if (plugins.size > 5 || query.isNotEmpty()) OutlinedTextField(query, { query = it.take(100) },
+                        Modifier.fillMaxWidth().testTag("plugins-search"), singleLine = true,
+                        label = { ScriptText(t("名称、作者或标识","Name, author or ID")) })
+                    GuideLink()
+                }
+                if (listed.isEmpty() && section != 1)
+                    ScriptText(when {
+                        section == 2 -> t("签名、权限、依赖和运行状态均正常。","No issues with signatures, access, dependencies or operation.")
+                        query.isNotEmpty() -> t("没有匹配的插件","No matching plugins")
+                        else -> t("尚未安装插件，可在更新中心恢复内置插件。","Restore built-ins in Updates.")
+                    }, color = supportingColor())
             }
-            GuideLink()
         }
-        items(plugins,key={it.manifest.id}) { p ->
+        items(listed,key={it.manifest.id}) { p ->
             val m=p.manifest
             val id=m.id
             Column(Modifier.fillMaxWidth().padding(vertical=5.dp).glassCard().padding(12.dp)) {
-                Row(Modifier.fillMaxWidth().clickable { expanded=if (expanded==id) null else id },
+                Row(Modifier.fillMaxWidth().testTag("plugin-card-$id").clickable { expanded=if (expanded==id) null else id },
                     verticalAlignment=Alignment.CenterVertically) {
                     PluginIcon(model,p)
                     Column(Modifier.weight(1f).padding(horizontal=10.dp)) {
                         ScriptText(t.title(m),style=MaterialTheme.typography.subtitle1)
-                        ScriptText("v"+m.version+" · "+m.author,style=MaterialTheme.typography.caption)
-                        if (p.pendingReview) ScriptText(t("首次使用前需确认权限","Review access before first use"),
-                            style=MaterialTheme.typography.caption, color=MaterialTheme.colors.primary)
+                        val channel = if (p.isBundled) t("内置","Built-in") else t("外部","External")
+                        val pin = if (p.pinned) t(" · 置顶"," · Pinned") else ""
+                        ScriptText("v${m.version} · $channel$pin",style=MaterialTheme.typography.caption)
+                        if (section != 1) {
+                            val notes = issues[id].orEmpty()
+                            if (notes.isNotEmpty()) ScriptText(if (section == 2) notes.joinToString("\n") else notes.first(),
+                                style=MaterialTheme.typography.caption, color=MaterialTheme.colors.primary)
+                        }
                     }
                     Switch(p.enabled,{checked->run {
                         store.enable(id,checked)
@@ -214,22 +259,54 @@ internal fun PluginManager(model:MainViewModel,settings:AppSettings,bottom:Dp) {
                     }})
                     GlyphIcon(if (expanded==id) Glyph.Up else Glyph.Down,size=16.dp)
                 }
+                if (section == 1) PluginChannel(model, p)
                 if (expanded==id) {
-                    Spacer(Modifier.height(10.dp));ScriptText(t.detail(m))
-                    if (p.lastError!=null) ScriptText(t("上次运行失败 · ","Last error · ")+p.lastError)
-                    if (m.dependencies.isNotEmpty()) ScriptText(t("依赖 ","Requires ")+m.dependencies.keys.joinToString())
+                    Spacer(Modifier.height(10.dp))
+                    ScriptText(m.author + "  ·  " + id, style = MaterialTheme.typography.caption)
+                    ScriptText(t.detail(m))
+                    if (section != 2) issues[id].orEmpty().drop(if (section == 0) 1 else 0).forEach {
+                        ScriptText(it, color = MaterialTheme.colors.error, style = MaterialTheme.typography.body2)
+                    }
+                    SmallAction({ run { store.pin(id, !p.pinned) } }, Modifier.testTag("plugin-pin-$id")) {
+                        GlyphIcon(Glyph.Pin, size = 16.dp)
+                        Spacer(Modifier.width(6.dp))
+                        ScriptText(if (p.pinned) t("取消置顶","Unpin") else t("在探索中置顶","Pin in Explore"))
+                    }
                     PillAction({editing=p}) { ScriptText(t("权限与签名","Access and signature")) }
                     if ("ai" in m.permissions) PillAction({config=true}) { ScriptText(t("模型设置","Model settings")) }
-                    if (p.canRollback) PillAction({pending=t("回退到上个版本","Roll back") to suspend {store.rollback(id)}}) { ScriptText(t("回退版本","Roll back")) }
-                    PillAction({pending=t("清除插件数据","Clear data") to suspend {store.clearData(id)}}) { ScriptText(t("清除插件数据","Clear data")) }
-                    PillAction({pending=t("卸载并保留配置","Remove and keep settings") to suspend {
-                        store.remove(id,false)
-                        model.applicationContext.sempliceGraph.downloads.stopPluginTasks("plugin:"+id)
-                    }}) { ScriptText(t("卸载并保留配置","Remove and keep settings"),color=MaterialTheme.colors.error) }
+                    if (p.canRollback) PillAction({
+                        pending = PluginConfirmation(t("回退到上个版本", "Roll back"),
+                            t.title(m) + t(" 将恢复旧版代码和对应配置。", " will use the previous version and its saved settings.")) {
+                            store.rollback(id)
+                        }
+                    }) { ScriptText(t("回退版本","Roll back")) }
+                    PillAction({
+                        val detail = when (id) {
+                            "listening-statistics" -> t("将清除插件设置、关闭并清除所有分时数据。保留每日收听记录和每日推荐。",
+                                "Clear plugin settings and disable and delete hourly totals. Daily history and mixes will be kept.")
+                            "library-health" -> t("将停止检查并清除扫描进度和报告。音乐文件会保留。",
+                                "Stop the scan and clear progress and reports. Music files will be kept.")
+                            "batch-workspace" -> t("将清除流程设置和任务历史。已完成的修改会保留。",
+                                "Clear workflow settings and task history. Completed edits will remain.")
+                            else -> t("将清除该插件保存的设置和数据，保留已授予的权限。",
+                                "Clear settings and data stored by this plugin. Permissions will be kept.")
+                        }
+                        pending = PluginConfirmation(t("清除插件数据","Clear data"), t.title(m) + "\n" + detail) {
+                            store.clearData(id)
+                        }
+                    }) { ScriptText(t("清除插件数据","Clear data")) }
+                    PillAction({
+                        pending = PluginConfirmation(t("卸载并保留配置","Remove and keep settings"),
+                            t.title(m) + t(" 将停止运行。重新安装后需再次确认权限。",
+                                " will stop running. Review permissions again after reinstalling.")) {
+                            store.remove(id, false)
+                            model.applicationContext.sempliceGraph.downloads.stopPluginTasks("plugin:"+id)
+                        }
+                    }) { ScriptText(t("卸载并保留配置","Remove and keep settings"),color=MaterialTheme.colors.error) }
                 }
             }
         }
-        if (plugins.any { "downloads" in it.manifest.permissions }) item {
+        if (section == 0 && plugins.any { "downloads" in it.manifest.permissions }) item {
             SwitchRow(stringResource(R.string.source_artist),null,settings.downloadAuthor,true,"download-author") { model.setDownloadMetadata(false,it) }
             SwitchRow(stringResource(R.string.source_art),null,settings.downloadCover,true,"download-art") { model.setDownloadMetadata(true,it) }
         }

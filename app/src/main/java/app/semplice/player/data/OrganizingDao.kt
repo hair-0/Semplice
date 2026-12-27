@@ -62,6 +62,8 @@ interface OrganizingDao {
 
     @Query("SELECT * FROM online_favorites WHERE provider IN ('bilibili','youtube')")
     fun onlineFavorites(): Flow<List<OnlineFavorite>>
+    @Query("SELECT EXISTS(SELECT 1 FROM online_favorites WHERE provider=:provider AND video=:video AND part=:part)")
+    fun observeOnlineFavorite(provider: String, video: String, part: String): Flow<Boolean>
     @Upsert suspend fun saveOnlineFavorites(rows: List<OnlineFavorite>)
     @Query("DELETE FROM online_favorites WHERE provider = :provider AND video = :video AND part = :part")
     suspend fun deleteOnlineFavorite(provider: String, video: String, part: String)

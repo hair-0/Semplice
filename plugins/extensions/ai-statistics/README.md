@@ -2,7 +2,7 @@
 
 # AI 统计
 
-[内置签名包 v1.0.1](../../../app/src/main/assets/plugins/ai-statistics-1.0.1.zip) · Semplice API 1.x · [安装与更新](../../README.md) · [更新记录](CHANGELOG.md)
+[内置签名包 v1.0.2](../../../app/src/main/assets/plugins/ai-statistics-1.0.2.zip) · Semplice API 1.x · [安装与更新](../../README.md) · [更新记录](CHANGELOG.md)
 
 了解模型用量、费用与任务记录，管理预算或撤销修改。
 
@@ -17,6 +17,8 @@
   <a href="../../docs/images/ai-statistics-ring.png"><img src="../../docs/images/ai-statistics-ring.png" alt="不同模型调用占比" width="31%"></a>
   <a href="../../docs/images/ai-statistics-calendar.png"><img src="../../docs/images/ai-statistics-calendar.png" alt="每日活动日历和模型排行" width="31%"></a>
 </p>
+
+可查看本周、本月、今年和自定义时间段的用量，检查失败分类和平均耗时。预算按当月已知费用计算。费用未知的调用会标明，不能将它们视作免费。预览统计图片后再选择分享目标。
 
 ## 权限与数据
 

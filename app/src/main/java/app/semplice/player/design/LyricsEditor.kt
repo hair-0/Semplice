@@ -94,6 +94,7 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
     var error by remember { mutableStateOf<Int?>(null) }
     var busy by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
+    var writeBack by remember(song.id) { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var consent by remember { mutableStateOf(action == LyricAction.TRANSCRIBE) }
     var audition by remember { mutableStateOf<LyricAudition?>(null) }
@@ -378,6 +379,10 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
                         }
                     }
                 }
+                if (!song.id.startsWith("plugin:")) {
+                    SwitchRow(stringResource(R.string.lyric_write_sidecar), null, writeBack, !locked, "lyric-write-sidecar") { writeBack = it }
+                    if (writeBack) OriginalBackupFolder(!locked)
+                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
                     GlyphButton(Glyph.Plus, stringResource(R.string.lyric_add_line), {
@@ -394,7 +399,7 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
                                 saving = true
                                 scope.launch {
                                     try {
-                                        model.saveLyricDraft(song, draft, requireNotNull(baseline))
+                                        model.saveLyricDraft(song, draft, requireNotNull(baseline), writeBack)
                                         close()
                                     } catch (e: CancellationException) {
                                         throw e
@@ -407,7 +412,7 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
                                     }
                                 }
                             }
-                        }, enabled = !locked && baseline != null, modifier = Modifier.testTag("lyric-save")) { Text(stringResource(R.string.save)) }
+                        }, enabled = !locked && baseline != null, modifier = Modifier.testTag("lyric-save")) { Text(stringResource(if (writeBack) R.string.original_backup_confirm else R.string.save)) }
                     }
                 }
             }

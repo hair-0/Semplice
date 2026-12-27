@@ -102,7 +102,7 @@
     <string name="failed_audio_import">无法添加此音频文件。</string>
     <string name="empty_songs_detail">在设置中添加音乐文件或选择音乐文件夹，曲目才会出现在这里。</string>
     <string name="settings_basic">基本设置</string>
-    <string name="settings_basic_summary">语言、音频读取权限和扫描</string>
+    <string name="settings_basic_summary">语言、导入音乐、播放历史和本机推荐</string>
     <string name="settings_theme_summary">浅色或深色模式、液态玻璃和强调色</string>
     <string name="settings_plugins_summary">导入、更新及权限管理</string>
     <string name="settings_language">应用语言</string>
@@ -524,4 +524,15 @@
     <string name="source_audio_missing">音源未提供可下载的音轨。</string>
     <string name="source_audio_restricted">音源限制了这条音轨的访问。</string>
     <string name="source_audio_protocol">音源返回的音频数据暂时无法解析。</string>
+    <string name="original_backup_folder">选择原件备份目录</string>
+    <string name="original_backup_hint">请选择曲库以外的专用目录。覆盖前会生成并回读校验 .bak 备份，请自行保管。</string>
+    <string name="original_backup_failed">无法校验备份，未写入原件。请检查备份目录权限和剩余空间。</string>
+    <string name="original_backup_confirm">备份并写入原文件</string>
+    <string name="lyric_write_sidecar">同时写入歌曲旁的歌词文件</string>
+    <string name="archive_collections">智能歌单与保存的队列</string>
+    <string name="archive_low_space">本机临时空间不足，请腾出空间再试。</string>
+    <string name="archive_no_access">无法访问所选文件，请重新选择文件和位置。</string>
+    <string name="archive_size_limit">备份超过大小或数量限制。请分项导出，再分别恢复。</string>
+    <string name="archive_invalid">文件不完整或格式不兼容，请使用完整的 Semplice 备份或 M3U 歌单。</string>
+    <string name="archive_track_changed">歌曲已更改或移动，请重新匹配后再恢复。</string>
 </resources>

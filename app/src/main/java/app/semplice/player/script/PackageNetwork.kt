@@ -87,6 +87,7 @@ internal fun InputStream.bounded(limit: Int): ByteArray {
     while (true) {
         val n = read(buf)
         if (n == -1) return output.toByteArray()
+        if (n <= 0) throw IOException("No progress while reading a plugin response")
         require(n <= limit - output.size()) { "size" }
         output.write(buf, 0, n)
     }

@@ -14,14 +14,42 @@ const label=(i,tasks)=>tasks.map(t=>title(i,t)).join(" → ");
 const supported=plugins=>Object.keys(names).filter(t=>plugins.includes(provider(t)));
 const cursor=s=>s.song*s.tasks.length+s.step;
 const progress=s=>cursor(s)+" / "+s.ids.length*s.tasks.length;
-const updated=(s,delta)=>save("job",Object.assign(s,delta));
+const taskOp=(op,args={})=>semplice.events.task({op,...args});
+const stepArgs=job=>({id:job.batch,ordinal:cursor(job)});
+const tab=(text,method,data,selected=false)=>({...action(text,method,data),group:"batch",selected});
+const centerTab=(i,active=false)=>tab(local(i,"任务中心","Tasks"),"center",{},active);
+const selectTab=i=>tab(local(i,"选择歌曲","Tracks"),"home",{});
+const inProgress=job=>job && job.song<job.ids.length;
+const stateNames={
+  waiting:["待核对","Review"],running:["可继续","Resume"],paused:["已暂停","Paused"],
+  done:["已完成","Completed"],failed:["待重试","Retry"],stopped:["已停止","Stopped"],undone:["已撤销","Undone"]
+};
+
+async function checkpoint(job,state) {
+  if (!job.batch) return save("job",job);
+  await taskOp("save",{id:job.batch,state:inProgress(job)?state:"done",job});
+}
+async function loadJob(i) {
+  const ref=await read("job");
+  if (!ref?.batch) return ref;
+  if (!i.features?.tasks) throw Error("HOST_UPDATE_REQUIRED");
+  const job=await taskOp("load",{id:ref.batch});
+  if (!job) {await save("job",null);return null;}
+  // A crash after the write but before the next checkpoint must never cause a second write.
+  while (inProgress(job)) {
+    const state=await taskOp("status",stepArgs(job));
+    if (!["done","skipped"].includes(state)) break;
+    await advance(job,state==="done",true);
+  }
+  return job;
+}
 
 async function home(i) {
   const plugins=await semplice.events.plugins({});
   const tasks=supported(plugins);
-  const job=await read("job");
+  const job=await loadJob(i);
   const rows=[];
-  const actions=[];
+  const actions=i.features?.tasks?[centerTab(i)]:[];
   const query=i.data?.query||"",offset=i.data?.offset||0;
   let message="";
   if (job) {
@@ -29,6 +57,7 @@ async function home(i) {
     const text=local(i,"已完成 ","Completed ")+job.ok+local(i," · 跳过 "," · Skipped ")+job.skipped;
     rows.push({...action((ready?local(i,"任务完成","Finished"):local(i,"继续任务","Resume"))+"  "+progress(job),"review",{}),
       subtitle:label(i,job.tasks)+"\n"+text,bar:cursor(job)/(job.tasks.length*job.ids.length)});
+    if (!ready && job.batch) actions.push(action(local(i,"暂停并新建","Pause and start another"),"pause"));
     actions.push(action(ready?local(i,"清除记录","Clear task"):local(i,"结束任务","Stop task"),"discard"));
     if (!ready) return {title:local(i,"批量操作台","Batch workspace"),rows,actions};
   }
@@ -37,7 +66,7 @@ async function home(i) {
     const selected=await read("recipe")||[];
     const active=selected.filter(t=>tasks.includes(t));
     if (!active.length) active.push(tasks[0]);
-    actions.push(action(local(i,"编辑流程","Edit steps"),"edit",{tasks:active}),
+    actions.push(tab(local(i,"编辑流程","Edit steps"),"edit",{tasks:active}),
       {...action(local(i,"核对歌曲","Review selection"),"prepare",{tasks:active}),kind:"primary"});
     message=label(i,active);
     const tracks=await semplice.library.list({query,offset,limit:61});
@@ -60,6 +89,7 @@ async function edit(i) {
       actions:idx>0?[action(local(i,"置顶","Move first"),"edit",{tasks,first:task})]:[]};
   });
   return {title:local(i,"步骤按添加顺序执行","Steps run in selection order"),rows,
+    toolbar:i.features?.tasks?[selectTab(i),tab(local(i,"编辑流程","Edit steps"),"edit",{tasks},true),centerTab(i)]:[],
     actions:tasks.length?[action(local(i,"保存流程","Save steps"),"recipe",{tasks})]:[]};
 }
 async function recipe(i) {
@@ -69,75 +99,177 @@ async function recipe(i) {
 async function prepare(i) {
   const ids=[...new Set(i.selected||[])];
   if (!ids.length) return {...await home(i),message:local(i,"请先选择歌曲","Select tracks first")};
-  const {tasks}=i.data;
+  const {tasks,writeBack=false}=i.data;
   const audio=tasks.some(t=>["transcribe","align"].includes(t));
-  const actions=[action(local(i,"逐项预览","Preview each"),"start",{ids,tasks,manual:true}),
-    action(local(i,"连续处理","Continue through queue"),"start",{ids,tasks,manual:false})];
+  const actions=[action(local(i,"逐项预览","Preview each"),"start",{ids,tasks,manual:true,writeBack}),
+    action(local(i,"连续处理","Continue through queue"),"start",{ids,tasks,manual:false,writeBack})];
   const warning=audio?local(i,"音频和歌词可能发给所选服务。","Audio and lyrics may be sent to your providers."):"";
+  const toolbar=i.features?.tasks?[
+    {...tab(local(i,"仅应用内","App only"),"prepare",{tasks,writeBack:false},!writeBack),group:"target"},
+    {...tab(local(i,"备份后写入","Back up and write"),"prepare",{tasks,writeBack:true},writeBack),group:"target"}
+  ]:[];
   return {title:ids.length+local(i," 首歌曲"," tracks"),message:warning+local(i,"模型调用可能计费。保存前仍须确认。","Model fees may apply. Confirm before saving."),
-    rows:[{title:label(i,tasks),subtitle:local(i,"更改保存在应用内","Changes stay in the app")}],actions};
+    rows:[{title:label(i,tasks),subtitle:writeBack?
+      local(i,"需要设置备份目录并逐次授权写入。","Choose a backup folder and confirm each file edit."):
+      local(i,"更改保存在应用内","Changes stay in the app")}],actions,toolbar};
 }
 async function start(i) {
-  const existing=await read("job");
-  if (existing && existing.song<existing.ids.length) return home(i);
-  const {ids,tasks,manual}=i.data;
-  if (!ids.length || !tasks.length || tasks.some(t=>!Object.hasOwn(names,t))) throw Error("INVALID");
-  await save("job",{ids,tasks,manual,song:0,step:0,ok:0,skipped:0});
+  if (inProgress(await loadJob(i))) return home(i);
+  const {ids,tasks,manual,writeBack}=i.data;
+  if (!ids.length || ids.length>500 || !tasks.length || tasks.some(t=>!Object.hasOwn(names,t))) throw Error("INVALID");
+  const job={ids,tasks,manual,writeBack:writeBack===true,song:0,step:0,ok:0,skipped:0};
+  if (i.features?.tasks) {
+    job.batch=await taskOp("create",{job,title:label(i,tasks)});
+    await save("job",{batch:job.batch});
+  } else await save("job",job);
   return review(i);
 }
-async function advance(job,ok) {
+async function advance(job,ok,recover=false) {
+  if (!ok && job.batch && !recover) await taskOp("skip",stepArgs(job));
   if (ok) job.ok++; else job.skipped++;
   if (++job.step>=job.tasks.length) { job.step=0;job.song++; }
-  await updated(job,{});
+  await checkpoint(job,"waiting");
 }
 async function review(i) {
-  const job=await read("job");
-  if (!job || job.song>=job.ids.length) return home({...i,data:{}});
+  const job=await loadJob(i);
+  if (!inProgress(job)) return home({...i,data:{}});
   const task=job.tasks[job.step],id=job.ids[job.song];
   const plugins=await semplice.events.plugins({});
   const ready=plugins.includes(provider(task));
+  const state=job.batch && await taskOp("status",stepArgs(job));
+  const uncertain=state==="writing" || state==="review";
   let track;
   try {track=await semplice.library.get({id});} catch (_) {}
   const rows=[{title:track?.title||local(i,"歌曲不可用","Track unavailable"),subtitle:track?.artist,bar:cursor(job)/(job.tasks.length*job.ids.length)}];
-  const actions=[action(local(i,"跳过","Skip"),"skip",{id,task})];
-  if (ready && track) actions.unshift(action(local(i,"执行","Run"),"run",{id,task}));
+  const data={id,task,batch:job.batch,ordinal:cursor(job)};
+  const actions=[action(local(i,"跳过","Skip"),"skip",data)];
+  if (ready && track && state!=="writing") actions.unshift(action(
+    state==="failed"||uncertain?local(i,"重新预览","Preview again"):local(i,"执行","Run"),"run",data));
+  if (job.batch) actions.push(action(local(i,"暂停","Pause"),"pause",{batch:job.batch}));
+  const candidate=i.data?.candidate;
+  if (candidate && ready && track) {
+    rows.push({title:local(i,"待核对 · ","Check match · ")+candidate.title,subtitle:[candidate.artist,candidate.album].filter(Boolean).join(" · ")});
+    if (task==="metadata" || task==="cover")
+      actions.push(action(local(i,"手动核对此版本","Review this version"),"run",{...data,candidate}));
+  }
+  const problem=!ready?local(i,"请启用 ","Enable ")+provider(task):i.data?.error||"";
   return {title:progress(job)+" · "+title(i,task),rows,actions,
-    message:!ready?local(i,"请启用 ","Enable ")+provider(task):i.data?.error||""};
+    message:(uncertain?local(i,"上次写入中断。请检查已保存内容，避免重复。","Interrupted write. Check saved content before continuing.")+"\n":"")+problem};
 }
 function current(job,i) {
-  if (!job || i.data.id!==job.ids[job.song] || i.data.task!==job.tasks[job.step]) throw Error("TASK_CHANGED");
+  if (!job || i.data.id!==job.ids[job.song] || i.data.task!==job.tasks[job.step] ||
+      job.batch && (job.batch!==i.data.batch || cursor(job)!==i.data.ordinal)) throw Error("TASK_CHANGED");
 }
 async function run(i) {
-  const job=await read("job");
+  const job=await loadJob(i);
   current(job,i);
-  while (job.song<job.ids.length) {
+  for (let n=0;inProgress(job) && n<40;n++) {
     const task=job.tasks[job.step],id=job.ids[job.song],plugin=provider(task);
     if (!(await semplice.events.plugins({})).includes(plugin)) break;
+    if (job.batch) {
+      if (await taskOp("status",stepArgs(job))==="writing") break;
+      await checkpoint(job,"running");
+    }
+    let candidate;
     try {
       const track=await semplice.library.get({id});
       await semplice.events.progress({message:progress(job)+" · "+track.title+" · "+title(i,task)});
       if (task==="cover" && track.hasCover!==false) await advance(job,false);
       else {
-        const result=await semplice.events.call({id:plugin,method:"process",input:{track,lang:i.lang,task}});
-        if (result?.error) return review({...i,data:{error:result.error}});
-        if (result?.text) await semplice.lyrics.propose({id,text:result.text});
+        const chosen=n===0 && i.data.candidate;
+        const result=chosen?manualProposal(task,chosen):
+          await semplice.events.call({id:plugin,method:"process",input:{track,lang:i.lang,task}});
+        if (result?.error) {
+          candidate=result.review;
+          throw Error(result.error);
+        }
+        const target={id,writeBack:job.writeBack===true,...(job.batch?{batch:job.batch,ordinal:cursor(job)}:{})};
+        if (result?.text) await semplice.lyrics.propose({...target,text:result.text,translation:result.translation||""});
         else if (result?.artwork || result?.title || result?.artist || result?.album)
-          await semplice.library.propose({...result,id,writeBack:false});
+          await semplice.library.propose({...result,...target});
         else throw Error("NO_MATCH");
         await advance(job,true);
       }
-    } catch (e) {return review({...i,data:{error:String(e).slice(0,150)}});}
-    if (job.manual) break;
+    } catch (e) {
+      const error=String(e).slice(0,150);
+      if (job.batch && inProgress(job)) {
+        await taskOp("fail",{...stepArgs(job),problem:candidate?"MATCH":"REVIEW"});
+        await checkpoint(job,"failed");
+      }
+      return review({...i,data:{error,candidate}});
+    }
+    if (job.manual || i.data.candidate) break;
   }
-  return review(i);
+  return review({...i,data:{}});
+}
+function manualProposal(task,row) {
+  if (task==="cover") return {artwork:row.artwork};
+  if (task!=="metadata") throw Error("INVALID");
+  const {title,artist,album,year,trackNumber}=row;
+  return {title,artist,album,year,trackNumber};
 }
 async function skip(i) {
-  const job=await read("job");current(job,i);
-  await advance(job,false);return review(i);
+  const job=await loadJob(i);current(job,i);
+  await advance(job,false);return review({...i,data:{}});
 }
-definePlugin({home,edit,recipe,prepare,start,run,skip,review,
-  search:i=>home({...i,data:{query:i.query}}),
-  discard:i=>({title:local(i,"清除当前任务进度？","Discard this queue?"),rows:[],
-    actions:[action(local(i,"确认清除","Discard"),"clear"),action(local(i,"取消","Cancel"),"home")]}),
-  async clear(i){await save("job",null);return home(i);}
-});
+async function pause(i) {
+  const job=await loadJob(i);
+  if (!job?.batch || i.data?.batch && i.data.batch!==job.batch) throw Error("TASK_CHANGED");
+  await checkpoint(job,"paused");
+  await save("job",null);
+  return i.data?.batch?center(i):home(i);
+}
+async function center(i) {
+  const offset=i.data?.offset||0;
+  const jobs=await taskOp("list",{offset});
+  const rows=jobs.slice(0,30).map(job=>{
+    const data={id:job.id};
+    const actions=[];
+    if (!["done","stopped","undone"].includes(job.state))
+      actions.push(action(local(i,"继续","Resume"),"resume",data));
+    if (job.done && job.state!=="undone") actions.push(action(local(i,"撤销本批","Undo batch"),"undo",data));
+    actions.push(action(local(i,"删除记录","Delete record"),"discard",data));
+    return {title:job.title,subtitle:local(i,...stateNames[job.state])+" · "+job.done+" / "+job.total+" · "+
+      new Date(job.updated).toISOString().slice(0,10),actions,bar:job.done/job.total};
+  });
+  const actions=[];
+  if (offset>0) actions.push(action(local(i,"上一页","Previous"),"center",{offset:offset-30}));
+  if (jobs.length>30) actions.push(action(local(i,"下一页","Next"),"center",{offset:offset+30}));
+  return {title:local(i,"任务中心","Task center"),toolbar:[selectTab(i),centerTab(i,true)],rows,actions,
+    message:rows.length?"":local(i,"还没有批量任务。选择歌曲并核对流程后，可在这里继续。","No tasks yet. Select tracks and review steps to get started.")};
+}
+async function resume(i) {
+  const job=await loadJob(i);
+  if (inProgress(job) && job.batch!==i.data.id) {
+    if (!job.batch) return home(i);
+    await checkpoint(job,"paused");
+  }
+  const restored=await taskOp("load",{id:i.data.id});
+  if (!restored) return center(i);
+  await save("job",{batch:i.data.id});
+  return review({...i,data:{}});
+}
+async function undo(i) {
+  const info=await taskOp("undo",{id:i.data.id});
+  return {...await center(i),message:local(i,"已撤销 ","Undone ")+info.count+
+    local(i," · 冲突 "," · Conflicts ")+info.conflicts+local(i," · 无记录 "," · Unavailable ")+info.missing};
+}
+async function discard(i) {
+  const id=i.data?.id,job=await read("job");
+  return {title:id?local(i,"删除这批任务的记录？","Delete this task record?"):local(i,"结束当前任务？","Stop this task?"),
+    message:local(i,"保留已保存的修改。","Saved changes will be kept."),rows:[],
+    actions:[action(local(i,"确认","Confirm"),"clear",{id,job:job?.batch}),action(local(i,"取消","Cancel"),id?"center":"home")]};
+}
+async function clear(i) {
+  const job=await loadJob(i);
+  const id=i.data?.id;
+  if (id) await taskOp("delete",{id});
+  else if (job?.batch) {
+    if (job.batch!==i.data.job) throw Error("TASK_CHANGED");
+    if (inProgress(job)) await checkpoint(job,"stopped");
+  }
+  if (!id || job?.batch===id) await save("job",null);
+  return id?center(i):home(i);
+}
+definePlugin({home,edit,recipe,prepare,start,run,skip,review,pause,center,resume,undo,discard,clear,
+  search:i=>home({...i,data:{query:i.query}})});

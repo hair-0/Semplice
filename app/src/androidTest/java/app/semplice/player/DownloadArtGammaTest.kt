@@ -81,7 +81,7 @@ class DownloadArtGammaTest {
                 covers.clearOverride(track.id)
                 covers.updateSource(track.id, null)
                 covers.load(track, 128)
-                graph.fileTags.write(track, uri, track.tags().copy(title = "Ignored"),
+                tagWriter(context).write(track, uri, track.tags().copy(title = "Ignored"),
                     cover = source, textFields = emptySet()) {}
                 covers.invalidate(track.id)
                 val visible = checkNotNull(covers.load(track, 128))

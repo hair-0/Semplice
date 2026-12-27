@@ -42,6 +42,9 @@ internal interface AiRecords {
     @Query("SELECT * FROM listening_days ORDER BY rowid LIMIT 500 OFFSET :offset")
     suspend fun listening(offset: Int): List<ListeningDay>
     @Query("SELECT * FROM recording_details") suspend fun details(): List<RecordingDetails>
+    @Query("SELECT COUNT(*) FROM tracks WHERE available=1 AND id NOT LIKE 'plugin:%'")
+    suspend fun localCount(): Int
+
     @Query("SELECT * FROM tracks WHERE available=1 AND id NOT LIKE 'plugin:%' ORDER BY id LIMIT 250 OFFSET :offset")
     suspend fun songs(offset: Int): List<app.semplice.player.library.Track>
     @Query("SELECT * FROM tracks WHERE id LIKE 'plugin:%'") suspend fun remoteTracks(): List<app.semplice.player.library.Track>
@@ -60,6 +63,10 @@ internal interface AiRecords {
     suspend fun usageWindow(since: Long, end: Long, cursor: Long, lastId: String): List<AiUsage>
     @Query("SELECT * FROM ai_usage ORDER BY id LIMIT 200 OFFSET :offset") suspend fun page(offset: Int): List<AiUsage>
     @Query("SELECT coalesce(sum(cost),0) FROM ai_usage WHERE at >= :start") suspend fun cost(start: Long): Double
+    @Query("SELECT provider || ' / ' || model FROM ai_usage GROUP BY provider, model ORDER BY MAX(at) DESC LIMIT 100")
+    suspend fun rateKeys(): List<String>
+    @Query("SELECT coalesce(sum(cost),0) FROM ai_usage WHERE at>=:start AND at<:end")
+    suspend fun costBetween(start: Long, end: Long): Double
     @Query("DELETE FROM ai_usage") suspend fun clearUsage()
     @Insert suspend fun record(row: AiHistory): Long
     @Insert suspend fun write(parts: List<ChangePart>)

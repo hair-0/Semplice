@@ -80,7 +80,7 @@ internal fun PluginMetrics(items: JsonArray) {
 }
 
 @Composable
-internal fun PluginChart(chart: JsonObject) {
+internal fun PluginChart(chart: JsonObject, details: ((String) -> Unit)? = null) {
     val t = labels()
     val kind = chart.str("kind")
     if (kind !in listOf("bar", "line", "calendar", "ring")) return
@@ -115,7 +115,9 @@ internal fun PluginChart(chart: JsonObject) {
             else -> {
                 var line by rememberSaveable(kind) { mutableStateOf(kind == "line") }
                 BubbleTabs(listOf(t("柱状图", "Bars"), t("折线图", "Line")), if (line) 1 else 0) { line = it == 1 }
-                val top = points.maxOf { it.value }
+                val peak = points.maxBy { it.value }
+                val top = peak.value
+                ScriptText(t("最高 · ", "Peak · ") + peak.detail, style = MaterialTheme.typography.caption, color = supportingColor())
                 val error = MaterialTheme.colors.error
                 val hasFailures = points.any { it.failed > 0 }
                 if (hasFailures) {
@@ -188,6 +190,9 @@ internal fun PluginChart(chart: JsonObject) {
         }
         ScriptText(selected.label + "   ·   " + selected.detail, style = MaterialTheme.typography.body2,
             fontWeight = FontWeight.Medium)
+        if (details != null) SmallAction({ details(selected.label) }) {
+            ScriptText(t("查看所选日期", "Open selected period"))
+        }
     }
 }
 

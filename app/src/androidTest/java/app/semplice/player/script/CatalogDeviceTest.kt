@@ -1,0 +1,111 @@
+package app.semplice.player.script
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.*
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** No provider traffic. The interceptor runs inside the real cancellable HTTP call. */
+@RunWith(AndroidJUnit4::class)
+class CatalogDeviceTest {
+    private val domains = listOf("itunes.apple.com", "api.deezer.com")
+    private val apple = "https://itunes.apple.com/search?term=test"
+    private val good = """{"results":[{"trackId":12,"trackName":"Test"}]}"""
+
+    private fun client(body: (String) -> String) = CatalogTransport(
+        InstrumentationRegistry.getInstrumentation().targetContext,
+        OkHttpClient.Builder().addInterceptor { call ->
+            val request = call.request()
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("offline")
+                .body(body(request.url.host).toResponseBody()).build()
+        }.build()
+    )
+
+    private fun requests(both: Boolean = false, refresh: Boolean = false) = buildJsonObject {
+        putJsonArray("urls") {
+            add(apple)
+            if (both) add("https://api.deezer.com/search?q=test")
+        }
+        put("refresh", refresh)
+    }
+
+    @Test fun fastResponseArrivesWhileAnotherProviderIsStillPending() = runBlocking {
+        val release = CountDownLatch(1)
+        val catalog = client { host ->
+            if (host == domains.first()) {
+                release.await(7, TimeUnit.SECONDS)
+                good
+            } else """{"data":[{"id":91,"title":"Test"}]}"""
+        }
+        val out = Channel<JsonObject>(2)
+        val search = launch { catalog.progressive(requests(both = true), domains, out) { true } }
+        try {
+            assertEquals(1L, withTimeout(12_000) { out.receive() }.num("index"))
+        } finally { release.countDown() }
+        search.join()
+        assertEquals(0L, out.receive().num("index"))
+        catalog.progressive(requests(both = true), domains, out) { true }
+        repeat(2) { assertEquals("true", out.receive().str("cached")) }
+    }
+
+    @Test fun errorsAreNotCachedAndRefreshMakesOnlyOneNewRequest() = runBlocking {
+        val calls = AtomicInteger()
+        val catalog = client { if (calls.incrementAndGet() == 1) """{"error":"retry"}""" else good }
+        val out = Channel<JsonObject>(1)
+        suspend fun cached(refresh: Boolean): String {
+            catalog.progressive(requests(refresh = refresh), domains, out) { true }
+            return out.receive().str("cached")
+        }
+        assertEquals("false", cached(false))
+        assertEquals("false", cached(false))
+        assertEquals("true", cached(false))
+        assertEquals("false", cached(true))
+        assertEquals("true", cached(false))
+        assertEquals(3, calls.get())
+    }
+
+    @Test fun clearingOrRevokingInFlightCannotRepopulateTheCache() = runBlocking {
+        val calls = AtomicInteger()
+        val granted = AtomicBoolean(true)
+        lateinit var catalog: CatalogTransport
+        catalog = client {
+            when (calls.incrementAndGet()) {
+                1 -> catalog.clear() // memory pressure
+                2 -> { granted.set(false); catalog.clear() }
+            }
+            good
+        }
+        val out = Channel<JsonObject>(1)
+        suspend fun search() = catalog.progressive(requests(), domains, out) { granted.get() }
+        search()
+        assertEquals("false", out.receive().str("cached"))
+        try {
+            search()
+            fail("a revoked request must not return data")
+        } catch (e: MissingPluginAccess) {
+            assertEquals("network", e.grant)
+        }
+        assertTrue(out.tryReceive().isFailure)
+        assertEquals(2, calls.get())
+        granted.set(true)
+        search()
+        assertEquals("false", out.receive().str("cached"))
+        assertEquals(3, calls.get())
+        search()
+        assertEquals("true", out.receive().str("cached"))
+    }
+}

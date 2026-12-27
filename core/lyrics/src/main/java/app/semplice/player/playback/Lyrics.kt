@@ -1,6 +1,8 @@
 package app.semplice.player.playback
 
 import android.content.Context
+import app.semplice.player.library.OriginalBackups
+import app.semplice.player.library.FolderGrants
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
@@ -139,6 +141,7 @@ internal class LyricsChanged : IOException("Lyrics changed since preview")
 @Serializable internal data class LyricCopy(val local: String?, val sibling: String?)
 
 internal class LyricsStore(private val app: Context, private val documentFor: suspend (String) -> Uri? = { null },
+    private val backup: suspend (Uri, ByteArray) -> Unit = OriginalBackups(app)::sidecar,
     private val audioFor: suspend (String) -> Uri? = { null }) {
     internal suspend fun copyForHistory(id: String): LyricCopy = withContext(Dispatchers.IO) {
         writes.withLock {
@@ -168,6 +171,9 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
                     val after = snapshot.sibling?.let(::from64)
                     if (after != null) replaceSidecar(uri, before, after)
                     else {
+                        if (resolver.openInputStream(uri)?.use(::readBounded)?.contentEquals(before) != true) throw LyricsChanged()
+                        FolderGrants(app).ensureMusicWrite(uri)
+                        backup(uri, before)
                         if (resolver.openInputStream(uri)?.use(::readBounded)?.contentEquals(before) != true) throw LyricsChanged()
                         check(android.provider.DocumentsContract.deleteDocument(resolver, uri))
                     }
@@ -227,7 +233,7 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
     }
 
     suspend fun saveDraft(id: String, lines: List<LyricLine>, baseline: LyricBaseline? = null,
-        localOnly: Boolean = false) = withContext(Dispatchers.IO) {
+        localOnly: Boolean = true) = withContext(Dispatchers.IO) {
         store(id, encodeLyricDraft(lines), lines, baseline, localOnly)
     }
 
@@ -238,7 +244,7 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
     }
 
     private suspend fun store(id: String, original: ByteArray, lines: List<LyricLine>, baseline: LyricBaseline? = null,
-        localOnly: Boolean = false): Boolean = writes.withLock {
+        localOnly: Boolean = true): Boolean = writes.withLock {
         val doc = documentFor(id)
         if (baseline != null && (load(id, doc).lines != baseline.lines || sidecarStamp(doc) != baseline.sidecar)) throw LyricsChanged()
         val portable = portableLyrics(lines)
@@ -336,13 +342,17 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
         journalDir.listFiles().orEmpty().filter { it.name.endsWith(".json") }.forEach { runCatching { recoverSidecar(AtomicFile(it)) } }
     } }
 
-    private fun replaceSidecar(uri: Uri, before: ByteArray, after: ByteArray) {
+    private suspend fun replaceSidecar(uri: Uri, before: ByteArray, after: ByteArray) {
         if (before.contentEquals(after)) return
         check(journalDir.isDirectory || journalDir.mkdirs())
         val key = MessageDigest.getInstance("SHA-256").digest(uri.toString().toByteArray()).toHexString()
         val marker = AtomicFile(File(journalDir, "$key.json"))
         if (marker.baseFile.exists()) recoverSidecar(marker)
         if (resolver.openInputStream(uri)?.use(::readBounded)?.contentEquals(before) != true) throw LyricsChanged()
+        if (before.isNotEmpty()) {
+            backup(uri, before)
+            if (resolver.openInputStream(uri)?.use(::readBounded)?.contentEquals(before) != true) throw LyricsChanged()
+        }
         val data = kotlinx.serialization.json.Json.encodeToString(SidecarWrite(uri.toString(), bytes64(before), bytes64(after))).encodeToByteArray()
         if (journalDir.usableSpace < data.size + 65536L) throw IOException("Insufficient space for lyrics recovery")
         val out = marker.startWrite()
@@ -355,6 +365,7 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
     }
 
     private fun writeSibling(uri: Uri, bytes: ByteArray) {
+        FolderGrants(app).ensureMusicWrite(uri)
         val stream = resolver.openOutputStream(uri, "wt") ?: throw IOException("Read-only document")
         stream.use { it.write(bytes) }
     }
@@ -374,6 +385,7 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
 
     suspend fun clear(id: String) = withContext(Dispatchers.IO) { writes.withLock { file(id).delete(); changed(id) } }
 
+    internal fun localStamp(id: String) = file(id).baseFile.lastModified()
     private fun file(id: String) = AtomicFile(File(directory, MessageDigest.getInstance("SHA-256")
         .digest(id.toByteArray()).joinToString("") { "%02x".format(it) } + ".lrc"))
 
@@ -383,6 +395,7 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
     /** A folder can contain thousands of tracks. Resolve all language variants in one provider query. */
     private fun lyricVersions(doc: Uri, suffixes: List<String?>, create: Boolean = false): List<Pair<String?, Uri>> {
         if (!DocumentsContract.isTreeUri(doc)) return emptyList()
+        if (create) FolderGrants(app).ensureMusicWrite(doc)
         val id = DocumentsContract.getDocumentId(doc)
         val tree = DocumentsContract.getTreeDocumentId(doc)
         val parent = runCatching { DocumentsContract.findDocumentPath(resolver, doc)?.path?.dropLast(1)?.lastOrNull() }
@@ -431,7 +444,8 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
         while (true) {
             val count = input.read(bytes)
             if (count < 0) return output.toByteArray()
-            if (output.size() + count > limit) throw IOException("LRC is too large")
+            if (count == 0) throw IOException("Empty lyric read")
+            if (count > limit - output.size()) throw IOException("LRC is too large")
             output.write(bytes, 0, count)
         }
     }

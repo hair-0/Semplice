@@ -58,6 +58,8 @@ class LibraryUpgradeTest {
 
     @Test fun migratesDeltaKeepingLibraryAndAddingAiRecords() = checkUpgrade(9)
 
+    @Test fun preservesVersionTenWhenInstallingHealthAndQueueTables() = checkUpgrade(10)
+
     private fun checkUpgrade(version: Int) = runBlocking(Dispatchers.IO) {
         val name = "semplice-qa-${UUID.randomUUID()}.db"
         val path = context.getDatabasePath(name)
@@ -112,7 +114,7 @@ class LibraryUpgradeTest {
             legacy.version = version
         }
         val upgraded = Room.databaseBuilder(context, SempliceDatabase::class.java, name)
-            .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration, RecordingDetailsMigration, WorkflowMigration, app.semplice.player.data.ReliabilityMigration, app.semplice.player.data.InfoMigration, app.semplice.player.data.LanguageMigration, app.semplice.player.data.EpsilonMigration).build()
+            .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration, RecordingDetailsMigration, WorkflowMigration, app.semplice.player.data.ReliabilityMigration, app.semplice.player.data.InfoMigration, app.semplice.player.data.LanguageMigration, app.semplice.player.data.EpsilonMigration, app.semplice.player.data.LibraryFeaturesMigration).build()
         try {
             val key = "media:external_primary:9"
             assertTrue(upgraded.info().manual().isEmpty())
@@ -194,7 +196,7 @@ class LibraryUpgradeTest {
                 assertEquals(local.title, graph.library.track(track.id)?.title)
                 assertEquals(initial, hash(uri))
                 val updated = TrackTags("写回 ${type.name}", "QA author", "QA album")
-                graph.fileTags.write(track, uri, updated) {}
+                tagWriter(context).write(track, uri, updated) {}
                 assertNotEquals(initial, hash(uri))
                 val readback = MediaMetadataRetriever()
                 try {
@@ -227,14 +229,21 @@ class LibraryUpgradeTest {
             storage.publish(uri)
             val track = graph.library.indexPublished(uri)
             val initial = hash(uri)
-            val writer = FileTags(context) { throw IOException("Injected failure after source write") }
+            val blocked = FileTags(context, backup = { _, _, _ -> throw IOException("Backup failed") })
+            val rejected = runCatching {
+                blocked.write(track, uri, TrackTags("Never written", "", "")) { error("Should not pause playback") }
+            }.exceptionOrNull()
+            assertEquals("Backup failed", rejected?.message)
+            assertEquals(initial, hash(uri))
+            assertFalse(blocked.info(track).recovery)
+            val writer = tagWriter(context) { throw IOException("Injected failure after source write") }
             val failure = runCatching { writer.write(track, uri, TrackTags("Do not keep", "", "")) {} }.exceptionOrNull()
             assertEquals(TagWriteFailure.WRITE_FAILED, (failure as TagWriteException).failure)
             assertEquals(initial, hash(uri))
             assertFalse(writer.info(track).recovery)
             var externalHash = ""
             val conflict = runCatching {
-                FileTags(context).write(track, uri, TrackTags("Concurrent edit", "", "")) {
+                tagWriter(context).write(track, uri, TrackTags("Concurrent edit", "", "")) {
                     requireNotNull(context.contentResolver.openOutputStream(uri, "wa")).use {
                         it.write("another editor".encodeToByteArray())
                     }

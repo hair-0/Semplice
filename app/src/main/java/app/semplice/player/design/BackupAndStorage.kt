@@ -24,10 +24,14 @@ import java.io.File
 @Composable internal fun BackupAndStorage(model: MainViewModel, bottom: Dp, backup: Boolean) {
     val context = LocalContext.current
     var pending by rememberSaveable { mutableStateOf<String?>(null) }
-    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { it?.let(model::exportConfig) }
+    val t = labels()
+    var pluginPreferences by rememberSaveable { mutableStateOf(false) }
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) model.exportConfig(uri, pluginPreferences)
+    }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { pending = it?.toString() }
     if (pending != null) ConfirmDialog(stringResource(R.string.restore_config), stringResource(R.string.restore_body),
-        { pending = null }, { pending?.let { model.restoreConfig(Uri.parse(it)) }; pending = null }, R.string.restore_config)
+        { pending = null }, { pending?.let { model.restoreConfig(Uri.parse(it), pluginPreferences) }; pending = null }, R.string.restore_config)
     var revision by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val scheduler = remember(context) { WorkManager.getInstance(context) }
@@ -48,6 +52,12 @@ import java.io.File
     }
     TrackedColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = bottom + 12.dp)) {
         if (backup) {
+            item {
+                SwitchRow(t("配置备份包含内置插件偏好", "Include built-in plugin preferences"),
+                    t("导出和恢复时包含置顶、常用模式、批量步骤和封面显示。始终排除插件代码、权限、私有地址和任务。",
+                        "Export and restore pins, modes, batch steps and cover display. Excludes code, permissions, private URLs and jobs."),
+                    pluginPreferences, true, "backup-plugin-settings") { pluginPreferences = it }
+            }
             item { SettingRow(stringResource(R.string.export_config), stringResource(R.string.backup_hint), Glyph.ExportConfig, "backup-export") {
                 save.launch("Semplice-" + java.time.LocalDate.now() + ".zip")
             } }
@@ -68,6 +78,7 @@ import java.io.File
                     cleaning = true
                     scope.launch {
                         try {
+                            model.scripts.trimMemory()
                             model.themeImages.cleanCatalogCache()
                             model.clearAudioCache()
                             revision++

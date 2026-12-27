@@ -11,6 +11,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -70,6 +71,57 @@ class PackageDeviceTest {
             assertFalse(store.installed.value.any { it.manifest.id == id })
         } finally {
             source.delete()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun multipleDocumentsKeepIndependentGrantsAndSkipInvalidFiles(): Unit = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = Files.createTempDirectory(context.cacheDir.toPath(), "multi-import-").toFile()
+        val location = File(context.cacheDir, "lyric-cards").apply { mkdirs() }
+        val sources = List(3) { File.createTempFile("batch-", ".zip", location) }
+        try {
+            val ids = listOf("listening-statistics", "library-health")
+            ids.forEachIndexed { index, id ->
+                val version = BUNDLED_RELEASES.getValue(id).version
+                context.assets.open("plugins/$id-$version.zip").use { input ->
+                    sources[index].outputStream().use { input.copyTo(it) }
+                }
+            }
+            sources[2].writeText("<html>Not a zip</html>")
+            val files = sources.map { FileProvider.getUriForFile(context, context.packageName + ".lyriccards", it) }
+            val store = PackageStore(root, PLUGIN_PUBLIC_KEY, context.contentResolver)
+            val controller = PluginImport(store, this) {}
+            suspend fun ready() = withTimeout(45_000) { requireNotNull(controller.state.first { it?.busy == false }) }
+            controller.openMany(files + files.first())
+            val first = ready()
+            assertEquals(ImportStep.BATCH, first.step)
+            assertEquals(3, first.queue.size)
+            assertEquals("webpage", first.queue.last().issue)
+            controller.inspect(3)
+            assertEquals(ImportStep.BATCH, ready().step)
+            controller.inspect(1)
+            val grant = requireNotNull(ready().preview).manifest.permissions.first()
+            controller.toggle(grant)
+            controller.back()
+            assertTrue(store.installed.value.isEmpty())
+            assertTrue(ready().grants.isEmpty())
+            controller.inspect(2)
+            assertTrue(ready().grants.isEmpty())
+            controller.toggle("library")
+            // The review keeps the actual bytes, so deleting documents cannot swap the code.
+            sources.forEach { it.delete() }
+            controller.confirm()
+            val after = ready()
+            assertEquals(ImportStep.BATCH, after.step)
+            assertNull(after.queue[1].preview)
+            assertTrue(after.queue[1].installed)
+            assertEquals(ids[1], store.installed.value.single().manifest.id)
+            assertEquals(setOf("library"), store.granted(ids[1]))
+            controller.close()
+            assertNull(controller.state.value)
+        } finally {
+            sources.forEach { it.delete() }
             root.deleteRecursively()
         }
     }

@@ -32,8 +32,40 @@ class LibrarySectionsTest {
             assertEquals(emptyList<String>(), repo.queueTracks(selection.copy(query = "%")).map(Track::title))
             repo.removePlaylistMembers(id, setOf("item-0", "item-1"))
             assertEquals(mapOf("B" to 1, "X" to 2), repo.collectionAlphabet(selection).first())
-            assertEquals(3, repo.queueTracks(selection).size)
+            val ids = repo.queueTracks(selection).map(Track::id)
+            assertEquals(3, ids.size)
+            assertEquals(ids, repo.selectionIds(selection))
+            assertEquals(-1, repo.rankOf("item-0", selection))
+            assertEquals(0, repo.rankOf("item-3", selection))
+            assertEquals(3, repo.selectionCount(selection).first())
+            val filtered = selection.copy(query = "bet")
+            assertEquals(listOf("item-2"), repo.selectionIds(filtered))
+            assertEquals(1, repo.selectionCount(filtered).first())
             assertEquals(5, repo.queueTracks(TrackSelection()).size)
+        } finally { db.close() }
+    }
+
+    @Test fun fastPathsPreserveTiesAndExcludeMissingTracks() = runBlocking(Dispatchers.IO) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, SempliceDatabase::class.java).build()
+        try {
+            val repo = LibraryRepository(context, db)
+            fun track(id: String, title: String, artist: String, added: Long) =
+                Track(id, "content://test/$id", title = title, artist = artist, dateAdded = added)
+            db.library().upsertTracks(listOf(
+                track("5", "AAA", "A", 10).copy(available = false),
+                track("4", "C", "A", 1), track("3", "A", "X", 1),
+                track("2", "B", "D", 2), track("1", "B", "D", 2),
+            ))
+            val expected = mapOf(TrackOrder.TITLE to "3124", TrackOrder.ARTIST to "4123", TrackOrder.RECENT to "1234")
+            for ((order, sequence) in expected) {
+                val selection = TrackSelection(order = order)
+                val ids = sequence.map { it.toString() }
+                assertEquals(ids, repo.selectionIds(selection))
+                assertEquals(ids, repo.queueTracks(selection).map(Track::id))
+                assertEquals(2, repo.rankOf(ids[2], selection))
+                assertEquals(-1, repo.rankOf("5", selection))
+            }
         } finally { db.close() }
     }
 

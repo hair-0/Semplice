@@ -25,6 +25,7 @@ import androidx.lifecycle.viewModelScope
 import app.semplice.player.script.PluginImport
 import androidx.paging.cachedIn
 import app.semplice.player.data.DiscoverModule
+import app.semplice.player.data.LibraryTransfer
 import app.semplice.player.data.FontSlot
 import app.semplice.player.data.StylePage
 import app.semplice.player.data.VisualStyle
@@ -55,6 +56,7 @@ import app.semplice.player.playback.QueueSong
 import app.semplice.player.library.SongFiles
 import app.semplice.player.library.RestoreState
 import app.semplice.player.playback.asMediaItem
+import app.semplice.player.playback.withQueueIdentity
 import app.semplice.player.plugins.BiliAction
 import app.semplice.player.plugins.SourceBrowser
 import app.semplice.player.plugins.BiliQuery
@@ -77,6 +79,7 @@ import app.semplice.player.plugins.sourceKey
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
@@ -127,6 +130,10 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
     override val aiTools = graph.aiTools
     override val changeJournal by lazy { ChangeJournal(this) }
     internal val scripts = graph.scripts
+    private val transferSession = lazy {
+        LibraryTransfer(applicationContext, graph.archive.library, viewModelScope, ::showMessage)
+    }
+    internal val libraryTransfer by transferSession
     internal val pluginImport = PluginImport(scripts.store, viewModelScope) { scripts.engine.validate(it) }
     override val aiEnabled = scripts.store.installed.map { plugins -> plugins.any { it.readyToRun && it.manifest.id == "ai-library" && "ai" in it.permissions } }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
     override val workflow by lazy { WorkflowRunner(this, storage, graph.settings, viewModelScope) }
@@ -339,15 +346,44 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
     }
 
     override fun play(track: Track, selection: TrackSelection?) {
+        playFrom(track) { selection?.let { library.queueTracks(it) }.orEmpty() }
+    }
+
+    internal fun playFromIds(track: Track, ids: List<String>) = playFrom(track) {
+        withContext(Dispatchers.Default) {
+            val tracks = library.availableByIds(ids)
+            ids.mapNotNull { tracks[it] }
+        }
+    }
+
+    private fun playFrom(track: Track, load: suspend () -> List<Track>) {
         startPlayback?.cancel()
         startPlayback = runAction(R.string.failed_playback) {
-            val rows = selection?.let { library.queueTracks(it) }.orEmpty()
-            val start = rows.indexOfFirst { it.id == track.id }
-            val items = withContext(Dispatchers.Default) {
-                if (start < 0) listOf(playableItem(track)) else rows.map { playableItem(it) }
+            val first = playableItem(track)
+            val entry = playback.beginSelection(first)
+            if (entry == null) {
+                playback.connect()
+                showMessage(R.string.player_connecting)
+                return@runAction
             }
-            if (!playback.play(items, start.coerceAtLeast(0))) messageBus.trySend(R.string.player_connecting)
+            val rows = load()
+            if (rows.size < 2) return@runAction
+            val split = withContext(Dispatchers.Default) {
+                val start = rows.indexOfFirst { it.id == track.id }
+                if (start < 0) return@withContext null
+                suspend fun items(slice: List<Track>) = slice.map {
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    playableItem(it).withQueueIdentity()
+                }
+                items(rows.subList(0, start)) to items(rows.subList(start + 1, rows.size))
+            } ?: return@runAction
+            playback.completeSelection(entry, split.first, split.second)
         }
+    }
+
+    internal suspend fun restoreSavedQueue(preview: app.semplice.player.playback.QueuePreview) {
+        startPlayback?.cancel()
+        graph.savedQueues.restore(preview)
     }
 
     internal fun playCollection(selection: TrackSelection, shuffled: Boolean) {
@@ -445,14 +481,14 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
         lyrics.clear(id)
         lyricChanges.value++
     }
-    internal suspend fun saveLyricDraft(song: QueueSong, draft: List<LyricLine>, baseline: app.semplice.player.playback.LyricBaseline) {
+    internal suspend fun saveLyricDraft(song: QueueSong, draft: List<LyricLine>, baseline: app.semplice.player.playback.LyricBaseline, writeBack: Boolean = false) {
         if (playback.now.value.song?.entryId != song.entryId) throw AiFailure(AiIssue.CHANGED)
         if (draft.map { it.timeMs } != baseline.lines.map { it.timeMs }) {
             languages.equivalents(song.id, song.title, baseline.lines, TextLanguage.CHINESE)
             if (playback.now.value.song?.entryId != song.entryId) throw AiFailure(AiIssue.CHANGED)
         }
         val saved = changeJournal.record(song.id, song.title, "LYRICS", "Editor") {
-            lyrics.saveDraft(song.id, draft, baseline, localOnly = song.id.startsWith("plugin:"))
+            lyrics.saveDraft(song.id, draft, baseline, localOnly = !writeBack || song.id.startsWith("plugin:"))
         }
         if (!saved) showMessage(R.string.lyrics_app_only)
         lyricChanges.value++
@@ -599,6 +635,9 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
             MetadataResult.Saved
         } catch (err: CancellationException) {
             throw err
+        } catch (_: app.semplice.player.library.BackupUnavailable) {
+            diagnostics.event("tags", "backup_unavailable")
+            MetadataResult.Error(R.string.original_backup_failed)
         } catch (err: TagWriteException) {
             diagnostics.event("tags", err.failure.name)
             MetadataResult.Error(when (err.failure) {
@@ -780,8 +819,8 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
     fun setAlphabet(value: Boolean) = runAction { graph.settings.setAlphabet(value) }
     fun setShareMode(value: app.semplice.player.data.ShareMode) = runAction { graph.settings.setShareMode(value) }
     internal suspend fun clearAudioCache() = graph.publicAudio.clearCache()
-    internal fun exportConfig(uri: Uri) = runAction { graph.archive.export(uri); showMessage(R.string.backup_ok) }
-    internal fun restoreConfig(uri: Uri) = runAction { graph.archive.restore(uri); graph.launcherIcons.reconcile(); showMessage(R.string.restore_ok) }
+    internal fun exportConfig(uri: Uri, plugins: Boolean = false) = runAction { graph.archive.export(uri, plugins); showMessage(R.string.backup_ok) }
+    internal fun restoreConfig(uri: Uri, plugins: Boolean = false) = runAction { graph.archive.restore(uri, plugins); graph.launcherIcons.reconcile(); showMessage(R.string.restore_ok) }
     internal val songFiles = SongFiles(getApplication<Application>(), library)
     internal fun hideTrack(track: Track) = runAction { library.hideTrack(track) }
     private val restoringFiles = MutableStateFlow(RestoreState())
@@ -870,7 +909,10 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
             }
         }
 
-    override fun onCleared() { playback.close() }
+    override fun onCleared() {
+        if (transferSession.isInitialized()) transferSession.value.close()
+        playback.close()
+    }
 }
 
 internal sealed interface MetadataResult {

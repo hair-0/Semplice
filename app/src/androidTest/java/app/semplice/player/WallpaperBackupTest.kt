@@ -67,7 +67,8 @@ class WallpaperBackupTest {
             graph.archive.export(Uri.fromFile(archive))
             ZipFile(archive).use { zip ->
                 val manifest = zip.getInputStream(zip.getEntry("manifest.json")).bufferedReader().use { JSONObject(it.readText()) }
-                assertEquals(6, manifest.getInt("version"))
+                assertEquals(7, manifest.getInt("version"))
+                assertFalse(manifest.getJSONObject("userPreferences").has("plugins"))
                 val prefs = manifest.getJSONObject("userPreferences")
                 assertEquals(overrideText, prefs.getJSONObject("prompts").getString("TITLE"))
                 assertEquals("zh-Hant", prefs.getJSONObject("songLanguage").getJSONObject("display").getString("sub"))

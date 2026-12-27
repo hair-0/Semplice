@@ -16,6 +16,7 @@ import androidx.lifecycle.lifecycleScope
 import app.semplice.player.design.SempliceApp
 import app.semplice.player.library.TrackSelection
 import app.semplice.player.playback.PlaybackService
+import app.semplice.player.script.MAX_IMPORT_FILES
 import app.semplice.player.script.PLUGIN_FILE_TYPES
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -80,32 +81,41 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     @Suppress("DEPRECATION")
-    private fun pluginFile(intent: Intent): Uri? {
-        // Exported aliases must not turn Semplice into a reader for its own providers.
+    private fun pluginFiles(intent: Intent): List<Uri>? {
+        // Exported aliases may read only explicitly granted documents, never our own providers.
         if (intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION == 0) return null
         if (intent.type?.lowercase() !in PLUGIN_FILE_TYPES &&
             !(intent.action == Intent.ACTION_VIEW && intent.type == null)) return null
-        val clip = intent.clipData
-        if (clip != null && clip.itemCount != 1) return null
-        val uri = when (intent.action) {
-            Intent.ACTION_VIEW -> intent.data
-            Intent.ACTION_SEND -> intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: clip?.getItemAt(0)?.uri
+        val multi = intent.action == Intent.ACTION_SEND_MULTIPLE
+        val limit = if (multi) MAX_IMPORT_FILES else 1
+        val clips = intent.clipData?.let { clip ->
+            if (clip.itemCount !in 1..limit) return null
+            List(clip.itemCount) { clip.getItemAt(it).uri ?: return null }
+        }
+        val files = when (intent.action) {
+            Intent.ACTION_VIEW -> listOfNotNull(intent.data)
+            Intent.ACTION_SEND -> intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let { listOf(it) } ?: clips
+            Intent.ACTION_SEND_MULTIPLE -> intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM) ?: clips
             else -> null
         } ?: return null
-        val authority = uri.authority ?: return null
-        if (uri.scheme != "content" || authority.isBlank() || '@' in authority ||
-            authority.startsWith(packageName) || clip?.getItemAt(0)?.uri?.let { it != uri } == true) return null
-        val provider = packageManager.resolveContentProvider(authority, 0)
-        if (provider?.applicationInfo?.uid == Process.myUid()) return null
-        return uri.takeIf { checkUriPermission(uri, Process.myPid(), Process.myUid(),
-            Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED }
+        if (files.size !in 1..limit || (clips != null && clips != files)) return null
+        for (uri in files) {
+            val authority = uri.authority ?: return null
+            if (uri.scheme != "content" || authority.isBlank() || '@' in authority ||
+                authority.startsWith(packageName)) return null
+            val provider = packageManager.resolveContentProvider(authority, 0)
+            if (provider?.applicationInfo?.uid == Process.myUid()) return null
+            if (checkUriPermission(uri, Process.myPid(), Process.myUid(),
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION) != PackageManager.PERMISSION_GRANTED) return null
+        }
+        return files
     }
 
     private fun handleIntent(intent: Intent?) {
         voiceSearch?.cancel()
         if (intent?.component?.className == "$packageName.ImportPlugin") {
-            val uri = runCatching { pluginFile(intent) }.getOrNull()
-            model.pluginImport.open(uri, inferType = uri != null && intent.type == null)
+            val files = runCatching { pluginFiles(intent) }.getOrNull()
+            model.pluginImport.openMany(files.orEmpty(), inferType = files != null && intent.type == null)
             return
         }
         if (intent?.action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {

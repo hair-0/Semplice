@@ -2,7 +2,6 @@ package app.semplice.player.data
 
 import android.content.Context
 import android.net.Uri
-import android.os.ParcelFileDescriptor
 import android.util.AtomicFile
 import androidx.room.withTransaction
 import app.semplice.player.ai.*
@@ -13,11 +12,12 @@ import app.semplice.player.plugins.onlineMediaId
 import app.semplice.player.plugins.sourceTrackId
 import app.semplice.player.sempliceGraph
 import java.io.*
-import java.security.MessageDigest
 import java.util.UUID
 import java.util.zip.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerialName
@@ -28,14 +28,16 @@ import okio.source
 
 @Serializable internal data class BackupOptions(
     val config: Boolean = true, val playlists: Boolean = true, val metadata: Boolean = true,
-    val lyrics: Boolean = true, val art: Boolean = true, val history: Boolean = false, val ai: Boolean = false
+    val lyrics: Boolean = true, val art: Boolean = true, val history: Boolean = false, val ai: Boolean = false,
+    val collections: Boolean = false,
 )
 @Serializable internal data class SongIdentity(val id: String, val tags: TrackTags, val duration: Long,
     val fingerprint: String?, val name: String = "", val original: TrackTags? = null)
 @Serializable internal data class BackupList(val id: Long, val name: String, val starred: Boolean, val members: List<String>)
 @Serializable private data class LibraryIndex(val version: Int, val options: BackupOptions, val lists: List<BackupList>,
     val favorites: List<String>, val online: List<OnlineFavorite>, val ranks: List<ListRank>, val modes: List<ListMode>,
-    val profiles: InfoBackup?, val artists: List<String>, val history: List<RecentSong>, @SerialName("study") val layers: Map<String, String>)
+    val profiles: InfoBackup?, val artists: List<String>, val history: List<RecentSong>, @SerialName("study") val layers: Map<String, String>,
+    val rules: List<SmartRule> = emptyList(), val queues: List<QueueSet> = emptyList())
 @Serializable private data class RecentSong(val id: String, val played: Long, val title: String, val artist: String, val source: String?, val part: String?)
 @Serializable private data class SongData(val lyrics: String? = null, val languages: SavedLanguages? = null,
     @SerialName("study") val extras: Map<Int, LyricExtra> = emptyMap(), val edited: Boolean = false, val details: RecordingDetails? = null)
@@ -43,87 +45,13 @@ import okio.source
     val picture: String? = null, val credit: String? = null, val source: Boolean = false)
 internal data class SongMatch(val original: SongIdentity, val candidates: List<Track>, val certain: Boolean)
 internal data class RestorePreview(val source: File, val matches: List<SongMatch>, val lists: List<BackupList>,
-    val options: BackupOptions, val playlistOnly: Boolean, val conflicts: Int = 0) {
+    val options: BackupOptions, val playlistOnly: Boolean, val conflicts: Int = 0,
+    val smartCount: Int = 0, val queueCount: Int = 0) {
     fun discard() { source.delete() }
 }
 
-private const val MIB = 1024L * 1024L
-private const val LIMIT = 4L * 1024 * MIB
 
-internal fun parseM3u(text: String): List<SongIdentity> {
-    val result = mutableListOf<SongIdentity>()
-    var label = ""
-    var ms = 0L
-    for (raw in text.removePrefix("\uFEFF").lineSequence()) {
-        val row = raw.trim()
-        if (row.startsWith("#EXTINF:", true)) {
-            ms = row.substringAfter(':').substringBefore(',').toDoubleOrNull()?.takeIf { it in 0.0..86400.0 }
-                ?.let { (it * 1000).toLong() } ?: 0L
-            label = row.substringAfter(',', "").take(500)
-        } else if (row.isNotBlank() && !row.startsWith('#')) {
-            val file = row.substringAfterLast('/').substringAfterLast('\\').take(512)
-            val title = label.substringAfter(" - ").ifBlank { file.substringBeforeLast('.') }
-            val artist = label.substringBefore(" - ", "")
-            result += SongIdentity("m3u:${result.size}", TrackTags(title, artist, ""), ms, null, file)
-            label = ""; ms = 0L
-            require(result.size <= 100_000)
-        }
-    }
-    require(result.isNotEmpty())
-    return result
-}
-
-private fun norm(value: String) = value.lowercase().trim()
-private fun key(tags: TrackTags) = norm(tags.title) + "\u0000" + norm(tags.artist)
-internal class MatchIndex(local: List<Track>, val files: Map<String, String> = emptyMap()) {
-    private val byTags = local.groupBy { key(it.tags()) }
-    private val byTitle = local.groupBy { norm(it.title) }
-    private val byName = local.groupBy { norm(files[it.id].orEmpty()) }
-    private val bySize = local.groupBy { it.size }
-    private val hashes = mutableMapOf<String, String?>()
-
-    fun match(row: SongIdentity, read: (Track) -> String?): SongMatch {
-        val tags = row.original ?: row.tags
-        val names = if (tags.artist.isNotBlank()) byTags[key(tags)] else byTitle[norm(tags.title)]
-        val candidates = (names.orEmpty() + if (row.name.isNotBlank()) byName[norm(row.name)].orEmpty() else emptyList())
-            .distinctBy { it.id }.filter { row.duration <= 0 || kotlin.math.abs(it.durationMs - row.duration) <= 1500 }
-        if (row.fingerprint != null) {
-            val length = row.fingerprint.substringBefore(':').toLongOrNull()
-            val sameSize = bySize[length].orEmpty()
-            val matches = (sameSize + candidates).distinctBy { it.id }.filter { t ->
-                if (!hashes.containsKey(t.id)) hashes[t.id] = read(t)
-                hashes[t.id] == row.fingerprint
-            }
-            if (matches.isNotEmpty()) return SongMatch(row, matches, matches.size == 1)
-        }
-        val only = candidates.singleOrNull()
-        val sameFile = only != null && row.name.isNotEmpty() && norm(files[only.id].orEmpty()) == norm(row.name)
-        val sameTags = only != null && tags.artist.isNotBlank() && key(tags) == key(only.tags())
-        // A different file with the same tags is a review candidate, never an automatic match.
-        val certain = row.fingerprint == null && (sameFile || (sameTags && row.duration > 0))
-        return SongMatch(row, candidates.take(50), certain)
-    }
-}
-
-private fun Context.fingerprint(track: Track): String? = try {
-    contentResolver.openFileDescriptor(Uri.parse(track.uri), "r")?.let { parcel ->
-        ParcelFileDescriptor.AutoCloseInputStream(parcel).use { input ->
-            val total = input.channel.size()
-            require(total > 0)
-            val md = MessageDigest.getInstance("SHA-256")
-            val bytes = ByteArray(32768)
-            for (offset in listOf(0L, total / 2, (total - bytes.size).coerceAtLeast(0)).distinct()) {
-                input.channel.position(offset)
-                val count = minOf(total - offset, bytes.size.toLong()).toInt()
-                DataInputStream(input).readFully(bytes, 0, count)
-                md.update(bytes, 0, count)
-            }
-            "$total:" + md.digest().toHexString()
-        }
-    }
-} catch (e: CancellationException) { throw e } catch (_: Exception) { null }
-
-private inline fun ZipOutputStream.entry(name: String, block: (OutputStream) -> Unit) {
+internal inline fun ZipOutputStream.entry(name: String, block: (OutputStream) -> Unit) {
     putNextEntry(ZipEntry(name))
     block(this)
     closeEntry()
@@ -132,16 +60,11 @@ private inline fun ZipOutputStream.entry(name: String, block: (OutputStream) -> 
 private inline fun <reified T> ZipOutputStream.json(name: String, data: T) =
     entry(name) { it.write(Json.encodeToString(data).encodeToByteArray()) }
 
-private fun InputStream.copyChecked(output: OutputStream, limit: Long) {
-    val buffer = ByteArray(65536)
-    var size = 0L
-    while (true) {
-        val read = read(buffer)
-        if (read < 0) return
-        size += read
-        require(size <= limit)
-        output.write(buffer, 0, read)
-    }
+private inline fun <reified T> ZipOutputStream.writeRecord(row: T) {
+    val bytes = Json.encodeToString(row).encodeToByteArray()
+    if (bytes.size >= 65_536) throw ArchiveSizeException()
+    write(bytes)
+    write(10)
 }
 
 private fun ZipFile.read(name: String, limit: Long = 12 * MIB): ByteArray? {
@@ -156,7 +79,10 @@ private inline fun <reified T> ZipFile.data(name: String, limit: Long = 12 * MIB
     read(name, limit)?.let { Json.decodeFromString<T>(it.decodeToString()) }
 
 private fun ZipFile.index() = requireNotNull(data<LibraryIndex>("library.json", 32 * MIB)).also {
-    require(it.version == 1 && it.lists.size <= 10000 && it.artists.size <= 100000)
+    require(it.version in 1..2 && it.lists.size <= 10000 && it.artists.size <= 100000)
+    require(it.version == 2 || !it.options.collections)
+    require(it.options.collections || it.rules.isEmpty() && it.queues.isEmpty())
+    validateCollections(it.rules, it.queues)
     require(it.lists.all { list -> list.name.isNotBlank() && list.name.length <= 80 && list.members.size <= 100000 })
     require(it.lists.distinctBy { list -> list.id }.size == it.lists.size)
     it.profiles?.validate()
@@ -164,7 +90,7 @@ private fun ZipFile.index() = requireNotNull(data<LibraryIndex>("library.json", 
 
 // Every writer terminates its records with LF. Bound each one before decoding, including
 // malformed input with no newline, rather than allocating a whole 256 MiB entry as a String.
-private suspend inline fun ZipFile.rows(name: String, read: (String) -> Unit) {
+internal suspend inline fun ZipFile.rows(name: String, read: (String) -> Unit) {
     getInputStream(requireNotNull(getEntry(name))).source().buffer().use { input ->
         val caller = currentCoroutineContext()
         while (!input.exhausted()) {
@@ -175,7 +101,7 @@ private suspend inline fun ZipFile.rows(name: String, read: (String) -> Unit) {
 }
 
 private suspend fun ZipFile.validate() {
-    require(size() in 2..400000)
+    require(size() in 2..ENTRY_LIMIT)
     val seen = hashSetOf<String>()
     var total = 0L
     val sink = object : OutputStream() {
@@ -188,17 +114,12 @@ private suspend fun ZipFile.validate() {
         caller.ensureActive()
         val name = entry.name
         require(!entry.isDirectory && seen.add(name) && name.matches(safeName))
-        val cap = when (name) {
-            "settings.zip" -> 260 * MIB
-            "library.json" -> 32 * MIB
-            "songs.jsonl", "listening.jsonl", "usage.jsonl" -> 256 * MIB
-            else -> 12 * MIB
-        }
+        val cap = archiveLimit(name)
         require(entry.size in 0..cap)
         total += entry.size
-        require(total <= LIMIT)
+        require(total <= LIBRARY_LIMIT)
         val crc = CRC32()
-        CheckedInputStream(getInputStream(entry), crc).use { it.copyChecked(sink, entry.size) }
+        CheckedInputStream(getInputStream(entry), crc).use { it.copyChecked(sink, entry.size, caller) }
         require(crc.value == entry.crc)
     }
 }
@@ -213,6 +134,22 @@ internal class LibraryArchive(private val context: Context, private val config: 
     private val credits = context.getSharedPreferences("artist-credits", Context.MODE_PRIVATE)
     private val gate get() = config.operation
     private val stage = File(context.filesDir, "library-restore")
+    private val phase = MutableStateFlow<ArchiveProgress?>(null)
+    val progress = phase.asStateFlow()
+
+    private suspend fun <T> process(phaseName: ArchivePhase, block: suspend () -> T): T = gate.withLock {
+        try {
+            phase.value = ArchiveProgress(phaseName)
+            block()
+        } finally {
+            phase.value = null
+        }
+    }
+
+    private fun report(phaseName: ArchivePhase, done: Int, total: Int) {
+        if (done % 25 == 0 || done == total) phase.value = ArchiveProgress(phaseName, done, total)
+    }
+
     private suspend fun localData(id: String, title: String, sidecar: Boolean): SongData {
         val copy = graph.lyrics.copyForHistory(id)
         return SongData(lyrics = copy.local ?: copy.sibling.takeIf { sidecar && it?.isNotBlank() == true },
@@ -225,111 +162,156 @@ internal class LibraryArchive(private val context: Context, private val config: 
     }
 
     suspend fun export(uri: Uri, choose: BackupOptions) = withContext(Dispatchers.IO) {
-        gate.withLock {
-            val output = requireNotNull(context.contentResolver.openOutputStream(uri, "wt"))
-            ZipOutputStream(output.buffered()).use { zip ->
-                val lists = if (choose.playlists) library.playlists().first().map { item ->
-                    BackupList(item.id, item.name, item.starred, dao.playlistSongs(item.id))
-                } else emptyList()
-                val favorites = if (choose.playlists) library.favoriteIds().first() else emptyList()
-                val artists = if (choose.art) graph.library.groups(TrackFilter.ARTIST).first()
-                    .map { it.id }.filter { graph.covers.hasOverride("artist-cover:$it") } else emptyList()
-                val index = LibraryIndex(1, choose, lists, favorites,
-                    if (choose.playlists) management.onlineFavorites().first() else emptyList(),
-                    if (choose.playlists) dao.ranks() else emptyList(), if (choose.playlists) dao.modes() else emptyList(),
-                    if (choose.metadata) graph.musicInfo.backup() else null, artists,
-                    if (choose.history) db.history().recent().first().map { RecentSong(it.mediaId,it.playedAt,it.title,it.artist,it.videoId,it.cid) }
-                    else emptyList(),
-                    if (choose.lyrics) layers.all.filterKeys { it in lyricLayerKeys }.mapValues { it.value.toString() } else emptyMap())
-                zip.json("library.json", index)
-                if (choose.config) {
-                    val file = File.createTempFile("settings-", ".zip", context.cacheDir)
-                    try {
-                        config.exportLocked(Uri.fromFile(file))
-                        zip.entry("settings.zip") { stream -> file.inputStream().use { it.copyTo(stream) } }
-                    } finally { file.delete() }
+        process(ArchivePhase.PREPARE) {
+            context.cacheDir.requireArchiveSpace()
+            val temp = File.createTempFile("lib-export-", ".zip", context.cacheDir)
+            try {
+                LibraryZip(temp.outputStream().buffered(), context.cacheDir, currentCoroutineContext()).use {
+                    buildArchive(it, choose)
                 }
-                if (choose.art) {
-                    artists.forEachIndexed { i, artist ->
-                        val cover = "artist-cover:$artist"
-                        graph.covers.coverBytes(cover)?.let { bytes -> zip.entry("artist-$i.png") { it.write(bytes) } }
-                        credits.getString(cover, null)?.let { raw -> zip.entry("credit-$i.json") { it.write(raw.toByteArray()) } }
-                    }
-                    lists.forEachIndexed { i, list ->
-                        graph.covers.coverBytes("playlist-cover:${list.id}")?.let { bytes -> zip.entry("playlist-$i.png") { it.write(bytes) } }
+                if (temp.length() !in 1..LIBRARY_LIMIT) throw ArchiveSizeException()
+                phase.value = ArchiveProgress(ArchivePhase.CHECK)
+                ZipFile(temp).use { file ->
+                    file.validate()
+                    file.index()
+                }
+                ensureActive()
+                // Never truncate the selected destination while building or checking an export.
+                phase.value = ArchiveProgress(ArchivePhase.FINISH)
+                withContext(NonCancellable) {
+                    requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { destination ->
+                        temp.inputStream().use { check(it.copyChecked(destination, LIBRARY_LIMIT) == temp.length()) }
                     }
                 }
-                val overrides = library.overrides().associateBy { it.trackId }
-                val details = if (choose.metadata) dao.details().associateBy { it.trackId } else emptyMap()
-                val songs = File.createTempFile("index-", ".jsonl", context.cacheDir)
-                try {
-                    songs.bufferedWriter().use { writer ->
-                        var offset = 0
-                        while (true) {
-                            val page = dao.songs(offset)
-                            if (page.isEmpty()) break
-                            for (song in page) {
-                                ensureActive()
-                                val edit = overrides[song.id]
-                                val identity = SongIdentity(song.id, song.tags(), song.durationMs,
-                                    context.fingerprint(song), original = edit?.originalTags())
-                                writer.appendLine(Json.encodeToString(identity))
-                                if (choose.lyrics || choose.metadata) {
-                                    var data = if (choose.lyrics) localData(song.id, song.title, true) else SongData()
-                                    if (data.languages?.let { it.mode == null && it.versions.isEmpty() && it.titles.isEmpty() } == true)
-                                        data = data.copy(languages = null)
-                                    if (choose.metadata) data = data.copy(edited = edit != null, details = details[song.id])
-                                    if (data.lyrics != null || data.languages?.let { it.mode != null || it.versions.isNotEmpty() || it.titles.isNotEmpty() } == true ||
-                                        data.edited || data.details != null || data.extras.isNotEmpty()) zip.json("song-$offset.json", data)
-                                }
-                                if (choose.art) {
-                                    graph.covers.coverBytes(song.id)?.let { bytes -> zip.entry("cover-$offset.png") { it.write(bytes) } }
-                                    graph.covers.coverBytes(song.id, true)?.let { bytes -> zip.entry("source-$offset.jpg") { it.write(bytes) } }
-                                }
-                                offset++
-                            }
-                        }
-                        dao.remoteTracks().filter { onlineMediaId(it.id) != null }.forEach {
-                            writer.appendLine(Json.encodeToString(SongIdentity(it.id, it.tags(), it.durationMs, null)))
-                        }
-                    }
-                    zip.entry("songs.jsonl") { stream -> songs.inputStream().use { it.copyTo(stream) } }
-                } finally { songs.delete() }
-                if (choose.history) {
-                    zip.putNextEntry(ZipEntry("listening.jsonl"))
-                    var offset = 0
-                    while (true) {
-                        ensureActive()
-                        val rows = dao.listening(offset)
-                        if (rows.isEmpty()) break
-                        rows.forEach { zip.write((Json.encodeToString(it) + "\n").toByteArray()) }
-                        offset += rows.size
-                    }
-                    zip.closeEntry()
-                }
-                if (choose.ai) {
-                    zip.putNextEntry(ZipEntry("usage.jsonl"))
-                    var offset = 0
-                    while (true) {
-                        ensureActive()
-                        val rows = dao.page(offset)
-                        if (rows.isEmpty()) break
-                        rows.forEach { zip.write((Json.encodeToString(it) + "\n").toByteArray()) }
-                        offset += rows.size
-                    }
-                    zip.closeEntry()
-                    // A portable ledger is read-only. Never trust file-write or undo instructions from an archive.
-                    zip.json("changes.json", dao.allChanges())
-                }
+            } finally {
+                temp.delete()
             }
         }
     }
+
+    private suspend fun buildArchive(zip: LibraryZip, choose: BackupOptions) {
+        val lists = if (choose.playlists) library.playlists().first().map { item ->
+            BackupList(item.id, item.name, item.starred, dao.playlistSongs(item.id))
+        } else emptyList()
+        val favorites = if (choose.playlists) library.favoriteIds().first() else emptyList()
+        val artists = if (choose.art) graph.library.groups(TrackFilter.ARTIST).first()
+            .map { it.id }.filter { graph.covers.hasOverride("artist-cover:$it") } else emptyList()
+        val features = db.features()
+        val rules = if (choose.collections) features.smartRules().first() else emptyList()
+        val queues = if (choose.collections) features.queues().first() else emptyList()
+        validateCollections(rules, queues)
+        val index = LibraryIndex(2, choose, lists, favorites,
+            if (choose.playlists) management.onlineFavorites().first() else emptyList(),
+            if (choose.playlists) dao.ranks() else emptyList(), if (choose.playlists) dao.modes() else emptyList(),
+            if (choose.metadata) graph.musicInfo.backup() else null, artists,
+            if (choose.history) db.history().recent().first().map { RecentSong(it.mediaId,it.playedAt,it.title,it.artist,it.videoId,it.cid) }
+            else emptyList(),
+            if (choose.lyrics) layers.all.filterKeys { it in lyricLayerKeys }.mapValues { it.value.toString() } else emptyMap(),
+            rules, queues)
+        zip.json("library.json", index)
+        zip.writeQueues(queues, features)
+        if (choose.config) {
+            val file = File.createTempFile("settings-", ".zip", context.cacheDir)
+            try {
+                config.exportLocked(Uri.fromFile(file))
+                zip.entry("settings.zip") { stream -> file.inputStream().use { it.copyTo(stream) } }
+            } finally { file.delete() }
+        }
+        if (choose.art) {
+            artists.forEachIndexed { i, artist ->
+                val cover = "artist-cover:$artist"
+                graph.covers.coverBytes(cover)?.let { bytes -> zip.entry("artist-$i.png") { it.write(bytes) } }
+                credits.getString(cover, null)?.let { raw -> zip.entry("credit-$i.json") { it.write(raw.toByteArray()) } }
+            }
+            lists.forEachIndexed { i, list ->
+                graph.covers.coverBytes("playlist-cover:${list.id}")?.let { bytes -> zip.entry("playlist-$i.png") { it.write(bytes) } }
+            }
+        }
+        val overrides = library.overrides().associateBy { it.trackId }
+        val details = if (choose.metadata) dao.details().associateBy { it.trackId } else emptyMap()
+        val songs = File.createTempFile("lib-index-", ".jsonl", context.cacheDir)
+        val total = dao.localCount()
+        try {
+            songs.bufferedWriter().use { writer ->
+                var offset = 0
+                fun append(row: SongIdentity) {
+                    val line = Json.encodeToString(row)
+                    if (offset >= SONG_LIMIT || line.length >= 20_000 || row.tags.title.length >= 4096 ||
+                        row.duration < 0 || row.id.isBlank()) throw ArchiveSizeException()
+                    if (offset % 100 == 0) {
+                        context.cacheDir.requireArchiveSpace()
+                        if (songs.length() > archiveLimit("songs.jsonl")) throw ArchiveSizeException()
+                    }
+                    writer.appendLine(line)
+                }
+                while (true) {
+                    val page = dao.songs(offset)
+                    if (page.isEmpty()) break
+                    for (song in page) {
+                        currentCoroutineContext().ensureActive()
+                        val edit = overrides[song.id]
+                        val identity = SongIdentity(song.id, song.tags(), song.durationMs,
+                            context.fingerprint(song), original = edit?.originalTags())
+                        append(identity)
+                        if (choose.lyrics || choose.metadata) {
+                            var data = if (choose.lyrics) localData(song.id, song.title, true) else SongData()
+                            if (data.languages?.let { it.mode == null && it.versions.isEmpty() && it.titles.isEmpty() } == true)
+                                data = data.copy(languages = null)
+                            if (choose.metadata) data = data.copy(edited = edit != null, details = details[song.id])
+                            if (data.lyrics != null || data.languages?.let { it.mode != null || it.versions.isNotEmpty() || it.titles.isNotEmpty() } == true ||
+                                data.edited || data.details != null || data.extras.isNotEmpty()) zip.json("song-$offset.json", data)
+                        }
+                        if (choose.art) {
+                            graph.covers.coverBytes(song.id)?.let { bytes -> zip.entry("cover-$offset.png") { it.write(bytes) } }
+                            graph.covers.coverBytes(song.id, true)?.let { bytes -> zip.entry("source-$offset.jpg") { it.write(bytes) } }
+                        }
+                        offset++
+                        report(ArchivePhase.EXPORT, offset, total)
+                    }
+                }
+                dao.remoteTracks().filter { onlineMediaId(it.id) != null }.forEach {
+                    currentCoroutineContext().ensureActive()
+                    append(SongIdentity(it.id, it.tags(), it.durationMs, null))
+                    offset++
+                }
+            }
+            zip.entry("songs.jsonl") { stream -> songs.inputStream().use { it.copyTo(stream) } }
+        } finally { songs.delete() }
+        if (choose.history) {
+            zip.putNextEntry(ZipEntry("listening.jsonl"))
+            var offset = 0
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val rows = dao.listening(offset)
+                if (rows.isEmpty()) break
+                rows.forEach { zip.writeRecord(it) }
+                offset += rows.size
+            }
+            zip.closeEntry()
+        }
+        if (choose.ai) {
+            zip.putNextEntry(ZipEntry("usage.jsonl"))
+            var offset = 0
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val rows = dao.page(offset)
+                if (rows.isEmpty()) break
+                rows.forEach { zip.writeRecord(it) }
+                offset += rows.size
+            }
+            zip.closeEntry()
+            // A portable ledger is read-only. Never trust file-write or undo instructions from an archive.
+            zip.json("changes.json", dao.allChanges())
+        }
+    }
+
     suspend fun recover() = withContext(Dispatchers.IO) { gate.withLock { recoverLocked() } }
 
     private suspend fun recoverLocked() {
         val stale = System.currentTimeMillis() - 86_400_000L
         context.cacheDir.listFiles().orEmpty().filter {
-            it.name.startsWith("lib-") && it.extension == "preview" && it.lastModified() < stale
+            it.isFile && it.name.startsWith("lib-") && it.extension in setOf("preview", "zip", "jsonl") &&
+                it.lastModified() < stale
         }.forEach { it.delete() }
         val marker = File(stage, "active")
         if (marker.exists() && dao.completed() != marker.readText()) {
@@ -364,25 +346,34 @@ internal class LibraryArchive(private val context: Context, private val config: 
     }
 
     suspend fun inspect(uri: Uri, listName: String? = null): RestorePreview = withContext(Dispatchers.IO) {
-        gate.withLock {
+        process(ArchivePhase.CHECK) {
+            context.cacheDir.requireArchiveSpace()
             val source = File.createTempFile("lib-", ".preview", context.cacheDir)
             var retained = false
             try {
                 requireNotNull(context.contentResolver.openInputStream(uri)).use { input ->
-                    source.outputStream().use { input.copyChecked(it, if (listName == null) LIMIT else 8 * MIB) }
+                    source.outputStream().use {
+                        input.copyChecked(it, if (listName == null) LIBRARY_LIMIT else 8 * MIB,
+                            currentCoroutineContext(), context.cacheDir)
+                    }
                 }
                 val songs = mutableListOf<SongIdentity>()
                 val lists: List<BackupList>
                 val settings: BackupOptions
+                var smartCount = 0
+                var queueCount = 0
                 if (listName == null) {
                     ZipFile(source).use { zip ->
                         zip.validate()
                         val archive = zip.index()
                         lists = archive.lists
                         settings = archive.options
+                        smartCount = archive.rules.size
+                        queueCount = archive.queues.size
+                        archive.queues.forEachIndexed { index, queue -> zip.queueMembers(index, queue) }
                         val ids = mutableSetOf<String>()
                         zip.rows("songs.jsonl") { line ->
-                            require(line.length < 20000 && songs.size < 100000)
+                            require(line.length < 20000 && songs.size < SONG_LIMIT)
                             val row = Json.decodeFromString<SongIdentity>(line)
                             require(row.id.isNotBlank() && ids.add(row.id) && row.duration >= 0 && row.tags.title.length < 4096)
                             songs.add(row)
@@ -393,13 +384,16 @@ internal class LibraryArchive(private val context: Context, private val config: 
                     lists = listOf(BackupList(0, listName.trim().ifBlank { "M3U" }.take(80), false, songs.map { it.id }))
                     settings = BackupOptions(false, true, false, false, false)
                 }
-                val current = graph.library.queueTracks(TrackSelection())
+                val current = if (songs.isEmpty()) emptyList() else graph.library.queueTracks(TrackSelection())
+                    .filterNot { it.id.startsWith("plugin:") }
                 val names = if (listName != null) current.associate { it.id to graph.fileTags.info(it).name } else emptyMap()
                 val lookup = MatchIndex(current, names)
-                val matches = songs.map { row ->
-                    ensureActive()
+                val caller = currentCoroutineContext()
+                val matches = songs.mapIndexed { index, row ->
+                    caller.ensureActive()
+                    report(ArchivePhase.MATCH, index + 1, songs.size)
                     if (onlineMediaId(row.id) != null) SongMatch(row, emptyList(), true)
-                    else lookup.match(row, context::fingerprint)
+                    else lookup.match(row) { track -> caller.ensureActive(); context.fingerprint(track) }
                 }
                 val old = library.playlists().first().mapTo(hashSetOf()) { it.name }
                 val clashes = lists.count { it.name in old }
@@ -408,12 +402,13 @@ internal class LibraryArchive(private val context: Context, private val config: 
                     if ((claimed[it.candidates.singleOrNull()?.id] ?: 0) > 1) it.copy(certain = false) else it
                 }
                 retained = true
-                RestorePreview(source, unique, lists, settings, listName != null, clashes)
+                RestorePreview(source, unique, lists, settings, listName != null, clashes, smartCount, queueCount)
             } finally { if (!retained) source.delete() }
         }
     }
 
     private fun rememberUndo(entry: AssetUndo, sequence: Int) {
+        stage.requireArchiveSpace()
         val file = AtomicFile(File(stage, sequence.toString().padStart(10, '0') + ".undo"))
         val out = file.startWrite()
         try {
@@ -428,9 +423,7 @@ internal class LibraryArchive(private val context: Context, private val config: 
         for (list in lists) {
             val members = list.members.mapNotNull(ids::get).distinct()
             if (members.isEmpty() && list.members.isNotEmpty()) continue
-            var name = list.name.trim()
-            var n = 2
-            while (!old.add(name)) name = list.name.take(69) + " (" + n++ + ")"
+            val name = uniqueArchiveName(list.name, old, 80)
             val id = library.createPlaylist(Playlist(name = name))
             remap[list.id] = id
             if (list.starred) library.starPlaylist(StarredPlaylist(id))
@@ -459,6 +452,7 @@ internal class LibraryArchive(private val context: Context, private val config: 
             })
             index.modes.forEach { mode -> scope(mode.scope)?.let { management.saveMode(mode.copy(scope = it)) } }
         }
+        if (index.options.collections) db.features().restoreCollections(zip, index.rules, index.queues, ids)
         if (index.options.history) {
             index.history.forEach { row ->
                 track(row.id)?.let { db.history().save(HistoryEntry(it,row.played,row.title,row.artist,row.source,row.part)) }
@@ -491,16 +485,29 @@ internal class LibraryArchive(private val context: Context, private val config: 
         if (index.options.metadata && !index.options.config) index.profiles?.let { graph.musicInfo.restore(it) }
     }
 
-    suspend fun restore(preview: RestorePreview, choices: Map<String, String>, replace: Boolean) = withContext(Dispatchers.IO) {
-        gate.withLock {
+    suspend fun findLocal(query: String): List<Track> =
+        db.features().findLocal(searchPattern(query.trim().take(200)))
+
+    suspend fun restore(
+        preview: RestorePreview,
+        choices: Map<String, String>,
+        replace: Boolean,
+        manual: Map<String, Track> = emptyMap(),
+    ) = withContext(Dispatchers.IO) {
+        process(ArchivePhase.PREPARE) {
             recoverLocked()
+            context.cacheDir.requireArchiveSpace()
             val matches = preview.matches
             val remap = mutableMapOf<String, String>()
             val original = mutableMapOf<String, Track>()
             for (match in matches) {
                 val id = match.original.id
                 if (onlineMediaId(id) != null) { remap[id] = id; continue }
-                val song = if (match.certain) match.candidates.single() else match.candidates.find { it.id == choices[id] } ?: continue
+                val song = if (match.certain) match.candidates.single() else {
+                    val selected = choices[id] ?: continue
+                    match.candidates.find { it.id == selected } ?: requireNotNull(manual[id]?.takeIf { it.id == selected })
+                }
+                require(song.available && !song.id.startsWith("plugin:"))
                 remap[id] = song.id
                 original[song.id] = song
             }
@@ -508,10 +515,10 @@ internal class LibraryArchive(private val context: Context, private val config: 
             if (preview.playlistOnly) {
                 require(remap.isNotEmpty())
                 db.withTransaction {
-                    original.values.forEach { check(library.track(it.id) == it) }
+                    original.values.forEach { check(it.sameContentAs(library.track(it.id))) { "stale" } }
                     addLists(preview.lists, remap)
                 }
-                return@withLock
+                return@process
             }
             ZipFile(preview.source).use { zip ->
                 zip.validate()
@@ -546,6 +553,7 @@ internal class LibraryArchive(private val context: Context, private val config: 
                 try {
                     for ((i, match) in matches.withIndex()) {
                         ensureActive()
+                        report(ArchivePhase.RESTORE, i + 1, matches.size)
                         val old = match.original
                         val id = remap[old.id] ?: continue
                         val online = onlineMediaId(id)
@@ -557,8 +565,8 @@ internal class LibraryArchive(private val context: Context, private val config: 
                             continue
                         }
                         val song = requireNotNull(original[id])
-                        check(library.track(id) == song)
-                        if (match.certain && old.fingerprint != null) check(context.fingerprint(song) == old.fingerprint)
+                        check(song.sameContentAs(library.track(id))) { "stale" }
+                        if (match.certain && old.fingerprint != null) check(context.fingerprint(song) == old.fingerprint) { "stale" }
                         if (index.options.art) graph.covers.editCover(id) {
                             cover(id, "cover-$i.png")
                             cover(id, "source-$i.jpg", source = true)
@@ -586,18 +594,19 @@ internal class LibraryArchive(private val context: Context, private val config: 
                     }
                     val preferences = if (index.options.config) File(stage, "settings.zip").also { target ->
                         zip.getInputStream(requireNotNull(zip.getEntry("settings.zip"))).use { input ->
-                            target.outputStream().use { input.copyChecked(it, 260 * MIB) }
+                            target.outputStream().use { input.copyChecked(it, 260 * MIB, currentCoroutineContext(), context.cacheDir) }
                         }
                     } else null
                     // Applying a locale can recreate the Activity. Finish the commit even if that
                     // cancels the caller. Cancellation during inspection/staging still rolls back.
                     ensureActive()
+                    phase.value = ArchiveProgress(ArchivePhase.FINISH)
                     withContext(NonCancellable) {
                         db.withTransaction {
                             remote.chunked(250).forEach { library.upsertTracks(it) }
                             for ((song, details) in changes) {
                                 val raw = requireNotNull(original[song.id])
-                                check(library.track(song.id) == raw)
+                                check(raw.sameContentAs(library.track(song.id))) { "stale" }
                                 if (song.tags() != raw.tags()) {
                                     val prior = library.overrideFor(song.id)?.originalTags() ?: raw.tags()
                                     library.saveOverrides(listOf(MetadataOverride(song.id, song.title, song.artist, song.album,

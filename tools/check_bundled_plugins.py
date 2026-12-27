@@ -1,4 +1,4 @@
-"""Check the player APK against the four signed built-in plugins."""
+"""Check the player APK against the five signed built-in plugins."""
 
 import argparse
 from hashlib import sha256
@@ -9,8 +9,8 @@ from zipfile import BadZipFile, ZipFile
 PREFIX = "assets/plugins/"
 INDEX = PREFIX + "SHA256SUMS"
 # Pin the approved release index independently of the APK. CI also verifies
-# the four package signatures, so release signing only needs the standard library.
-INDEX_SHA256 = "4ea91af0e3bc1e9a1c776b99eca68104b703d9214c8e37d77f207f0b3eb76d6c"
+# the five package signatures, so release signing only needs the standard library.
+INDEX_SHA256 = "73731dd6054502c05a4eaa5cdff287f866fe9646438de5623c16386dce2915ae"
 
 
 def check_bundled_plugins(apk):

@@ -43,7 +43,7 @@ internal fun <T> SelectionFold(title: String, options: List<T>, current: T, labe
 
 @Composable
 internal fun TextOverrides(model: MainViewModel, settings: AppSettings, page: StylePage) {
-    var role by rememberSaveable { mutableStateOf(TextRole.ALL) }
+    var role by rememberSaveable(page) { mutableStateOf(TextRole.ALL) }
     val key = "$page/$role"
     val own = settings.visual.typeOverrides[key]
     fun adjust(change: (TextTuning) -> TextTuning) {
@@ -52,8 +52,22 @@ internal fun TextOverrides(model: MainViewModel, settings: AppSettings, page: St
     }
     Column {
         AppearanceHeading(stringResource(R.string.font_settings))
-        SelectionFold(stringResource(R.string.delta_role), TextRole.entries, role, {
-            stringResource(listOf(R.string.scope_all, R.string.scope_title, R.string.scope_body, R.string.scope_controls, R.string.player_lyrics)[it.ordinal])
+        val t = labels()
+        val options = when (page) {
+            StylePage.GLOBAL -> TextRole.entries
+            StylePage.LYRICS -> listOf(TextRole.ALL, TextRole.LYRICS, TextRole.TRANSLATION, TextRole.PRONUNCIATION)
+            else -> listOf(TextRole.ALL, TextRole.TITLE, TextRole.BODY, TextRole.CONTROLS)
+        }
+        SelectionFold(stringResource(R.string.delta_role), options, role, {
+            when (it) {
+                TextRole.ALL -> stringResource(R.string.scope_all)
+                TextRole.TITLE -> stringResource(R.string.scope_title)
+                TextRole.BODY -> stringResource(R.string.scope_body)
+                TextRole.CONTROLS -> stringResource(R.string.scope_controls)
+                TextRole.LYRICS -> t("原文歌词", "Lead lyrics")
+                TextRole.TRANSLATION -> t("译文歌词", "Translated lyrics")
+                TextRole.PRONUNCIATION -> t("假名与罗马音", "Kana and romanization")
+            }
         }) { role = it }
         SwitchRow(stringResource(R.string.use_global), null, own == null, true, "font-inherit") { inherit ->
             if (inherit) model.editVisual { it.copy(typeOverrides = it.typeOverrides - key) } else adjust { it }

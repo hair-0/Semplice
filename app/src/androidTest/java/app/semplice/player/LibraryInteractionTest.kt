@@ -53,7 +53,17 @@ class LibraryInteractionTest {
                 items(120, key = { it }) { Box(Modifier.aspectRatio(1f).clickable { taps++ }.testTag("tile-" + it)) }
             }
         }
-        ui.onNodeWithTag("tile-0").assertWidthIsEqualTo(150.dp)
+        // LazyVerticalGrid distributes spare physical pixels across columns at fractional densities.
+        fun assertFullRow(first: Int, columns: Int) {
+            val width = ui.onNodeWithTag("scaled-grid").fetchSemanticsNode().size.width
+            val cells = (first until first + columns).map {
+                ui.onNodeWithTag("tile-" + it).fetchSemanticsNode()
+            }
+            assertEquals(1, cells.map { it.positionInRoot.y }.distinct().size)
+            assertEquals(width, cells.sumOf { it.size.width })
+            assertTrue(cells.maxOf { it.size.width } - cells.minOf { it.size.width } <= 1)
+        }
+        assertFullRow(0, 2)
         ui.onNodeWithTag("scaled-grid").performTouchInput {
             val middle = Offset(width * .34f, height * .55f)
             val start = Offset(0f, height * .3f)
@@ -61,7 +71,7 @@ class LibraryInteractionTest {
             pinch(middle - start, middle - end, middle + start, middle + end)
         }
         ui.runOnIdle { assertEquals(48, saved); assertEquals(0, taps) }
-        ui.onNodeWithTag("tile-3").assertWidthIsEqualTo(100.dp)
+        assertFullRow(3, 3)
     }
 
     @Test fun zoomResizesRowsWithoutClickingAndRespectsDisable() {

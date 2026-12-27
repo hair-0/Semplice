@@ -64,7 +64,7 @@ internal interface ExtensionHost {
     suspend fun directLyricMatch(track: Track): MatchedLyrics?
     suspend fun findTrackLyricMatch(track: Track): MatchedLyrics?
     suspend fun saveTrackDraft(id: String, lines: List<LyricLine>, baseline: LyricBaseline? = null,
-        localOnly: Boolean = false): Boolean
+        localOnly: Boolean = true): Boolean
     suspend fun transcribeTrack(track: Track, destination: String): List<LyricLine>
     suspend fun publishedLyrics(id: String, title: String, source: List<LyricLine>, track: Track? = null): PublishedResult
     suspend fun applyDirectLyrics(id: String, text: String)

@@ -49,6 +49,7 @@ class PlaybackService : MediaLibraryService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var player: ExoPlayer
     private lateinit var session: MediaLibrarySession
+    private val favorites by lazy { SessionFavorites(this, scope) }
     private lateinit var tuning: PlaybackEngine
     private var volumeSave: Job? = null
     private fun saveVolume() {
@@ -91,6 +92,7 @@ class PlaybackService : MediaLibraryService() {
         }
         app.semplice.player.widget.WidgetPlayback.attach(this, player, scope)
         tuning = PlaybackEngine(this, player, mixer, scope)
+        graph.savedQueues.bind(player, tuning)
         player.addAnalyticsListener(object : AnalyticsListener {
             override fun onAudioSessionIdChanged(eventTime: AnalyticsListener.EventTime, audioSessionId: Int) {
                 graph.effects.attach(audioSessionId)
@@ -128,6 +130,7 @@ class PlaybackService : MediaLibraryService() {
 
             override fun onEvents(player: Player, events: Player.Events) {
                 activeTrackId = player.currentMediaItem?.mediaId
+                if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) favorites.update(player.currentMediaItem)
                 if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_POSITION_DISCONTINUITY,
                         Player.EVENT_IS_PLAYING_CHANGED)) SpectrumAudio.clear()
                 if (events.containsAny(Player.EVENT_VOLUME_CHANGED, Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_POSITION_DISCONTINUITY, Player.EVENT_MEDIA_ITEM_TRANSITION))
@@ -169,6 +172,7 @@ class PlaybackService : MediaLibraryService() {
             .setBitmapLoader(sessionCoverLoader(this))
             .setSessionActivity(launch)
             .build()
+        favorites.bind(session)
         scope.launch {
             graph.library.metadataChanges.collect { track ->
                 // Update the authoritative player timeline with its original
@@ -314,6 +318,7 @@ class PlaybackService : MediaLibraryService() {
         storePosition()
         desktopLyrics?.close()
         if (volumeSave?.isActive == true) saveVolume()
+        sempliceGraph.savedQueues.detach(player)
         tuning.close()
         scope.cancel()
         session.release()
@@ -331,7 +336,10 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
-            if (controller.uid == Process.myUid()) return super.onConnect(session, controller)
+            if (controller.uid == Process.myUid() || session.isMediaNotificationController(controller)) {
+                return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                    .setAvailableSessionCommands(favorites.commands).build()
+            }
             if (!controller.isTrusted) return MediaSession.ConnectionResult.reject()
             val controls = session.player.availableCommands.buildUpon()
                 .remove(Player.COMMAND_CHANGE_MEDIA_ITEMS)
@@ -339,6 +347,15 @@ class PlaybackService : MediaLibraryService() {
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
                 .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS)
                 .setAvailablePlayerCommands(controls).build()
+        }
+
+        override fun onCustomCommand(
+            session: MediaSession, controller: MediaSession.ControllerInfo,
+            customCommand: androidx.media3.session.SessionCommand, args: android.os.Bundle,
+        ): ListenableFuture<androidx.media3.session.SessionResult> {
+            if (controller.uid != Process.myUid() && !session.isMediaNotificationController(controller))
+                return Futures.immediateFuture(androidx.media3.session.SessionResult(androidx.media3.session.SessionError.ERROR_PERMISSION_DENIED))
+            return favorites.handle(customCommand, player.currentMediaItem)
         }
 
         override fun onAddMediaItems(
@@ -374,7 +391,7 @@ class PlaybackService : MediaLibraryService() {
 
 internal const val ORIGINAL_QUEUE_TITLE = "semplice.originalTitle"
 
-private fun MediaItem.withDisplayTitle(languages: SongLanguages,
+internal fun MediaItem.withDisplayTitle(languages: SongLanguages,
     original: String = mediaMetadata.extras?.getString(ORIGINAL_QUEUE_TITLE) ?: mediaMetadata.title?.toString().orEmpty()): MediaItem {
     val visible = languages.title(mediaId, original)
     if (mediaMetadata.title == visible && mediaMetadata.extras?.getString(ORIGINAL_QUEUE_TITLE) == original) return this

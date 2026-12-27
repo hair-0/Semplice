@@ -136,7 +136,13 @@ internal fun SettingsScene(
         return
     }
     if (page == SettingsPage.BACKUP || page == SettingsPage.STORAGE) { BackupAndStorage(model, bottom, page == SettingsPage.BACKUP); return }
-    if (page == SettingsPage.PLUGINS) { PluginManager(model, settings, bottom); return }
+    if (page == SettingsPage.PLUGINS) {
+        PluginManager(model, settings, bottom) {
+            onOpen(SettingsPage.UPDATE)
+            model.updates.check()
+        }
+        return
+    }
     if (page == SettingsPage.AI) {
         if (DiscoverModule.AI in installedExtensions) extensionPanels.AiSettingsScene(model, bottom)
         else EmptyScene(Glyph.Puzzle, stringResource(R.string.zeta_local))
@@ -208,10 +214,13 @@ internal fun SettingsScene(
                 } }
                 SwitchRow(stringResource(R.string.record_history), null, settings.recordHistory, true,
                     "setting-record-history", model::setRecordHistory)
+                ListeningPrivacy(ctx.sempliceGraph.insights, settings.recordHistory &&
+                    DiscoverModule.STATS !in settings.disabledModules)
                 SwitchRow(stringResource(R.string.row_long_press), stringResource(R.string.row_long_press_hint),
                     settings.longPress, true, "setting-long-press", model::setLongPress)
                 SwitchRow(stringResource(R.string.write_file_tags), stringResource(R.string.write_file_tags_hint),
                     settings.writeFileTags, true, "setting-write-file-tags", model::setWriteFileTags)
+                OriginalBackupFolder(allowDisconnect = true)
                 }
             }
             SettingsPage.THEME -> {

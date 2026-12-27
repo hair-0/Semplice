@@ -8,7 +8,7 @@ import java.time.ZoneId
 import java.util.UUID
 
 /** Elapsed time advances only between two observations of an audible interval. */
-internal class ListeningMeter(private val save: (ListeningDay) -> Unit) {
+internal class ListeningMeter(private val save: (ListeningDay, Long, Long, ZoneId) -> Unit) {
     private var round = UUID.randomUUID().toString()
     private var row: ListeningDay? = null
     private var heard = 0L
@@ -36,7 +36,7 @@ internal class ListeningMeter(private val save: (ListeningDay) -> Unit) {
                 current = base.copy(day = date.toEpochDay(), elapsed = (if (sameDay) base.elapsed else 0L) + elapsed,
                     plays = (if (sameDay) base.plays else 0) + if (newlyPlayed) 1 else 0)
                 if (newlyPlayed) qualified = true
-                save(current)
+                save(current, cursor, until, zone)
                 cursor = until
             }
             row = current

@@ -69,6 +69,136 @@ class PackageStoreTest {
         return assets
     }
 
+    @Test fun eachPackageGetsItsOwnReviewAndLimitsAreEnforced() = runBlocking {
+        val store = PackageStore(temporary.newFolder(), key)
+        val one = store.preview(packageZip(signed = true))
+        val two = store.preview(standalone(template.copy(id = "other")))
+        val inspected = inspectPackages(4) {
+            when (it) {
+                0, 2 -> one
+                1 -> throw IllegalArgumentException("signature")
+                else -> two
+            }
+        }
+        assertEquals(listOf(null, "signature", "duplicate", null), inspected.map { it.issue })
+        assertSame(two, inspected[3].preview)
+        assertTrue(store.installed.value.isEmpty())
+        fails { inspectPackages(MAX_IMPORT_FILES + 1) { one } }
+        val buffer = ByteArray(MAX_PACKAGE_BYTES)
+        val limited = inspectPackages(3) { PackagePreview(one.manifest, true, it.toString(), buffer) }
+        assertEquals("memory", limited.last().issue)
+        assertNull(limited.last().preview)
+        store.install(one, setOf("player"))
+        assertEquals("installed", inspected.first().problem(store.installed.value.single()))
+    }
+
+    @Test fun reviewRejectsStaleGrantsEvenIfTheSamePackageIsStillInstalled() = runBlocking {
+        val store = PackageStore(temporary.newFolder(), key)
+        val one = store.preview(packageZip(signed = true))
+        store.install(one, setOf("player"))
+        val current = store.installed.value.single()
+        val two = store.preview(packageZip(template.copy(version = "1.1.0"), signed = true))
+        assertEquals(setOf("player"), inheritedGrants(current, two))
+        fails { store.installReviewed(two, setOf("player"), current) {
+            store.permissions(template.id, emptySet(), one.digest)
+        } }
+        assertEquals(one.digest, store.installed.value.single().digest)
+        assertTrue(store.granted(template.id).isEmpty())
+        fails { store.installReviewed(two, setOf("player"), current) {} }
+        store.remove(template.id, clearData = true)
+        fails { store.installReviewed(two, setOf("player"), current) {} }
+        assertTrue(store.installed.value.isEmpty())
+    }
+
+    @Test fun browserShortcutFollowsRevisionsButDoesNotGrantScriptAccess() = runBlocking {
+        val location = temporary.newFolder()
+        val store = PackageStore(location, key)
+        val one = store.preview(packageZip(signed = true))
+        store.install(one, emptySet())
+        store.pin(template.id, true)
+        fails { store.setReleasePage(template.id, "stale", "https://example.org/releases") }
+        store.setReleasePage(template.id, one.digest, "https://github.com/author/project.git")
+        val two = store.preview(packageZip(template.copy(version = "1.0.1"), signed = true))
+        store.install(two, emptySet())
+        assertEquals("https://github.com/author/project/releases", store.installed.value.single().releasePage)
+        assertTrue(store.granted(template.id).isEmpty())
+        store.rollback(template.id)
+        val restored = PackageStore(location, key).apply { awaitReady() }
+        val entry = restored.installed.value.single()
+        assertTrue(entry.matchesPlugin("EXAMPLE"))
+        assertTrue(entry.pinned)
+        assertTrue(entry.inGroup(PluginGroup.EXTERNAL))
+        assertEquals("https://github.com/author/project/releases", entry.releasePage)
+        restored.setReleasePage(template.id, entry.digest, "")
+        assertNull(restored.installed.value.single().releasePage)
+        restored.setReleasePage(template.id, entry.digest, "https://example.org/releases")
+        restored.remove(template.id, clearData = false)
+        restored.install(one, emptySet())
+        assertNull(restored.installed.value.single().releasePage)
+        assertFalse(restored.installed.value.single().pinned)
+    }
+
+    @Test fun rollbackCannotRestoreNetworkForRemovedWebsites() = runBlocking {
+        val store = PackageStore(temporary.newFolder(), key)
+        val permission = setOf("network")
+        val spec = template.copy(permissions = permission.toList(), domains = listOf("example.com", "example.org"))
+        store.install(store.preview(packageZip(spec, signed = true)), permission)
+        val next = spec.copy(version = "1.2.0", domains = listOf("example.org"))
+        store.install(store.preview(packageZip(next, signed = true)), permission)
+        store.rollback(template.id)
+        assertTrue(store.granted(template.id).isEmpty())
+    }
+
+    @Test fun portablePreferencesDoNotLeakPromptsJobsGrantsOrUrlsAndNeverReinstall() = runBlocking {
+        val store = PackageStore(temporary.newFolder(), PLUGIN_PUBLIC_KEY, bundledAssets = {
+            File("src/main/assets").resolve(it).inputStream()
+        })
+        store.awaitReady()
+        val id = "ai-library"
+        store.permissions(id, setOf("storage"))
+        store.writeValue(id, "prompt.metadata", "\"secret\"")
+        store.writeValue(id, "mode", "\"cover\"")
+        store.writeValue(id, "job", "{\"private\":\"url\"}")
+        store.pin(id,true)
+        val preferences = store.exportPreferences()
+        val portable = preferences.single { it.id == id }
+        assertEquals(mapOf("mode" to "\"cover\""), portable.preferences)
+        assertTrue(portable.pinned)
+        assertFalse(Json.encodeToString(preferences).contains("secret"))
+        store.writeValue(id, "mode", "\"search\"")
+        store.pin(id, false)
+        store.permissions(id, emptySet())
+        store.enable(id, false)
+        store.restorePreferences(listOf(portable.copy(digest = "f".repeat(64))))
+        assertFalse(store.installed.value.single { it.manifest.id == id }.pinned)
+        store.restorePreferences(preferences)
+        val after = store.installed.value.single { it.manifest.id == id }
+        assertTrue(after.pinned)
+        assertFalse(after.enabled)
+        assertTrue(after.permissions.isEmpty())
+        store.enable(id, true)
+        store.permissions(id, setOf("storage"))
+        assertEquals("\"cover\"", store.readValue(id,"mode"))
+        assertEquals("\"secret\"", store.readValue(id,"prompt.metadata"))
+        fails { store.restorePreferences(listOf(portable.copy(preferences = mapOf("mode" to "\"invalid\"")))) }
+        fails { store.restorePreferences(listOf(portable.copy(preferences = mapOf("job" to "{}")))) }
+        fails { store.restorePreferences(listOf(portable, portable)) }
+        store.remove(id,true)
+        store.restorePreferences(preferences)
+        assertTrue(store.installed.value.none { it.manifest.id == id })
+    }
+
+    @Test fun portableListsUseOnlySupportedUniqueTaskNames() {
+        val recipe = mapOf("recipe" to """["cover","metadata"]""")
+        assertEquals(recipe, portableValues("batch-workspace",recipe))
+        for (bad in listOf("""["cover","cover"]""","""[1]""","{}","not-json","""["https://example.org"]""")) {
+            assertTrue(portableValues("batch-workspace", mapOf("recipe" to bad)).isEmpty())
+        }
+        assertTrue(portableValues("other",recipe).isEmpty())
+        assertTrue(portableValues("listening-statistics",mapOf("covers" to "\"false\"")).isEmpty())
+        assertEquals(mapOf("covers" to "false"), portableValues("listening-statistics", mapOf("covers" to "false")))
+    }
+
     @Test fun publishedDefaultsRequireReviewAndRespectRemovalAcrossRestarts() = runBlocking {
         val location = temporary.newFolder()
         val assets = File("src/main/assets")
@@ -79,9 +209,9 @@ class PackageStoreTest {
         }).apply { awaitReady() }
         val store = launchStore()
         val plugins = store.installed.value.associateBy { it.manifest.id }
-        assertEquals(setOf("ai-library", "batch-workspace", "ai-statistics", "listening-statistics"), plugins.keys)
+        assertEquals(setOf("ai-library", "batch-workspace", "ai-statistics", "listening-statistics", "library-health"), plugins.keys)
         for ((id, plugin) in plugins) {
-            assertEquals("1.0.1", plugin.manifest.version)
+            assertEquals(if (id == "library-health") "1.0.0" else "1.0.2", plugin.manifest.version)
             assertTrue(plugin.signed && plugin.enabled && plugin.pendingReview)
             assertTrue(plugin.permissions.isEmpty())
             assertFalse(plugin.availableToBatch)
@@ -126,7 +256,7 @@ class PackageStoreTest {
         val empty = launchStore()
         assertTrue(empty.installed.value.isEmpty())
         assertTrue(reads.isEmpty())
-        val reimport = empty.preview(assets.resolve("plugins/ai-library-1.0.1.zip").readBytes())
+        val reimport = empty.preview(assets.resolve("plugins/ai-library-1.0.2.zip").readBytes())
         empty.install(reimport, setOf("storage"))
         assertEquals("metadata", empty.readValue(id, "mode"))
         assertEquals(id, launchStore().installed.value.single().manifest.id)
@@ -367,6 +497,12 @@ class PackageStoreTest {
         fails { store.preview(packageZip(extra = (1..127).associate { "$it.txt" to byteArrayOf() })) }
         fails { store.preview(packageZip().dropLast(22).toByteArray()) }
         fails { ByteArrayInputStream(byteArrayOf(1, 2, 3)).bounded(2) }
+        val stalled = object : java.io.InputStream() {
+            override fun read(): Int = -1
+            override fun read(b: ByteArray, off: Int, len: Int): Int = 0
+        }
+        assertThrows(java.io.IOException::class.java) { stalled.bounded(16) }
+        Unit
     }
 
     @Test fun dependenciesAreCheckedAtEveryUse() = runBlocking {

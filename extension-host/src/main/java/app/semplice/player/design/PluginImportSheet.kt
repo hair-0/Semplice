@@ -23,6 +23,10 @@ import app.semplice.player.MainViewModel
 import app.semplice.player.script.*
 
 private fun Labels.importIssue(code: String) = when (code) {
+    "limit" -> invoke("一次最多选择 12 个插件，请分批导入。","Choose up to 12 plugins at once.")
+    "memory" -> invoke("本批预览达到 16 MiB，请单独导入此文件。","Batch preview reached 16 MiB. Import this file separately.")
+    "duplicate" -> invoke("本批次已有这个文件。","Already in this selection.")
+    "count" -> invoke("最多可安装 128 个插件。请先移除不再使用的插件。","Remove an unused plugin to stay within the 128 plugin limit.")
     "uri" -> invoke("无法读取文件，请将 ZIP 保存到手机后重新选择。", "Cannot read this file. Save it on your phone and select it again.")
     "https" -> invoke("请使用 HTTPS 链接，不要粘贴账号、密码或访问令牌。","Use an HTTPS link without credentials or tokens.")
     "github", "webpage" -> invoke("这是网页。请在浏览器登录后下载单个插件 ZIP，再用 Semplice 打开或分享。","Open the page in a browser, sign in and download one plugin ZIP. Open or share it with Semplice.")
@@ -58,8 +62,8 @@ private fun ImportChoice(icon: Glyph, title: String, detail: String, tag: String
 internal fun PluginImportSheet(model: MainViewModel, open: (String) -> Unit, manage: () -> Unit) {
     val controller = model.pluginImport
     val state by controller.state.collectAsStateWithLifecycle()
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) controller.open(uri)
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { files ->
+        if (files.isNotEmpty()) controller.openMany(files)
     }
     val s = state ?: return
     val t = labels()
@@ -72,13 +76,12 @@ internal fun PluginImportSheet(model: MainViewModel, open: (String) -> Unit, man
         val types = if (all) arrayOf("*/*") else (PLUGIN_FILE_TYPES + setOf("text/plain", "application/octet-stream")).toTypedArray()
         runCatching { picker.launch(types) }.onFailure { controller.fail("picker") }
     }
-    fun back() {
-        if (s.busy || s.step in setOf(ImportStep.CHOOSE, ImportStep.COMPLETE)) controller.close() else controller.show()
-    }
+    fun back() = controller.back()
     val title = when (s.step) {
         ImportStep.CHOOSE -> t("添加插件", "Add a plugin")
         ImportStep.LINK -> t("从链接安装", "Install from a link")
         ImportStep.RESTORE -> t("恢复内置插件", "Restore built-in plugins")
+        ImportStep.BATCH -> t("检查所选插件", "Review selected plugins")
         ImportStep.HELP -> t("如何安装插件", "How to install")
         ImportStep.REVIEW -> if (old == null) t("确认安装", "Review installation") else t("确认更新", "Review update")
         ImportStep.COMPLETE -> if (s.duplicate) t("已安装此版本", "Already installed") else t("安装完成", "Installed")
@@ -92,7 +95,7 @@ internal fun PluginImportSheet(model: MainViewModel, open: (String) -> Unit, man
                 color = MaterialTheme.colors.surface, elevation = 10.dp) {
                 Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        if (s.step !in setOf(ImportStep.CHOOSE, ImportStep.COMPLETE))
+                        if (s.step !in setOf(ImportStep.CHOOSE, ImportStep.COMPLETE, ImportStep.BATCH))
                             GlyphButton(Glyph.Back, t("返回","Back"), ::back, enabled = !saving)
                         ScriptText(title, Modifier.weight(1f), style = MaterialTheme.typography.h6)
                         GlyphButton(Glyph.Close, t("关闭","Close"), controller::close, Modifier.testTag("import-close"), enabled = !saving)
@@ -108,8 +111,8 @@ internal fun PluginImportSheet(model: MainViewModel, open: (String) -> Unit, man
                                 modifier = Modifier.testTag("import-issue")) }
                             when (s.step) {
                                 ImportStep.CHOOSE -> {
-                                    ImportChoice(Glyph.Folder, t("从手机安装","Choose a file"),
-                                        t("选择下载好的 ZIP 或 JS，无需解压","Choose the original ZIP or JS file"), "import-file") { choose(false) }
+                                    ImportChoice(Glyph.Folder, t("从手机安装","Choose files"),
+                                        t("可多选 ZIP 或 JS，最多 12 个，无需解压","Choose up to 12 ZIP or JS files. Keep ZIPs intact."), "import-file") { choose(false) }
                                     ImportChoice(Glyph.External, t("从链接安装","Install from a link"),
                                         t("粘贴 HTTPS 直链或 GitHub 仓库地址","HTTPS download or GitHub repository"), "import-link") { controller.show(ImportStep.LINK) }
                                     ImportChoice(Glyph.Restore, t("恢复内置插件","Restore built-ins"),
@@ -118,6 +121,7 @@ internal fun PluginImportSheet(model: MainViewModel, open: (String) -> Unit, man
                                         t("私有仓库、文件格式和签名","Private repositories, file types and signatures"), "import-help") { controller.show(ImportStep.HELP) }
                                     SmallAction({ choose(true) }) { ScriptText(t("找不到文件？显示所有文件","Missing a file? Show all files")) }
                                 }
+                                ImportStep.BATCH -> BatchImportList(s.queue, installed, controller::inspect)
                                 ImportStep.HELP -> {
                                     ScriptText(t("1. 在手机浏览器打开插件发布页。私有仓库需要先登录有权限的 GitHub 账号。","1. Open the release in your browser. Sign in to an authorized GitHub account for private repositories."))
                                     ScriptText(t("2. 点开 Assets，下载所需插件的 ZIP。跳过 Source code，保留 ZIP 原样。","2. Under Assets, download the individual ZIP. Skip Source code. Keep the ZIP intact."))
@@ -157,6 +161,7 @@ internal fun PluginImportSheet(model: MainViewModel, open: (String) -> Unit, man
                                             "ai-library" -> t("AI 曲库工具","AI library")
                                             "batch-workspace" -> t("批量操作台","Batch workspace")
                                             "ai-statistics" -> t("AI 统计","AI statistics")
+                                            "library-health" -> t("曲库健康检查","Library health")
                                             else -> t("听歌统计","Listening statistics")
                                         }
                                         ImportChoice(Glyph.Restore, name, "v" + BUNDLED_RELEASES.getValue(id).version, "restore-$id") {
@@ -183,6 +188,10 @@ internal fun PluginImportSheet(model: MainViewModel, open: (String) -> Unit, man
                                 }
                             }
                         }
+                        if (s.step == ImportStep.BATCH)
+                            PillAction(controller::close, Modifier.fillMaxWidth().testTag("import-done"), primary = true) {
+                                ScriptText(t("完成，跳过其余插件","Done and skip the rest"))
+                            }
                         if (s.step == ImportStep.REVIEW)
                             PillAction(controller::confirm, Modifier.fillMaxWidth().testTag("plugin-confirm"), primary = true) {
                                 ScriptText(if (old == null) t("确认安装","Install") else t("确认更新","Update"))
@@ -197,6 +206,44 @@ internal fun PluginImportSheet(model: MainViewModel, open: (String) -> Unit, man
                     }
                 }
             }
+        }
+    }
+}
+@Composable
+private fun BatchImportList(queue: List<ImportItem>, installed: List<InstalledPlugin>, review: (Int) -> Unit) {
+    val t = labels()
+    val current = installed.associateBy { it.manifest.id }
+    val done = queue.count { it.installed }
+    ScriptText(t("共 ${queue.size} 个文件，已安装 $done 个。点选需要的插件，逐个确认权限。",
+        "${queue.size} files, $done installed. Select each plugin to review its access."))
+    for (item in queue) {
+        val m = item.manifest
+        val old = m?.let { current[it.id] }
+        val problem = item.problem(old)
+        val available = !item.installed && problem == null && item.preview != null
+        val version = if (old != null && !item.installed && problem != "installed")
+            "${old.manifest.version} → ${m.version}" else m?.version.orEmpty()
+        val message = when {
+            item.installed -> t("安装完成","Installed")
+            problem == "installed" -> t("已是此版本","Already installed")
+            problem != null -> t.importIssue(problem)
+            old != null -> t("核对更新","Review update")
+            else -> t("核对安装","Review installation")
+        }
+        Column(Modifier.fillMaxWidth().testTag("import-item-${item.number}")
+            .then(if (available) Modifier.clickable { review(item.number) } else Modifier)
+            .padding(vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ScriptText("${item.number}. " + (m?.let { t.title(it) } ?: t("无法读取的文件","Unreadable file")),
+                    Modifier.weight(1f), style = MaterialTheme.typography.subtitle1)
+                if (available) GlyphIcon(Glyph.Forward, size = 16.dp)
+            }
+            if (m != null) ScriptText("${m.id}  ·  $version", style = MaterialTheme.typography.caption)
+            ScriptText(message, color = when {
+                available -> MaterialTheme.colors.primary
+                problem in setOf(null, "installed", "duplicate") -> supportingColor()
+                else -> MaterialTheme.colors.error
+            }, style = MaterialTheme.typography.body2)
         }
     }
 }

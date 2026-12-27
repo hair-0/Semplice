@@ -113,7 +113,7 @@ internal fun CropDialog(model: app.semplice.player.ExtensionHost, target: app.se
     var failed by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     val defaults = LocalStyleSettings.current
-    var toFile by rememberSaveable { mutableStateOf(target.uri != null && defaults.writeFileTags) }
+    var toFile by rememberSaveable { mutableStateOf(false) }
     var circle by rememberSaveable { mutableStateOf(defaults.visual.roundCover || target.id.startsWith("artist-cover:")) }
     val saver = remember { androidx.compose.runtime.saveable.Saver<CropFrame, String>(
         save = { Json.encodeToString(it) }, restore = { Json.decodeFromString<CropFrame>(it) }) }
@@ -166,6 +166,7 @@ internal fun CropDialog(model: app.semplice.player.ExtensionHost, target: app.se
                         }
                     }
                     if (target.uri != null) CoverDestination(toFile) { if (!saving) toFile = it }
+                    if (toFile) OriginalBackupFolder(!saving)
                     if (saving) LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
             }
@@ -198,6 +199,6 @@ internal fun CropDialog(model: app.semplice.player.ExtensionHost, target: app.se
                     finally { saving = false }
                 }
             }
-        }, enabled = bitmap != null && !saving) { ScriptText(stringResource(R.string.save)) } },
+        }, enabled = bitmap != null && !saving) { ScriptText(stringResource(if (toFile) R.string.original_backup_confirm else R.string.save)) } },
         dismissButton = { SmallAction(close, enabled = !saving) { ScriptText(stringResource(R.string.cancel)) } })
 }

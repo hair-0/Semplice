@@ -30,15 +30,18 @@ import app.semplice.player.sources.MusicSource
         AiUsage::class, AiHistory::class, ChangePart::class, RestoreMarker::class,
         app.semplice.player.library.TrackLanguages::class,
         InfoEntity::class, InfoLink::class, InfoScan::class, InfoCache::class,
+        HealthRow::class, ScanState::class, LibraryTaskRecord::class, TaskStep::class, SmartRule::class,
+        QueueSet::class, QueueMember::class, ListeningHour::class,
         Track::class, Favorite::class, Playlist::class, PlaylistEntry::class, ResumeRow::class,
         MusicSource::class, CatalogTrack::class, DownloadTask::class, MusicFolder::class, FolderAudio::class,
         MetadataOverride::class, StarredPlaylist::class, HistoryEntry::class,
         ScanExclusion::class, ListRank::class, ListMode::class, OnlineFavorite::class, SearchRecord::class,
         PublishedDownload::class, RecordingDetails::class, WorkflowBatch::class, WorkflowItem::class, WorkflowPart::class, app.semplice.player.library.HiddenSong::class, ListeningDay::class,
     ],
-    version = 10,
+    version = 11,
 )
 abstract class SempliceDatabase : RoomDatabase() {
+    internal abstract fun features(): FeatureDao
     internal abstract fun aiRecords(): AiRecords
     internal abstract fun info(): InfoDao
     internal abstract fun listening(): ListeningDao

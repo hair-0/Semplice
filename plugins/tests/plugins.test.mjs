@@ -11,7 +11,7 @@ const ids=readdirSync(new URL("../extensions/",import.meta.url));
 const rows=[{...track,plays:3,durationMs:60000,date:"2026-02-03"}];
 
 test("Each plugin registers independently without the player or network at startup",async()=>{
-  assert.deepEqual(ids.slice().sort(),[ai,"ai-statistics",batch,"listening-statistics"]);
+  assert.deepEqual(ids.slice().sort(),[ai,"ai-statistics",batch,"library-health","listening-statistics"]);
   for (const id of ids) {
     const manifest=JSON.parse(readFileSync(new URL("../extensions/"+id+"/manifest.json",import.meta.url)));
     assert.equal(manifest.id,id);
@@ -362,4 +362,193 @@ test("A malformed release does not hide usable entries from the same source",asy
   assert.equal(invalid.trackNumber,undefined);
   assert.equal(invalid.artwork,undefined);
   assert.equal(result.rows.find(r=>r.data.item.recording===recording).data.item.album,"Edition");
+});
+test("Health checks are read-only and paginate without exposing file paths",async()=>{
+  const calls=[];
+  const {plugin}=load("library-health",{library:{health:async request=>{
+    calls.push(request);
+    return {status:"done",total:101,done:101,counts:{same:2,cover:63},
+      items:[{...track,available:true,size:50000,quality:"256 kbps"}],more:true};
+  }}});
+  const page=await plugin.home({features:{health:true}});
+  assert.equal(page.rows.length,2);
+  const same=await plugin.show(page.rows.find(r=>r.data.category==="same"));
+  assert.equal(same.rows[0].selectable,undefined);
+  const missing=await plugin.show(page.rows.find(r=>r.data.category==="cover"));
+  assert.equal(missing.rows[0].selectable,track.id);
+  assert.equal(missing.actions.at(-1).data.offset,50);
+  assert.equal(calls.length,3);
+});
+test("Assistant filters before limiting and resumes a host scan past empty pages",async()=>{
+  const seen=[];
+  const {plugin}=load(ai,{library:{filterMissing:async ({offset,limit})=>{
+    seen.push([offset,limit]);return {offset:offset+100,total:200,items:offset?[track]:[]};
+  }},ai:{generate:async()=>JSON.stringify({query:"",missing:"lyrics",limit:1})}});
+  const result=await plugin.plan({fields:{request:"missing"},features:{filterMissing:true}});
+  assert.equal(result.rows[0].title,track.title);
+  assert.deepEqual(seen,[[0,1],[100,1]]);
+});
+test("Uncertain edition starts unchecked, but manual field selection remains available",async()=>{
+  const {plugin}=load(ai,{library});
+  const page=await plugin.compare({data:{track,task:"metadata",item:{title:"Waves (Live)",artist:"Different",durationMs:200000}}});
+  assert.match(page.message,/艺人不同/);
+  assert.match(page.message,/录音版本不同/);
+  assert.equal(page.actions.length,0);
+  const checked=await plugin.compare(page.rows[0]);
+  assert.equal(checked.actions[0].data.title,"Waves (Live)");
+  assert.equal(checked.actions[0].data.artist,undefined);
+});
+test("Progressive search publishes early results and retries only the failed source",async()=>{
+  const pages=[], requests=[];
+  const replies=[{index:0,result:json({results:editions})},{index:2,result:{status:429}},
+    {index:1,result:json({recordings:[]})},{index:0,result:json({data:[]})}];
+  const {plugin}=load(ai,{library,network:{catalogNext:async a=>{if(a.urls)requests.push(a.urls);return replies.shift();},
+    preview:async p=>pages.push(p)}});
+  const features={progressive:true,catalog:true};
+  const page=await plugin.catalog({features,data:{track,task:"metadata"}});
+  assert.equal(pages[0].rows.length,2);
+  const next=await plugin.catalog({...page.actions.find(a=>a.data.source==="Deezer"),features});
+  assert.equal(requests[0].length,3);assert.equal(requests[1].length,1);
+  assert.match(requests[1][0],/^https:\/\/api.deezer.com/);
+  assert.equal(next.rows.length,2);
+  const merge=plugin.merge(next.actions.find(a=>a.method==="merge"));
+  assert.equal(merge.actions.length,0);
+  const selected=plugin.merge(merge.rows.find(r=>r.title.includes("年份")));
+  assert.equal(selected.actions[0].data.year,2016);
+  assert.equal(selected.actions[0].data.artwork,undefined);
+});
+function batchJournal() {
+  const records=new Map(),steps=new Map(),writes=[],calls=[];
+  let result={title:"Revised"};
+  const task=async({op,job,id,ordinal,state,title})=>{
+    if(op==="create") {
+      const batch="batch"+records.size;
+      records.set(batch,{job:structuredClone(job),state:"waiting",title});
+      return batch;
+    }
+    if(op==="list") return Array.from(records,([id,r])=>({id,state:r.state,title:r.title,
+      done:r.job.ok+r.job.skipped,total:r.job.ids.length*r.job.tasks.length,updated:0}));
+    const record=records.get(id),key=id+":"+ordinal;
+    if(op==="load")return record && {...structuredClone(record.job),batch:id};
+    if(op==="save") {record.job=structuredClone(job);record.state=state;return true;}
+    if(op==="status") return steps.get(key)||"";
+    if(op==="skip" || op==="fail") {steps.set(key,op==="skip"?"skipped":"failed");return true;}
+    if(op==="delete") return records.delete(id);
+    if(op==="undo") return {count:1,conflicts:2,missing:3};
+    throw Error("Unexpected "+op);
+  };
+  const services={library:{...library,propose:async input=>{
+    writes.push(input);
+    steps.set(input.batch+":"+input.ordinal,"done");
+  }},events:{plugins:async()=>[batch,ai],progress:async()=>{},task,call:async input=>{calls.push(input);return result;}}};
+  const {plugin,values}=load(batch,services);
+  const call=(method,data)=>plugin[method]({features:{tasks:true},data});
+  const start=()=>call("start",{ids:["1","2"],tasks:["metadata"],manual:true});
+  return {call,start,values,records,steps,writes,calls,setResult:r=>{result=r;}};
+}
+
+test("Batch resume reconciles a committed write without repeating the provider or write",async()=>{
+  const {call,start,records,steps,writes,calls}=batchJournal();
+  const stale=(await start()).actions[0];
+  steps.set("batch0:0","done");
+  const next=await call("review");
+  assert.equal(next.actions[0].data.id,"2");
+  await assert.rejects(call("run",stale.data),/TASK_CHANGED/);
+  await call("run",next.actions[0].data);
+  assert.equal(calls.length,1);
+  assert.equal(writes.length,1);
+  assert.equal(writes[0].ordinal,1);
+  assert.equal(writes[0].writeBack,false);
+  assert.equal(records.get("batch0").state,"done");
+  assert.equal(records.get("batch0").job.ok,2);
+});
+
+test("Uncertain writes require checking and cannot silently run twice",async()=>{
+  const {call,start,steps,calls,records,values}=batchJournal();
+  const first=await start();
+  steps.set("batch0:0","writing");
+  const pending=await call("run",first.actions[0].data);
+  assert.match(pending.message,/中断/);
+  assert.equal(calls.length,0);
+  assert.equal(pending.actions.some(x=>x.method==="run"),false);
+  await call("skip",pending.actions[0].data);
+  await call("pause",{batch:"batch0"});
+  assert.equal(records.get("batch0").state,"paused");
+  assert.equal(values.get("job"),null);
+  const next=await call("resume",{id:"batch0"});
+  assert.equal(next.actions[0].data.id,"2");
+  assert.equal(steps.get("batch0:0"),"skipped");
+});
+
+test("Batch keeps low confidence matches for explicit review and reports incomplete undo",async()=>{
+  const {call,start,records,writes,setResult,calls}=batchJournal();
+  const first=await start();
+  setResult({error:"version",review:{title:"Other",artist:"Other artist",writeBack:true}});
+  const page=await call("run",first.actions[0].data);
+  assert.equal(records.get("batch0").state,"failed");
+  assert.equal(writes.length,0);
+  await call("run",page.actions.find(x=>x.data.candidate).data);
+  assert.equal(writes[0].title,"Other");
+  assert.equal(writes[0].writeBack,false);
+  assert.equal(calls.length,1);
+  assert.match((await call("undo",{id:"batch0"})).message,/已撤销 1 · 冲突 2 · 无记录 3/);
+});
+test("Calendar reports keep the selected period, expose drilldown and never share raw tracks",async()=>{
+  const args=[];
+  const item={label:"2024-02-29",id:"local",plays:3,durationMs:5000,calls:5,tokens:32,cost:1.5,unknown:0,failures:1};
+  const report={from:"2024-02-29",to:"2024-02-29",today:"2024-03-01",total:item,tracks:1,hourly:true,activeDays:1,streak:1,
+    previous:{total:{...item,plays:1}},yearAgo:{total:{...item,plays:0}},hours:Array(24).fill(0),issues:[{name:"NETWORK",count:1}],
+    rows:[item],shares:[item],timeline:[item],calendar:[item],spent:9,budget:10};
+  const services={statistics:{summary:async a=>{args.push(a);return report;}}};
+  for (const id of ["listening-statistics","ai-statistics"]) {
+    const {plugin}=load(id,services);
+    const page=await plugin.home({features:{reports:true,statsSummary:true,reportPlaylist:true},
+      data:{period:"custom",from:report.from,to:report.to,by:"plays"}});
+    assert.equal(args.at(-1).from,report.from);
+    assert.equal(page.toolbar.find(x=>x.method==="pickPeriod").selected,true);
+    assert.equal(page.toolbar.find(x=>x.group==="metric").data.period,"custom");
+    assert.equal(page.charts[0].drill,true);
+    assert.ok(page.toolbar.some(x=>x.method==="shareReport" && !x.data));
+    if(id==="listening-statistics") {
+      assert.equal(page.charts.length,4);
+      assert.equal(page.metrics[3].value,"+200.0%");
+      assert.equal(page.metrics[4].value,"–");
+      assert.ok(page.actions.some(x=>x.method==="playlist"));
+    } else {
+      assert.match(page.message,/90%/);
+      assert.ok(page.rows.some(x=>x.title.includes("网络")));
+    }
+  }
+});
+
+test("Rate form preserves other models, distinguishes unknown from zero and validates before save",async()=>{
+  let saved;
+  const prices={"A / old":{input:2},"B / current":{input:3,output:4}};
+  const {plugin}=load("ai-statistics",{statistics:{configure:async input=>{
+    if ("prices" in input) saved=input;
+    return {prices:JSON.stringify(prices),budget:10,models:["B / current"]};
+  },ai:async()=>[]}});
+  const page=await plugin.settings({});
+  assert.equal(page.fields.find(x=>x.key==="input").value,"3");
+  const fields={model:"B / current",budget:50,input:"0",output:"",audioMinute:".05"};
+  await plugin.save({fields});
+  assert.deepEqual(JSON.parse(saved.prices),{"A / old":{input:2},"B / current":{input:0,audioMinute:.05}});
+  await assert.rejects(plugin.save({fields:{...fields,input:-1}}),/INVALID/);
+  await assert.rejects(plugin.save({fields:{...fields,audioMinute:"NaN"}}),/INVALID/);
+  await assert.rejects(plugin.save({fields:{budget:1,prices:'{"me":{"unexpected":0}}'}}),/INVALID/);
+});
+test("Tied candidates retain source order across slow and fast responses",async()=>{
+  const responses=[
+    json({results:[{trackId:12,trackName:"Waves",artistName:"Ada",collectionName:"First"}]}),
+    json({recordings:[]}),
+    json({data:[{id:77,title:"Waves",artist:{name:"Ada"},album:{title:"Second"}}]})
+  ];
+  for (const order of [[2,0,1],[0,1,2],[1,2,0]]) {
+    const {plugin}=load(ai,{library,network:{catalogNext:async()=>{
+      const index=order.shift();
+      return {index,result:responses[index]};
+    },preview:async()=>{}}});
+    const page=await plugin.catalog({features:{catalog:true,progressive:true},data:{track,task:"metadata"}});
+    assert.deepEqual(Array.from(page.rows,r=>r.data.item.source),["Apple Music","Deezer"]);
+  }
 });

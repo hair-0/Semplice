@@ -15,7 +15,6 @@
     <string name="gravity_gain">液体积聚强度</string>
     <string name="glass_rebound">回弹强度</string>
     <string name="glass_dispersion">色散光晕</string>
-    <string name="efficient_glass">低功耗玻璃</string>
     <string name="contrast_controls">壁纸与按钮对比度</string>
     <string name="contrast_auto">自动增强</string>
     <string name="contrast_backed">统一衬底</string>

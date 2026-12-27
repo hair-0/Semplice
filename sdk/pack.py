@@ -14,7 +14,7 @@ import zipfile
 
 OFFICIAL_KEY = Path(__file__).with_name("official-plugin.pem")
 OFFICIAL = {"bilibili", "youtube", "online-lyrics", "music-database", "ai-library",
-            "batch-workspace", "listening-statistics", "ai-statistics"}
+            "batch-workspace", "listening-statistics", "ai-statistics", "library-health"}
 GRANTS = {"network", "storage", "player", "library", "lyrics", "downloads", "ai", "statistics", "events"}
 SUFFIX = {"js", "json", "jpg", "jpeg", "png", "webp", "md", "txt"}
 HEADER = "// @semplice "

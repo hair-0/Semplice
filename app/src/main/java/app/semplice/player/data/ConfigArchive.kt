@@ -8,6 +8,8 @@ import app.semplice.player.ai.currentTaskSettings
 import app.semplice.player.playback.removeRetiredLyricIndex
 import app.semplice.player.playback.SongTextMode
 import app.semplice.player.sempliceGraph
+import app.semplice.player.script.PortablePluginSettings
+import app.semplice.player.script.validatePluginSettings
 import app.semplice.player.info.InfoBackup
 import app.semplice.player.info.MusicInfoRepository
 import app.semplice.player.ai.ProfileSettings
@@ -29,7 +31,7 @@ import java.util.zip.*
     val effects: EffectSettings? = null, val associations: InfoBackup? = null, val userPreferences: UserPreferences? = null)
 
 @Serializable private data class UserPreferences(val prompts: Map<String, String>, val songLanguage: SongTextMode?,
-    val accounting: app.semplice.player.ai.AiPreferences? = null) {
+    val accounting: app.semplice.player.ai.AiPreferences? = null, val plugins: List<PortablePluginSettings> = emptyList()) {
     fun currentTasks() = copy(prompts = prompts.currentTaskSettings(), accounting = accounting?.currentTasks())
 }
 
@@ -58,8 +60,11 @@ internal class ConfigArchive(private val context: Context, private val settings:
         digest.digest().toHexString()
     }
 
-    suspend fun export(uri: Uri) = operation.withLock { exportLocked(uri) }
-    internal suspend fun exportLocked(uri: Uri) = withContext(Dispatchers.IO) { images.exclusive {
+    suspend fun export(uri: Uri, plugins: Boolean = false) = operation.withLock {
+        val extras = if (plugins) context.sempliceGraph.scripts.store.exportPreferences() else emptyList()
+        exportLocked(uri, extras)
+    }
+    internal suspend fun exportLocked(uri: Uri, plugins: List<PortablePluginSettings> = emptyList()) = withContext(Dispatchers.IO) { images.exclusive {
         val data = settings.exportValues()
         val assets = settings.assetsFor(data).associateWith { digest(path(it)) }
         val locale = when (androidx.appcompat.app.AppCompatDelegate.getApplicationLocales()[0]?.language) {
@@ -67,8 +72,8 @@ internal class ConfigArchive(private val context: Context, private val settings:
             "zh" -> "zh-CN"
             else -> ""
         }
-        val manifest = Json.encodeToString(ConfigManifest(6, data, models.publicSettings(), assets, locale,
-            effects.snapshot(), info.backup(), UserPreferences(models.prompts.snapshot().values, context.sempliceGraph.languages.own(null), models.meter.options.value))).encodeToByteArray()
+        val manifest = Json.encodeToString(ConfigManifest(7, data, models.publicSettings(), assets, locale,
+            effects.snapshot(), info.backup(), UserPreferences(models.prompts.snapshot().values, context.sempliceGraph.languages.own(null), models.meter.options.value, plugins))).encodeToByteArray()
         val sizes = assets.keys.map { path(it).length() }
         require(assets.size < maxEntries && manifest.size <= maxManifestBytes &&
             sizes.all { it <= maxAssetBytes } && sizes.sum() + manifest.size <= maxUnpackedBytes)
@@ -82,12 +87,15 @@ internal class ConfigArchive(private val context: Context, private val settings:
                     path(name).inputStream().use { it.copyTo(zip) }; zip.closeEntry()
                 }
             }
-            context.contentResolver.openOutputStream(uri, "wt")!!.use { out -> temp.inputStream().use { it.copyTo(out) } }
+            require(temp.length() in 1..maxArchiveBytes)
+            requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { out ->
+                temp.inputStream().use { it.copyBoundedTo(out, maxArchiveBytes) }
+            }
         } finally { temp.delete() }
     } }
 
-    suspend fun restore(uri: Uri) = operation.withLock { restoreLocked(uri) }
-    internal suspend fun restoreLocked(uri: Uri) = withContext(Dispatchers.IO) { images.exclusive {
+    suspend fun restore(uri: Uri, plugins: Boolean = false) = operation.withLock { restoreLocked(uri, plugins) }
+    internal suspend fun restoreLocked(uri: Uri, plugins: Boolean = false) = withContext(Dispatchers.IO) { images.exclusive {
         val previousAssets = settings.assetsFor(settings.exportValues())
         val staging = Files.createTempDirectory(context.cacheDir.toPath(), "restore-").toFile()
         val installed = mutableListOf<File>()
@@ -119,10 +127,14 @@ internal class ConfigArchive(private val context: Context, private val settings:
                 }
             }
             val spec = Json.decodeFromString<ConfigManifest>(File(staging, "manifest.json").readText())
-            require(spec.version in 1..6 && settings.assetsFor(spec.settings) == spec.assets.keys)
+            require(spec.version in 1..7 && settings.assetsFor(spec.settings) == spec.assets.keys)
             require((spec.version >= 4) == (spec.associations != null))
             require((spec.version >= 5) == (spec.userPreferences != null))
-            val user = spec.userPreferences?.currentTasks()
+            val user = spec.userPreferences?.currentTasks()?.let {
+                require(spec.version >= 7 || it.plugins.isEmpty())
+                validatePluginSettings(it.plugins)
+                if (plugins) it else it.copy(plugins = emptyList())
+            }
             user?.let { require(validPrompts(it.prompts)); it.accounting?.validate() }
             spec.associations?.validate()
             spec.effects?.validate()
@@ -201,6 +213,7 @@ internal class ConfigArchive(private val context: Context, private val settings:
                 models.prompts.restore(prefs.prompts)
                 prefs.accounting?.let { settings -> models.meter.update { settings } }
                 context.sempliceGraph.languages.choose(null, prefs.songLanguage)
+                if (prefs.plugins.isNotEmpty()) context.sempliceGraph.scripts.store.restorePreferences(prefs.plugins)
             }
             settings.finishRestore()
         }

@@ -2,7 +2,7 @@
   "id": "ai-library",
   "name": "AI 曲库工具",
   "nameEn": "AI library",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "author": "hair-0",
   "description": "比对歌曲信息和封面，听写、校时、翻译歌词或创建歌单。",
   "descriptionEn": "Compare editions and covers, transcribe, align or translate lyrics and create playlists.",

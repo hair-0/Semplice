@@ -91,6 +91,7 @@ internal fun SempliceTheme(settings: AppSettings, normalSystemBars: Boolean, con
     val card = settings.visual.card(null, settings.corners.radius, 100)
     val radius = requireNotNull(card.radius).dp
     CompositionLocalProvider(LocalWallpaperMotion provides remember { WallpaperMotion() },
+        LocalRenderPolicy provides rememberRenderPolicy(settings.visual.glassQuality),
         LocalDecorativeAccent provides accent, LocalGlassEnabled provides (settings.material != app.semplice.player.data.SurfaceMaterial.SOLID),
         LocalStyleSettings provides settings, LocalNumberFont provides numbers,
         LocalWenKai provides wenKai,

@@ -19,7 +19,7 @@ ASSETS = Path(__file__).resolve().parents[1] / "app/src/main/assets/plugins"
 class BundledPluginTests(unittest.TestCase):
     def setUp(self):
         self.files = {PREFIX + path.name: path.read_bytes() for path in ASSETS.iterdir()}
-        self.plugin = PREFIX + "ai-library-1.0.1.zip"
+        self.plugin = PREFIX + "ai-library-1.0.2.zip"
 
     def check(self, duplicate=None):
         buf = BytesIO()
@@ -35,7 +35,7 @@ class BundledPluginTests(unittest.TestCase):
 
     def test_sources_match_approved_packages(self):
         sources = Path(__file__).resolve().parents[1] / "plugins/extensions"
-        approved = {"ai-library", "ai-statistics", "batch-workspace", "listening-statistics"}
+        approved = {"ai-library", "ai-statistics", "batch-workspace", "library-health", "listening-statistics"}
         self.assertEqual({p.name for p in sources.iterdir()}, approved)
         names = {"SHA256SUMS"}
         for name in approved:

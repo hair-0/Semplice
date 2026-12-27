@@ -37,6 +37,12 @@ internal class PlaybackEngine(
     private var options = context.listeningOptions(route)
     private var tags = emptyMap<String, String>()
     private var tagsJob: Job? = null
+    private data class PairKey(val current: String, val next: String, val uri: android.net.Uri,
+        val currentAlbum: String, val nextAlbum: String, val mode: GainMode, val checkAlbum: Boolean)
+    private data class Prepared(val key: PairKey, val gapless: Boolean, val tags: Map<String, String>)
+    private var preparing: PairKey? = null
+    private var prepared: Prepared? = null
+    private var prefetch: Job? = null
     private var shuffleJob: Job? = null
     private var shuffled: List<String>? = null
     private var pauseJob: Job? = null
@@ -58,7 +64,10 @@ internal class PlaybackEngine(
         mix.gain = replayFactor(tags, options.gain) ?: 1f
         if (options.gain != previous.gain) loadTags()
         if (previous.smartShuffle != options.smartShuffle) updateOrder()
-        if (options != previous) endOverlap()
+        if (options != previous) {
+            endOverlap()
+            prepareNext()
+        }
     }
 
     private val changed = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> if (!closed) updateOptions() }
@@ -185,14 +194,69 @@ internal class PlaybackEngine(
 
     private fun loadTags() {
         tagsJob?.cancel()
-        tags = emptyMap()
-        mix.gain = 1f
-        val uri = main.currentMediaItem?.localConfiguration?.uri ?: return
-        if (options.gain == GainMode.OFF) return
+        val item = main.currentMediaItem
+        val uri = item?.localConfiguration?.uri
+        val entry = item?.queueIdentity()
+        val cached = prepared?.takeIf { it.key.next == entry && it.key.uri == uri && it.key.mode == options.gain }
+        tags = cached?.tags.orEmpty()
+        mix.gain = replayFactor(tags, options.gain) ?: 1f
+        if (uri?.scheme != "content" || options.gain == GainMode.OFF || cached != null) return
         tagsJob = scope.launch {
-            tags = readGainTags(context, uri)
+            val result = readGainTags(context, uri)
+            ensureActive()
+            if (closed || entry != main.currentMediaItem?.queueIdentity()) return@launch
+            tags = result
             mix.gain = replayFactor(tags, options.gain) ?: 1f
         }
+    }
+
+    private fun album(item: MediaItem) = app.semplice.player.library.albumKey(
+        item.mediaMetadata.albumTitle?.toString()?.trim().orEmpty(),
+        item.mediaMetadata.artist?.toString()?.trim().orEmpty())
+
+    private fun prepareNext() {
+        val item = main.currentMediaItem
+        val index = main.nextMediaItemIndex
+        val next = if (index in 0 until main.mediaItemCount) main.getMediaItemAt(index) else null
+        val uri = next?.localConfiguration?.uri
+        if (closed || item == null || next == null || uri?.scheme != "content" || !main.playWhenReady ||
+            main.repeatMode == Player.REPEAT_MODE_ONE || (options.transition == 0 && options.gain == GainMode.OFF)) {
+            prefetch?.cancel()
+            preparing = null
+            prepared = null
+            return
+        }
+        val key = PairKey(item.queueIdentity(), next.queueIdentity(), uri, album(item), album(next), options.gain,
+            options.transition > 0)
+        if (key == preparing || key == prepared?.key) return
+        prefetch?.cancel()
+        preparing = key
+        prepared = null
+        if (transfer == null && incomingId != null && incomingId != key.next) endOverlap()
+        prefetch = scope.launch {
+            try {
+                // Coalesce rapid skips and the initial expansion of a large queue.
+                delay(180)
+                val links = if (!key.checkAlbum) emptyMap() else try {
+                    context.sempliceGraph.db.info().links("ALBUM", listOf(item.mediaId, next.mediaId))
+                        .associate { it.trackId to it.uid }
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { emptyMap() }
+                val together = useGapless(key.currentAlbum, key.nextAlbum, links[item.mediaId], links[next.mediaId])
+                val gain = if (key.mode == GainMode.OFF) emptyMap() else readGainTags(context, key.uri)
+                ensureActive()
+                if (!closed && preparing == key) prepared = Prepared(key, together, gain)
+            } finally {
+                if (preparing == key) preparing = null
+            }
+        }
+    }
+
+    internal fun restoreOrder(items: List<MediaItem>, order: IntArray) {
+        require(order.size == main.mediaItemCount && items.size == order.size)
+        shuffleJob?.cancel()
+        shuffled = if (options.smartShuffle) items.map { it.queueIdentity() } else null
+        main.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(order, Random.nextLong()))
     }
 
     private fun updateOrder() {
@@ -221,6 +285,10 @@ internal class PlaybackEngine(
 
     override fun onEvents(player: Player, events: Player.Events) {
         if (events.containsAny(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED, Player.EVENT_TIMELINE_CHANGED)) updateOrder()
+        if (events.containsAny(Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION,
+                Player.EVENT_REPEAT_MODE_CHANGED, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED, Player.EVENT_TIMELINE_CHANGED)) prepareNext()
+        if (events.containsAny(Player.EVENT_PLAYBACK_PARAMETERS_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED,
+                Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED) && transfer == null) endOverlap()
     }
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -228,7 +296,13 @@ internal class PlaybackEngine(
             disconnectedAt = SystemClock.elapsedRealtime()
             disconnectedTrack = main.currentMediaItem?.queueIdentity()
         } else disconnectedTrack = null
-        if (!playWhenReady) endOverlap()
+        if (!playWhenReady) {
+            endOverlap()
+            if (reason != Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
+                pauseJob?.cancel()
+                releaseRamp()
+            }
+        }
     }
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -261,7 +335,11 @@ internal class PlaybackEngine(
     }
 
     override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
-        if (reason == Player.DISCONTINUITY_REASON_SEEK && transfer == null) endOverlap()
+        if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+            val handoff = transfer != null && incomingId == newPosition.mediaItem?.queueIdentity() &&
+                kotlin.math.abs((incoming?.currentPosition ?: -1000L) - newPosition.positionMs) < 180L
+            if (!handoff) endOverlap()
+        }
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -285,9 +363,10 @@ internal class PlaybackEngine(
             main.duration <= 3_000 || current.localConfiguration?.uri?.scheme != "content" ||
             current.queueIdentity() == overlapFailedFor || pauseJob?.isActive == true) return endOverlap()
         val next = main.getMediaItemAt(index)
-        val album = current.mediaMetadata.albumTitle?.toString().orEmpty()
-        // Consecutive album tracks use Media3's normal gapless timeline.
-        if (album.isNotBlank() && album == next.mediaMetadata.albumTitle?.toString() ||
+        val prediction = prepared
+        // Never start a fade until the next entry and its ReplayGain have been checked.
+        if (prediction == null || prediction.key.current != current.queueIdentity() ||
+            prediction.key.next != next.queueIdentity() || prediction.gapless ||
             next.localConfiguration?.uri?.scheme != "content" || current.mediaId == next.mediaId ||
             incoming != null && incomingId != next.queueIdentity()) return endOverlap()
         val remaining = main.duration - main.currentPosition
@@ -295,7 +374,10 @@ internal class PlaybackEngine(
         if (remaining > ms + 2000L) return endOverlap()
         if (incoming == null && remaining > 500) {
             try {
-                val otherMix = MixProcessor().apply { balance = mix.balance }
+                val otherMix = MixProcessor().apply {
+                    balance = mix.balance
+                    gain = replayFactor(prediction.tags, options.gain) ?: 1f
+                }
                 val temp = ExoPlayer.Builder(context, SpectrumRenderers(context, otherMix, false)).build()
                 incoming = temp
                 incomingId = next.queueIdentity()
@@ -305,9 +387,6 @@ internal class PlaybackEngine(
                 if (main.audioSessionId > 0) temp.audioSessionId = main.audioSessionId
                 temp.setMediaItem(next)
                 temp.prepare()
-                if (options.gain != GainMode.OFF) scope.launch {
-                    otherMix.gain = replayFactor(readGainTags(context, next.localConfiguration?.uri), options.gain) ?: 1f
-                }
             } catch (_: RuntimeException) {
                 overlapFailedFor = current.queueIdentity()
                 endOverlap()
@@ -347,6 +426,10 @@ internal class PlaybackEngine(
 
     fun close() {
         closed = true
+        prefetch?.cancel()
+        tagsJob?.cancel()
+        shuffleJob?.cancel()
+        pauseJob?.cancel()
         monitor?.cancel()
         main.removeListener(this)
         preferences.unregisterOnSharedPreferenceChangeListener(changed)

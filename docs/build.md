@@ -10,6 +10,7 @@ node sdk/test.mjs
 node plugins/tests/plugins.test.mjs
 python3 sdk/test_pack.py
 python3 tools/test_bundled_plugins.py
+python3 tools/benchmark_library.py
 python3 tools/test_sign_release_apks.py
 for plugin in app/src/main/assets/plugins/*.zip; do
   python3 sdk/pack.py "$plugin" --require-signature
@@ -21,19 +22,22 @@ python3 tools/check_bundled_plugins.py app/build/outputs/apk/debug/app-debug.apk
 
 ## 默认插件
 
-四个内置插件在 [plugins/extensions/](../plugins/README.md) 开发。对应的签名 ZIP 和 `SHA256SUMS` 位于 `app/src/main/assets/plugins/`。构建不依赖外部插件仓库或签名私钥。CI 核对源码、图标与 ZIP 内容，验证签名和固定的清单摘要，并检查 APK 中的文件集合。
+五个内置插件在 [plugins/extensions/](../plugins/README.md) 开发。对应的签名 ZIP 和 `SHA256SUMS` 位于 `app/src/main/assets/plugins/`。构建不依赖外部插件仓库或签名私钥。CI 核对源码、图标与 ZIP 内容，验证签名和固定的清单摘要，并检查 APK 中的文件集合。
 
 发布插件时，先递增该插件的清单版本。用仓库外的发行密钥打包，保留其他插件原包。更新 `PackageStore.kt` 的 `BUNDLED_RELEASES`，将已发版本的摘要保留在 `previous` 中。同步检查首页授权提示，更新校验文件和 `tools/check_bundled_plugins.py` 中的 `INDEX_SHA256`。[插件开发说明](../plugins/docs/development.md)列出具体流程。私有插件通过各自的授权渠道单独分发。
+
+使用 `tools/benchmark_library.py` 在本机 SQLite 加载最新的 Room 架构，检查一万和五万首合成曲目的首尾页顺序、全量 ID 顺序及索引命中。耗时用于本地对比，CI 只检查正确性与是否触发临时排序。
 
 在专用模拟器上安装调试包及测试包后，执行以下命令检查脚本隔离、超时、取消、图片解码和本地文件导入。
 
 ```sh
 adb install -r -t app/build/outputs/apk/debug/app-debug.apk
 adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-adb shell am instrument -w -e class app.semplice.player.script.EngineDeviceTest,app.semplice.player.script.PackageDeviceTest,app.semplice.player.script.StatisticsDeviceTest,app.semplice.player.UpdatePipelineTest,app.semplice.player.UpdateOverlayTest,app.semplice.player.PluginChartTest app.semplice.player.test/androidx.test.runner.AndroidJUnitRunner
+adb shell am instrument -w -e class app.semplice.player.script.EngineDeviceTest,app.semplice.player.script.PackageDeviceTest,app.semplice.player.script.StatisticsDeviceTest,app.semplice.player.UpdatePipelineTest,app.semplice.player.UpdateOverlayTest,app.semplice.player.PluginChartTest,app.semplice.player.BubbleTabsDeviceTest app.semplice.player.test/androidx.test.runner.AndroidJUnitRunner
+adb shell am instrument -w -e class app.semplice.player.LibraryUpgradeTest,app.semplice.player.LibrarySectionsTest,app.semplice.player.ArchiveTransferDeviceTest,app.semplice.player.CollectionDeviceTest app.semplice.player.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-以下两项测试按顺序在全新、无个人数据的专用模拟器上运行。第一项检查默认入口、未授权状态和取消操作。第二项会实际授权并打开四个插件，随后撤销权限，保留已审核状态。
+以下两项测试按顺序在全新、无个人数据的专用模拟器上运行。第一项检查默认入口、未授权状态和取消操作。第二项会实际授权并打开五个插件，随后撤销权限，保留已审核状态。
 
 ```sh
 adb shell am instrument -w -e class 'app.semplice.player.PlayerSmokeTest#bundledPluginsAskForAccessBeforeRunning' app.semplice.player.test/androidx.test.runner.AndroidJUnitRunner
@@ -42,12 +46,28 @@ adb shell am instrument -w -e showcase true -e pluginsOnly true -e class app.sem
 
 在同样的空白模拟器上，可为第二条命令增加 `-e chartDemo true`，用临时曲目信息和封面检查选歌、搜索与返回操作，并用模拟收听和调用记录检查趋势、占比和活动日历。测试收尾时会清理生成的记录和封面。
 
+### 用系统选择器验证备份目录
+
+在没有曲库和既有授权的临时模拟器上安装调试版及测试包。测试用随机的 12 位小写十六进制串标记空目录，未提供参数时自动跳过。
+
+```sh
+nonce=$(openssl rand -hex 6)
+adb shell mkdir "/sdcard/Documents/Semplice-QA-$nonce"
+adb shell am instrument -w -e qaBackupFolder "$nonce" \
+  -e class app.semplice.player.BackupFolderDeviceTest \
+  app.semplice.player.test/androidx.test.runner.AndroidJUnitRunner
+adb shell rmdir "/sdcard/Documents/Semplice-QA-$nonce"
+```
+
+在系统文件选择器中选取该空目录并允许访问。测试会核对实际路径、写入并回读两份测试副本，验证摘要错误与目录断开的行为。结束时仅删除本次生成的文件，最后一条命令只移除空目录。
+
 ## 发布
 
 正式包统一放在项目根目录的 `releases/v<版本号>/`。可以按版本和设备选择安装包。
 
 | 版本 | 通用安装包 | 多数 Android 手机 |
 | --- | --- | --- |
+| v1.0.3 | `releases/v1.0.3/Semplice-1.0.3.apk` | `releases/v1.0.3/Semplice-1.0.3-arm64-v8a.apk` |
 | v1.0.2 | `releases/v1.0.2/Semplice-1.0.2.apk` | `releases/v1.0.2/Semplice-1.0.2-arm64-v8a.apk` |
 | v1.0.1 | `releases/v1.0.1/Semplice-1.0.1.apk` | `releases/v1.0.1/Semplice-1.0.1-arm64-v8a.apk` |
 | v1.0.0 | `releases/v1.0.0/Semplice-1.0.0.apk` | `releases/v1.0.0/Semplice-1.0.0-arm64-v8a.apk` |
@@ -73,7 +93,7 @@ python3 tools/sign_release_apks.py --build \
 目标版本目录非空时脚本会停止，避免覆盖已发布文件。需要试打包时用 `--output` 指定另一个空目录。校验成功后再清理 `app/build/`。
 
 ```sh
-(cd releases/v1.0.2 && sha256sum --check SHA256SUMS)
+(cd releases/v1.0.3 && sha256sum --check SHA256SUMS)
 ```
 
 ## 代码位置
@@ -84,7 +104,7 @@ python3 tools/sign_release_apks.py --build \
 | `extension-api/` | 播放器内部使用的 Kotlin 接口 |
 | `extension-host/` | 插件管理、授权和兼容旧数据的适配层 |
 | `app/src/main/java/app/semplice/player/script/` | 包校验、独立存储、隔离脚本进程和权限检查 |
-| [plugins/](../plugins/README.md) | 内置四个插件的源码、使用指南和离线测试 |
+| [plugins/](../plugins/README.md) | 内置五个插件的源码、使用指南和离线测试 |
 | [sdk/](../sdk/README.md) | 面向作者的 JavaScript API、可运行示例、模板及打包工具 |
 
 插件作者无需搭建 Android 构建环境。按[开发指南](../sdk/README.md)编写脚本、在测试设备上导入即可。更新插件无需重新编译播放器。

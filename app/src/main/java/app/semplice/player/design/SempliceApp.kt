@@ -360,7 +360,10 @@ internal fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                                     }
                                     Tab.Settings -> SettingsScene(
                                         settingsPage, model, preferences, bottomSpace,
-                                        onOpen = { settingsPage = it }, onBack = onBack, onPermissions = askPermission,
+                                        onOpen = {
+                                            if (it == SettingsPage.UPDATE && settingsPage == SettingsPage.PLUGINS) updateDetails = true
+                                            else settingsPage = it
+                                        }, onBack = onBack, onPermissions = askPermission,
                                         onImport = { chooseAudio.launch(arrayOf("audio/*", "application/ogg", "application/x-flac")) },
                                     )
                                     Tab.Library -> when (libraryPage) {

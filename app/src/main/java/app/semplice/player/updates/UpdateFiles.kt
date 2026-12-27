@@ -14,33 +14,41 @@ import java.security.MessageDigest
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 
+/** Local markers contain only a version, identity and permanent release URL. */
+internal inline fun <reified T> AtomicFile.readUpdateRecord(): T? = try {
+    openRead().use { input ->
+        if (input.channel.size() !in 1..8192L) null
+        else Json.decodeFromString<T>(input.bufferedReader().readText())
+    }
+} catch (_: FileNotFoundException) { null } catch (_: SerializationException) { null }
+
 internal class UpdateFiles(private val directory: File) {
     private val legacy = File(directory, "ready.apk")
-    private fun named(sha: String) = File(directory, "ready-$sha.apk")
-    val apk: File get() = saved()?.sha256?.takeIf(sha256Hex::matches)?.let(::named)?.takeIf { it.exists() } ?: legacy
-    private fun saved(): StagedUpdate? = try {
-        Json.decodeFromString<StagedUpdate>(metadata.openRead().bufferedReader().use { it.readText() })
-    } catch (_: FileNotFoundException) { null } catch (_: SerializationException) { null }
     private val metadata = AtomicFile(File(directory, "ready.json"))
+    private val readyName = Regex("ready-[0-9a-fA-F]{64}\\.apk")
+    private fun named(sha: String) = File(directory, "ready-$sha.apk")
+    private fun packageFile(record: StagedUpdate?) =
+        record?.sha256?.takeIf(sha256Hex::matches)?.let(::named)?.takeIf { it.exists() } ?: legacy
+    val apk: File get() = packageFile(metadata.readUpdateRecord<StagedUpdate>())
 
     fun recover(installedCode: Long): StagedUpdate? {
-        directory.listFiles()?.filter { it.name.startsWith("update-") && it.name.endsWith(".part.apk") }?.forEach { it.delete() }
-        val saved = saved()
+        val saved = metadata.readUpdateRecord<StagedUpdate>()
+        val retained = packageFile(saved)
         if (saved != null && saved.versionCode > installedCode && StableVersion.parse(saved.versionName) != null &&
-            apk.isFile && saved.size > 0 && apk.length() == saved.size && sha256Hex.matches(saved.sha256)
+            retained.isFile && saved.size > 0 && retained.length() == saved.size && sha256Hex.matches(saved.sha256)
         ) {
-            directory.listFiles()?.filter { it != apk && it.name.matches(Regex("ready-[0-9a-f]{64}\\.apk")) }?.forEach(File::delete)
+            clearOrphans(retained)
             return saved
         }
         discard()
         return null
     }
 
-    fun temporary(requiredBytes: Long): File = diskOperation {
-        if (!directory.isDirectory && !directory.mkdirs()) throw IOException("Cannot create update directory")
-        if (directory.usableSpace < requiredBytes) throw IOException("Not enough update storage")
-        // PackageManager uses the .apk extension when inspecting the staged archive.
-        File.createTempFile("update-", ".part.apk", directory)
+    /** An interrupted promotion can leave an APK with no readable marker. Never touch unrelated files. */
+    private fun clearOrphans(keep: File? = null) {
+        directory.listFiles().orEmpty().filter {
+            it != keep && it.isFile && (it == legacy || readyName.matches(it.name))
+        }.forEach { if (!it.delete() && it.exists()) throw IOException("Cannot discard downloaded APK") }
     }
 
     fun promote(temporary: File, verified: StagedUpdate) = diskOperation {
@@ -67,7 +75,7 @@ internal class UpdateFiles(private val directory: File) {
     }
 
     fun discard() = diskOperation {
-        if (apk.exists() && !apk.delete()) throw IOException("Cannot discard downloaded APK")
+        clearOrphans()
         metadata.delete()
     }
 

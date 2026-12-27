@@ -26,9 +26,9 @@ internal class SongFiles(private val context: Context, private val library: Libr
         val media = if (original.authority == MediaStore.AUTHORITY) original else
             runCatching { MediaStore.getMediaUri(context, document ?: original) }.getOrNull()
         val writableDocument = document?.takeIf { uri ->
-            val canWrite = resolver.persistedUriPermissions.any {
-                it.isWritePermission && (it.uri == uri || (treeKey(uri) != null && treeKey(uri) == treeKey(it.uri)))
-            }
+            val key = treeKey(uri)
+            val canWrite = if (key != null) library.folderGrants.music().any { it.isWritePermission && treeKey(it.uri) == key }
+                else resolver.persistedUriPermissions.any { it.isWritePermission && it.uri == uri }
             canWrite && runCatching {
                 resolver.query(uri, arrayOf(Document.COLUMN_FLAGS), null, null, null)?.use {
                     it.moveToFirst() && it.getInt(0) and Document.FLAG_SUPPORTS_DELETE != 0
@@ -63,7 +63,7 @@ internal class SongFiles(private val context: Context, private val library: Libr
         val tree = Uri.parse(folder.uri)
         val key = treeKey(tree) ?: return@withContext FolderLocation(null, folder.name, SourceProblem.UNAVAILABLE)
         val root = DocumentsContract.buildDocumentUriUsingTree(tree, key.second)
-        val granted = context.contentResolver.persistedUriPermissions.any { it.isReadPermission && treeKey(it.uri) == key }
+        val granted = library.folderGrants.music().any { treeKey(it.uri) == key }
         val problem = when {
             !granted -> SourceProblem.ACCESS
             runCatching { context.contentResolver.getType(root) == Document.MIME_TYPE_DIR }.getOrDefault(false) -> null

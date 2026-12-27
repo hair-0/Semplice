@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import app.semplice.player.MainViewModel
+import app.semplice.player.data.TextRole
 import app.semplice.player.R
 import app.semplice.player.playback.LyricLine
 import app.semplice.player.playback.LyricSheet
@@ -60,6 +61,11 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 
 internal val LocalLyricPreview = compositionLocalOf<(Long?) -> Unit> { {} }
+
+internal fun lyricScrollDuration(span: Long, speed: Float): Int {
+    val preferred = (340 / speed.coerceIn(.5f, 1.8f)).toInt()
+    return if (span <= 0) preferred else minOf(preferred, (span * .64).toInt().coerceAtLeast(60))
+}
 
 private val effects = listOf(
     "SMOOTH" to R.string.lyric_smooth, "SPRING" to R.string.lyric_spring,
@@ -73,10 +79,22 @@ private val effects = listOf(
 internal fun LyricDisplayOptions(model: MainViewModel, effectsOnly: Boolean = false) {
     val visual = LocalStyleSettings.current.visual
     val enabled = visual.lyricEffects
+    val t = labels()
     Column(Modifier.fillMaxWidth()) {
         if (!effectsOnly) {
             LyricTranslationSize(model)
+            ValueSlider(t("行间距", "Line spacing"), visual.lyricLineSpacing.coerceIn(4, 24), 4..24, " dp",
+                { value -> model.editVisual { it.copy(lyricLineSpacing = value) } }, "lyric-line-spacing")
+            ValueSlider(t("歌词提前显示", "Lyric lead"), visual.lyricLeadMs.coerceIn(-2000, 2000), -2000..2000, " ms",
+                { value -> model.editVisual { it.copy(lyricLeadMs = value) } }, "lyric-lead")
+            if (visual.lyricLeadMs != 0) SmallAction({ model.editVisual { it.copy(lyricLeadMs = 0) } }) {
+                ScriptText(t("还原显示时间", "Reset timing"))
+            }
             AppearanceHeading(stringResource(R.string.lyric_animation))
+        }
+        val presets = listOf(setOf("SMOOTH", "FADE", "SCALE"), setOf("SPRING", "CASCADE", "FADE", "KARAOKE", "LIFT"), emptySet())
+        BubbleTabs(listOf(t("自然", "Natural"), t("律动", "Rhythmic"), t("静止", "Still")), presets.indexOf(enabled)) { index ->
+            model.editVisual { it.copy(lyricEffects = presets[index]) }
         }
         effects.forEach { (name, label) ->
             if (name != "DEPTH" || android.os.Build.VERSION.SDK_INT >= 31)
@@ -126,7 +144,9 @@ internal fun LyricPanel(model: MainViewModel, id: String, title: String, lyrics:
     val speed = settings.lyricMotionSpeed.coerceIn(50, 180) / 100f
     val size = MaterialTheme.typography.h6.fontSize * (settings.lyricsScale.coerceIn(70, 180) / 100f)
     val translatedSize = size * (settings.translationScale.coerceIn(60, 100) / 100f)
-    val active by remember(lyrics, position) { derivedStateOf { lyrics.activeAt(position.value) } }
+    val lead = settings.lyricLeadMs.coerceIn(-2000, 2000)
+    val clock = remember(position, lead) { derivedStateOf { (position.value + lead).coerceAtLeast(0L) } }
+    val active by remember(lyrics, clock) { derivedStateOf { lyrics.activeAt(clock.value) } }
     val list = rememberLazyListState()
     val dragging by list.interactionSource.collectIsDraggedAsState()
     var manual by remember(id) { mutableStateOf(false) }
@@ -185,7 +205,8 @@ internal fun LyricPanel(model: MainViewModel, id: String, title: String, lyrics:
         val padded = remember(lyrics) { lyrics.lines.any { it.timeMs != null } }
         val inset = if (padded) viewport / 2 else 14.dp
         val side = if (padded && (lyrics.lines.lastOrNull()?.timeMs ?: 0) >= 3600000) 60.dp else 48.dp
-        LaunchedEffect(active, lyrics, display, shown, manual, dragging, viewport, size, translatedSize) {
+        LaunchedEffect(active, lyrics, display, shown, manual, dragging, viewport, size, translatedSize,
+            settings.lyricLineSpacing, settings.typeOverrides, fx, speed) {
             if (active < 0 || manual || dragging) return@LaunchedEffect
             val index = active
             val distant = list.layoutInfo.visibleItemsInfo.none { it.index == index }
@@ -196,11 +217,14 @@ internal fun LyricPanel(model: MainViewModel, id: String, title: String, lyrics:
                     it.offset + it.size / 2f - (layout.viewportStartOffset + layout.viewportEndOffset) / 2f
                 }
             }.filterNotNull().first()
+            val span = (lyrics.lines.getOrNull(index + 1)?.timeMs ?: 0L) - (lyrics.lines[index].timeMs ?: 0L)
+            val duration = lyricScrollDuration(span, speed)
             when {
                 distant -> list.scrollBy(offset)
+                duration < 180 && ("SPRING" in fx || "SMOOTH" in fx) -> list.animateScrollBy(offset, tween(duration))
                 "SPRING" in fx -> list.animateScrollBy(offset, spring(
                     dampingRatio = .98f - strength * .32f, stiffness = Spring.StiffnessLow * speed))
-                "SMOOTH" in fx -> list.animateScrollBy(offset, tween((340 / speed).toInt()))
+                "SMOOTH" in fx -> list.animateScrollBy(offset, tween(duration))
                 else -> list.scrollBy(offset)
             }
         }
@@ -209,7 +233,7 @@ internal fun LyricPanel(model: MainViewModel, id: String, title: String, lyrics:
                 start = if (padded || maxWidth > 300.dp) side else 4.dp, end = 42.dp)) {
             itemsIndexed(shown, key = { index, _ -> index }) { index, line ->
                 val focused = index == active || (line.vocals?.singer != null && active > index &&
-                    (line.endMs ?: 0) > (shown.getOrNull(active)?.timeMs ?: 0) && position.value < (line.endMs ?: 0))
+                    (line.endMs ?: 0) > (shown.getOrNull(active)?.timeMs ?: 0) && clock.value < (line.endMs ?: 0))
                 val distance = if (active < 0 || manual) 0 else abs(index - active)
                 val fade = if ("FADE" in fx) 1f - strength * (.18f * distance).coerceAtMost(.68f) else 1f
                 val alpha = animateFloatAsState(fade, tween((260 / speed).toInt()), label = "lyric-fade")
@@ -234,7 +258,7 @@ internal fun LyricPanel(model: MainViewModel, id: String, title: String, lyrics:
                         scaleX = scale.value
                         scaleY = scale.value
                         translationY = ripple.value.dp.toPx()
-                    }.then(depth).padding(horizontal = 8.dp, vertical = 10.dp).testTag("lyric-line-$index"),
+                    }.then(depth).padding(horizontal = 8.dp, vertical = settings.lyricLineSpacing.coerceIn(4,24).dp).testTag("lyric-line-$index"),
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     val ink = if (focused) accent else secondary
                     val weight = if (focused) FontWeight.SemiBold else FontWeight.Medium
@@ -247,18 +271,23 @@ internal fun LyricPanel(model: MainViewModel, id: String, title: String, lyrics:
                     @Composable fun lane(item: VocalLayer, font: TextUnit, tint: Color = ink) {
                         if (focused && "KARAOKE" in fx && item.words.isNotEmpty())
                             KaraokeLine(LyricLine(item.timeMs,item.text,words=item.words,endMs=item.endMs),
-                                position,font,accent,secondary,weight,0f)
+                                clock,font,accent,secondary,weight,0f)
                         else ScriptText(item.text, color=tint, fontWeight=weight, fontSize=font, textAlign=TextAlign.Center)
                     }
-                    if (kana != null) lane(kana,auxSize)
+                    @Composable fun phonetic(item: VocalLayer) {
+                        androidx.compose.runtime.CompositionLocalProvider(LocalLyricRole provides TextRole.PRONUNCIATION) {
+                            lane(item, auxSize)
+                        }
+                    }
+                    if (kana != null) phonetic(kana)
                     if (showLead) {
                         if (focused && "KARAOKE" in fx && line.words.isNotEmpty())
-                            KaraokeLine(line,position,size,accent,secondary,weight,if ("LIFT" in fx) strength else 0f)
+                            KaraokeLine(line,clock,size,accent,secondary,weight,if ("LIFT" in fx) strength else 0f)
                         else ScriptText(line.text, color = ink, fontWeight = weight, fontSize = size,
                             style = MaterialTheme.typography.h6, textAlign = TextAlign.Center)
                     }
-                    if (roman != null) lane(roman,auxSize)
-                    if (translation != null) {
+                    if (roman != null) phonetic(roman)
+                    if (translation != null) androidx.compose.runtime.CompositionLocalProvider(LocalLyricRole provides TextRole.TRANSLATION) {
                         val translated = vocals?.translated
                         if (translated != null && translated.text == translation) lane(translated,translatedSize)
                         else ScriptText(translation, Modifier.padding(top = 4.dp), color = ink, fontWeight = weight,
@@ -267,14 +296,18 @@ internal fun LyricPanel(model: MainViewModel, id: String, title: String, lyrics:
                     if (display.back && vocals?.backing != null) {
                         Column(Modifier.fillMaxWidth().padding(top=5.dp), horizontalAlignment=Alignment.End) {
                             lane(vocals.backing,translatedSize,ink.copy(alpha=.8f))
-                            if (display.roman) vocals.backingRoman?.let { lane(it,auxSize) }
-                            if (display.translated) vocals.backingTranslation?.let { lane(it,translatedSize) }
+                            if (display.roman) vocals.backingRoman?.let { phonetic(it) }
+                            if (display.translated) vocals.backingTranslation?.let {
+                                androidx.compose.runtime.CompositionLocalProvider(LocalLyricRole provides TextRole.TRANSLATION) {
+                                    lane(it, translatedSize)
+                                }
+                            }
                         }
                     }
                     if (focused && "BREAK" in fx) {
                         val end = line.endMs ?: line.words.lastOrNull()?.endMs
                         val next = lyrics.lines.getOrNull(index + 1)?.timeMs
-                        if (end != null && next != null && next - end >= 3000) BreakDots(position, end, next, accent)
+                        if (end != null && next != null && next - end >= 3000) BreakDots(clock, end, next, accent)
                     }
                 }
             }

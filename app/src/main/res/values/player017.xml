@@ -15,7 +15,6 @@
     <string name="gravity_gain">Liquid depth</string>
     <string name="glass_rebound">Rebound</string>
     <string name="glass_dispersion">Colour dispersion</string>
-    <string name="efficient_glass">Reduce sensor and rendering work</string>
     <string name="contrast_controls">Wallpaper contrast</string>
     <string name="contrast_auto">Auto</string>
     <string name="contrast_backed">Soft backing</string>

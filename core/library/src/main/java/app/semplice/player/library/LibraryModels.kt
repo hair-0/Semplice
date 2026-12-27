@@ -9,7 +9,9 @@ import androidx.room.PrimaryKey
 @Entity(
     tableName = "tracks",
     indices = [Index("volume"), Index("albumKey"), Index("artist"), Index("folderKey"), Index("available", "title"),
-        Index("available", "titleSort", "id"), Index("available", "artistSort", "titleSort", "id")],
+        Index("available", "titleSort", "id"), Index("available", "artistSort", "titleSort", "id"),
+        Index(value = ["available", "dateAdded", "titleSort", "id"],
+            orders = [Index.Order.ASC, Index.Order.DESC, Index.Order.ASC, Index.Order.ASC])],
 )
 data class Track(
     @PrimaryKey val id: String,
@@ -50,6 +52,10 @@ data class MetadataOverride(
 data class TrackTags(val title: String, val artist: String, val album: String) {
     internal fun normalized() = TrackTags(title.trim().take(250), artist.trim().take(250), album.trim().take(250))
 }
+
+/** Index rebuilding may update these three derived keys while a confirmation dialog is open. */
+internal fun Track.sameContentAs(other: Track?): Boolean = other != null && (this == other ||
+    copy(searchKey = other.searchKey, titleSort = other.titleSort, artistSort = other.artistSort) == other)
 
 internal fun Track.tags() = TrackTags(title, artist, album)
 
@@ -117,6 +123,8 @@ data class TrackSelection(
     val mainLanguages: List<String> = emptyList(),
     val subLanguages: List<String> = emptyList(),
 ) {
+    /** Paging, queue building and locating a song must all use identical ordering. */
+    internal val indexed get() = filter == TrackFilter.ALL && query.isEmpty() && !byLanguage && order != TrackOrder.CUSTOM
     internal val byLanguage get() = titleLanguages.isNotEmpty() || mainLanguages.isNotEmpty() || subLanguages.isNotEmpty()
     // Repeating three large IN lists for the four columns can exceed Android SQLite's
     // binding limit. Each set uses one delimited string so e.g. "zh" never matches "zh-Hant".

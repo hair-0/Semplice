@@ -286,7 +286,9 @@ internal fun LibraryScene(
                 else SongList(model, selection, playingId, bottom, R.string.empty_favorites, R.string.empty_favorites_detail,
                     allowPlaylistActions = true)
             }
-            LibraryCategory.PLAYLISTS -> PlaylistsSection(model, bottom, starredPlaylists, { starredPlaylists = it }, onPlaylist)
+            LibraryCategory.PLAYLISTS -> CollectionTabs(model, bottom) {
+                PlaylistsSection(model, bottom, starredPlaylists, { starredPlaylists = it }, onPlaylist)
+            }
             LibraryCategory.DOWNLOADS -> DownloadsScene(model, bottom)
             else -> GroupList(model, current.group, bottom, onGroup)
         } }

@@ -6,6 +6,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.system.Os
@@ -80,7 +81,11 @@ internal fun replaceFront(pictures: Array<out Picture>, front: Picture): Array<P
 }
 
 /** Only touches an audio file after the user explicitly requests a tag write. */
-internal class FileTags(private val context: Context, private val afterWrite: () -> Unit = {}) {
+internal class FileTags(
+    private val context: Context,
+    private val backup: suspend (Uri, File, String) -> Unit = OriginalBackups(context)::audio,
+    private val afterWrite: () -> Unit = {},
+) {
     private val resolver: ContentResolver get() = context.contentResolver
     private val lock = Mutex()
     var onCommitted: (suspend (String, TrackTags, Set<String>?) -> Unit)? = null
@@ -183,6 +188,7 @@ internal class FileTags(private val context: Context, private val afterWrite: ()
                         (textFields ?: setOf("TITLE", "ARTIST", "ALBUM")) +
                             listOfNotNull(year?.let { "DATE" }, trackNumber?.let { "TRACKNUMBER" }),
                         cover != null, originalHash, candidateHash)
+                    backup(target, original, originalHash)
                     currentCoroutineContext().ensureActive()
                     withContext(NonCancellable) {
                         holdPlayback()
@@ -242,6 +248,7 @@ internal class FileTags(private val context: Context, private val afterWrite: ()
     }
 
     private fun probe(uri: Uri) {
+        if (DocumentsContract.isTreeUri(uri)) FolderGrants(context).ensureMusicWrite(uri)
         resolver.openFileDescriptor(uri, "rw")?.use { parcel ->
             try {
                 Os.lseek(parcel.fileDescriptor, 0, OsConstants.SEEK_CUR)

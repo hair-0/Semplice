@@ -42,6 +42,7 @@ class LibraryRepository(
     private val db: SempliceDatabase,
 ) {
     private val dao = db.library()
+    internal val folderGrants by lazy { FolderGrants(context) }
     private val index = MediaIndex(context)
     private val folderIndex = FolderIndex(context.contentResolver)
     private val scanLock = Mutex()
@@ -137,6 +138,7 @@ class LibraryRepository(
 
     internal fun selectionCount(selection: TrackSelection) = with(selection) {
         when {
+            filter == TrackFilter.PLAYLIST -> dao.playlistMatches(key.toLong(), searchPattern(query), scope)
             byLanguage -> dao.languageCount(filter.name, key, searchPattern(query), scope, titles, mains, subs)
             query.isEmpty() && filter == TrackFilter.ALL -> count
             else -> dao.matches(filter.name, key, searchPattern(query), scope)
@@ -144,7 +146,7 @@ class LibraryRepository(
     }
 
     fun tracks(selection: TrackSelection, initialOffset: Int? = null): Flow<PagingData<Track>> {
-        val indexable = !selection.byLanguage && selection.filter == TrackFilter.ALL && selection.query.isEmpty() && selection.order in setOf(TrackOrder.TITLE, TrackOrder.ARTIST, TrackOrder.RECENT)
+        val indexable = selection.indexed
         // Room can seek to an absolute row in filtered results and playlists too. A
         // rail/locate jump needs placeholders or an offset past the first page is lost.
         val seekable = indexable || initialOffset != null
@@ -175,16 +177,26 @@ class LibraryRepository(
 
     fun groups(filter: TrackFilter) = dao.groups(filter.name)
 
-    suspend fun queueTracks(selection: TrackSelection): List<Track> =
-        if (selection.filter == TrackFilter.PLAYLIST) dao.playlistTracksForQueue(selection.key.toLong(), selection.order.name,
-            selection.scope, searchPattern(selection.query))
-        else if (selection.byLanguage) with(selection) { dao.languageQueue(filter.name, key, searchPattern(query),
-            order.name, scope, titles, mains, subs) }
-        else dao.tracksForQueue(selection.filter.name, selection.key, searchPattern(selection.query), selection.order.name, selection.scope)
+    suspend fun queueTracks(selection: TrackSelection): List<Track> = with(selection) {
+        when {
+            indexed && order == TrackOrder.TITLE -> dao.titleQueue()
+            indexed && order == TrackOrder.RECENT -> dao.recentQueue()
+            indexed -> dao.artistQueue()
+            filter == TrackFilter.PLAYLIST -> dao.playlistTracksForQueue(key.toLong(), order.name, scope, searchPattern(query))
+            byLanguage -> dao.languageQueue(filter.name, key, searchPattern(query), order.name, scope, titles, mains, subs)
+            else -> dao.tracksForQueue(filter.name, key, searchPattern(query), order.name, scope)
+        }
+    }
 
     internal suspend fun selectionIds(selection: TrackSelection): List<String> = with(selection) {
-        if (byLanguage) dao.languageOrder(filter.name, key, searchPattern(query), order.name, scope, titles, mains, subs)
-        else dao.orderedIds(filter.name, key, searchPattern(query), order.name, scope)
+        when {
+            indexed && order == TrackOrder.TITLE -> dao.titleIds()
+            indexed && order == TrackOrder.RECENT -> dao.recentIds()
+            indexed -> dao.artistIds()
+            filter == TrackFilter.PLAYLIST -> dao.playlistOrder(key.toLong(), order.name, scope, searchPattern(query))
+            byLanguage -> dao.languageOrder(filter.name, key, searchPattern(query), order.name, scope, titles, mains, subs)
+            else -> dao.orderedIds(filter.name, key, searchPattern(query), order.name, scope)
+        }
     }
 
     suspend fun rankOf(id: String, selection: TrackSelection): Int = selectionIds(selection).indexOf(id)
@@ -195,8 +207,7 @@ class LibraryRepository(
     fun observeTrack(id: String) = dao.observeTrack(id)
     internal suspend fun grantedTreeDocument(id: String): Uri? = grantedTreeDocument(id, null)
     private suspend fun grantedTreeDocument(id: String, only: Uri?): Uri? = withContext(Dispatchers.IO) {
-        val active = treeReadGrants()
-        val granted = context.contentResolver.persistedUriPermissions.filter { it.isReadPermission && DocumentsContract.isTreeUri(it.uri) && (only == null || treeKey(only) == treeKey(it.uri)) }
+        val granted = folderGrants.music(only).filter { only == null || treeKey(only) == treeKey(it.uri) }
             .sortedByDescending { it.isWritePermission }
         val track = dao.track(id) ?: return@withContext null
         val original = Uri.parse(track.documentUri ?: track.uri)
@@ -214,6 +225,7 @@ class LibraryRepository(
                 if (inside) return@withContext child
             }
         }
+        val active = granted.mapNotNull { treeKey(it.uri) }.toHashSet()
         dao.folderDocuments(id).firstNotNullOfOrNull { value ->
             val child = Uri.parse(value)
             child.takeIf { treeKey(it) in active && (only == null || treeKey(it) == treeKey(only)) }
@@ -221,19 +233,12 @@ class LibraryRepository(
     }
 
     internal suspend fun grantWriteFolder(id: String, tree: Uri): Uri? = withContext(Dispatchers.IO) {
-        require(DocumentsContract.isTreeUri(tree))
-        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-        val resolver = context.contentResolver
-        val prior = resolver.persistedUriPermissions.find { it.uri == tree }
-        val acquired = flags and ((if (prior?.isReadPermission == true) Intent.FLAG_GRANT_READ_URI_PERMISSION else 0) or
-            (if (prior?.isWritePermission == true) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)).inv()
-        resolver.takePersistableUriPermission(tree, flags)
-        var accepted = false
-        try {
-            grantedTreeDocument(id, tree)?.also { accepted = true }
-        } finally {
-            if (!accepted && acquired != 0) resolver.releasePersistableUriPermission(tree, acquired)
+        var target: Uri? = null
+        folderGrants.authorizeMusic(tree, requireWrite = true) {
+            target = grantedTreeDocument(id, tree)
+            target != null
         }
+        target
     }
 
     internal suspend fun track(id: String) = dao.track(id)
@@ -329,13 +334,14 @@ class LibraryRepository(
     internal suspend fun authorizeFolder(uri: Uri, expected: String?): String = withContext(Dispatchers.IO) {
         val key = requireNotNull(treeKey(uri))
         if (expected != null && treeKey(Uri.parse(expected)) != key) throw WrongFolder()
-        val resolver = context.contentResolver
         scanLock.withLock {
             val oldGrant = treeReadGrants()[key]
-            persistAudioGrant(resolver, uri)
             val old = dao.folderRows().firstOrNull { treeKey(Uri.parse(it.uri)) == key }
             val folder = (old ?: MusicFolder(uri.toString(), folderIndex.name(oldGrant ?: uri))).copy(hasAccess = true)
-            dao.saveFolder(folder)
+            folderGrants.authorizeMusic(uri, requireWrite = false) {
+                dao.saveFolder(folder)
+                true
+            }
             folder.uri
         }
     }
@@ -344,9 +350,10 @@ class LibraryRepository(
         scanLock.withLock {
             dao.removeFolder(uri)
             val grant = treeReadGrants()[treeKey(Uri.parse(uri))]
-            if (grant != null) runCatching {
-                releaseAudioGrant(context.contentResolver, grant)
-            }
+            if (grant != null) try {
+                folderGrants.removeMusic(grant)
+            } catch (canceled: CancellationException) { throw canceled }
+            catch (_: SecurityException) { /* Already revoked by the provider. */ }
             mutableFolderReports.update { it - uri }
         }
         refreshNow()
@@ -458,8 +465,8 @@ class LibraryRepository(
         refreshNow()
     }
 
-    private fun treeReadGrants(): Map<Pair<String, String>, Uri> = context.contentResolver.persistedUriPermissions
-        .mapNotNull { grant -> treeKey(grant.uri)?.takeIf { grant.isReadPermission }?.let { it to grant.uri } }.toMap()
+    private fun treeReadGrants(): Map<Pair<String, String>, Uri> = folderGrants.music()
+        .mapNotNull { grant -> treeKey(grant.uri)?.let { it to grant.uri } }.toMap()
 
     /** Keep the user's existing tags, visibility and folder relationships during picture repair. */
     internal suspend fun refreshEmbeddedCover(track: Track) = withContext(Dispatchers.IO) {

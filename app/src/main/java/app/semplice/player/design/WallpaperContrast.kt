@@ -52,7 +52,7 @@ private fun wallpaperGuard(background: Color, dark: Boolean, opacity: Float, mod
 
 @Composable internal fun wallpaperContrast(appearance: Color, dark: Boolean, opacity: Float, thumbnail: Boolean): RenderEffect? {
     val style = LocalStyleSettings.current.visual
-    if (Build.VERSION.SDK_INT < 33 || thumbnail || style.efficientGlass) return null
+    if (Build.VERSION.SDK_INT < 33 || thumbnail || LocalRenderPolicy.current.efficient) return null
     return remember(appearance, dark, opacity, style.contrastMode) {
         runCatching { wallpaperGuard(appearance, dark, opacity, style.contrastMode) }.getOrNull()
     }

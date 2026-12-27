@@ -5,6 +5,10 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.SerialName
@@ -144,34 +148,56 @@ internal class GitHubReleases(
         val name = offer.download.pathSegments.last()
         if (!assetAllowed(offer.download, name)) throw UpdateFailure(UpdateIssue.BAD_RELEASE)
         var current = offer.download
-        repeat(6) {
+        var offset = destination.length()
+        if (offset == offer.size) { progress(offset); return }
+        if (offset > offer.size) offset = 0
+        var restarted = false
+        repeat(8) {
             val request = Request.Builder().url(current)
                 .header("User-Agent", "Semplice-Android")
                 .header("Accept-Encoding", "identity")
+                .apply { if (offset > 0) header("Range", "bytes=$offset-") }
                 .build()
             val next = execute(request) { response ->
                 when (response.code) {
                     301, 302, 303, 307, 308 -> response.header("Location")?.let(current::resolve)
                         ?: throw UpdateFailure(UpdateIssue.BAD_RELEASE)
-                    200 -> {
+                    416 -> {
+                        if (offset <= 0 || restarted) throw UpdateFailure(UpdateIssue.BAD_APK)
+                        offset = 0
+                        restarted = true
+                        offer.download
+                    }
+                    200, 206 -> {
+                        if (response.code == 206 && !validContinuation(offset, offer.size, response.header("Content-Range"))) {
+                            if (offset <= 0 || restarted) throw UpdateFailure(UpdateIssue.BAD_APK)
+                            offset = 0
+                            restarted = true
+                            return@execute offer.download
+                        }
+                        if (response.code == 200) offset = 0
                         val body = response.body
                         val advertisedLength = body.contentLength()
-                        if (advertisedLength >= 0 && advertisedLength != offer.size) {
+                        if (advertisedLength >= 0 && advertisedLength != offer.size - offset) {
                             throw UpdateFailure(UpdateIssue.BAD_APK)
                         }
                         val output = try {
-                            Files.newOutputStream(destination.toPath(), StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)
+                            Files.newOutputStream(destination.toPath(), StandardOpenOption.WRITE,
+                                if (offset > 0) StandardOpenOption.APPEND else StandardOpenOption.TRUNCATE_EXISTING)
                         } catch (error: IOException) {
                             throw UpdateFailure(UpdateIssue.STORAGE, error)
                         }
                         output.use { file ->
                             val input = body.byteStream()
                             val buffer = ByteArray(64 * 1024)
-                            var received = 0L
-                            var reported = 0L
+                            var received = offset
+                            var reported = offset
+                            var lastReport = 0L
+                            progress(offset)
                             while (true) {
                                 val count = input.read(buffer)
                                 if (count == -1) break
+                                if (count == 0) throw UpdateFailure(UpdateIssue.NETWORK)
                                 if (count > offer.size - received) throw UpdateFailure(UpdateIssue.BAD_APK)
                                 try {
                                     file.write(buffer, 0, count)
@@ -179,12 +205,14 @@ internal class GitHubReleases(
                                     throw UpdateFailure(UpdateIssue.STORAGE, error)
                                 }
                                 received += count
-                                if (received - reported >= 256 * 1024) {
+                                val now = System.nanoTime()
+                                if (received - reported >= 256 * 1024 || lastReport == 0L || now - lastReport >= 300_000_000L) {
                                     reported = received
+                                    lastReport = now
                                     progress(received)
                                 }
                             }
-                            if (received != offer.size) throw UpdateFailure(UpdateIssue.BAD_APK)
+                            if (received != offer.size) throw UpdateFailure(UpdateIssue.NETWORK)
                             progress(received)
                         }
                         null
@@ -199,26 +227,40 @@ internal class GitHubReleases(
         throw UpdateFailure(UpdateIssue.BAD_RELEASE)
     }
 
-    // Consume the response inside the cancellable operation, including streaming the APK body.
-    private suspend fun <T> execute(request: Request, read: (Response) -> T): T =
-        suspendCancellableCoroutine { continuation ->
-            val call = client.newCall(request)
-            continuation.invokeOnCancellation { call.cancel() }
-            call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    continuation.resumeWith(Result.failure(e))
-                }
+    // A paused download may be resumed immediately. Wait for a running response reader
+    // to close its stream before another call inspects, deletes or appends to the file.
+    private suspend fun <T> execute(request: Request, read: (Response) -> T): T {
+        val reading = AtomicBoolean(false)
+        val closed = CompletableDeferred<Unit>()
+        try {
+            return suspendCancellableCoroutine { continuation ->
+                val call = client.newCall(request)
+                continuation.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        continuation.resumeWith(Result.failure(e))
+                    }
 
-                override fun onResponse(call: Call, response: Response) {
-                    continuation.resumeWith(runCatching {
-                        response.use {
-                            if (!continuation.isActive) throw CancellationException()
-                            read(it)
+                    override fun onResponse(call: Call, response: Response) {
+                        reading.set(true)
+                        val result = try {
+                            runCatching {
+                                response.use {
+                                    if (!continuation.isActive) throw CancellationException()
+                                    read(it)
+                                }
+                            }
+                        } finally {
+                            closed.complete(Unit)
                         }
-                    })
-                }
-            })
+                        continuation.resumeWith(result)
+                    }
+                })
+            }
+        } finally {
+            if (reading.get() && !closed.isCompleted) withContext(NonCancellable) { closed.await() }
         }
+    }
 }
 
 private const val MAX_RELEASE_BYTES = 512L * 1024
@@ -245,7 +287,7 @@ private data class AssetWire(
 
 private class MissingDigest(val assetUrl: HttpUrl, val listUrl: HttpUrl) : IOException()
 
-private fun abiAssets(version: StableVersion, abis: List<String>) =
+internal fun abiAssets(version: StableVersion, abis: List<String>) =
     abis.map { "Semplice-$version-$it.apk" } + listOf("Semplice-$version.apk", "Semplice-$version-universal.apk")
 
 internal fun webAssets(html: String, base: HttpUrl, tag: String): Map<String, Pair<HttpUrl, String?>> {

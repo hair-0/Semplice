@@ -2,6 +2,8 @@ package app.semplice.player.data
 
 import kotlinx.serialization.Serializable
 
+internal enum class GlassQuality { ECO, BALANCED, HIGH }
+
 // SPECTRUM is a decoding value for gamma presets and backups.
 @Serializable enum class CoverPresentation { STATIC, VINYL, SPECTRUM }
 @Serializable enum class PlayerLayout {
@@ -15,7 +17,7 @@ import kotlinx.serialization.Serializable
 @Serializable enum class SurfaceMaterial { LIQUID, FROSTED, SOLID }
 @Serializable enum class PlaylistHeader { SIDE, CENTER, BANNER }
 enum class StylePage { GLOBAL, SONGS, LIBRARY, EXPLORE, SETTINGS, PLAYER, LYRICS, QUEUE, TOOLS }
-enum class TextRole { ALL, TITLE, BODY, CONTROLS, LYRICS }
+enum class TextRole { ALL, TITLE, BODY, CONTROLS, LYRICS, TRANSLATION, PRONUNCIATION }
 @Serializable data class TextTuning(val english: String? = null, val chinese: String? = null,
     val englishSize: Int = 100, val chineseSize: Int = 100, val weight: Int? = null)
 enum class FontSlot { ENGLISH, CHINESE, NUMBERS }
@@ -51,7 +53,9 @@ data class VisualStyle(
     val gravityPower: Int = 55,
     val dispersion: Int = 55,
     val rebound: Int = 45,
+    // Keep the original boolean readable for older presets and archives.
     val efficientGlass: Boolean = false,
+    val detailedGlass: Boolean = false,
     val contrastMode: ContrastMode = ContrastMode.AUTO,
     val inlineShortcuts: Boolean = true,
     val miniControls: Int = 52,
@@ -73,6 +77,8 @@ data class VisualStyle(
     val lyricEffects: Set<String> = setOf("SMOOTH", "FADE", "SCALE"),
     val lyricMotionStrength: Int = 65,
     val lyricMotionSpeed: Int = 100,
+    val lyricLeadMs: Int = 0,
+    val lyricLineSpacing: Int = 10,
     val scrollThumb: Int = 3,
     val showScrollThumb: Boolean = true,
     val seekStyle: Int = 1,
@@ -84,6 +90,14 @@ data class VisualStyle(
     val miniHeight: Int = 60,
     val miniWidth: Int = 100,
 ) {
+    internal val glassQuality: GlassQuality get() = when {
+        efficientGlass -> GlassQuality.ECO
+        detailedGlass -> GlassQuality.HIGH
+        else -> GlassQuality.BALANCED
+    }
+    internal fun withGlassQuality(quality: GlassQuality) = copy(
+        efficientGlass = quality == GlassQuality.ECO, detailedGlass = quality == GlassQuality.HIGH)
+
     val vinylCover: Boolean get() = playerLayout == PlayerLayout.VINYL || coverPresentation == CoverPresentation.VINYL
     val spectrumEnabled: Boolean get() = if (vinylCover)
         vinylSpectrum else staticSpectrum

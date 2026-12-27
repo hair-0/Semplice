@@ -6,6 +6,7 @@ import app.semplice.player.plugins.*
 import app.semplice.player.script.safeNetworkClient
 import app.semplice.player.script.ScriptHost
 import app.semplice.player.playback.DesktopLyricPreferences
+import app.semplice.player.playback.SavedQueues
 import android.content.Context
 import androidx.room.Room
 import app.semplice.player.ai.AiPlaylistAdvisor
@@ -29,10 +30,15 @@ import app.semplice.player.data.LocalLog
 import app.semplice.player.data.SettingsRepository
 import app.semplice.player.data.ThemeImages
 import app.semplice.player.downloads.DownloadRepository
+import app.semplice.player.library.LibraryHealth
+import app.semplice.player.data.LibraryFeaturesMigration
 import app.semplice.player.data.EpsilonMigration
 import app.semplice.player.launcher.LauncherIcons
 import app.semplice.player.library.CoverCache
 import app.semplice.player.library.FileTags
+import app.semplice.player.library.OriginalBackups
+import app.semplice.player.data.LocalInsights
+import app.semplice.player.data.ListeningDay
 import app.semplice.player.library.LibraryRepository
 import app.semplice.player.playback.ResumeStore
 import app.semplice.player.playback.SessionAudioEffects
@@ -71,6 +77,7 @@ class SempliceApplication : Application() {
         if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW && lazyGraph.isInitialized()) {
             graph.themeImages.trimMemory()
             graph.covers.trimMemory()
+            graph.scripts.trimMemory()
         }
     }
 
@@ -89,7 +96,7 @@ class AppGraph(private val app: Application) {
         scope.launch { deleteInterruptedTranscriptions(app, processStartMs) }
     }
     val db = Room.databaseBuilder(app, SempliceDatabase::class.java, "semplice.db")
-        .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration, RecordingDetailsMigration, WorkflowMigration, ReliabilityMigration, InfoMigration, LanguageMigration, EpsilonMigration).build()
+        .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration, RecordingDetailsMigration, WorkflowMigration, ReliabilityMigration, InfoMigration, LanguageMigration, EpsilonMigration, LibraryFeaturesMigration).build()
     internal val diagnostics = LocalLog(app)
     internal val scripts = ScriptHost(app)
     val settings = SettingsRepository(app)
@@ -99,19 +106,24 @@ class AppGraph(private val app: Application) {
         AppUpdateCoordinator(app, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate), GitHubReleases())
     }
     val library = LibraryRepository(app, db)
-    internal val fileTags = FileTags(app).also { tags ->
+    internal val health by lazy { LibraryHealth(app, this, scope) }
+    internal val originalBackups = OriginalBackups(app)
+    internal val fileTags = FileTags(app, originalBackups::audio).also { tags ->
         tags.onCommitted = { id, value, fields -> library.saveMetadata(id, value, written = true, writtenFields = fields) }
     }
     val covers = CoverCache(app)
     internal val effects by lazy { SessionAudioEffects(app) }
     internal val sleep = SleepTimer(app)
-    private val listeningWrites = kotlinx.coroutines.channels.Channel<app.semplice.player.data.ListeningDay>(kotlinx.coroutines.channels.Channel.UNLIMITED)
-    init { scope.launch { for (row in listeningWrites) try { db.listening().save(row) } catch (e: android.database.sqlite.SQLiteException) { diagnostics.event("statistics", "storage") } } }
-    internal fun recordListening(row: app.semplice.player.data.ListeningDay) { listeningWrites.trySend(row) }
+    internal val insights = LocalInsights(app, db)
+    init { scope.launch { insights.consume { diagnostics.event("statistics", "storage") } } }
+    internal fun recordListening(row: ListeningDay, start: Long, end: Long, zone: java.time.ZoneId) {
+        insights.record(row, start, end, zone, scripts.has("listening-statistics", "statistics"))
+    }
+    internal val savedQueues by lazy { SavedQueues(this) }
     val resume = ResumeStore(db.resume(), scope)
     internal val history by lazy { PlaybackHistory(db.history(), scope) { settings.settings.first().recordHistory } }
     internal val desktopLyrics = DesktopLyricPreferences(app)
-    internal val lyrics = LyricsStore(app, library::grantedTreeDocument) { id ->
+    internal val lyrics = LyricsStore(app, library::grantedTreeDocument, originalBackups::sidecar) { id ->
         library.track(id)?.uri?.let(android.net.Uri::parse)
     }
     internal val languages = SongLanguages(app, lyrics::companionLanguage)

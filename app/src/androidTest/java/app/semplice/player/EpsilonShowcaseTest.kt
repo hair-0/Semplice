@@ -379,7 +379,7 @@ class EpsilonShowcaseTest {
             val plugins = graph.scripts.store.installed.value
             require(plugins.map { it.manifest.id }.toSet() == BUNDLED_PLUGIN_IDS &&
                 plugins.all { it.signed && it.enabled && it.pendingReview && it.permissions.isEmpty() }) {
-                "Use a clean demo AVD with only the four unreviewed default plugins"
+                "Use a clean demo AVD with only the five unreviewed default plugins"
             }
             require(graph.db.library().indexRows().all { it.title in titles }) { "Use a clean demo AVD" }
         }

@@ -55,8 +55,8 @@ internal data class StatBucket(
 private data class Group(val label: String, val bucket: StatBucket, val id: String? = null)
 
 internal fun timeSeries(data: Map<LocalDate, StatBucket>, first: LocalDate, today: LocalDate,
-                        monthly: Boolean): JsonArray {
-    val start = if (monthly) data.keys.minOrNull()?.coerceAtLeast(first) ?: today else first
+                        monthly: Boolean, trimLeading: Boolean = true): JsonArray {
+    val start = if (monthly && trimLeading) data.keys.minOrNull()?.coerceAtLeast(first) ?: today else first
     return buildJsonArray {
         if (monthly) {
             val months = sortedMapOf<YearMonth, StatBucket>()
@@ -82,8 +82,8 @@ internal suspend fun statisticsSummary(db: SempliceDatabase, input: JsonObject,
                                        today: LocalDate = LocalDate.now(zone)): JsonObject {
     val listening = input.str("kind") == "listening"
     require(listening || input.str("kind") == "ai")
-    val days = input.num("days")
-    require(days in setOf(0L, 1L, 7L, 30L))
+    val period = statPeriod(input, today)
+    val lastDay = period.last
     val mode = input.str("mode")
     val metric = input.str("metric")
     if (listening) {
@@ -92,21 +92,28 @@ internal suspend fun statisticsSummary(db: SempliceDatabase, input: JsonObject,
         require(mode in setOf("model", "task") && metric in setOf("calls", "tokens", "cost"))
     }
     val offset = input.num("offset").coerceIn(0, 1_000_000).toInt()
-    val first = if (days == 0L) LocalDate.ofEpochDay(0) else today.minusDays(days - 1)
+    val first = period.first
     val heatStart = today.minusYears(1).plusDays(1)
-    val since = minOf(first, heatStart)
+    val since = minOf(period.since, heatStart)
+    val problems = mutableMapOf<String, Int>()
+    val hours = LongArray(24)
     val daily = sortedMapOf<LocalDate, StatBucket>()
     val total = StatBucket()
     var tracks = 0L
     val groups = db.withTransaction {
         if (listening) {
             val dao = db.listening()
-            val through = today.toEpochDay()
-            for (row in dao.daily(since.toEpochDay(), through).first()) {
+            val through = lastDay.toEpochDay()
+            if (input.str("includeHours") == "true") {
+                for (row in db.features().hours(first.toEpochDay(), through)) {
+                    if (row.hour in hours.indices) hours[row.hour] += row.elapsed
+                }
+            }
+            for (row in dao.daily(since.toEpochDay(), today.toEpochDay()).first()) {
                 val date = LocalDate.ofEpochDay(row.label.toLong())
                 val day = StatBucket(row.elapsed, row.plays.toLong())
                 daily[date] = day
-                if (date >= first) total.add(day)
+                if (date in first..lastDay) total.add(day)
             }
             tracks = dao.trackCount(first.toEpochDay(), through)
             // The trend tab uses artist shares and lists its dates separately.
@@ -131,8 +138,12 @@ internal suspend fun statisticsSummary(db: SempliceDatabase, input: JsonObject,
                         tokens = (row.input ?: 0) + (row.output ?: 0),
                         cost = price ?: 0.0, unknown = if (price == null) 1 else 0)
                     daily.getOrPut(date, ::StatBucket).add(bucket)
-                    if (date >= first) {
+                    if (date in first..lastDay) {
                         total.add(bucket)
+                        row.failure?.let { name ->
+                            val key = name.takeIf { it.matches(Regex("[A-Z_]{1,48}")) } ?: "OTHER"
+                            problems[key] = (problems[key] ?: 0) + 1
+                        }
                         val key = if (mode == "model") row.model else row.task
                         grouped.getOrPut(key, ::StatBucket).add(bucket)
                     }
@@ -144,12 +155,42 @@ internal suspend fun statisticsSummary(db: SempliceDatabase, input: JsonObject,
             grouped.map { Group(it.key, it.value) }
         }
     }.sortedWith(compareByDescending<Group> { it.bucket.value(metric) }.thenBy { it.label })
-    val timeline = timeSeries(daily, first, today, days == 0L)
+    val timeline = timeSeries(daily, first, lastDay, period.monthly, trimLeading = period.previous == null)
+    fun comparison(range: ClosedRange<LocalDate>) = buildJsonObject {
+        val bucket = StatBucket()
+        daily.forEach { (day, value) -> if (day in range) bucket.add(value) }
+        put("from", range.start.toString()); put("to", range.endInclusive.toString())
+        put("total", bucket.json())
+    }
+    val daysWithActivity = daily.keys.filter { it in first..lastDay }
+    var streak = 0
+    var longest = 0
+    var prev: LocalDate? = null
+    for (day in daysWithActivity) {
+        streak = if (prev?.plusDays(1) == day) streak + 1 else 1
+        longest = maxOf(streak, longest)
+        prev = day
+    }
     val rows = if (mode == "date") timeline.reversed() else groups.drop(offset).take(50).map {
         it.bucket.json(it.label, it.id)
     }
     return buildJsonObject {
         put("total", total.json())
+        put("from", (if (period.previous == null) daysWithActivity.firstOrNull() ?: today else first).toString())
+        put("to", lastDay.toString())
+        put("today", today.toString())
+        put("activeDays", daysWithActivity.size)
+        put("streak", longest)
+        period.previous?.let { put("previous", comparison(it)) }
+        period.yearAgo?.let { put("yearAgo", comparison(it)) }
+        if (input.str("includeHours") == "true") put("hours", buildJsonArray {
+            hours.forEach { add(JsonPrimitive(it)) }
+        })
+        put("issues", buildJsonArray {
+            problems.entries.sortedByDescending { it.value }.take(8).forEach { (name, count) ->
+                addJsonObject { put("name", name); put("count", count) }
+            }
+        })
         put("tracks", tracks)
         put("timeline", timeline)
         put("calendar", timeSeries(daily, heatStart, today, false))

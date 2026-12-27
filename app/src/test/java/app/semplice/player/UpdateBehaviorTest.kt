@@ -36,6 +36,12 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class UpdateBehaviorTest {
+    @Test fun rangeRequiresAnExactSuffix() {
+        org.junit.Assert.assertTrue(app.semplice.player.updates.validContinuation(2, 6, "bytes 2-5/6"))
+        for (s in listOf("bytes 1-5/6", "bytes 2-6/6", "bytes 2-5/7", "bytes 2-5/*", null))
+            org.junit.Assert.assertFalse(app.semplice.player.updates.validContinuation(2, 6, s))
+    }
+
     @Test fun rulesAreCaseInsensitiveButNeverSubstringMatches() {
         val saved = ScanExclusion("preset:alarms", "Alarms", false)
         val rules = effectiveExclusions(listOf(saved))

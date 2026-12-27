@@ -63,6 +63,7 @@ internal fun rememberUpdateInstaller(updates: AppUpdateCoordinator): () -> Unit 
 @Composable
 internal fun UpdateScene(updates: AppUpdateCoordinator, bottom: Dp) {
     val state by updates.state.collectAsStateWithLifecycle()
+    val t = labels()
     TrackedColumn(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = bottom + 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -95,8 +96,12 @@ internal fun UpdateScene(updates: AppUpdateCoordinator, bottom: Dp) {
                     is UpdateState.Available -> {
                         UpdatePackage(current.offer.version.toString(), current.offer.size)
                         UpdateProblem(current.issue)
+                        if (current.partial > 0) {
+                            DownloadProgress(UpdateState.Downloading(current.offer, current.partial), paused = true)
+                            SmallAction(updates::cancelDownload) { Text(t("清除下载", "Discard download")) }
+                        }
                         PillAction(updates::download, Modifier.testTag("update-download")) {
-                            Text(stringResource(R.string.update_download))
+                            Text(if (current.partial > 0) t("继续下载", "Resume") else stringResource(R.string.update_download))
                         }
                         SmallAction(updates::check, Modifier.testTag("update-check")) {
                             Text(stringResource(R.string.update_check))
@@ -105,6 +110,9 @@ internal fun UpdateScene(updates: AppUpdateCoordinator, bottom: Dp) {
                     is UpdateState.Downloading -> {
                         UpdatePackage(current.offer.version.toString(), current.offer.size)
                         DownloadProgress(current, Modifier.testTag("update-progress"))
+                        PillAction(updates::pauseDownload, enabled = current.received in 1 until current.offer.size) {
+                            Text(t("暂停下载", "Pause"))
+                        }
                         SmallAction(updates::cancelDownload, Modifier.testTag("update-cancel-download")) {
                             Text(stringResource(R.string.cancel))
                         }

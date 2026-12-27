@@ -128,8 +128,9 @@ internal class CatalogTransport(context: Context, http: OkHttpClient = safeNetwo
     private suspend fun fetch(origin: HttpUrl, domains: List<String>, image: Boolean, valid: () -> Boolean): Reply {
         var url = origin
         repeat(5) {
-            check(valid())
+            if (!valid()) throw MissingPluginAccess("network")
             throttle(url)
+            if (!valid()) throw MissingPluginAccess("network")
             val network = connectivity?.activeNetwork
             val useVpn = vpn(network)
             val http = client(network, useVpn)
@@ -142,7 +143,7 @@ internal class CatalogTransport(context: Context, http: OkHttpClient = safeNetwo
                     .bounded(if (image) MAX_PACKAGE_BYTES else 768 * 1024) else byteArrayOf()
                 Reply(response.code, response.header("Location"), response.header("Retry-After"), bytes)
             }
-            check(valid())
+            if (!valid()) throw MissingPluginAccess("network")
             if (connectivity?.activeNetwork != network || vpn(network) != useVpn) throw IOException("network_changed")
             if (reply.code !in setOf(301, 302, 303, 307, 308)) return reply
             val next = requireNotNull(reply.next?.let(url::resolve)) { "redirect" }
@@ -175,6 +176,8 @@ internal class CatalogTransport(context: Context, http: OkHttpClient = safeNetwo
                     }
                 } catch (cancel: CancellationException) {
                     throw cancel
+                } catch (denied: MissingPluginAccess) {
+                    throw denied
                 } catch (e: Exception) {
                     val issue = catalogError(e)
                     if (attempt == 0 && issue in setOf("connection", "timeout", "dns")) delay(400)
@@ -185,13 +188,44 @@ internal class CatalogTransport(context: Context, http: OkHttpClient = safeNetwo
         } ?: failure("timeout")
     }
 
-    suspend fun search(input: JsonObject, domains: List<String>, valid: () -> Boolean): JsonArray = coroutineScope {
+    private fun requests(input: JsonObject, domains: List<String>): List<HttpUrl> {
         val urls = input.array("urls")
         require(urls.size in 1..3)
         val requests = urls.map { pluginNetworkUrl(it.jsonPrimitive.content, domains).also { url ->
             require(catalogEndpoint(url)) { "domain" }
         } }
         require(requests.distinctBy { it.host }.size == requests.size)
-        JsonArray(requests.map { url -> async { query(url, domains, valid) } }.awaitAll())
+        return requests
+    }
+
+    suspend fun search(input: JsonObject, domains: List<String>, valid: () -> Boolean): JsonArray = coroutineScope {
+        JsonArray(requests(input, domains).map { url -> async { query(url, domains, valid) } }.awaitAll())
+    }
+
+    private val cache = CatalogCache()
+    fun clear() = cache.clear()
+
+    /** Return a completion at a time. The script bridge is sequential but the requests run in parallel. */
+    suspend fun progressive(input: JsonObject, domains: List<String>, output: kotlinx.coroutines.channels.SendChannel<JsonObject>,
+                            valid: () -> Boolean) = coroutineScope {
+        val urls = requests(input, domains)
+        if (!valid()) throw MissingPluginAccess("network")
+        val refresh = input.str("refresh") == "true"
+        if (refresh) cache.refresh(urls)
+        val generation = cache.generation
+        urls.forEachIndexed { index, url ->
+            launch {
+                if (!valid()) throw MissingPluginAccess("network")
+                val stored = if (refresh) null else cache.lookup(url, android.os.SystemClock.elapsedRealtime())
+                val result = stored ?: query(url, domains, valid)
+                if (!valid()) throw MissingPluginAccess("network")
+                if (stored == null) cache.remember(url, result, android.os.SystemClock.elapsedRealtime(), generation)
+                currentCoroutineContext().ensureActive()
+                if (!valid()) throw MissingPluginAccess("network")
+                output.send(buildJsonObject {
+                    put("index", index); put("result", result); put("cached", stored != null)
+                })
+            }
+        }
     }
 }

@@ -59,7 +59,7 @@ private fun directory(kind:String,title:String,artist:String) = buildJsonObject 
 }
 
 @Composable
-private fun ToolWindow(host:ExtensionHost,id:String,trackId:String?,close:()->Unit,
+internal fun ToolWindow(host:ExtensionHost,id:String,trackId:String?,close:()->Unit,
     method:String="home",task:String="",selected:Set<String> = emptySet(),data:JsonObject=buildJsonObject {}) {
     val model=host as MainViewModel
     val plugins by model.scripts.store.installed.collectAsStateWithLifecycle()

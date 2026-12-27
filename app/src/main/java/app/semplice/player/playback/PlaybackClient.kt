@@ -34,6 +34,7 @@ data class NowPlaying(
     val error: Boolean = false,
     val volume: Float = 1f,
     val speed: Float = 1f,
+    val problem: PlaybackProblem? = null,
 )
 
 @OptIn(UnstableApi::class)
@@ -64,7 +65,8 @@ class PlaybackClient(private val app: Context) {
             override fun onDisconnected(controller: MediaController) {
                 if (this@PlaybackClient.controller == controller) {
                     close()
-                    mutableNow.value = mutableNow.value.copy(connected = false)
+                    mutableNow.value = mutableNow.value.copy(connected = false, buffering = false,
+                        showPause = false, error = true, problem = PlaybackProblem.CONNECTION)
                 }
             }
         }).buildAsync()
@@ -74,7 +76,7 @@ class PlaybackClient(private val app: Context) {
             val active = runCatching { pending.get() }.getOrNull()
             if (active == null) {
                 close()
-                mutableNow.value = NowPlaying(error = true)
+                mutableNow.value = NowPlaying(error = true, problem = PlaybackProblem.CONNECTION)
             } else {
                 controller = active
                 active.addListener(events)
@@ -101,6 +103,7 @@ class PlaybackClient(private val app: Context) {
             buffering = player.playbackState == Player.STATE_BUFFERING,
             durationMs = player.duration.coerceAtLeast(0), hasPrevious = player.hasPreviousMediaItem(),
             hasNext = player.hasNextMediaItem(), shuffle = player.shuffleModeEnabled, repeat = player.repeatMode,
+            problem = player.playerError?.let { playbackProblem(it.errorCode, item?.id?.startsWith("plugin:") == true) },
             error = player.playerError != null, volume = player.volume, speed = player.playbackParameters.speed,
         )
     }
@@ -122,6 +125,31 @@ class PlaybackClient(private val app: Context) {
         player.prepare()
         player.play()
         return true
+    }
+
+    /** A local tap starts immediately. Only the original, unedited one-entry queue may be extended. */
+    internal fun beginSelection(item: MediaItem): String? {
+        val player = controller ?: return null
+        val entry = item.withQueueIdentity()
+        player.setMediaItem(entry)
+        player.prepare()
+        player.play()
+        return entry.queueIdentity()
+    }
+
+    internal fun completeSelection(expected: String, before: List<MediaItem>, after: List<MediaItem>): Boolean {
+        val player = controller ?: return false
+        if (player.mediaItemCount != 1 || player.currentMediaItem?.queueIdentity() != expected) return false
+        if (after.isNotEmpty()) player.addMediaItems(after)
+        if (before.isNotEmpty()) player.addMediaItems(0, before)
+        return true
+    }
+
+    fun retry() {
+        val player = controller ?: return connect()
+        if (player.mediaItemCount == 0) return
+        player.prepare()
+        player.play()
     }
 
     fun toggle() {

@@ -25,7 +25,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-internal class EditBatch(val id: String = UUID.randomUUID().toString()) : AbstractCoroutineContextElement(Key) {
+internal class EditBatch(val id: String = UUID.randomUUID().toString(), val step: Int? = null) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<EditBatch>
 }
 
@@ -89,7 +89,8 @@ internal class ChangeJournal(private val model: MainViewModel) {
 
     suspend fun <T> record(id: String, title: String, kind: String, source: String, block: suspend () -> T): T = lock.withLock {
         val old = withContext(Dispatchers.IO) { snapshot(id, title, kind) }
-        val batch = currentCoroutineContext()[EditBatch]?.id.orEmpty()
+        val task = currentCoroutineContext()[EditBatch]
+        val batch = task?.id.orEmpty()
         val audit = TagAudit()
         val outcome = withContext(audit) { block() }
         withContext(Dispatchers.IO + NonCancellable) {
@@ -109,6 +110,9 @@ internal class ChangeJournal(private val model: MainViewModel) {
                 db.withTransaction {
                     val seq = records.record(record)
                     records.write(parts(seq, payload))
+                    task?.step?.let { n ->
+                        db.features().step(batch, n)?.let { step -> db.features().saveStep(step.copy(state = "done")) }
+                    }
                     prune()
                 }
                 if (record.size > meter.options.value.limitMiB * 1048576L) model.showMessage(R.string.epsilon_no_undo)

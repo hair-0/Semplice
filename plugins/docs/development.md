@@ -1,6 +1,6 @@
 # 开发与验证
 
-四个公开插件从 Semplice v1.0.2 起在 [plugins/extensions/](../extensions/) 维护。每个插件目录包含 `manifest.json`、`index.js`、`icon.png`、使用说明和更新记录。播放器每次操作都会重新建立脚本环境，跨操作状态由按钮参数或插件私有存储传递。详见 [Semplice SDK](../../sdk/README.md)。
+五个内置插件在 [plugins/extensions/](../extensions/) 维护。每个插件目录包含 `manifest.json`、`index.js`、`icon.png`、使用说明和更新记录。播放器每次操作都会重新建立脚本环境，跨操作状态由按钮参数或插件私有存储传递。详见 [Semplice SDK](../../sdk/README.md)。
 
 ## 离线测试
 
@@ -10,7 +10,7 @@
 node plugins/tests/plugins.test.mjs
 python3 tools/test_bundled_plugins.py
 python3 sdk/pack.py plugins/extensions/ai-library
-python3 sdk/pack.py app/src/main/assets/plugins/ai-library-1.0.1.zip --require-signature
+python3 sdk/pack.py app/src/main/assets/plugins/ai-library-1.0.2.zip --require-signature
 (cd app/src/main/assets/plugins && sha256sum --check SHA256SUMS)
 ```
 
@@ -23,4 +23,4 @@ python3 sdk/pack.py app/src/main/assets/plugins/ai-library-1.0.1.zip --require-s
 3. 在资源目录执行 `sha256sum *.zip > SHA256SUMS` 和 `sha256sum SHA256SUMS`。核对结果，将清单摘要写入 `tools/check_bundled_plugins.py` 的 `INDEX_SHA256`。同步更新宿主版本映射、首次授权提示和迁移测试。
 4. 运行[完整构建验证](../../docs/build.md)。校验脚本将签名包与仓库中的源文件逐一比对。构建只读取已签名包，不需要发行私钥。
 
-第三方开发者请从 [SDK 模板](../../sdk/template/) 开始，使用独立 ID 和作者名。四个保留 ID 需要发行签名。私有插件源码、安装包、访问令牌和签名私钥请保存在本项目之外。
+第三方开发者请从 [SDK 模板](../../sdk/template/) 开始，使用独立 ID 和作者名。五个内置插件的保留 ID 需要发行签名。私有插件源码、安装包、访问令牌和签名私钥请保存在本项目之外。

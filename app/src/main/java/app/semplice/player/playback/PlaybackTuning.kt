@@ -107,8 +107,14 @@ internal suspend fun readGainTags(context: Context, uri: Uri?): Map<String, Stri
         context.contentResolver.openFileDescriptor(uri, "r")?.use { fd ->
             TagLib.getMetadata(fd.detachFd(), false)?.propertyMap?.mapValues { it.value.firstOrNull().orEmpty() }
         }.orEmpty()
-    } catch (_: Exception) { emptyMap() }
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+    catch (_: Exception) { emptyMap() }
+    catch (_: LinkageError) { emptyMap() }
 }
+
+internal fun useGapless(first: String, next: String, firstGroup: String?, nextGroup: String?): Boolean =
+    if (!firstGroup.isNullOrEmpty() && !nextGroup.isNullOrEmpty()) firstGroup == nextGroup
+    else first.isNotBlank() && first == next
 
 private data class ArtistBucket(val label: String, val tracks: List<Int>, val tie: Int, var used: Int = 0) {
     val remaining get() = tracks.size - used

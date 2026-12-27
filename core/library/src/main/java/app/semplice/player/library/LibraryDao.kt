@@ -9,6 +9,10 @@ import androidx.room.Query
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
+private const val INDEXED_TITLE = "FROM tracks WHERE available = 1 ORDER BY titleSort, id"
+private const val INDEXED_ARTIST = "FROM tracks WHERE available = 1 ORDER BY artistSort, titleSort, id"
+private const val INDEXED_RECENT = "FROM tracks WHERE available = 1 ORDER BY dateAdded DESC, titleSort, id"
+
 private const val TRACKS_FROM = """
     FROM tracks LEFT JOIN list_ranks r ON r.scope = :scope AND r.itemId = tracks.id
     WHERE available = 1
@@ -103,14 +107,26 @@ interface LibraryDao {
     @Query("UPDATE tracks SET available = 0 WHERE id = :id")
     suspend fun markUnavailable(id: String)
 
-    @Query("SELECT * FROM tracks WHERE available = 1 ORDER BY titleSort, id")
+    @Query("SELECT * " + INDEXED_TITLE)
     fun indexedTitle(): PagingSource<Int, Track>
+    @Query("SELECT * " + INDEXED_TITLE)
+    suspend fun titleQueue(): List<Track>
+    @Query("SELECT id " + INDEXED_TITLE)
+    suspend fun titleIds(): List<String>
 
-    @Query("SELECT * FROM tracks WHERE available = 1 ORDER BY artistSort, titleSort, id")
+    @Query("SELECT * " + INDEXED_ARTIST)
     fun indexedArtist(): PagingSource<Int, Track>
+    @Query("SELECT * " + INDEXED_ARTIST)
+    suspend fun artistQueue(): List<Track>
+    @Query("SELECT id " + INDEXED_ARTIST)
+    suspend fun artistIds(): List<String>
 
-    @Query("SELECT * FROM tracks WHERE available = 1 ORDER BY dateAdded DESC, titleSort, id")
+    @Query("SELECT * " + INDEXED_RECENT)
     fun indexedRecent(): PagingSource<Int, Track>
+    @Query("SELECT * " + INDEXED_RECENT)
+    suspend fun recentQueue(): List<Track>
+    @Query("SELECT id " + INDEXED_RECENT)
+    suspend fun recentIds(): List<String>
 
     @Query("""SELECT substr(titleSort, 1, 1) AS bucket, COUNT(*) AS count FROM tracks
         WHERE available = 1 GROUP BY bucket ORDER BY bucket""")
@@ -147,6 +163,11 @@ interface LibraryDao {
 
     @Query("SELECT id FROM (" + TRACKS_SQL + ")")
     suspend fun orderedIds(kind: String, key: String, pattern: String, sort: String, scope: String): List<String>
+
+    @Query("SELECT id FROM (" + PLAYLIST_SQL + ")")
+    suspend fun playlistOrder(playlistId: Long, sort: String, scope: String, pattern: String): List<String>
+    @Query("SELECT COUNT(*) " + PLAYLIST_FROM)
+    fun playlistMatches(playlistId: Long, pattern: String, scope: String): Flow<Int>
 
     @Query(PLAYLIST_SQL)
     fun playlistTracks(playlistId: Long, sort: String, scope: String, pattern: String = ""): PagingSource<Int, Track>
@@ -252,6 +273,9 @@ interface LibraryDao {
 
     @Query("SELECT EXISTS(SELECT 1 FROM favorites WHERE trackId = :id)")
     suspend fun isFavorite(id: String): Boolean
+
+    @Query("SELECT EXISTS(SELECT 1 FROM favorites WHERE trackId=:id)")
+    fun observeFavorite(id: String): Flow<Boolean>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun addFavorite(favorite: Favorite)

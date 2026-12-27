@@ -15,6 +15,30 @@ def constant(name):
     return DAO.split('const val ' + name + ' = """', 1)[1].split('"""', 1)[0]
 
 
+def indexed_pages(db, size):
+    """Use Room's exact statements and fail if an ORDER BY needs temporary storage."""
+    for order in ("TITLE", "ARTIST", "RECENT"):
+        clause = re.search(rf'const val INDEXED_{order} = "([^"]+)"', DAO)[1]
+        query = f"SELECT * {clause} LIMIT 64 OFFSET :offset"
+        plan = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + query, {"offset": 0})]
+        assert not any("TEMP B-TREE" in step for step in plan), (order, plan)
+        ids = list(range(size))
+        if order == "ARTIST":
+            ids.sort(key=lambda i: (i % 701, i))
+        elif order == "RECENT":
+            ids.reverse()
+        for label, offset in [("first", 0), ("last", size - 64)]:
+            times = []
+            for _ in range(5):
+                start = perf_counter()
+                rows = db.execute(query, {"offset": offset}).fetchall()
+                times.append((perf_counter() - start) * 1000)
+                assert [int(row[0]) for row in rows] == ids[offset:offset + 64]
+            print(f"{size:>6} {order:6} {label:5} median {median(times):6.2f} ms, {len(rows)} rows")
+        actual = [int(row[0]) for row in db.execute("SELECT id " + clause)]
+        assert actual == ids
+
+
 def exercise(size):
     db = sqlite3.connect(":memory:")
     for entity in json.loads(SCHEMA.read_text())["database"]["entities"]:
@@ -36,6 +60,7 @@ def exercise(size):
     with db:
         db.executemany(insert, map(song, range(size)))
     assert db.execute("PRAGMA quick_check").fetchone() == ("ok",)
+    indexed_pages(db, size)
     query = "SELECT tracks.* " + constant("TRACKS_FROM") + constant("TRACK_ORDER")
     query += " LIMIT 64 OFFSET :offset"
     for label, pattern, offset in [("first", "", 0), ("last", "", size - 64),
@@ -48,7 +73,7 @@ def exercise(size):
             times.append((perf_counter() - start) * 1000)
             ids = [int(row[0]) for row in result]
             assert ids == ([42] if pattern else list(range(offset, offset + 64)))
-        print(f"{size:>6} {label:<7} median {median(times):6.1f} ms, {len(ids)} rows")
+        print(f"{size:>6} ranked {label:<5} median {median(times):6.1f} ms, {len(ids)} rows")
     ids = set()
     cursor = ""
     sql = re.search(r'@Query\("(SELECT \* FROM tracks WHERE id > :after ORDER BY id LIMIT \d+)"', DAO)[1]

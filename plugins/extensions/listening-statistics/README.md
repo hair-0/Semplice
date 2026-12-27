@@ -2,7 +2,7 @@
 
 # 听歌统计
 
-[内置签名包 v1.0.1](../../../app/src/main/assets/plugins/listening-statistics-1.0.1.zip) · Semplice API 1.x · [安装与更新](../../README.md) · [更新记录](CHANGELOG.md)
+[内置签名包 v1.0.2](../../../app/src/main/assets/plugins/listening-statistics-1.0.2.zip) · Semplice API 1.x · [安装与更新](../../README.md) · [更新记录](CHANGELOG.md)
 
 按时间段查看收听趋势、歌曲、艺人与专辑排行。
 
@@ -17,6 +17,8 @@
   <a href="../../docs/images/listening-statistics-ring.png"><img src="../../docs/images/listening-statistics-ring.png" alt="曲目收听占比" width="31%"></a>
   <a href="../../docs/images/listening-statistics-calendar.png"><img src="../../docs/images/listening-statistics-calendar.png" alt="收听点阵日历和排行" width="31%"></a>
 </p>
+
+选择自然周、月、年或自定义日期后，可从趋势查看每日详情，也可预览并分享统计图片。分时统计默认关闭，在本机自愿开启后只记录此后的收听时长。可单独关闭或清除。播放器的「设置 → 基本设置 → 收听数据与推荐」也提供清除入口，停用或卸载插件后仍可用。生成本页排行歌单需另授曲库权限，只包含可用的本地曲目。
 
 ## 权限与数据
 

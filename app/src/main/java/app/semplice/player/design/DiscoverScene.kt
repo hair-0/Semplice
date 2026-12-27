@@ -22,6 +22,9 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import app.semplice.player.MainViewModel
 import app.semplice.player.R
+import app.semplice.player.script.PluginGroup
+import app.semplice.player.script.matchesPlugin
+import app.semplice.player.script.inGroup
 import app.semplice.player.data.DiscoverModule
 import app.semplice.player.design.ScriptText as Text
 import app.semplice.player.library.TrackSelection
@@ -64,7 +67,18 @@ internal fun DiscoverScene(model: MainViewModel, bottom: Dp, open: (String) -> U
     var excluded by remember { mutableStateOf(favorites.getStringSet("hidden",null)?.toSet() ?: prefs.hiddenModules.map { it.pluginId }.toSet()) }
     val byId = records.associateBy { it.manifest.id }
     val all = (customOrder + byId.keys).distinct().filter { it in byId }
-    val visible = all.filterNot { it in excluded }
+    val visible = all.filterNot { it in excluded }.sortedByDescending { byId.getValue(it).pinned }
+    var group by rememberSaveable { mutableStateOf(PluginGroup.ALL) }
+    var finding by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    val groups = PluginGroup.entries.filter { category ->
+        category == PluginGroup.ALL || visible.any { byId.getValue(it).inGroup(category) }
+    }
+    val active = group.takeIf { it in groups } ?: PluginGroup.ALL
+    val choices = visible.filter { id ->
+        val p = byId.getValue(id)
+        p.inGroup(active) && (!finding || p.matchesPlugin(query))
+    }
     var editing by rememberSaveable { mutableStateOf(false) }
     if (editing && all.isNotEmpty()) {
         var order by remember(all) { mutableStateOf(all) }
@@ -110,14 +124,50 @@ internal fun DiscoverScene(model: MainViewModel, bottom: Dp, open: (String) -> U
             SettingRow(stringResource(R.string.plugin_management),null,Glyph.Puzzle,"explore-manage",onClick=plugins)
             GuideLink()
         }
-        items(visible,key={it}) { id ->
+        if (visible.isNotEmpty()) item {
+            Column(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        BubbleTabs(groups.map { category ->
+                            when (category) {
+                                PluginGroup.ALL -> t("全部","All")
+                                PluginGroup.LIBRARY -> t("曲库","Library")
+                                PluginGroup.REPORT -> t("统计","Reports")
+                                PluginGroup.EXTERNAL -> t("外部","External")
+                            }
+                        }, groups.indexOf(active)) { group = groups[it] }
+                    }
+                    GlyphButton(if (finding) Glyph.Close else Glyph.Search,
+                        if (finding) t("结束搜索","Close search") else t("搜索插件","Search plugins"), {
+                            finding = !finding
+                            query = ""
+                        }, Modifier.testTag("discover-search"))
+                }
+                if (finding) OutlinedTextField(query, { query = it.take(100) },
+                    Modifier.fillMaxWidth().testTag("discover-query"), singleLine = true,
+                    label = { Text(t("插件名称、作者或标识","Name, author or plugin ID")) })
+                if (choices.isEmpty()) {
+                    Text(t("没有匹配的插件","No matching plugins"), color = supportingColor())
+                    SmallAction({ query = ""; group = PluginGroup.ALL }) {
+                        Text(t("显示全部插件","Show all plugins"))
+                    }
+                }
+            }
+        }
+        items(choices,key={it}) { id ->
             val p=byId.getValue(id)
             Row(Modifier.fillMaxWidth().padding(bottom=10.dp).glassCard().clickable {
                 if(p.enabled) open(id) else plugins()
             }.testTag("discover-"+id).padding(15.dp),verticalAlignment=Alignment.CenterVertically) {
                 PluginIcon(model,p)
                 Column(Modifier.weight(1f).padding(horizontal=12.dp)) {
-                    Text(t.title(p.manifest),style=MaterialTheme.typography.subtitle1)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (p.pinned) {
+                            GlyphIcon(Glyph.Pin, size = 16.dp)
+                            Spacer(Modifier.width(5.dp))
+                        }
+                        Text(t.title(p.manifest),style=MaterialTheme.typography.subtitle1)
+                    }
                     Text(if(p.enabled) t.detail(p.manifest) else stringResource(R.string.zeta_off),
                         color=supportingColor(),style=MaterialTheme.typography.body2)
                     if (p.enabled && p.pendingReview) Text(t("首次使用前需确认权限","Review access before first use"),

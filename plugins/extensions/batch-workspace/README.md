@@ -2,7 +2,7 @@
 
 # 批量操作台
 
-[内置签名包 v1.0.1](../../../app/src/main/assets/plugins/batch-workspace-1.0.1.zip) · Semplice API 1.x · [安装与更新](../../README.md) · [更新记录](CHANGELOG.md)
+[内置签名包 v1.0.2](../../../app/src/main/assets/plugins/batch-workspace-1.0.2.zip) · Semplice API 1.x · [安装与更新](../../README.md) · [更新记录](CHANGELOG.md)
 
 按顺序处理多首歌，保留任务进度，支持逐项审核。
 
@@ -13,6 +13,8 @@
 3. 观察当前进度、已完成和跳过数量。暂停后重新打开「批量操作台」即可继续。需要的插件停用时，重新启用即可恢复。
 
 <img src="../../docs/images/batch-workspace.png" alt="批量操作台在 Semplice 中的操作界面" width="270">
+
+每个步骤单独记录结果。中断后先查看任务进度，只重试仍需处理的步骤。撤销前会列出可用的记录，已过期或发生冲突的记录会跳过。默认只更新播放器数据。需要写回音频或旁挂歌词文件时，先选择可写的备份文件夹并另行确认。备份失败会停止该次文件写入。
 
 ## 权限与数据
 

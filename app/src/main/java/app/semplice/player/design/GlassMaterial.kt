@@ -39,6 +39,7 @@ internal val LocalEditTrack = staticCompositionLocalOf<(String) -> Unit> { {} }
 
 @Composable
 internal fun rememberGlassLayers(modes: Set<SurfaceMaterial>): GlassLayers {
+    if (LocalRenderPolicy.current.efficient) return GlassLayers(null, null)
     val useLiquid = SurfaceMaterial.LIQUID in modes && Build.VERSION.SDK_INT >= 33
     val useFrost = SurfaceMaterial.FROSTED in modes || SurfaceMaterial.LIQUID in modes && !useLiquid
     // Haze invalidates on every source pre-draw on API 31. Use Android's RenderEffect
@@ -82,15 +83,16 @@ internal fun Modifier.glassMaterial(shape: Shape, mode: SurfaceMaterial, opacity
     val luminous = if (colors.isLight) .35f else .44f
     val amount = opacity.coerceIn(0f, 1f)
     val style = LocalStyleSettings.current.visual
+    val quality = LocalRenderPolicy.current
     val edge = if (style.artworkPalette) LocalDecorativeAccent.current.copy(alpha = .36f)
         else (if (colors.isLight) Color.White else colors.onSurface).copy(alpha = if (colors.isLight) .56f else .21f)
     val paint = when {
         mode == SurfaceMaterial.SOLID -> Modifier.background(surface.copy(alpha = amount), shape)
         mode == SurfaceMaterial.LIQUID && layers.liquid != null -> Modifier.drawBackdrop(layers.liquid, { shape },
             effects = {
-                if (!style.efficientGlass) { sceneBloom(); vibrancy() }
-                blur(if (style.efficientGlass) 5.dp.toPx() else 9.dp.toPx())
-                if (!style.efficientGlass) lens(14.dp.toPx(), 18.dp.toPx(), chromaticAberration = style.dispersion > 0)
+                if (quality.detailed) { sceneBloom(); vibrancy() }
+                blur(if (quality.detailed) 10.dp.toPx() else 6.dp.toPx())
+                lens(14.dp.toPx(), 18.dp.toPx(), chromaticAberration = quality.detailed && style.dispersion > 0)
             },
             onDrawSurface = { drawRect(surface.copy(alpha = luminous * amount)) })
         layers.android12Blur != null -> Modifier.drawBackdrop(layers.android12Blur, { shape },
@@ -101,7 +103,7 @@ internal fun Modifier.glassMaterial(shape: Shape, mode: SurfaceMaterial, opacity
                 blurRadius = 20.dp, noiseFactor = .025f, fallbackTint = HazeTint(surface.copy(alpha = .84f * amount))))
         else -> {
             val tint = when {
-                !layers.uniformWallpaper || Build.VERSION.SDK_INT < 31 -> .85f
+                quality.efficient || !layers.uniformWallpaper || Build.VERSION.SDK_INT < 31 -> .85f
                 mode == SurfaceMaterial.LIQUID && Build.VERSION.SDK_INT >= 33 -> luminous
                 else -> .6f
             }

@@ -82,6 +82,7 @@ private fun EditableTags(model: MainViewModel, track: Track) {
     var revision by remember { mutableIntStateOf(0) }
     var awaitingRestore by rememberSaveable { mutableStateOf(false) }
     var writing by remember { mutableStateOf<WriteAttempt?>(null) }
+    var confirmOriginal by remember { mutableStateOf(false) }
     var localBusy by remember { mutableStateOf(false) }
     var problem by rememberSaveable(track.id) { mutableIntStateOf(0) }
     val info by produceState<FileTagInfo?>(null, track.uri, revision) {
@@ -135,6 +136,18 @@ private fun EditableTags(model: MainViewModel, track: Track) {
         }
     }
 
+    if (confirmOriginal) GlassAlert({ confirmOriginal = false },
+        title = { Text(stringResource(R.string.original_backup_confirm)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(listOf(title, artist, album).filter(String::isNotBlank).joinToString(" · "))
+                OriginalBackupFolder()
+            }
+        },
+        confirmButton = { PillAction({ confirmOriginal = false; writing = WriteAttempt() }) {
+            Text(stringResource(R.string.original_backup_confirm))
+        } },
+        dismissButton = { SmallAction({ confirmOriginal = false }) { Text(stringResource(R.string.cancel)) } })
     if (askParent) GlassAlert({ askParent = false }, title = { Text(stringResource(R.string.metadata_grant_folder)) },
         text = { Text(stringResource(R.string.metadata_grant_hint)) },
         confirmButton = { SmallAction({ askParent = false; parent.launch(null) }) { Text(stringResource(R.string.metadata_grant_folder)) } },
@@ -186,7 +199,7 @@ private fun EditableTags(model: MainViewModel, track: Track) {
                         Text(stringResource(R.string.metadata_recover))
                     }
                 } else if (settings.writeFileTags) {
-                    OutlinedButton(onClick = { writing = WriteAttempt() },
+                    PillAction({ confirmOriginal = true },
                         enabled = !busy && title.isNotBlank() && info?.canWriteFormat == true) {
                         Text(stringResource(R.string.metadata_save_file))
                     }

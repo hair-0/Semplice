@@ -23,6 +23,7 @@ import app.semplice.player.data.TextRole
 import app.semplice.player.R
 import app.semplice.player.data.fontFile
 
+internal val LocalLyricRole = androidx.compose.runtime.compositionLocalOf { TextRole.LYRICS }
 internal val LocalChineseFont = staticCompositionLocalOf<FontFamily?> { null }
 internal val LocalWenKai = androidx.compose.runtime.compositionLocalOf<FontFamily> { FontFamily.Default }
 internal val LocalWenKaiRequest = androidx.compose.runtime.compositionLocalOf<androidx.compose.runtime.MutableState<Boolean>?> { null }
@@ -95,7 +96,7 @@ internal fun ScriptText(text: String, modifier: Modifier = Modifier, color: Colo
     val page = LocalStylePage.current
     val typography = androidx.compose.material.MaterialTheme.typography
     val role = when {
-        page == StylePage.LYRICS -> TextRole.LYRICS
+        page == StylePage.LYRICS -> LocalLyricRole.current
         style == typography.button -> TextRole.CONTROLS
         style == typography.h5 || style == typography.h6 || style == typography.subtitle1 -> TextRole.TITLE
         else -> TextRole.BODY
@@ -103,7 +104,9 @@ internal fun ScriptText(text: String, modifier: Modifier = Modifier, color: Colo
     val visual = LocalStyleSettings.current.visual
     val opts = visual.typeOverrides
     val layers = if (opts.isEmpty()) emptyList() else remember(opts, page, role) {
-        listOfNotNull(opts["$page/$role"], opts["$page/ALL"], opts["GLOBAL/$role"], opts["GLOBAL/ALL"])
+        val layer = role == TextRole.TRANSLATION || role == TextRole.PRONUNCIATION
+        listOfNotNull(opts["$page/$role"], if (layer) opts["$page/LYRICS"] else null, opts["$page/ALL"],
+            opts["GLOBAL/$role"], if (layer) opts["GLOBAL/LYRICS"] else null, opts["GLOBAL/ALL"])
     }
     val choice = layers.firstOrNull()
     val chineseKey = layers.firstNotNullOfOrNull { it.chinese }

@@ -58,6 +58,7 @@ internal class DampedNavPill(
     private var disposed = false
     val value get() = previewPosition ?: pagePosition()
     val pressProgress get() = pressure.value.coerceIn(0f, 1f)
+    val compression get() = pressProgress * (.5f + .5f * force)
     val contactPoint get() = contact
     val panelOffset get() = band
     val impulse get() = velocity
@@ -166,7 +167,9 @@ internal class DampedNavPill(
 // before adding the lift. Reserve 1dp of the 8dp gap below the mini-player.
 internal fun pillScaleY(height: Float, barWidth: Float, dp: Float, press: Float,
                         force: Float, speed: Float, brake: Float): Float {
-    if (height <= 0f || barWidth <= 0f || dp <= 0f) return 1f
+    if (!height.isFinite() || !barWidth.isFinite() || !dp.isFinite() ||
+        !press.isFinite() || !force.isFinite() || !speed.isFinite() || !brake.isFinite() ||
+        height <= 0f || barWidth <= 0f || dp <= 0f) return 1f
     val down = press.coerceIn(0f, 1f)
     val barGrowth = (height + 8f * dp) * (12f * dp / barWidth)
     val lift = (3.3f + 1.7f * force + .7f * brake - 1.65f * abs(speed)).coerceIn(2f, 5f)
@@ -175,6 +178,7 @@ internal fun pillScaleY(height: Float, barWidth: Float, dp: Float, press: Float,
 }
 
 internal fun pillVelocity(previous: Float, segments: Float, elapsedMs: Long): Float {
+    if (!previous.isFinite() || !segments.isFinite()) return 0f
     val instant = (segments * 76f / elapsedMs.coerceAtLeast(1L)).coerceIn(-1f, 1f)
     return (previous * .32f + instant * .68f).coerceIn(-1f, 1f)
 }
@@ -231,7 +235,8 @@ internal fun Modifier.dragLiquidPill(
                 val delta = change.position - down.position
                 // Check the final pointer coordinates too. Android can coalesce a
                 // quick flick into a single up event outside the navigation strip.
-                if (size != bounds || event.changes.any { it.id != down.id && it.pressed } ||
+                if (!change.position.x.isFinite() || !change.position.y.isFinite() ||
+                    size != bounds || event.changes.any { it.id != down.id && it.pressed } ||
                     pillDragEscaped(delta, bounds.height, viewConfiguration.touchSlop, dragging)) {
                     event.changes.forEach { it.consume() }
                     break

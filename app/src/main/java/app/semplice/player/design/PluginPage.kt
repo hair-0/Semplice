@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.semplice.player.MainViewModel
 import app.semplice.player.R
+import app.semplice.player.sempliceGraph
 import app.semplice.player.script.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collect
@@ -31,7 +32,7 @@ import kotlinx.serialization.json.*
 
 private data class PluginHistory(val page: JsonObject, val query: String, val fields: Map<String,String>,
                                  val position: Int, val offset: Int)
-private data class Approval(val title:String,val body:String,val picture:ByteArray?,val answer:CompletableDeferred<Boolean>)
+private data class Approval(val title:String,val body:String,val picture:ByteArray?,val backup:Boolean,val answer:CompletableDeferred<Boolean>)
 
 @Composable
 internal fun PluginPage(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,back:()->Unit,
@@ -87,6 +88,7 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
     var approval by remember { mutableStateOf<Approval?>(null) }
     var config by remember { mutableStateOf(false) }
     var working by remember { mutableStateOf(false) }
+    var partial by remember { mutableStateOf<JsonObject?>(null) }
     var message by remember { mutableStateOf("") }
     var missingGrant by remember { mutableStateOf<String?>(null) }
     var grantDialog by remember { mutableStateOf(false) }
@@ -110,15 +112,16 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
         if (reset) list.requestScrollToItem(previous?.position ?: 0, previous?.offset ?: 0)
     }
     val bridge=remember(plugin.digest,plugin.permissions) {
-        ScriptCallbacks(plugin,model,t,{title,body,picture ->
-            val pending=Approval(title,body,picture,CompletableDeferred())
+        ScriptCallbacks(plugin,model,t,{title,body,picture,backup ->
+            val pending=Approval(title,body,picture,backup,CompletableDeferred())
             approval=pending
             try { pending.answer.await() } finally { if(approval===pending) approval=null }
-        },authorize,{message=it},{uri.openUri(it)},{config=true})
+        },authorize,{message=it},{uri.openUri(it)},{config=true},{partial=it})
     }
     fun run(method:String,data:JsonObject=buildJsonObject {},first:Boolean=false) {
         if(working || method.isBlank()) return
         keyboard?.hide()
+        partial=null
         working=true
         missingGrant = null
         message=""
@@ -126,6 +129,7 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
             try {
                 val input=buildJsonObject {
                     put("lang",if(t.zh) "zh" else "en")
+                    if (method == "catalog") put("progressive", true)
                     put("query",query.take(4096));put("task",task)
                     if (method=="prepare" && data.isEmpty() && initialId!=null && "library" in plugin.permissions) {
                         val chosen=model.library.track(initialId)
@@ -167,11 +171,54 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
                     }
                     else -> t.error(e)
                 }
-            } finally { working=false }
+            } finally { working=false; partial=null }
         }
     }
     fun search() = run("search", page["searchData"] as? JsonObject ?: buildJsonObject {})
-    fun trigger(action:JsonObject) = run(action.str("method"),action["data"] as? JsonObject ?: buildJsonObject {})
+    var batchSelection by remember { mutableStateOf<Set<String>?>(null) }
+    val report = (page["report"] as? JsonObject)?.takeIf {
+        plugin.signed && m.id in setOf("ai-statistics", "listening-statistics") && "statistics" in plugin.permissions
+    }
+    var dateRange by remember(report) { mutableStateOf(false) }
+    var sharingReport by remember(report) { mutableStateOf(false) }
+    fun viewDate(label: String) {
+        if (report != null && !working) reportDetails(page, label)?.let { run("home", it) }
+    }
+    if (dateRange && report != null) ReportPeriodDialog(report, { dateRange = false }) {
+        dateRange = false
+        run("home", it)
+    }
+    if (sharingReport && report != null) ShareStatistics(page) { sharingReport = false }
+    fun trigger(action: JsonObject) {
+        if (report != null) when (action.str("method")) {
+            "pickPeriod" -> { dateRange = true; return }
+            "shareReport" -> { sharingReport = true; return }
+            "reportDetails" -> { viewDate((action["data"] as? JsonObject)?.str("label").orEmpty()); return }
+        }
+        if (m.id == "library-health" && plugin.signed && action.str("method") == "reviewBatch" && selected.isNotEmpty()) {
+            val batch = host.store.installed.value.firstOrNull { it.manifest.id == "batch-workspace" && it.enabled }
+            if (batch != null) batchSelection = selected.toSet()
+            else message = t("请先在插件管理中恢复或启用批量操作台。", "Restore or enable the batch workspace first.")
+        } else run(action.str("method"), action["data"] as? JsonObject ?: buildJsonObject {})
+    }
+    batchSelection?.let { ids ->
+        ToolWindow(model, "batch-workspace", null, { batchSelection = null }, selected = ids)
+    }
+    if (m.id == "library-health" && plugin.signed && page.containsKey("healthStatus")) {
+        val health = model.applicationContext.sempliceGraph.health
+        val scan by health.state.collectAsStateWithLifecycle(initialValue = null)
+        if (scan != null && scan?.status == "running" && page.str("healthStatus") == "running") {
+            val progress = requireNotNull(scan)
+            LinearProgressIndicator((progress.done.toFloat() / progress.total.coerceAtLeast(1)).coerceIn(0f, 1f),
+                Modifier.fillMaxWidth().testTag("scan-progress"))
+            ScriptText(t("正在检查 ", "Checking ") + progress.done + " / " + progress.total,
+                Modifier.padding(horizontal = 16.dp))
+        }
+        LaunchedEffect(scan?.status, working, page.str("healthStatus")) {
+            if (scan != null && scan?.status != "running" && page.str("healthStatus") == "running" && !working)
+                run("home", first = true)
+        }
+    }
     fun pop() {
         if(working) { job?.cancel();return }
         if(stack.isEmpty()) back() else {
@@ -213,6 +260,7 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
                         CoverImage(image,Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)))
                     }
                     ScriptText(request.body)
+                    if (request.backup) OriginalBackupFolder()
                 }
             })
     }
@@ -226,12 +274,37 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
     if(working) LinearProgressIndicator(Modifier.fillMaxWidth())
     TrackedColumn(state=list,contentPadding=PaddingValues(14.dp,10.dp,14.dp,bottom+18.dp),
         verticalArrangement=Arrangement.spacedBy(10.dp),modifier=Modifier.testTag((if(!working && page.isNotEmpty()) "plugin-ready-" else "plugin-page-")+m.id)) {
+        partial?.let { early ->
+            item {
+                Column(Modifier.fillMaxWidth().glassCard().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ScriptText(early.str("message"), style = MaterialTheme.typography.body2)
+                    early.array("rows").filterIsInstance<JsonObject>().take(5).forEach { option ->
+                        Column(Modifier.fillMaxWidth().clickable {
+                            val searchJob = job
+                            scope.launch {
+                                if (searchJob != null && searchJob === job) {
+                                    searchJob.cancelAndJoin()
+                                    if (job === searchJob) trigger(option)
+                                }
+                            }
+                        }.padding(vertical = 8.dp)) {
+                            ScriptText(option.str("title"), style = MaterialTheme.typography.subtitle1)
+                            ScriptText(option.str("subtitle"), color = supportingColor())
+                        }
+                    }
+                }
+            }
+        }
         if (pendingProvider != null) item {
             var reviewing by remember(pendingProvider) { mutableStateOf(false) }
             if (reviewing) PluginAccessDialog(model,{reviewing=false},pendingProvider)
             PillAction({reviewing=true},Modifier.testTag("batch-review-ai"),enabled=!working) {
                 ScriptText(t("授权 AI 曲库工具访问曲库和模型","Review library and model access for AI library"))
             }
+        }
+        if (report != null) item {
+            ScriptText(report.str("from") + "  –  " + report.str("to"),
+                Modifier.padding(horizontal = 4.dp), color = supportingColor(), style = MaterialTheme.typography.caption)
         }
         if (page.array("toolbar").isNotEmpty()) item {
             PluginActions(page.array("toolbar"), !working, ::trigger)
@@ -273,7 +346,7 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
         page.array("charts").filterIsInstance<JsonObject>().take(4).forEach { chart ->
             val controls = chart.array("controls")
             if (controls.isNotEmpty()) item { PluginActions(controls, !working, ::trigger) }
-            item { PluginChart(chart) }
+            item { PluginChart(chart, if (!working && report != null && chart.str("drill") == "true") ::viewDate else null) }
         }
         if ("query" in page) item {
             Row(verticalAlignment=Alignment.CenterVertically) {

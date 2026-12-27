@@ -1,0 +1,22 @@
+{
+  "id": "library-health",
+  "name": "曲库健康检查",
+  "nameEn": "Library health",
+  "version": "1.0.0",
+  "author": "hair-0",
+  "description": "检查重复歌曲、缺少的标签和失效文件，逐项核对。",
+  "descriptionEn": "Check duplicates, missing tags and unavailable tracks. Review every change.",
+  "apiVersion": "^1.0.0",
+  "entry": "index.js",
+  "icon": "icon.png",
+  "capabilities": [
+    "explore",
+    "health"
+  ],
+  "permissions": [
+    "library",
+    "lyrics"
+  ],
+  "dependencies": {},
+  "domains": []
+}

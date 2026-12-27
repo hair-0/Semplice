@@ -1,12 +1,13 @@
 package app.semplice.player.design
 
-import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.Divider
+import androidx.compose.material.LinearProgressIndicator
+import androidx.compose.material.OutlinedTextField
 import androidx.compose.material.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -22,68 +23,50 @@ import app.semplice.player.MainViewModel
 import app.semplice.player.R
 import app.semplice.player.data.*
 import app.semplice.player.sempliceGraph
+import app.semplice.player.library.Track
 import java.time.LocalDate
 import kotlinx.coroutines.*
 
 private val sections = listOf(R.string.epsilon_archive_config, R.string.epsilon_archive_lists,
     R.string.epsilon_archive_meta, R.string.epsilon_archive_lyrics, R.string.epsilon_archive_art,
-    R.string.epsilon_archive_history, R.string.epsilon_archive_ai)
-private fun BackupOptions.flags() = booleanArrayOf(config, playlists, metadata, lyrics, art, history, ai)
+    R.string.epsilon_archive_history, R.string.epsilon_archive_ai, R.string.archive_collections)
+private fun BackupOptions.flags() = booleanArrayOf(config, playlists, metadata, lyrics, art, history, ai, collections)
 
 @Composable internal fun LibraryBackupControls(model: MainViewModel) {
-    val context = LocalContext.current
-    val archive = context.sempliceGraph.archive.library
-    val scope = rememberCoroutineScope()
-    var busy by remember { mutableStateOf(false) }
-    var preview by remember { mutableStateOf<RestorePreview?>(null) }
-    var flags by rememberSaveable { mutableStateOf(BackupOptions().flags()) }
+    val transfer = model.libraryTransfer
+    val state by transfer.state.collectAsStateWithLifecycle()
+    val busy = state.busy
+    val progress by transfer.progress.collectAsStateWithLifecycle()
+    var stored by rememberSaveable { mutableStateOf(BackupOptions().flags()) }
+    val flags = if (stored.size == sections.size) stored else stored.copyOf(sections.size)
     var section by rememberSaveable { mutableIntStateOf(0) }
     var selectedId by rememberSaveable { mutableStateOf<Long?>(null) }
     val entries by model.playlists.collectAsStateWithLifecycle()
     val playlists = remember(entries) { entries.distinctBy { it.id } }
     val selected = playlists.find { it.id == selectedId }
-    fun work(action: suspend () -> Unit) {
-        if (busy) return
-        busy = true
-        scope.launch {
-            try { action() }
-            catch (cancel: CancellationException) { throw cancel }
-            catch (_: Exception) { model.showMessage(R.string.action_failed) }
-            finally { busy = false }
-        }
-    }
     val save = rememberLauncherForActivityResult(CreateDocument("application/zip")) { uri ->
-        if (uri != null) work {
-            archive.export(uri, BackupOptions(flags[0], flags[1], flags[2], flags[3], flags[4], flags[5], flags[6]))
-            model.showMessage(R.string.backup_ok)
-        }
+        if (uri != null) transfer.export(uri,
+            BackupOptions(flags[0], flags[1], flags[2], flags[3], flags[4], flags[5], flags[6], flags[7]))
     }
     val open = rememberLauncherForActivityResult(OpenDocument()) { uri ->
-        if (uri != null) work { preview = archive.inspect(uri) }
+        if (uri != null) transfer.inspect(uri)
     }
     val playlist = rememberLauncherForActivityResult(OpenDocument()) { uri ->
-        if (uri != null) work {
-            val name = withContext(Dispatchers.IO) {
-                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-                    ?.use { if (it.moveToFirst()) it.getString(0) else null }
-            }
-            preview = archive.inspect(uri, name?.substringBeforeLast('.') ?: "M3U")
-        }
+        if (uri != null) transfer.inspect(uri, playlist = true)
     }
     val saveList = rememberLauncherForActivityResult(CreateDocument("audio/x-mpegurl")) { uri ->
-        if (uri != null) work {
-            archive.exportPlaylist(uri, requireNotNull(selectedId))
-            model.showMessage(R.string.backup_ok)
-        }
+        val id = selectedId
+        if (uri != null && id != null) transfer.playlist(uri, id)
     }
     Column(Modifier.padding(vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (busy && state.preview == null) TransferProgress(progress, transfer::cancel)
         FoldPill(stringResource(R.string.epsilon_library_backup), section == 1,
             { if (!busy) section = if (section == 1) 0 else 1 }, Modifier.fillMaxWidth())
         if (section == 1) {
             ScriptText(stringResource(R.string.epsilon_library_transfer), style = MaterialTheme.typography.body2)
             sections.forEachIndexed { i, title ->
                 SwitchRow(stringResource(title), null, flags[i], !busy, "backup-option-$i") { value ->
-                    flags = flags.copyOf().also { it[i] = value }
+                    stored = flags.copyOf().also { it[i] = value }
                 }
             }
             PrimaryAction(stringResource(R.string.epsilon_archive_export), !busy && flags.any { it },
@@ -119,27 +102,49 @@ private fun BackupOptions.flags() = booleanArrayOf(config, playlists, metadata, 
             }
         }
     }
-    preview?.let { data ->
-        DisposableEffect(data) { onDispose { if (!busy) data.discard() } }
-        LibraryImportPreview(data, busy, { preview = null }) { choices, replace ->
-            work {
-                try { archive.restore(data, choices, replace); model.showMessage(R.string.epsilon_archive_ok) }
-                finally { data.discard(); preview = null }
-            }
-        }
+    state.preview?.let { data ->
+        LibraryImportPreview(data, state, transfer, progress)
     }
 }
 
 @Composable
-private fun LibraryImportPreview(data: RestorePreview, busy: Boolean, dismiss: () -> Unit,
-    confirm: (Map<String, String>, Boolean) -> Unit) {
+private fun TransferProgress(value: ArchiveProgress?, cancel: () -> Unit) {
+    val t = labels()
+    val current = value ?: ArchiveProgress(ArchivePhase.PREPARE)
+    val label = when (current.phase) {
+        ArchivePhase.PREPARE -> t("正在准备","Preparing")
+        ArchivePhase.CHECK -> t("正在校验备份","Checking archive")
+        ArchivePhase.EXPORT -> t("正在导出曲库","Exporting library")
+        ArchivePhase.MATCH -> t("正在匹配本机歌曲","Matching local tracks")
+        ArchivePhase.RESTORE -> t("正在恢复曲库","Restoring library")
+        ArchivePhase.FINISH -> t("正在保存，请稍候","Saving changes")
+    }
+    Column(Modifier.fillMaxWidth().testTag("archive-progress"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (current.total > 0) {
+            ScriptText("$label  ${current.done} / ${current.total}", style = MaterialTheme.typography.body2)
+            LinearProgressIndicator((current.done.toFloat() / current.total).coerceIn(0f, 1f), Modifier.fillMaxWidth())
+        } else {
+            ScriptText(label, style = MaterialTheme.typography.body2)
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+        if (current.phase != ArchivePhase.FINISH) SmallAction(cancel) { ScriptText(stringResource(R.string.cancel)) }
+    }
+}
+
+@Composable
+private fun LibraryImportPreview(data: RestorePreview, state: TransferState, transfer: LibraryTransfer, progress: ArchiveProgress?) {
+    val t = labels()
+    val busy = state.busy
+    val choices = state.choices
+    val export = rememberLauncherForActivityResult(CreateDocument("text/plain")) { uri ->
+        if (uri != null) transfer.exportMissing(uri)
+    }
     val (review, skipped) = remember(data) {
         data.matches.filterNot { it.certain }.partition { it.candidates.isNotEmpty() }
     }
     val claimed = remember(data) {
         data.matches.asSequence().filter { it.certain }.mapNotNullTo(hashSetOf()) { it.candidates.singleOrNull()?.id }
     }
-    val choices = remember(data) { mutableStateMapOf<String, String>() }
     var replace by remember(data) { mutableStateOf(false) }
     var showPlaylists by remember(data) { mutableStateOf(false) }
     var showSkipped by remember(data) { mutableStateOf(false) }
@@ -150,23 +155,34 @@ private fun LibraryImportPreview(data: RestorePreview, busy: Boolean, dismiss: (
     val editing = active
     if (editing != null) {
         val id = editing.original.id
-        val reserved = remember(editing) { choices.filterKeys { it != id }.values.toHashSet() }
+        val reserved = remember(editing) { choices.filterKeys { it != id }.values.mapTo(hashSetOf()) { it.id } }
         MatchSelection(editing, choices[id], { it in claimed || it in reserved }, { active = null }) { chosen ->
-            if (chosen == null) choices.remove(id) else choices[id] = chosen
+            transfer.choose(id, chosen)
             active = null
         }
         return
     }
-    DetailPanel(stringResource(R.string.epsilon_archive_preview), { if (!busy) dismiss() },
+    DetailPanel(stringResource(R.string.epsilon_archive_preview), { if (!busy) transfer.discard() },
         modifier = Modifier.testTag("restore-preview"), footer = {
-            PrimaryAction(stringResource(R.string.epsilon_archive_import), !busy && (count > 0 || !data.playlistOnly),
-                busy = busy) { confirm(choices.toMap(), replace) }
+            if (busy) TransferProgress(progress, transfer::cancel)
+            else PrimaryAction(stringResource(R.string.epsilon_archive_import), count > 0 || !data.playlistOnly) {
+                transfer.confirm(replace)
+            }
         }) {
         TrackedColumn(Modifier.fillMaxWidth(), state = scroll) {
             item("summary") {
                 SectionHeader(stringResource(R.string.epsilon_archive_summary, count, data.matches.size, data.lists.size, data.conflicts))
                 ScriptText(stringResource(R.string.epsilon_archive_notice), style = MaterialTheme.typography.body2,
                     color = supportingColor())
+                if (count < data.matches.size) {
+                    SmallAction({ export.launch("Semplice-Unmatched-${LocalDate.now()}.txt") }, enabled = !busy) {
+                        ScriptText(t("导出未匹配清单","Export unmatched tracks"))
+                    }
+                }
+                if (data.options.collections) ScriptText(
+                    t("智能歌单 ${data.smartCount} 个，保存的队列 ${data.queueCount} 个。队列中未匹配的歌曲会跳过。",
+                        "${data.smartCount} smart playlists and ${data.queueCount} queues. Unmatched queue entries will be skipped."),
+                    style = MaterialTheme.typography.body2)
                 if (!data.playlistOnly) {
                     SectionHeader(stringResource(R.string.backup_contents))
                     sections.forEachIndexed { i, label ->
@@ -196,18 +212,24 @@ private fun LibraryImportPreview(data: RestorePreview, busy: Boolean, dismiss: (
                         { showSkipped = !showSkipped }, Modifier.fillMaxWidth().padding(top = 12.dp))
                 }
                 if (showSkipped) itemsIndexed(skipped, key = { _, row -> "skipped-${row.original.id}" }) { i, row ->
-                    ArchiveItem(i, skipped.size, row.original.trackLabel(), row.original.details())
+                    val picked = choices[row.original.id]
+                    val detail = if (picked != null)
+                        stringResource(R.string.backup_matched, compactDetails(picked.title, picked.artist, picked.folder))
+                    else t("搜索本机曲库并手动匹配","Find a local track")
+                    CandidateRow(i, skipped.size, row.original.trackLabel(),
+                        Modifier.testTag("restore-manual-${row.original.id}"), subtitle = row.original.details(),
+                        detail = detail, enabled = !busy) { active = row }
                 }
             }
             if (review.isNotEmpty()) {
                 item("review") {
-                    SectionHeader(stringResource(R.string.backup_review, choices.size, review.size))
+                    SectionHeader(stringResource(R.string.backup_review, review.count { it.original.id in choices }, review.size))
                     ScriptText(stringResource(R.string.backup_choose_hint), color = supportingColor(),
                         style = MaterialTheme.typography.body2)
                 }
                 itemsIndexed(review, key = { _, row -> "review-${row.original.id}" }) { i, row ->
                     val original = row.original
-                    val chosen = row.candidates.find { it.id == choices[original.id] }
+                    val chosen = choices[original.id]
                     val state = if (chosen == null) stringResource(R.string.backup_candidates, row.candidates.size)
                         else stringResource(R.string.backup_matched, compactDetails(chosen.title, chosen.artist, chosen.folder))
                     CandidateRow(i, review.size, original.trackLabel(), Modifier.testTag("restore-review-${original.id}"),
@@ -219,11 +241,31 @@ private fun LibraryImportPreview(data: RestorePreview, busy: Boolean, dismiss: (
 }
 
 @Composable
-private fun MatchSelection(match: SongMatch, initial: String?, reserved: (String) -> Boolean,
-    dismiss: () -> Unit, confirm: (String?) -> Unit) {
+private fun MatchSelection(match: SongMatch, initial: Track?, reserved: (String) -> Boolean,
+    dismiss: () -> Unit, confirm: (Track?) -> Unit) {
+    val t = labels()
     val original = match.original
-    val candidates = remember(match) { match.candidates.distinctBy { it.id } }
+    val archive = LocalContext.current.sempliceGraph.archive.library
+    var query by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    var candidates by remember(match) { mutableStateOf((listOfNotNull(initial) + match.candidates).distinctBy { it.id }) }
     var draft by remember(match) { mutableStateOf(initial) }
+    LaunchedEffect(query) {
+        failed = false
+        if (query.isBlank()) {
+            candidates = (listOfNotNull(initial) + match.candidates).distinctBy { it.id }
+            searching = false
+        } else {
+            searching = true
+            candidates = emptyList()
+            delay(250)
+            try { candidates = archive.findLocal(query) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { failed = true }
+            finally { searching = false }
+        }
+    }
     DetailPanel(stringResource(R.string.backup_choose), dismiss, footer = {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             PillAction({ confirm(null) }, Modifier.weight(1f)) { ScriptText(stringResource(R.string.backup_skip)) }
@@ -233,14 +275,21 @@ private fun MatchSelection(match: SongMatch, initial: String?, reserved: (String
         CandidateList(candidates, key = { it.id }, header = {
             SectionHeader(original.trackLabel())
             ScriptText(original.details(), color = supportingColor(), style = MaterialTheme.typography.body2)
-            SectionHeader(stringResource(R.string.backup_candidates, candidates.size))
+            OutlinedTextField(query, { query = it.take(200); draft = null },
+                Modifier.fillMaxWidth().testTag("restore-search"), singleLine = true,
+                label = { ScriptText(t("搜索本机曲库","Search this library")) })
+            if (searching) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (failed) ScriptText(stringResource(R.string.action_failed), color = MaterialTheme.colors.error)
+            else if (!searching) SectionHeader(stringResource(R.string.backup_candidates, candidates.size))
+            if (candidates.size == 100) ScriptText(t("已显示前 100 首，请缩小搜索范围。",
+                "Showing 100 tracks. Refine your search to narrow the list."), style = MaterialTheme.typography.caption)
         }) { index, track ->
             val taken = reserved(track.id)
             val reason = if (taken) stringResource(R.string.backup_taken) else ""
             CandidateRow(index, candidates.size, track.title, Modifier.testTag("restore-match-${original.id}-${track.id}"),
                 subtitle = track.artist, album = track.album,
                 detail = compactDetails(durationLabel(track.durationMs), track.folder, reason),
-                selected = draft == track.id, enabled = !taken) { draft = track.id }
+                selected = draft?.id == track.id, enabled = !taken) { draft = track }
         }
     }
 }

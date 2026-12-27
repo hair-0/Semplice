@@ -2,7 +2,7 @@
   "id": "batch-workspace",
   "name": "批量操作台",
   "nameEn": "Batch workspace",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "author": "hair-0",
   "description": "按顺序处理多首歌，保留任务进度，支持逐项审核。",
   "descriptionEn": "Queue multiple songs and review steps with resumable progress.",

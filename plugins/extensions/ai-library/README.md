@@ -2,7 +2,7 @@
 
 # AI 曲库工具
 
-[内置签名包 v1.0.1](../../../app/src/main/assets/plugins/ai-library-1.0.1.zip) · Semplice API 1.x · [安装与更新](../../README.md) · [更新记录](CHANGELOG.md)
+[内置签名包 v1.0.2](../../../app/src/main/assets/plugins/ai-library-1.0.2.zip) · Semplice API 1.x · [安装与更新](../../README.md) · [更新记录](CHANGELOG.md)
 
 比对歌曲信息和封面，听写、校时、翻译歌词或创建歌单。
 
@@ -17,6 +17,8 @@
   <a href="../../docs/images/track-picker.png"><img src="../../docs/images/track-picker.png" alt="搜索本地歌曲" width="31%"></a>
   <a href="../../docs/images/selected-track.png"><img src="../../docs/images/selected-track.png" alt="编辑选中歌曲的检索词并查找版本" width="31%"></a>
 </p>
+
+点「查找版本」后可以先查看已返回的结果。对不确定的匹配请核对艺人、时长、发行版本和封面来源。个别来源暂不可用时可重试。查找发行版本本身无需使用语言模型。
 
 ## 权限与数据
 
