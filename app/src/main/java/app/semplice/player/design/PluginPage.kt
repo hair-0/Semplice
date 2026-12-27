@@ -69,7 +69,7 @@ internal fun PluginPage(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,bac
             var reviewing by remember { mutableStateOf(false) }
             if (reviewing) PluginAccessDialog(model,{reviewing=false},plugin)
             TopLine(t.title(plugin.manifest),back)
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            Column(Modifier.padding(bottom = bottom).verticalScroll(rememberScrollState())) {
                 EmptyScene(Glyph.Permission,t("需要以下权限","Access required"),missing.joinToString("\n", transform=t::grant)) {
                     PillAction({reviewing=true},Modifier.testTag("plugin-review-access")) {
                         ScriptText(t("权限与签名","Access and signature"))
@@ -313,8 +313,12 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
         })
     }
     if(working) LinearProgressIndicator(Modifier.fillMaxWidth())
-    TrackedColumn(state=list,contentPadding=PaddingValues(14.dp,10.dp,14.dp,bottom+18.dp),
-        verticalArrangement=Arrangement.spacedBy(10.dp),modifier=Modifier.testTag((if(!working && page.isNotEmpty()) "plugin-ready-" else "plugin-page-")+m.id)) {
+    // Keep the scroll viewport above the floating player. Padding only the last item
+    // leaves chart details and checkboxes underneath the tab strip during selection.
+    val pageTag = if (!working && page.isNotEmpty()) "plugin-ready-" else "plugin-page-"
+    TrackedColumn(state = list, contentPadding = PaddingValues(14.dp, 10.dp, 14.dp, 18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.padding(bottom = bottom).testTag(pageTag + m.id)) {
         partial?.let { early ->
             item {
                 Column(Modifier.fillMaxWidth().glassCard().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

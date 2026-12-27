@@ -317,6 +317,9 @@ class EpsilonShowcaseTest {
                 if (id == "batch-workspace" && store.installed.value.any { it.manifest.id == "ai-library" && it.pendingReview }) {
                     ready("batch-review-ai")
                 }
+                val viewport = ui.onNodeWithTag(done).fetchSemanticsNode().boundsInRoot
+                val strip = ui.onNodeWithTag("bottom-tab-strip").fetchSemanticsNode().boundsInRoot
+                check(viewport.bottom <= strip.top + 1f) { "Plugin $id overlaps the bottom bar" }
                 capture("plugin-$id")
                 if (samples != null && id == "ai-library") checkLibraryPicker()
                 if (samples != null && id in setOf("listening-statistics", "ai-statistics")) {
@@ -328,10 +331,11 @@ class EpsilonShowcaseTest {
                     ui.onNodeWithTag("report-preview").assertIsDisplayed()
                     ui.onNodeWithText(ui.activity.getString(R.string.cancel)).performClick()
                     val page = ui.onNodeWithTag(done)
-                    for (kind in listOf("ring", "calendar")) {
+                    val trend = if (id == "ai-statistics") "line" else "bar"
+                    for (kind in listOf(trend, "ring", "calendar")) {
                         page.performScrollToNode(hasTestTag("plugin-chart-$kind"))
                         ready("plugin-chart-$kind")
-                        ui.onNodeWithTag("plugin-chart-$kind").assertIsDisplayed()
+                        ui.onNodeWithTag("plugin-chart-$kind").performScrollTo().assertIsDisplayed()
                         capture("plugin-$id-$kind")
                     }
                 }
@@ -367,6 +371,29 @@ class EpsilonShowcaseTest {
         ready("settings-PLUGINS")
         ready("plugin-import")
         capture("plugin-manager")
+    }
+
+    /** Record actual composited pixels on the device, including spill outside the tab strip. */
+    private fun recordNavigationPill() {
+        val strip = ui.onNodeWithTag("bottom-tab-strip")
+        val current = ui.onNodeWithTag("tab-Search")
+        current.assertIsSelected()
+        strip.performTouchInput {
+            down(androidx.compose.ui.geometry.Offset(width * .625f, height / 2f))
+            advanceEventTime(600)
+        }
+        try {
+            capture("nav-held")
+            strip.performTouchInput {
+                moveTo(androidx.compose.ui.geometry.Offset(width * .375f, height / 2f))
+            }
+            capture("nav-drag")
+            current.assertIsSelected()
+        } finally {
+            strip.performTouchInput { cancel() }
+        }
+        current.assertIsSelected()
+        capture("nav-rest")
     }
 
     @Test fun recordScreens() {
@@ -412,6 +439,7 @@ class EpsilonShowcaseTest {
             click("tab-Search")
             ready("discover-import")
             recordPlugins(demoIds)
+            if (args.getString("pillDemo") == "true") recordNavigationPill()
             return
         }
         // Focused navigation regression also works on renderers with unreliable
