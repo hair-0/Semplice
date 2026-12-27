@@ -41,6 +41,39 @@ class SmartCollectionsTest {
         SmartRule("a", "Demo", language = "zh-Hant", favorites = true, minYear = 1950).validate()
     }
 
+    @Test fun smallMixMatchesFullRankingInLargeAndConcentratedLibraries() {
+        for (artists in listOf(1, 7, 701)) {
+            val rows = List(if (artists == 701) 50_000 else 1_024) { i ->
+                MixCandidate(i.toString(), "Name " + (i % artists), false, 0, 0)
+            }
+            val random = kotlin.random.Random(300L)
+            // With identical listening history, all scores have the same adjustment.
+            val byScore = rows.map { it to random.nextDouble() }.sortedByDescending { it.second }
+            val expected = LinkedHashMap<String, MixCandidate>()
+            for (quota in listOf(2, 4, 24)) {
+                for ((row, _) in byScore) {
+                    if (expected.size == 24) break
+                    if (expected.values.count { it.artist == row.artist } < quota) expected[row.id] = row
+                }
+            }
+            assertEquals(expected.keys.toList(), dailyPicks(rows, 300).map { it.id })
+        }
+    }
+
+    @Test fun artistCaseAndWhitespaceDoNotChangeRecommendationReasons() {
+        val pool = listOf(
+            MixCandidate("a", " Unit ", true, 0, 0),
+            MixCandidate("b", "UNIT", false, 0, 0),
+            MixCandidate("c", "unit", false, 1, 299),
+            MixCandidate("d", "", false, 0, 0),
+        )
+        val picks = dailyPicks(pool + pool, 300).associate { it.id to it.reason }
+        assertEquals(mapOf("a" to MixReason.FAVORITE, "b" to MixReason.ARTIST,
+            "c" to MixReason.RETURN, "d" to MixReason.DISCOVER), picks)
+        assertEquals(1, dailyPicks(pool, 300, 1).size)
+        assertTrue(dailyPicks(pool, 300, 0).isEmpty())
+    }
+
     @Test fun localMixIsStableDiverseAndDoesNotRepeatSmallLibraries() {
         val pool = List(200) { i -> MixCandidate(i.toString(), "artist "+(i%20), i%7 == 0, i%12L, 100) }
         val today = dailyPicks(pool, 300)
