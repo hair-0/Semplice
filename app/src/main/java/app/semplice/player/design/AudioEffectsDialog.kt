@@ -119,7 +119,7 @@ internal fun AudioEffectsDialog(effects: SessionAudioEffects, onClose: () -> Uni
             }
         },
         confirmButton = { PillAction(onClose) { Text(stringResource(R.string.done)) } },
-        dismissButton = { TextButton(effects::reset, enabled = state.canEdit || state.canBoost) {
+        dismissButton = { SmallAction(effects::reset, enabled = state.canEdit || state.canBoost) {
             Text(stringResource(R.string.effects_reset))
         } })
 }

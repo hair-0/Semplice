@@ -74,7 +74,7 @@ private fun CoverReview(model: MainViewModel, snapshot: List<PublishedDownload>,
                 else -> {
                     ScriptText(stringResource(R.string.cover_review_note), style = MaterialTheme.typography.body2)
                     val all = selected.size == items.size
-                    TextButton({ selected = if (all) emptySet() else items.mapTo(hashSetOf()) { it.row.trackKey } },
+                    SmallAction({ selected = if (all) emptySet() else items.mapTo(hashSetOf()) { it.row.trackKey } },
                         Modifier.testTag("cover-select-all")) {
                         ScriptText(stringResource(if (all) R.string.cover_unmark_all else R.string.cover_mark_all))
                     }
@@ -108,6 +108,6 @@ private fun CoverReview(model: MainViewModel, snapshot: List<PublishedDownload>,
             ScriptText(stringResource(R.string.cover_restore_selected, selected.size))
         }
     }, dismissButton = {
-        TextButton(close) { ScriptText(stringResource(if (candidates != null && items.isEmpty()) R.string.done else R.string.cancel)) }
+        SmallAction(close) { ScriptText(stringResource(if (candidates != null && items.isEmpty()) R.string.done else R.string.cancel)) }
     })
 }

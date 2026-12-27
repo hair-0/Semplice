@@ -33,7 +33,6 @@ import androidx.compose.material.MaterialTheme
 import androidx.compose.material.IconButton
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.unit.sp
-import androidx.compose.material.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,7 +92,7 @@ internal fun LyricDisplayOptions(model: MainViewModel, effectsOnly: Boolean = fa
                 { strength -> model.editVisual { it.copy(lyricMotionStrength = strength) } }, "lyric-strength")
             ValueSlider(stringResource(R.string.lyric_speed), visual.lyricMotionSpeed, 50..180, "%",
                 { speed -> model.editVisual { it.copy(lyricMotionSpeed = speed) } }, "lyric-speed")
-            TextButton({ model.editVisual { it.copy(lyricEffects = emptySet()) } }) {
+            SmallAction({ model.editVisual { it.copy(lyricEffects = emptySet()) } }) {
                 ScriptText(stringResource(R.string.lyric_static))
             }
         }
@@ -113,7 +112,7 @@ internal fun LyricPanel(model: MainViewModel, id: String, title: String, lyrics:
         Column(Modifier.fillMaxSize().testTag("player-lyrics-empty"), verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally) {
             ScriptText(stringResource(R.string.player_no_lyrics), color = secondary, textAlign = TextAlign.Center)
-            TextButton(onClick = pick) { ScriptText(stringResource(R.string.player_pick_lyrics), color = accent) }
+            SmallAction(onClick = pick) { ScriptText(stringResource(R.string.player_pick_lyrics), color = accent) }
         }
         return
     }

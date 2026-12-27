@@ -1,0 +1,23 @@
+{
+  "id": "listening-statistics",
+  "name": "听歌统计",
+  "nameEn": "Listening statistics",
+  "version": "1.0.1",
+  "author": "hair-0",
+  "description": "按时间段查看收听趋势、歌曲、艺人与专辑排行。",
+  "descriptionEn": "Explore listening trends and top tracks, artists and albums.",
+  "apiVersion": "^1.0.0",
+  "entry": "index.js",
+  "icon": "icon.png",
+  "capabilities": [
+    "explore",
+    "listening"
+  ],
+  "permissions": [
+    "statistics",
+    "player",
+    "storage"
+  ],
+  "dependencies": {},
+  "domains": []
+}

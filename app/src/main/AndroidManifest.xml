@@ -53,6 +53,33 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity-alias>
+        <activity-alias
+            android:name=".ImportPlugin"
+            android:targetActivity=".PlayerActivity"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+                <data android:mimeType="application/x-zip" />
+                <data android:mimeType="application/x-javascript" />
+                <data android:mimeType="application/javascript" />
+                <data android:mimeType="text/javascript" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+                <data android:mimeType="application/x-zip" />
+                <data android:mimeType="application/x-javascript" />
+                <data android:mimeType="application/javascript" />
+                <data android:mimeType="text/javascript" />
+            </intent-filter>
+        </activity-alias>
         <!-- Keep the original launcher component for users upgrading with the light icon. -->
         <activity-alias
             android:name=".MainActivity"

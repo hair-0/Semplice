@@ -78,8 +78,8 @@ internal fun LanguageField(label: Int, values: List<String>, special: List<Strin
             }
         }, confirmButton = {
             if (multiple) PillAction({ change(chosen); expanded = false }, Modifier.testTag("language-selection-done")) { ScriptText(stringResource(R.string.done)) }
-            else TextButton({ expanded = false }) { ScriptText(stringResource(R.string.cancel)) }
-        }, dismissButton = if (multiple) ({ TextButton({ chosen = emptyList() }) { ScriptText(stringResource(R.string.language_clear)) } }) else null)
+            else SmallAction({ expanded = false }) { ScriptText(stringResource(R.string.cancel)) }
+        }, dismissButton = if (multiple) ({ SmallAction({ chosen = emptyList() }) { ScriptText(stringResource(R.string.language_clear)) } }) else null)
     }
 }
 
@@ -110,7 +110,7 @@ internal fun LanguageField(label: Int, values: List<String>, special: List<Strin
                 ScriptText(stringResource(R.string.language_detect_hint), color = supportingColor(), style = MaterialTheme.typography.caption)
             }
         }, confirmButton = { PillAction({ apply(titles, mains, subs); opened = false }, Modifier.testTag("language-filter-done")) { ScriptText(stringResource(R.string.done)) } },
-            dismissButton = { TextButton({ titles = emptyList(); mains = emptyList(); subs = emptyList() }) {
+            dismissButton = { SmallAction({ titles = emptyList(); mains = emptyList(); subs = emptyList() }) {
                 ScriptText(stringResource(R.string.language_clear))
             } })
     }

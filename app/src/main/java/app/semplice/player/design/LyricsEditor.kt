@@ -33,7 +33,6 @@ import androidx.compose.material.OutlinedTextField
 import androidx.compose.material.Slider
 import androidx.compose.material.Surface
 import app.semplice.player.design.ScriptText as Text
-import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -235,7 +234,7 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
                             style = MaterialTheme.typography.caption)
                     }
                     if (rowSnapshot.any { it.line.timeMs != null }) {
-                        TextButton({ toggleTimingMode() }, enabled = !locked, modifier = Modifier.testTag("lyric-mode")) {
+                        SmallAction({ toggleTimingMode() }, enabled = !locked, modifier = Modifier.testTag("lyric-mode")) {
                             Text(stringResource(if (whole) R.string.lyric_mode_each else R.string.lyric_mode_whole))
                         }
                     }
@@ -268,7 +267,7 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
                         }, modifier = Modifier.weight(1f).testTag("lyric-seek"))
                     Text(lyricTimestamp(seek ?: position.value), Modifier.padding(start = 6.dp),
                         style = MaterialTheme.typography.caption)
-                    TextButton(onClick = {
+                    SmallAction(onClick = {
                         val here = playback.positionMs().coerceAtLeast(0)
                         val a = loopA
                         audition = null
@@ -289,18 +288,18 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
                     val min = maxOf(limits.first, -30_000L)
                     val max = minOf(limits.last, 30_000L)
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton({ previousOffset = offset; offset = 0L }, enabled = !locked && offset != 0L) {
+                        SmallAction({ previousOffset = offset; offset = 0L }, enabled = !locked && offset != 0L) {
                             Text(stringResource(R.string.lyric_reset_all))
                         }
-                        TextButton({
+                        SmallAction({
                             val current = offset
                             offset = previousOffset
                             previousOffset = current
                         }, enabled = !locked && previousOffset != offset) { Text(stringResource(R.string.lyric_undo)) }
-                        TextButton({ previousOffset = offset; offset = (offset - 100).coerceAtLeast(min) },
+                        SmallAction({ previousOffset = offset; offset = (offset - 100).coerceAtLeast(min) },
                             enabled = !locked && offset > min) { Text("−0.1 s") }
                         Text(String.format(Locale.ROOT, "%+.3f s", offset / 1000.0), color = LocalDecorativeAccent.current)
-                        TextButton({ previousOffset = offset; offset = (offset + 100).coerceAtMost(max) },
+                        SmallAction({ previousOffset = offset; offset = (offset + 100).coerceAtMost(max) },
                             enabled = !locked && offset < max) { Text("+0.1 s") }
                     }
                     var dragging by remember { mutableStateOf(false) }
@@ -311,15 +310,15 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
                         onValueChangeFinished = { dragging = false },
                         valueRange = min.toFloat()..max.coerceAtLeast(min + 1).toFloat())
                 } else if (rows.isNotEmpty()) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton({ if (undo.isNotEmpty()) { replace(undo.removeAt(undo.lastIndex)); alignIndex = (alignIndex - 1).coerceAtLeast(0) } },
+                    SmallAction({ if (undo.isNotEmpty()) { replace(undo.removeAt(undo.lastIndex)); alignIndex = (alignIndex - 1).coerceAtLeast(0) } },
                         enabled = undo.isNotEmpty() && !locked) { Text(stringResource(R.string.lyric_undo)) }
-                    TextButton({ val index = alignIndex.coerceIn(rows.indices)
+                    SmallAction({ val index = alignIndex.coerceIn(rows.indices)
                         rememberCues()
                         update(index, rows[index].line.copy(timeMs = playback.positionMs().coerceAtLeast(0)))
                         alignIndex = (index + 1).coerceAtMost(rows.lastIndex)
                         scope.launch { list.animateScrollToItem(alignIndex) }
                     }, enabled = !locked) { Text(stringResource(R.string.stamp_next, alignIndex.coerceAtMost(rows.lastIndex) + 1)) }
-                    TextButton({ val index = alignIndex.coerceIn(rows.indices)
+                    SmallAction({ val index = alignIndex.coerceIn(rows.indices)
                         rows[index].line.timeMs?.let(preview)
                     }, enabled = rows.getOrNull(alignIndex)?.line?.timeMs != null && !locked) { GlyphIcon(Glyph.Play, stringResource(R.string.lyric_audition)) }
                 }
@@ -367,12 +366,12 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
                                 }, enabled = !locked)
                             }
                             if (cue != null) Row(verticalAlignment = Alignment.CenterVertically) {
-                                TextButton({ update(index, row.line.copy(timeMs = (cue - 100).coerceAtLeast(0))) },
+                                SmallAction({ update(index, row.line.copy(timeMs = (cue - 100).coerceAtLeast(0))) },
                                     enabled = !locked) { Text("−0.1 s") }
-                                TextButton({ update(index, row.line.copy(timeMs = (cue + 100).let {
+                                SmallAction({ update(index, row.line.copy(timeMs = (cue + 100).let {
                                     if (duration > 0) it.coerceAtMost(duration) else it
                                 })) }, enabled = !locked) { Text("+0.1 s") }
-                                TextButton({ update(index, row.line.copy(timeMs = null)) }, enabled = !locked) {
+                                SmallAction({ update(index, row.line.copy(timeMs = null)) }, enabled = !locked) {
                                     Text(stringResource(R.string.lyric_remove_time))
                                 }
                             }
@@ -386,7 +385,7 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
                         scope.launch { list.animateScrollToItem(rows.lastIndex) }
                     }, Modifier.testTag("lyric-add"), enabled = !whole && !locked && rows.size < 5_000)
                     Row {
-                        TextButton(close, enabled = !saving) { Text(stringResource(R.string.cancel)) }
+                        SmallAction(close, enabled = !saving) { Text(stringResource(R.string.cancel)) }
                         PillAction({
                             val draft = rows.map { it.line.shifted(offset) }
                             if (!validLyricDraft(draft)) {
@@ -417,8 +416,8 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
     if (consent && enabled) GlassAlert({ consent = false },
         title = { Text(stringResource(R.string.lyric_ai_transcribe)) },
         text = { Text(if (speech?.saved == true) stringResource(R.string.lyric_transcribe_consent, song.title, speech.destination) else stringResource(R.string.ai_audio_configure)) },
-        dismissButton = { TextButton({ consent = false }) { Text(stringResource(R.string.cancel)) } },
-        confirmButton = { TextButton({ consent = false; run(LyricAction.TRANSCRIBE) },
+        dismissButton = { SmallAction({ consent = false }) { Text(stringResource(R.string.cancel)) } },
+        confirmButton = { SmallAction({ consent = false; run(LyricAction.TRANSCRIBE) },
             Modifier.testTag("lyric-upload-consent"), enabled = speech?.saved == true) { Text(stringResource(R.string.lyric_upload)) } })
 }
 

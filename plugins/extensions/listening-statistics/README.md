@@ -1,0 +1,27 @@
+<img src="icon.png" width="64" alt="">
+
+# 听歌统计
+
+[内置签名包 v1.0.1](../../../app/src/main/assets/plugins/listening-statistics-1.0.1.zip) · Semplice API 1.x · [安装与更新](../../README.md) · [更新记录](CHANGELOG.md)
+
+按时间段查看收听趋势、歌曲、艺人与专辑排行。
+
+## 查看本周最常播放的歌曲
+
+1. 为插件授予统计权限，播放几首本地歌曲后打开「听歌统计」。
+2. 切到「近 7 天」和「曲目」，比较播放时长和次数。点歌曲可播放，点「隐藏封面」可精简列表。
+3. 切换柱状图和折线图，点数据查看数值。切换至艺人或专辑查看占比，横向滑动过去一年的日历，点日期查看记录。
+
+<p align="center">
+  <a href="../../docs/images/listening-statistics.png"><img src="../../docs/images/listening-statistics.png" alt="听歌统计柱状图" width="31%"></a>
+  <a href="../../docs/images/listening-statistics-ring.png"><img src="../../docs/images/listening-statistics-ring.png" alt="曲目收听占比" width="31%"></a>
+  <a href="../../docs/images/listening-statistics-calendar.png"><img src="../../docs/images/listening-statistics-calendar.png" alt="收听点阵日历和排行" width="31%"></a>
+</p>
+
+## 权限与数据
+
+统计数据由播放器在本地汇总。播放权限用于点击歌曲试听，存储权限用于保留封面显示偏好。此插件不请求网络。
+
+没有记录的日期保留空条，便于比较连续日期。全天统计按设备当地日期分组。首次启用前没有采集到的数据无法补录。
+
+[清单与授权域名](manifest.json) · [入口脚本](index.js) · [本地测试](../../docs/development.md)

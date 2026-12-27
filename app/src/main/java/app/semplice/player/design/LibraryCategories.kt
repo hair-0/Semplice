@@ -9,7 +9,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectableGroup
 import app.semplice.player.design.ScriptText as Text
 import androidx.compose.material.Switch
-import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,7 +60,7 @@ internal fun EditLibraryCategories(initial: List<LibraryCategory>, initialHidden
     androidx.activity.compose.BackHandler(onBack = onClose)
     PageColumn(true, Modifier.fillMaxWidth()) {
         TopLine(stringResource(R.string.edit_library_tabs), onClose) {
-            TextButton(onClick = { onSave(draft, hidden, preferred) }, modifier = Modifier.testTag("save-library-order")) {
+            SmallAction(onClick = { onSave(draft, hidden, preferred) }, modifier = Modifier.testTag("save-library-order")) {
                 Text(stringResource(R.string.save))
             }
         }
@@ -83,7 +82,7 @@ internal fun EditLibraryCategories(initial: List<LibraryCategory>, initialHidden
                 enabled = !showing || draft.count { it !in hidden } > 1,
                 modifier = Modifier.testTag("category-show-" + item.name))
         }
-        TextButton(onClick = onClose, modifier = Modifier.padding(start = 12.dp, bottom = bottom + 8.dp)) {
+        SmallAction(onClick = onClose, modifier = Modifier.padding(start = 12.dp, bottom = bottom + 8.dp)) {
             Text(stringResource(R.string.cancel))
         }
     }

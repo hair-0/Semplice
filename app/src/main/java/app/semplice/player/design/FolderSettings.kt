@@ -114,7 +114,7 @@ internal fun FolderSettings(model: MainViewModel, bottom: Dp, onPermissions: () 
             item("custom") {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) { Subheading(stringResource(R.string.files_custom)) }
-                    TextButton({
+                    SmallAction({
                         runCatching { exclude.launch(null) }.onFailure { model.showMessage(R.string.files_unavailable) }
                     }) { Text(stringResource(R.string.scan_exclusion_add)) }
                 }
@@ -147,7 +147,7 @@ internal fun FolderSettings(model: MainViewModel, bottom: Dp, onPermissions: () 
                     if (rows.isNotEmpty()) {
                         val all = selectedIds.size == rows.size
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = {
+                            SmallAction(onClick = {
                                 selected = if (all) emptySet() else rows.mapTo(mutableSetOf()) { it.id }
                             }, enabled = !restore.busy, modifier = Modifier.testTag("removed-select-all")) {
                                 Text(stringResource(if (all) R.string.files_none else R.string.files_all))
@@ -181,14 +181,14 @@ internal fun FolderSettings(model: MainViewModel, bottom: Dp, onPermissions: () 
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
-                    TextButton({ model.restoreRemoved(setOf(song.id)) }, enabled = !restore.busy,
+                    SmallAction({ model.restoreRemoved(setOf(song.id)) }, enabled = !restore.busy,
                         modifier = Modifier.testTag("restore-" + song.id)) { Text(stringResource(R.string.restore_track)) }
                 }
                 if (problem != null) {
                     Hint(stringResource(problem.message))
                     FlowRow {
-                        TextButton({ browseSong = song.id }) { Text(stringResource(R.string.open_folder)) }
-                        if (problem != SourceProblem.EXCLUDED) TextButton({ renewAudio(song.id, null) }) {
+                        SmallAction({ browseSong = song.id }) { Text(stringResource(R.string.open_folder)) }
+                        if (problem != SourceProblem.EXCLUDED) SmallAction({ renewAudio(song.id, null) }) {
                             Text(stringResource(R.string.files_regrant_audio))
                         }
                     }
@@ -218,7 +218,7 @@ internal fun FolderSettings(model: MainViewModel, bottom: Dp, onPermissions: () 
                     Text(folder.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Hint(stringResource(if (folder.hasAccess) R.string.files_authorized else R.string.files_unauthorized))
                 }
-                TextButton({ pickFolder(folder.uri) }, enabled = reports[folder.uri]?.phase != FolderScanPhase.SCANNING) {
+                SmallAction({ pickFolder(folder.uri) }, enabled = reports[folder.uri]?.phase != FolderScanPhase.SCANNING) {
                     Text(stringResource(R.string.folder_reauthorize))
                 }
             }
@@ -259,13 +259,13 @@ private fun MusicSourceRow(folder: MusicFolder, count: Int, report: FolderScanRe
         Hint(status, Modifier.testTag("folder-scan-report"))
     }
     if (open || busy) FlowRow {
-        if (access || busy) TextButton(scan) {
+        if (access || busy) SmallAction(scan) {
             Text(stringResource(if (busy) R.string.cancel else R.string.folder_rescan))
         }
         if (open && !busy) {
-            TextButton(browse) { Text(stringResource(R.string.files_browse)) }
-            TextButton(renew) { Text(stringResource(R.string.folder_reauthorize)) }
-            TextButton(remove) { Text(stringResource(R.string.remove), color = MaterialTheme.colors.error) }
+            SmallAction(browse) { Text(stringResource(R.string.files_browse)) }
+            SmallAction(renew) { Text(stringResource(R.string.folder_reauthorize)) }
+            SmallAction(remove) { Text(stringResource(R.string.remove), color = MaterialTheme.colors.error) }
         }
     }
     Hairline()
@@ -275,7 +275,7 @@ private fun MusicSourceRow(folder: MusicFolder, count: Int, report: FolderScanRe
 private fun ExclusionRow(model: MainViewModel, rule: ScanExclusion) {
     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(rule.label, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (!rule.key.startsWith("preset:")) TextButton({ model.removeScanExclusion(rule) }) {
+        if (!rule.key.startsWith("preset:")) SmallAction({ model.removeScanExclusion(rule) }) {
             Text(stringResource(R.string.remove))
         }
         val accent = LocalDecorativeAccent.current

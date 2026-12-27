@@ -149,13 +149,13 @@ private fun SongLanguagePanel(model: app.semplice.player.ExtensionHost, id: Stri
                         PillAction({ request?.invoke(selection, false) }, Modifier.fillMaxWidth(), enabled = valid && !busy) {
                             ScriptText(stringResource(R.string.language_fill))
                         }
-                        if (canLookUp) TextButton({
+                        if (canLookUp) SmallAction({
                             request?.invoke(selection, true)
                         }, enabled = !busy && valid) { ScriptText(stringResource(R.string.lookup_translation)) }
                     }
                     if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                     items(undoable, key = { "undo-" + it.code }) { target ->
-                        TextButton({
+                        SmallAction({
                             scope.launch {
                                 try {
                                     writing = true
@@ -189,7 +189,7 @@ private fun SongLanguagePanel(model: app.semplice.player.ExtensionHost, id: Stri
                             }
                         }
                         Box {
-                            TextButton({ if (display.sub != null) exportMenu = true else saveVersion(display) },
+                            SmallAction({ if (display.sub != null) exportMenu = true else saveVersion(display) },
                                 enabled = valid && !busy && !source?.lines.isNullOrEmpty()) {
                                 ScriptText(stringResource(R.string.export_visible_lyrics))
                             }
@@ -203,7 +203,7 @@ private fun SongLanguagePanel(model: app.semplice.player.ExtensionHost, id: Stri
                                 }
                             }
                         }
-                        TextButton({ languages.choose(id, null); close() }, enabled = !busy) { ScriptText(stringResource(R.string.use_global)) }
+                        SmallAction({ languages.choose(id, null); close() }, enabled = !busy) { ScriptText(stringResource(R.string.use_global)) }
                     }
                 }
             }
@@ -315,7 +315,7 @@ private fun translationAction(model: app.semplice.player.ExtensionHost, id: Stri
                 model.showMessage(R.string.language_ready)
             }
         }) { ScriptText(stringResource(R.string.translate_one)) } },
-            dismissButton = { TextButton({ consent = null }) { ScriptText(stringResource(R.string.cancel)) } })
+            dismissButton = { SmallAction({ consent = null }) { ScriptText(stringResource(R.string.cancel)) } })
     }
     if (compare != null || consent != null) return null
     return { mode: SongTextMode, manual: Boolean ->
@@ -401,10 +401,10 @@ private fun TranslationComparison(review: TranslationReview, close: () -> Unit,
                 ScriptText(stringResource(if (candidate.verified) R.string.translation_preview else R.string.translation_uncertain),
                     style = MaterialTheme.typography.body2, color = supportingColor())
                 if (changes.isEmpty()) ScriptText(stringResource(R.string.translation_identical))
-                TextButton({ replaceAll = true }, enabled = changes.isNotEmpty()) {
+                SmallAction({ replaceAll = true }, enabled = changes.isNotEmpty()) {
                     ScriptText(stringResource(R.string.translation_replace_all))
                 }
-                if (skip != null) TextButton(skip) { ScriptText(stringResource(R.string.translation_skip)) }
+                if (skip != null) SmallAction(skip) { ScriptText(stringResource(R.string.translation_skip)) }
                 Divider()
             }
             items(review.lines.size) { i ->

@@ -52,7 +52,7 @@ internal fun PromptSettings(store: PromptStore) {
                         ScriptText(kind.contract, style = MaterialTheme.typography.body2, color = supportingColor())
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        TextButton({ store.set(kind, ""); draft = kind.initial }) { ScriptText(stringResource(R.string.prompt_restore)) }
+                        SmallAction({ store.set(kind, ""); draft = kind.initial }) { ScriptText(stringResource(R.string.prompt_restore)) }
                         PillAction({ store.set(kind, draft); selected = null }, enabled = draft.isNotBlank() || kind == PromptKind.SPEECH) {
                             ScriptText(stringResource(R.string.save))
                         }

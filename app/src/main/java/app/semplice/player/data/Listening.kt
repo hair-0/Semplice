@@ -47,5 +47,7 @@ internal data class ListeningTotal(val label: String, val elapsed: Long, val pla
     FROM currentNames c LEFT JOIN info_links l ON l.trackId=c.mediaId AND l.kind=UPPER(:groupBy)
     LEFT JOIN info_entities i ON i.uid=l.uid GROUP BY groupKey ORDER BY elapsed DESC, label, groupKey""")
     fun rankings(since: Long, groupBy: String, through: Long): Flow<List<ListeningTotal>>
+    @Query("SELECT COUNT(DISTINCT mediaId) FROM listening_days WHERE day BETWEEN :since AND :through")
+    suspend fun trackCount(since: Long, through: Long): Long
     @Query("DELETE FROM listening_days") suspend fun clear()
 }

@@ -31,7 +31,6 @@ import androidx.compose.material.LinearProgressIndicator
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedTextField
 import app.semplice.player.design.ScriptText as Text
-import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -142,7 +141,7 @@ internal fun SongsScene(model: MainViewModel, playingId: String?, bottom: Dp, on
         onBack = closeSelection.takeIf { selecting }, wordmark = !selecting) {
         if (selecting) {
             val all = count > 0 && selected.size == count
-            TextButton({ if (all) selected = emptyList() else selectMatching = true },
+            SmallAction({ if (all) selected = emptyList() else selectMatching = true },
                 Modifier.testTag("songs-select-all"), enabled = count > 0 && !selectMatching) {
                 Text(stringResource(if (all) R.string.language_deselect_all else R.string.language_select_all))
             }
@@ -659,7 +658,7 @@ private fun PlaylistSongPicker(model: MainViewModel, playlistId: Long, onClose: 
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onClose, modifier = Modifier.testTag("playlist-picker-done")) {
+        confirmButton = { SmallAction(onClick = onClose, modifier = Modifier.testTag("playlist-picker-done")) {
             Text(stringResource(R.string.done))
         } },
     )
@@ -910,8 +909,8 @@ internal fun PlaylistPicker(items: List<PlaylistSummary>, onClose: () -> Unit, o
                 if (items.isEmpty()) item { Text(stringResource(R.string.empty_playlists)) }
             }
         },
-        confirmButton = { TextButton(onClick = onNew) { Text(stringResource(R.string.new_playlist)) } },
-        dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.cancel)) } },
+        confirmButton = { SmallAction(onClick = onNew) { Text(stringResource(R.string.new_playlist)) } },
+        dismissButton = { SmallAction(onClick = onClose) { Text(stringResource(R.string.cancel)) } },
     )
 }
 
@@ -921,7 +920,7 @@ internal fun LazyListScope.pageLoadState(state: LoadState, retry: () -> Unit) {
         is LoadState.Error -> item {
             Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(stringResource(R.string.action_failed))
-                TextButton(onClick = retry) { Text(stringResource(R.string.retry)) }
+                SmallAction(onClick = retry) { Text(stringResource(R.string.retry)) }
             }
         }
         is LoadState.NotLoading -> Unit

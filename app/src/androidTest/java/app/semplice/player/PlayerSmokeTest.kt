@@ -32,6 +32,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performScrollToNode
@@ -54,7 +55,7 @@ import app.semplice.player.library.LibraryCategory
 import app.semplice.player.playback.asMediaItem
 import app.semplice.player.playback.sessionCoverLoader
 import app.semplice.player.script.BUNDLED_PLUGIN_IDS
-import app.semplice.player.script.BUNDLED_PLUGIN_VERSION
+import app.semplice.player.script.BUNDLED_RELEASES
 import java.io.ByteArrayOutputStream
 import kotlin.math.abs
 import java.util.Locale
@@ -75,7 +76,7 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
         val initial = store.installed.value
         assertEquals(BUNDLED_PLUGIN_IDS, initial.map { it.manifest.id }.toSet())
         for (plugin in initial) {
-            assertEquals(BUNDLED_PLUGIN_VERSION, plugin.manifest.version)
+            assertEquals(BUNDLED_RELEASES.getValue(plugin.manifest.id).version, plugin.manifest.version)
             assertTrue(plugin.signed && plugin.enabled && plugin.pendingReview && plugin.permissions.isEmpty())
             assertTrue(!store.allowed(plugin.manifest.id, plugin.digest))
         }
@@ -99,6 +100,23 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
         compose.onNodeWithTag("plugin-cancel").performClick()
         waitForTag("discover-list")
         assertEquals(initial, store.installed.value)
+    }
+
+    @Test fun explorerImportShowsFileLinkRestoreAndHelpWithoutSigningIn() {
+        compose.onNodeWithTag("tab-Search").performClick()
+        waitForSelectedTab("Search")
+        compose.onNodeWithTag("discover-import").performClick()
+        waitForTag("plugin-import-sheet")
+        for (choice in listOf("file", "link", "restore", "help"))
+            compose.onNodeWithTag("import-$choice").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("import-link").performScrollTo().performClick()
+        compose.onNodeWithTag("plugin-url").performTextInput("https://github.com/example/my-plugins")
+        compose.onNodeWithTag("plugin-fetch").performScrollTo().performClick()
+        waitForTag("import-browser")
+        compose.onNodeWithTag("import-browser").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("plugin-confirm").assertDoesNotExist()
+        compose.onNodeWithTag("import-close").performClick()
+        waitForTag("discover-list")
     }
 
     @Test fun nativeBottomBarUsesTheCorrectRenderingPath() {

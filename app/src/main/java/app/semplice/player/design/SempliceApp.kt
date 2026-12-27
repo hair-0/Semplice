@@ -198,7 +198,15 @@ internal fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
         }
         val wallpaperLayers = rememberWallpaperLayers(wallpaper ?: pageWallpapers.firstOrNull { it != null }, setOfNotNull(app.semplice.player.data.SurfaceMaterial.LIQUID, preferences.material, preferences.visual.cards.material,
             preferences.visual.history?.material, preferences.visual.downloads?.material))
+        // Android can deliver an external share while a full-screen route is open.
+        fun showPluginDestination() {
+            infoRoutes.clear()
+            expandedPlayer = false
+            metadataId = null
+            expandedQueue = false
+        }
         val managePlugins = {
+            showPluginDestination()
             pluginsOpenedFromSearch = true
             settingsPage = SettingsPage.PLUGINS
             selectTab(Tab.Settings)
@@ -273,7 +281,12 @@ internal fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
             Tab.Search -> searchDownloads || discoverPage != null
             Tab.Songs -> songsPage != null
         }
-        CompositionLocalProvider(LocalInfoRoutes provides infoRoutes, LocalLocateSong provides locate, LocalStylePage provides stylePage, LocalPageLayers provides pageLayers, LocalWallpaperLayers provides wallpaperLayers,
+        val importing by model.pluginImport.state.collectAsStateWithLifecycle()
+        var updateDetails by rememberSaveable { mutableStateOf(false) }
+        val viewingUpdate = !infoVisible && !expandedPlayer && metadataId == null &&
+            tab == Tab.Settings && settingsPage == SettingsPage.UPDATE
+        val installUpdate = rememberUpdateInstaller(model.updates)
+        CompositionLocalProvider(LocalUpdateInstall provides installUpdate, LocalInfoRoutes provides infoRoutes, LocalLocateSong provides locate, LocalStylePage provides stylePage, LocalPageLayers provides pageLayers, LocalWallpaperLayers provides wallpaperLayers,
             LocalEditTrack provides { id -> metadataId = id; expandedQueue = false }) {
             Box(Modifier.fillMaxSize().imePadding().windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))) {
                 Box(Modifier.fillMaxSize().then(capturedLayer)) {
@@ -402,6 +415,26 @@ internal fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                     )
                 }
                 if (expandedQueue) QueueSheet(model, now) { expandedQueue = false }
+                // Keep the underlying edit or plugin session mounted while reviewing release details.
+                if (updateDetails) GlassAlert({ updateDetails = false }, title = { ScriptText(stringResource(R.string.update_title)) },
+                    text = { UpdateScene(model.updates, 0.dp) },
+                    confirmButton = { PillAction({ updateDetails = false }) { ScriptText(stringResource(android.R.string.ok)) } })
+                UpdateOverlay(model.updates, bottomSpace, viewingUpdate || updateDetails,
+                    importing != null || expandedQueue || keyboard || sharedBiliLink != null) {
+                    if (metadataId != null || infoVisible || expandedPlayer || discoverPage != null || nestedPage &&
+                        !(tab == Tab.Settings && settingsPage == SettingsPage.ABOUT)) updateDetails = true
+                    else {
+                        settingsPage = SettingsPage.UPDATE
+                        pluginsOpenedFromSearch = false
+                        selectTab(Tab.Settings, false)
+                    }
+                }
+                PluginImportSheet(model, open = { pluginId ->
+                    showPluginDestination()
+                    searchDownloads = false
+                    discoverPage = pluginId
+                    selectTab(Tab.Search)
+                }, manage = managePlugins)
                 SnackbarHost(
                     snackbar, Modifier.align(Alignment.BottomCenter)
                         .padding(bottom = bottomSpace + if (showChrome) 4.dp else 32.dp),

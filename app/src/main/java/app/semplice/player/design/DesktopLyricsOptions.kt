@@ -58,7 +58,7 @@ internal fun DesktopLyricsOptions(model: MainViewModel) {
                 launcher.launch(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + context.packageName)))
             }.onFailure { model.showMessage(R.string.desktop_denied) }
         }) { ScriptText(stringResource(R.string.desktop_allow)) } },
-        dismissButton = { androidx.compose.material.TextButton({ permissionPrompt = false }) {
+        dismissButton = { SmallAction({ permissionPrompt = false }) {
             ScriptText(stringResource(R.string.cancel))
         } })
     Column(Modifier.fillMaxWidth()) {

@@ -3,6 +3,7 @@
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
+import json
 import unittest
 from zipfile import ZipFile
 
@@ -18,7 +19,7 @@ ASSETS = Path(__file__).resolve().parents[1] / "app/src/main/assets/plugins"
 class BundledPluginTests(unittest.TestCase):
     def setUp(self):
         self.files = {PREFIX + path.name: path.read_bytes() for path in ASSETS.iterdir()}
-        self.plugin = PREFIX + "ai-library-1.0.0.zip"
+        self.plugin = PREFIX + "ai-library-1.0.1.zip"
 
     def check(self, duplicate=None):
         buf = BytesIO()
@@ -31,6 +32,24 @@ class BundledPluginTests(unittest.TestCase):
                     apk.writestr(duplicate, self.files[duplicate])
         with ZipFile(buf) as apk:
             check_bundled_plugins(apk)
+
+    def test_sources_match_approved_packages(self):
+        sources = Path(__file__).resolve().parents[1] / "plugins/extensions"
+        approved = {"ai-library", "ai-statistics", "batch-workspace", "listening-statistics"}
+        self.assertEqual({p.name for p in sources.iterdir()}, approved)
+        names = {"SHA256SUMS"}
+        for name in approved:
+            root = sources / name
+            spec = json.loads((root / "manifest.json").read_text())
+            self.assertEqual(name, spec["id"])
+            package = f"{name}-{spec['version']}.zip"
+            names.add(package)
+            with ZipFile(ASSETS / package) as archive:
+                source_files = ["manifest.json", spec["entry"], spec["icon"]]
+                self.assertEqual(sorted(archive.namelist()), sorted([*source_files, "signature.der"]))
+                for file in source_files:
+                    self.assertEqual(archive.read(file), (root / file).read_bytes(), name + "/" + file)
+        self.assertEqual(names, {p.name for p in ASSETS.iterdir()})
 
     def test_public_release(self):
         self.check()

@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.DropdownMenuItem
 import androidx.compose.material.MaterialTheme
 import app.semplice.player.design.ScriptText as Text
-import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -88,7 +87,7 @@ internal fun ListOrderButton(model: MainViewModel, scope: String, order: TrackOr
         val initial = loaded
         if (initial == null) GlassAlert(onDismissRequest = { edit = false },
             text = { androidx.compose.material.LinearProgressIndicator(Modifier.fillMaxWidth()) },
-            confirmButton = { TextButton({ edit = false }) { Text(stringResource(R.string.cancel)) } })
+            confirmButton = { SmallAction({ edit = false }) { Text(stringResource(R.string.cancel)) } })
         else EditListOrder(initial, ranks, { edit = false }) {
             model.reorderList(scope, it); edit = false
         }
@@ -109,10 +108,10 @@ private fun EditListOrder(initial: List<OrderRow>, ranks: Map<String, ListRank>,
                 Text(row.title, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         },
-        confirmButton = { TextButton({ apply(draft.map { it.id }) }, enabled = draft.isNotEmpty()) {
+        confirmButton = { SmallAction({ apply(draft.map { it.id }) }, enabled = draft.isNotEmpty()) {
             Text(stringResource(R.string.save))
         } },
-        dismissButton = { TextButton(close) { Text(stringResource(R.string.cancel)) } })
+        dismissButton = { SmallAction(close) { Text(stringResource(R.string.cancel)) } })
 }
 
 @Composable

@@ -17,7 +17,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Divider
 import androidx.compose.material.MaterialTheme
 import app.semplice.player.design.ScriptText as Text
-import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -116,8 +115,8 @@ internal fun HistoryScene(model: MainViewModel, bottom: Dp, onBack: () -> Unit) 
     if (removingAll) GlassAlert(onDismissRequest = { removingAll = false },
         title = { Text(stringResource(R.string.history_clear)) },
         text = { Text(stringResource(R.string.history_clear_body)) },
-        confirmButton = { TextButton(onClick = { model.clearHistory(); removingAll = false }) {
+        confirmButton = { SmallAction(onClick = { model.clearHistory(); removingAll = false }) {
             Text(stringResource(R.string.history_clear))
         } },
-        dismissButton = { TextButton(onClick = { removingAll = false }) { Text(stringResource(R.string.cancel)) } })
+        dismissButton = { SmallAction(onClick = { removingAll = false }) { Text(stringResource(R.string.cancel)) } })
 }

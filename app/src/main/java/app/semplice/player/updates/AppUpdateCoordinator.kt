@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import androidx.annotation.MainThread
+import androidx.core.content.edit
 import app.semplice.player.BuildConfig
 import java.io.File
 import java.io.IOException
@@ -19,12 +20,17 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Process-scoped. Recover local files at startup but never check GitHub without a user action. */
+internal fun updateSnoozed(version: String, dismissed: String?, time: Long, now: Long) =
+    version == dismissed && now >= time && now - time < 86_400_000L
+
+/** Process-scoped recovery, opt-in startup checks and explicit user downloads. */
 internal class AppUpdateCoordinator(
     context: Context,
     private val scope: CoroutineScope,
     private val source: UpdateSource,
     directory: File = File(context.filesDir, "app-updates"),
+    private val reminder: android.content.SharedPreferences =
+        context.applicationContext.getSharedPreferences("update-checks", Context.MODE_PRIVATE),
 ) {
     private val log = app.semplice.player.data.LocalLog(context.applicationContext)
     private val files = UpdateFiles(directory)
@@ -32,6 +38,10 @@ internal class AppUpdateCoordinator(
     private val installer = UpdateInstaller(context)
     private val mutableState = MutableStateFlow<UpdateState>(UpdateState.Loading)
     val state = mutableState.asStateFlow()
+    private val mutablePrompt = MutableStateFlow<UpdateOffer?>(null)
+    val prompt = mutablePrompt.asStateFlow()
+    private var startupChecked = false
+    private var startupGeneration = 0
     private val mutableConfirmation = MutableStateFlow<InstallConfirmation?>(null)
     val confirmation = mutableConfirmation.asStateFlow()
     private var shownSession: Int? = null
@@ -40,7 +50,15 @@ internal class AppUpdateCoordinator(
 
     private val recovery = scope.launch {
         try {
-            val saved = withContext(Dispatchers.IO) { files.recover(BuildConfig.VERSION_CODE.toLong()) }
+            val saved = withContext(Dispatchers.IO) {
+                val record = files.recover(BuildConfig.VERSION_CODE.toLong())
+                val session = record?.sessionId
+                // Android may have finished or removed the session while our process was dead.
+                // Retain the verified package, but don't suppress future checks indefinitely.
+                if (session != null && !installer.owns(session))
+                    record.copy(sessionId = null).also { files.record(it) }
+                else record
+            }
             mutableState.value = if (saved == null) UpdateState.Idle else UpdateState.Ready(saved)
         } catch (cancel: CancellationException) {
             throw cancel
@@ -49,35 +67,67 @@ internal class AppUpdateCoordinator(
         }
     }
 
-    suspend fun checkOnStart() {
+    @MainThread
+    suspend fun checkOnStart(force: Boolean = false) {
+        val generation = startupGeneration
         recovery.join()
-        check()
+        if (generation != startupGeneration || (startupChecked && !force)) return
+        startCheck(automatic = true)
     }
 
     @MainThread
-    fun check() {
+    fun disableStartup() {
+        startupGeneration++
+        startupChecked = false
+        mutablePrompt.value = null
+    }
+
+    @MainThread
+    fun dismissPrompt(later: Boolean = false) {
+        val offer = mutablePrompt.value ?: return
+        if (later) reminder.edit {
+            putString("version", offer.version.toString())
+            putLong("dismissed", System.currentTimeMillis())
+        }
+        mutablePrompt.value = null
+    }
+
+    @MainThread
+    fun check() = startCheck(automatic = false)
+
+    private fun startCheck(automatic: Boolean) {
         if (state.value is UpdateState.Loading || state.value is UpdateState.Checking ||
             state.value is UpdateState.Downloading || state.value is UpdateState.Installing
         ) return
         val ready = (state.value as? UpdateState.Ready)?.update ?: fallback
         if (ready?.sessionId != null) return
         fallback = ready
+        val generation = startupGeneration
+        if (automatic) startupChecked = true
+        mutablePrompt.value = null
         mutableState.value = UpdateState.Checking
         scope.launch {
             try {
                 val installed = InstalledVersion.parse(BuildConfig.VERSION_NAME) ?: throw UpdateFailure(UpdateIssue.BAD_RELEASE)
                 val result = source.check(installed)
                 log.event("updates", when (result) { ReleaseCheck.Current -> "current"; ReleaseCheck.NoRelease -> "no_release"; is ReleaseCheck.Available -> "available" })
-                mutableState.value = when (result) {
+                val next = when (result) {
                     ReleaseCheck.Current -> ready?.let { UpdateState.Ready(it) } ?: UpdateState.Current
                     ReleaseCheck.NoRelease -> ready?.let { UpdateState.Ready(it) } ?: UpdateState.NoRelease
                     is ReleaseCheck.Available -> if (ready != null && StableVersion.parse(ready.versionName)?.let { it >= result.offer.version } == true)
                         UpdateState.Ready(ready) else UpdateState.Available(result.offer)
                 }
+                mutableState.value = next
+                if (automatic && generation == startupGeneration && next is UpdateState.Available &&
+                    !updateSnoozed(next.offer.version.toString(), reminder.getString("version", null),
+                        reminder.getLong("dismissed", 0), System.currentTimeMillis())) {
+                    mutablePrompt.value = next.offer
+                }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (failure: Exception) {
                 val issue = failure.issueOr(UpdateIssue.NETWORK)
+                if (automatic) startupChecked = false
                 mutableState.value = ready?.let { UpdateState.Ready(it, issue) } ?: UpdateState.Failed(issue)
             }
         }
@@ -86,6 +136,7 @@ internal class AppUpdateCoordinator(
     @MainThread
     fun download() {
         val offer = (state.value as? UpdateState.Available)?.offer ?: return
+        mutablePrompt.value = null
         mutableState.value = UpdateState.Downloading(offer, 0)
         downloadJob = scope.launch {
             var temporary: File? = null
@@ -160,10 +211,11 @@ internal class AppUpdateCoordinator(
                     is IOException -> UpdateIssue.STORAGE
                     else -> UpdateIssue.INSTALL_FAILED
                 })
-                mutableState.value = if (issue == UpdateIssue.BAD_APK) {
+                if (issue == UpdateIssue.BAD_APK) {
+                    fallback = null
                     withContext(Dispatchers.IO) { runCatching { files.discard() } }
-                    UpdateState.Failed(issue)
-                } else UpdateState.Ready(ready.copy(sessionId = null), issue)
+                    mutableState.value = UpdateState.Failed(issue)
+                } else finishAttempt(ready, issue)
             }
         }
         return false
@@ -214,7 +266,22 @@ internal class AppUpdateCoordinator(
     @MainThread
     fun confirmationUnavailable(id: Int) {
         val current = state.value as? UpdateState.Installing ?: return
-        if (current.update.sessionId == id) mutableState.value = UpdateState.Ready(current.update, UpdateIssue.INSTALL_BLOCKED)
+        if (current.update.sessionId == id) onInstallerResult(id, PackageInstaller.STATUS_FAILURE_BLOCKED, null)
+    }
+
+    private suspend fun finishAttempt(staged: StagedUpdate, issue: UpdateIssue) {
+        val ready = staged.copy(sessionId = null)
+        // Invalidate the old callback before suspending. A canceled installer must not
+        // keep "Check for updates" disabled after returning to the app or restarting it.
+        mutableConfirmation.value = null
+        shownSession = null
+        mutableState.value = UpdateState.Installing(ready)
+        withContext(Dispatchers.IO) {
+            runCatching { installer.abandon(staged.sessionId) }
+            runCatching { files.record(ready) }
+        }
+        fallback = ready
+        mutableState.value = UpdateState.Ready(ready, issue)
     }
 
     internal fun onInstallerResult(id: Int, status: Int, continuation: Intent?): Job? {
@@ -233,16 +300,17 @@ internal class AppUpdateCoordinator(
                 }
             } else {
                 mutableConfirmation.value = null
-                mutableState.value = when (status) {
-                    PackageInstaller.STATUS_SUCCESS -> {
-                        withContext(Dispatchers.IO) { runCatching { files.discard() } }
-                        UpdateState.Current
-                    }
-                    PackageInstaller.STATUS_FAILURE_ABORTED -> UpdateState.Ready(pending, UpdateIssue.INSTALL_CANCELED)
-                    PackageInstaller.STATUS_FAILURE_BLOCKED -> UpdateState.Ready(pending, UpdateIssue.INSTALL_BLOCKED)
-                    PackageInstaller.STATUS_FAILURE_STORAGE -> UpdateState.Ready(pending, UpdateIssue.STORAGE)
-                    else -> UpdateState.Ready(pending, UpdateIssue.INSTALL_FAILED)
-                }
+                if (status == PackageInstaller.STATUS_SUCCESS) {
+                    fallback = null
+                    mutableState.value = UpdateState.Loading
+                    withContext(Dispatchers.IO) { runCatching { files.discard() } }
+                    mutableState.value = UpdateState.Current
+                } else finishAttempt(pending, when (status) {
+                    PackageInstaller.STATUS_FAILURE_ABORTED -> UpdateIssue.INSTALL_CANCELED
+                    PackageInstaller.STATUS_FAILURE_BLOCKED -> UpdateIssue.INSTALL_BLOCKED
+                    PackageInstaller.STATUS_FAILURE_STORAGE -> UpdateIssue.STORAGE
+                    else -> UpdateIssue.INSTALL_FAILED
+                })
             }
         }
     }

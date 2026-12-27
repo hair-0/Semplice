@@ -188,11 +188,11 @@ internal fun songHeaders(shortcuts: Boolean, banner: Boolean) = 1 + (if (shortcu
         val links = androidx.compose.ui.platform.LocalUriHandler.current
         val status by produceState<StageSky?>(null, city, enabled) { value = if (enabled) StageWeather.sky(app) else null }
         if (status == StageSky.LOCAL) ScriptText(stringResource(R.string.epsilon_weather_missing))
-        androidx.compose.material.TextButton(onClick = {
+        SmallAction(onClick = {
             runCatching { links.openUri("https://developer.yr.no/doc/TermsOfService/") }
                 .onFailure { model.showMessage(R.string.action_failed) }
         }) { ScriptText(stringResource(R.string.epsilon_weather_credit)) }
-        androidx.compose.material.TextButton(onClick = { StageWeather.forget(app) }, enabled = !busy) {
+        SmallAction(onClick = { StageWeather.forget(app) }, enabled = !busy) {
             ScriptText(stringResource(R.string.epsilon_weather_off))
         }
     }

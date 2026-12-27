@@ -6,6 +6,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.semplice.player.updates.AppUpdateCoordinator
 import app.semplice.player.updates.GitHubReleases
 import app.semplice.player.updates.InstalledVersion
+import app.semplice.player.updates.StagedUpdate
 import app.semplice.player.updates.UpdateArchiveVerifier
 import app.semplice.player.updates.UpdateFailure
 import app.semplice.player.updates.UpdateFiles
@@ -84,6 +85,24 @@ class UpdatePipelineTest {
             withContext(Dispatchers.Main) { updates.cancelDownload() }
             updates.await { it is UpdateState.Available && it.issue == UpdateIssue.DOWNLOAD_CANCELED }
             assertTrue(directory.listFiles().orEmpty().isEmpty())
+        }
+    }
+
+    @Test fun expiredInstallerDoesNotBlockAnotherReleaseCheck() = runBlocking {
+        val directory = File(context.cacheDir, "qa-updates-" + UUID.randomUUID())
+        val files = UpdateFiles(directory)
+        val bytes = files.temporary(3).apply { writeText("APK") }
+        val record = StagedUpdate(next, BuildConfig.VERSION_CODE + 1L, bytes.length(), bytes.sha256())
+        files.promote(bytes, record.copy(sessionId = Int.MAX_VALUE))
+        testUpdate(directory) { mock, updates, _ ->
+            val recovered = updates.await { it is UpdateState.Ready }
+            assertEquals(UpdateState.Ready(record), recovered)
+            assertEquals(record, files.recover(BuildConfig.VERSION_CODE.toLong()))
+            mock.enqueue(manifest(mock, record.size, record.sha256))
+            withContext(Dispatchers.Main) { updates.check() }
+            updates.await { it is UpdateState.Ready }
+            assertEquals(1, mock.requestCount)
+            assertTrue(files.apk.isFile)
         }
     }
 

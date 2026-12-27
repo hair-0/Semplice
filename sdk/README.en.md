@@ -6,8 +6,8 @@
 
 ## Try the demos
 
-1. Go to **Settings → Plugin management → Import or update**. Choose a file or copy one of the raw HTTPS links below and select **Review link**.
-2. Check the ID, version, author, signature, sites and permissions. The demos are unsigned and their source is available for inspection. Grant only the access you trust and select **Import**.
+1. Tap **+** in **Explore** or use the add button in **Plugin management**. Choose a file or paste a raw HTTPS link under **Install from a link** and tap **Continue**.
+2. Check the ID, version, author, signature, sites and permissions. The demos are unsigned and their source is available for inspection. Grant only the access you trust and select **Install**.
 3. Open the plug-in from **Explore**. Expand its entry in the manager to review permissions, dependencies and the last error.
 
 | Importable file | Try this | Access |
@@ -87,6 +87,14 @@ Bridge calls return promises. Permission names match the namespace except where 
 | `semplice.statistics` | `listening({days})`, `ai({days})` and `history()` query local data. Budget changes and undo require approval |
 | `semplice.events` | `plugins()` and `progress({message})` require events permission. `current()` also requires player permission. Starting with Semplice 1.0.1, `plugins()` skips bundled plug-ins awaiting review. Only the signed batch workspace can use `events.call`, and a recipient needs library access to receive track data. |
 | `semplice.ui` | `message({message})` displays progress without a grant. `open({url})` requires network access and confirmation |
+
+### Tabs and charts
+
+Semplice 1.0.2 adds optional page fields to API 1.0.0. Put tab actions in `toolbar`, give them the same `group` and mark the active item with `selected: true`. Use `actions` for buttons, optionally with `kind: "primary"`. Use `rows` for tracks and candidates. A `track` header needs library access for local art. Consecutive pages with `replace: true` preserve the scroll position when filters change.
+
+Send up to 12 `metrics` and four `charts`, each with optional `controls`. A `bar` or `line` chart supports 720 points, a `ring` supports eight and a `calendar` supports 366 consecutive ISO dates. Each point has a `label`, a finite nonnegative `value` and optional `detail`. Use `failed` for the failed portion of a count and `unknown` to flag dates with missing costs.
+
+With statistics permission and `input.features?.statsSummary`, use `semplice.statistics.summary` for today, seven days, 30 days or all time (`days: 0`) in local time. All-time trends are monthly. The calendar always covers the past year. For rankings, increment `offset` by 50 if `more` is true. Shares include the top five and the combined remainder. Costs exclude unpriced calls, counted in `unknown`. See [types](semplice.d.ts) and [Listening statistics](../plugins/extensions/listening-statistics/index.js).
 
 ### Network and media sources
 

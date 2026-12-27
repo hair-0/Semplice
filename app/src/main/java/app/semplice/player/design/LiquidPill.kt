@@ -39,7 +39,13 @@ internal class DampedNavPill(
     private val rebound: Int = 45,
 ) {
     private val pressure = Animatable(0f)
-    private val pressureSpec = spring<Float>(1f, 1000f, .001f)
+    private val pressureSpec = spring<Float>(.87f, 920f, .001f)
+    private val dwell = Animatable(0f)
+    private var firstPressure = 0f
+    private var measured by mutableFloatStateOf(Float.NaN)
+    private var brake by mutableFloatStateOf(0f)
+    private val force get() = if (measured.isFinite()) measured else .30f + .55f * dwell.value
+    private var dwellJob: Job? = null
     private val settleSpec = spring<Float>(1f - rebound * .004f, 930f, .002f)
     private var previewPosition by mutableStateOf<Float?>(null)
     private var band by mutableFloatStateOf(0f)
@@ -55,8 +61,20 @@ internal class DampedNavPill(
     val contactPoint get() = contact
     val panelOffset get() = band
     val impulse get() = velocity
-    val stretchX get() = (1f + .105f * pressProgress) / (1f - .14f * abs(velocity))
-    val stretchY get() = (1f + .085f * pressProgress) * (1f - .09f * abs(velocity))
+    val stretchX get() = 1f + pressProgress * (.075f + .065f * force + .125f * abs(velocity) - .035f * brake)
+    fun stretchY(height: Float, width: Float, dp: Float) =
+        pillScaleY(height, width, dp, pressProgress, force, impulse, brake)
+
+    // Some devices always send 1.0. A changing signal, including movement
+    // below touch slop, switches to the sensor without a discontinuity.
+    fun sample(raw: Float) {
+        if (!raw.isFinite() || raw <= 0f || !animate) return
+        if (firstPressure <= 0f) firstPressure = raw
+        if (!measured.isFinite() && abs(raw - firstPressure) < .015f) return
+        val target = (.42f + (raw - firstPressure) / firstPressure.coerceAtLeast(.20f) * .65f +
+            (raw.coerceAtMost(1.5f) - .6f) * .32f).coerceIn(0f, 1f)
+        measured = force + (target - force) * .36f
+    }
 
     fun followPage() {
         releaseJob?.cancel()
@@ -64,18 +82,27 @@ internal class DampedNavPill(
         previewPosition = null
         velocity = 0f
         lastMove = 0L
+        brake = 0f
         band = 0f
     }
 
     fun dispose() {
         disposed = true
+        dwellJob?.cancel()
         pressJob?.cancel()
         releaseJob?.cancel()
         velocityJob?.cancel()
     }
 
-    fun press(point: Offset, time: Long) {
+    fun press(point: Offset, time: Long, sensor: Float) {
         followPage()
+        firstPressure = sensor.takeIf { it.isFinite() && it > 0f } ?: 0f
+        measured = Float.NaN
+        dwellJob?.cancel()
+        if (animate) dwellJob = scope.launch {
+            dwell.snapTo(0f)
+            dwell.animateTo(1f, spring(1f, 130f))
+        }
         contact = point
         lastMove = time
         pressJob?.cancel()
@@ -87,22 +114,29 @@ internal class DampedNavPill(
         contact = point
         previewPosition = value
         if (!animate) return
-        velocity = pillVelocity(velocity, movement, time - lastMove)
+        val previous = velocity
+        velocity = pillVelocity(previous, movement, time - lastMove)
+        brake = maxOf(brake, (if (previous * velocity < 0) abs(previous)
+            else abs(previous) - abs(velocity)).coerceIn(0f, 1f))
         lastMove = time
         band = dragFraction.coerceIn(-1f, 1f)
         if (velocityJob?.isActive != true) velocityJob = scope.launch {
             var last = withFrameNanos { it }
-            while (abs(velocity) > .003f) {
+            while (abs(velocity) > .003f || brake > .003f) {
                 val now = withFrameNanos { it }
-                velocity *= exp(-((now - last) * 1e-6f) / 84f)
+                val ms = (now - last) * 1e-6f
+                brake = (brake + abs(velocity) * .018f).coerceAtMost(1f) * exp(-ms / 96f)
+                velocity *= exp(-ms / 84f)
                 last = now
             }
             velocity = 0f
+            brake = 0f
         }
     }
 
     fun settle(tab: Tab?) {
         if (disposed) return
+        dwellJob?.cancel()
         val from = previewPosition
         val originalBand = band
         pressJob?.cancel()
@@ -126,6 +160,18 @@ internal class DampedNavPill(
             band = 0f
         }
     }
+}
+
+// The resting pill is inset 4dp on both sides. Match the actual scaled dock
+// before adding the lift. Reserve 1dp of the 8dp gap below the mini-player.
+internal fun pillScaleY(height: Float, barWidth: Float, dp: Float, press: Float,
+                        force: Float, speed: Float, brake: Float): Float {
+    if (height <= 0f || barWidth <= 0f || dp <= 0f) return 1f
+    val down = press.coerceIn(0f, 1f)
+    val barGrowth = (height + 8f * dp) * (12f * dp / barWidth)
+    val lift = (3.3f + 1.7f * force + .7f * brake - 1.65f * abs(speed)).coerceIn(2f, 5f)
+    val delta = (barGrowth + (8f + 2f * lift) * dp).coerceAtMost(22f * dp)
+    return 1f + down * delta / height
 }
 
 internal fun pillVelocity(previous: Float, segments: Float, elapsedMs: Long): Float {
@@ -169,7 +215,7 @@ internal fun Modifier.dragLiquidPill(
         if (tabWidth <= 0f || size.height <= 0) return@awaitEachGesture
         val rtl = direction == LayoutDirection.Rtl
         fun at(x: Float) = pillAt(x, size.width.toFloat(), count, rtl)
-        pill.press(Offset(down.position.x / size.width, down.position.y / size.height), down.uptimeMillis)
+        pill.press(Offset(down.position.x / size.width, down.position.y / size.height), down.uptimeMillis, down.pressure)
         var lastPreview = at(down.position.x)
         var lastTick = pillDestination(lastPreview, count)
         var lastEvent = -100L
@@ -199,6 +245,7 @@ internal fun Modifier.dragLiquidPill(
                     }
                     break
                 }
+                pill.sample(change.pressure)
                 val horizontal = abs(delta.x)
                 if (dragging || horizontal > viewConfiguration.touchSlop) {
                     dragging = true

@@ -4,6 +4,8 @@ import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.remember
 import androidx.compose.material.Icon
 import androidx.compose.material.IconButton
 import androidx.compose.material.LocalContentColor
@@ -131,8 +133,13 @@ internal fun GlyphButton(
     tint: Color = LocalContentColor.current,
     enabled: Boolean = true,
 ) {
-    IconButton(onClick, modifier = modifier, enabled = enabled) {
-        Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+    val source = remember { MutableInteractionSource() }
+    val plain = glyph == Glyph.Play || glyph == Glyph.Pause || glyph == Glyph.Previous ||
+        glyph == Glyph.Next || glyph == Glyph.Queue || glyph == Glyph.Shuffle || glyph == Glyph.Repeat ||
+        glyph == Glyph.RepeatOne || glyph == Glyph.Heart || glyph == Glyph.HeartOn
+    val bubble = if (plain) Modifier else Modifier.controlBubble(source, enabled, lightweight = glyph == Glyph.More)
+    IconButton(onClick, modifier = modifier, enabled = enabled, interactionSource = source) {
+        Box(Modifier.size(38.dp).then(bubble), contentAlignment = Alignment.Center) {
             GlyphIcon(glyph, description, if (enabled) controlInk(tint) else tint.copy(alpha = .37f))
         }
     }

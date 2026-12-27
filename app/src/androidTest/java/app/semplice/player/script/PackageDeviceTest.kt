@@ -5,7 +5,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.nio.file.Files
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -26,6 +28,50 @@ class PackageDeviceTest {
         assertTrue(image.height in 32..64)
         image.recycle()
         assertEquals(null, decodeIcon(byteArrayOf(1, 2)))
+    }
+
+    @Test fun importingRequiresReviewAndAnIdenticalZipDoesNotInstallTwice() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = Files.createTempDirectory(context.cacheDir.toPath(), "import-test-").toFile()
+        val location = File(context.cacheDir, "lyric-cards").apply { mkdirs() }
+        val source = File.createTempFile("local-", ".zip", location)
+        try {
+            val id = "listening-statistics"
+            val version = BUNDLED_RELEASES.getValue(id).version
+            context.assets.open("plugins/$id-$version.zip").use { input ->
+                source.outputStream().use { output -> input.copyTo(output) }
+            }
+            val uri = FileProvider.getUriForFile(context, context.packageName + ".lyriccards", source)
+            val store = PackageStore(root, PLUGIN_PUBLIC_KEY, context.contentResolver, context.assets::open)
+            store.awaitReady()
+            store.remove(id, clearData = true)
+            val engine = ScriptEngine(context)
+            val controller = PluginImport(store, this, engine::validate)
+            suspend fun ready() = withTimeout(45_000) { requireNotNull(controller.state.first { it?.busy == false }) }
+            controller.open(uri)
+            controller.fail("uri") // Competing invalid intent cannot interrupt a running preview.
+            val review = ready()
+            assertEquals(ImportStep.REVIEW, review.step)
+            assertTrue(review.grants.isEmpty())
+            assertFalse(store.installed.value.any { it.manifest.id == id })
+            val grant = requireNotNull(review.preview).manifest.permissions.first()
+            controller.toggle(grant)
+            controller.confirm()
+            assertEquals(ImportStep.COMPLETE, ready().step)
+            assertEquals(setOf(grant), store.granted(id))
+            controller.open(uri)
+            assertTrue(ready().duplicate)
+            assertFalse(store.installed.value.single { it.manifest.id == id }.canRollback)
+            store.remove(id, clearData = true)
+            controller.show(ImportStep.RESTORE)
+            controller.restore(id)
+            assertEquals(review.preview.digest, ready().preview?.digest)
+            controller.close()
+            assertFalse(store.installed.value.any { it.manifest.id == id })
+        } finally {
+            source.delete()
+            root.deleteRecursively()
+        }
     }
 
     @Test fun reviewedScriptRunsAfterItsOriginalUriHasGone() = runBlocking {

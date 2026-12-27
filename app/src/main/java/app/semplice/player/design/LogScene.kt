@@ -32,8 +32,8 @@ internal fun LogScene(model: MainViewModel, bottom: Dp) {
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row {
-            TextButton({ save.launch("Semplice.log") }) { Text(stringResource(R.string.export_log)) }
-            TextButton({ scope.launch { model.diagnostics.clear(); generation++ } }) { Text(stringResource(R.string.clear_log)) }
+            SmallAction({ save.launch("Semplice.log") }) { Text(stringResource(R.string.export_log)) }
+            SmallAction({ scope.launch { model.diagnostics.clear(); generation++ } }) { Text(stringResource(R.string.clear_log)) }
         }
         Text(log, Modifier.verticalScroll(rememberScrollState()).padding(bottom = bottom + 8.dp), style = MaterialTheme.typography.caption)
     }

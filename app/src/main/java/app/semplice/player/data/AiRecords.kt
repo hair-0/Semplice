@@ -52,6 +52,12 @@ internal interface AiRecords {
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun log(call: AiUsage)
     @Query("SELECT * FROM ai_usage WHERE at >= :start ORDER BY at DESC")
     fun observe(start: Long): Flow<List<AiUsage>>
+    // Stable keyset pagination keeps long histories off the script bridge and bounds
+    // the amount of row data needed at once. Use the same time zone as the UI.
+    @Query("""SELECT * FROM ai_usage WHERE at >= :since AND at < :end
+        AND (at > :cursor OR (at = :cursor AND id > :lastId))
+        ORDER BY at, id LIMIT 512""")
+    suspend fun usageWindow(since: Long, end: Long, cursor: Long, lastId: String): List<AiUsage>
     @Query("SELECT * FROM ai_usage ORDER BY id LIMIT 200 OFFSET :offset") suspend fun page(offset: Int): List<AiUsage>
     @Query("SELECT coalesce(sum(cost),0) FROM ai_usage WHERE at >= :start") suspend fun cost(start: Long): Double
     @Query("DELETE FROM ai_usage") suspend fun clearUsage()

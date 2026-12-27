@@ -64,7 +64,7 @@ internal fun ModelSettings(model: MainViewModel, close:()->Unit) {
             OutlinedTextField(token,{token=it},Modifier.fillMaxWidth(),label={ScriptText(if(saved) t("留空保留密钥","Leave blank to keep key") else "API Key")},
                 visualTransformation=PasswordVisualTransformation(),enabled=ready,singleLine=true)
             ScriptText(t("密钥加密保存在本机。切换接口地址后需要重新输入。","Keys stay encrypted on this device. Enter a key again after changing the endpoint."),style=MaterialTheme.typography.caption)
-            if(saved) TextButton({scope.launch {
+            if(saved) SmallAction({scope.launch {
                 if(speech) profiles.clearAudio(requireNotNull(service)) else profiles.clear(requireNotNull(vendor))
                 token="";saved=false
             }}) { ScriptText(t("移除已存密钥","Remove saved key"),color=MaterialTheme.colors.error) }
@@ -80,5 +80,5 @@ internal fun ModelSettings(model: MainViewModel, close:()->Unit) {
                 close()
             } catch(e:CancellationException) { throw e } catch(_:Exception) { error=true;ready=true }
         }},enabled=ready) {ScriptText(stringResource(R.string.save))}
-    },dismissButton={ TextButton(close){ScriptText(stringResource(R.string.cancel))} })
+    },dismissButton={ SmallAction(close){ScriptText(stringResource(R.string.cancel))} })
 }

@@ -66,8 +66,6 @@ internal fun DiscoverScene(model: MainViewModel, bottom: Dp, open: (String) -> U
     val all = (customOrder + byId.keys).distinct().filter { it in byId }
     val visible = all.filterNot { it in excluded }
     var editing by rememberSaveable { mutableStateOf(false) }
-    var adding by remember { mutableStateOf(false) }
-    if (adding) ImportPanel(model,{adding=false})
     if (editing && all.isNotEmpty()) {
         var order by remember(all) { mutableStateOf(all) }
         var hidden by remember { mutableStateOf(excluded) }
@@ -89,7 +87,7 @@ internal fun DiscoverScene(model: MainViewModel, bottom: Dp, open: (String) -> U
         return
     }
     TopLine(stringResource(R.string.discover)) {
-        if (visible.isNotEmpty()) GlyphButton(Glyph.Plus,t("导入插件","Import plugin"),{adding=true},Modifier.testTag("discover-import"))
+        if (visible.isNotEmpty()) GlyphButton(Glyph.Plus,t("导入插件","Import plugin"),{model.pluginImport.show()},Modifier.testTag("discover-import"))
         if (all.isNotEmpty()) GlyphButton(Glyph.Edit,stringResource(R.string.discover_edit),{editing=true})
         if (records.any { "download" in it.manifest.capabilities })
             GlyphButton(Glyph.DownloadManager,stringResource(R.string.download_manager),downloads,Modifier.testTag("discover-downloads"))
@@ -104,7 +102,7 @@ internal fun DiscoverScene(model: MainViewModel, bottom: Dp, open: (String) -> U
                     style=MaterialTheme.typography.h5)
                 Text(if(all.isEmpty()) stringResource(R.string.zeta_local_hint)
                     else stringResource(R.string.zeta_hidden),style=MaterialTheme.typography.body2)
-                PillAction({adding=true},Modifier.testTag("discover-import")) {
+                PillAction({model.pluginImport.show()},Modifier.testTag("discover-import")) {
                     GlyphIcon(Glyph.Plus); Spacer(Modifier.width(6.dp)); Text(t("导入插件","Import plugin"))
                 }
             }

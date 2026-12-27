@@ -21,7 +21,6 @@ import androidx.compose.material.Divider
 import androidx.compose.material.LinearProgressIndicator
 import androidx.compose.material.MaterialTheme
 import app.semplice.player.design.ScriptText as Text
-import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -79,7 +78,7 @@ internal fun DownloadsScene(model: MainViewModel, bottom: Dp) {
         if (editing) {
             GlyphButton(Glyph.Trash, stringResource(R.string.delete_records), { confirm = true }, enabled = forDelete.isNotEmpty(),
                 modifier = Modifier.testTag("download-delete-selected"))
-            TextButton({ editing = false; selected = emptyList() }) { Text(stringResource(R.string.done)) }
+            SmallAction({ editing = false; selected = emptyList() }) { Text(stringResource(R.string.done)) }
         } else {
             GlyphButton(Glyph.Trash, stringResource(R.string.clear_history), { clearAll = true }, enabled = historyCount > 0,
                 modifier = Modifier.testTag("downloads-clear-history"))
@@ -137,11 +136,11 @@ internal fun DownloadsScene(model: MainViewModel, bottom: Dp) {
                     Text(stringResource(status), Modifier.weight(1f), style = MaterialTheme.typography.body2, color = supportingColor())
                     if (!editing) when (state) {
                         DownloadStage.QUEUED, DownloadStage.DOWNLOADING ->
-                            TextButton(onClick = { model.cancelDownload(task) }) { Text(stringResource(R.string.cancel)) }
+                            SmallAction(onClick = { model.cancelDownload(task) }) { Text(stringResource(R.string.cancel)) }
                         DownloadStage.FAILED, DownloadStage.CANCELLED ->
-                            TextButton(onClick = { model.retryDownload(task) }, enabled = config.sourceEnabled(task.sourceId.removePrefix("plugin:"))) { Text(stringResource(R.string.retry)) }
+                            SmallAction(onClick = { model.retryDownload(task) }, enabled = config.sourceEnabled(task.sourceId.removePrefix("plugin:"))) { Text(stringResource(R.string.retry)) }
                         DownloadStage.COMPLETE ->
-                            TextButton(onClick = { model.playDownload(task) }) { Text(stringResource(R.string.play)) }
+                            SmallAction(onClick = { model.playDownload(task) }) { Text(stringResource(R.string.play)) }
                         DownloadStage.FINISHING -> Unit
                     }
                 }

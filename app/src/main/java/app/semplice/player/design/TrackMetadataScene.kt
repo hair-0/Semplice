@@ -17,7 +17,6 @@ import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedButton
 import androidx.compose.material.OutlinedTextField
 import app.semplice.player.design.ScriptText as Text
-import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -138,8 +137,8 @@ private fun EditableTags(model: MainViewModel, track: Track) {
 
     if (askParent) GlassAlert({ askParent = false }, title = { Text(stringResource(R.string.metadata_grant_folder)) },
         text = { Text(stringResource(R.string.metadata_grant_hint)) },
-        confirmButton = { TextButton({ askParent = false; parent.launch(null) }) { Text(stringResource(R.string.metadata_grant_folder)) } },
-        dismissButton = { TextButton({ askParent = false
+        confirmButton = { SmallAction({ askParent = false; parent.launch(null) }) { Text(stringResource(R.string.metadata_grant_folder)) } },
+        dismissButton = { SmallAction({ askParent = false
             picker.launch(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*")
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION))
         }) { Text(stringResource(R.string.metadata_single_file)) } })
@@ -211,7 +210,7 @@ private fun EditableTags(model: MainViewModel, track: Track) {
                 }, enabled = !busy && title.isNotBlank(), modifier = Modifier.testTag("metadata-save-local")) {
                     Text(stringResource(R.string.metadata_save_local))
                 }
-                TextButton(onClick = {
+                SmallAction(onClick = {
                     scope.launch {
                         localBusy = true
                         try {

@@ -24,8 +24,19 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-internal val BUNDLED_PLUGIN_IDS = setOf("ai-library", "batch-workspace", "listening-statistics", "ai-statistics")
-internal const val BUNDLED_PLUGIN_VERSION = "1.0.0"
+// Only revisions previously distributed in the player follow its update channel.
+// Retain old digests so users can skip several player releases.
+internal data class BundledRelease(val version: String, val previous: Set<String> = emptySet())
+
+internal val BUNDLED_RELEASES = mapOf(
+    "ai-library" to BundledRelease("1.0.1", setOf("ec424cf66ef304e57a7390ced14962e3eb29d8fa49e33328999d0ae9ba113545")),
+    "batch-workspace" to BundledRelease("1.0.1", setOf("6f1a844f70756bef385d196470f72f1fe39fb896346214eee29a7738922c48d2")),
+    "listening-statistics" to BundledRelease("1.0.1", setOf("995723ab60585f8da89ece7b7e1d1ffe6f9ef948ce93092cd11707ce01b7f5c9")),
+    "ai-statistics" to BundledRelease("1.0.1", setOf("9607f7be59c885010f49dda01252c0a2e67d0f0d9ff803e514bf68b2a79bb79f")),
+)
+internal val BUNDLED_PLUGIN_IDS = BUNDLED_RELEASES.keys
+internal val PluginManifest.bundledUi: Boolean
+    get() = id in BUNDLED_PLUGIN_IDS && (version == "1.0.0" || version == BUNDLED_RELEASES[id]?.version)
 internal val BATCH_PROVIDERS = setOf("online-lyrics", "ai-library")
 
 internal class PackagePreview internal constructor(
@@ -51,7 +62,7 @@ internal data class InstalledPlugin(
     // The batch workspace passes a full track to each processing provider.
     val availableToBatch: Boolean get() = readyToRun &&
         (manifest.id !in BATCH_PROVIDERS || "library" in permissions) &&
-        (manifest.id != "ai-library" || manifest.version != BUNDLED_PLUGIN_VERSION || "ai" in permissions)
+        (manifest.id != "ai-library" || !manifest.bundledUi || "ai" in permissions)
 }
 
 @Serializable
@@ -104,7 +115,7 @@ private fun File.matchesPackage(digest: String): Boolean {
 }
 
 /**
- * APK defaults never replace an installation. Only the atomic install record selects executable
+ * Only recognized bundled revisions can follow APK updates. The atomic install record selects executable
  * bytes. Package paths derive solely from checked IDs and hashes. A cancelled or failed update
  * cannot partially replace a working installation.
  */
@@ -113,6 +124,7 @@ internal class PackageStore internal constructor(
     private val key: String,
     private val resolver: ContentResolver? = null,
     private val bundledAssets: ((String) -> InputStream)? = null,
+    private val releases: Map<String, BundledRelease> = BUNDLED_RELEASES,
 ) {
     constructor(context: Context) : this(context.noBackupFilesDir.resolve("extensions-v1"),
         PLUGIN_PUBLIC_KEY, context.contentResolver, context.assets::open)
@@ -157,31 +169,54 @@ internal class PackageStore internal constructor(
     // A leading dot keeps these files outside the namespace of valid plugin IDs.
     private fun bundledMarker(id: String) = root.resolve(".bundled-$id.seen")
 
-    // Run after restoration and before the first publication. Public install/preview wait on
-    // this very coroutine. No script runs during startup or before the user reviews access.
+    private fun bundledPackage(id: String, open: (String) -> InputStream): PackagePreview {
+        val version = releases.getValue(id).version
+        val name = "$id-$version.zip"
+        val checksums = open("plugins/SHA256SUMS").use { it.bounded(4096) }.decodeToString(throwOnInvalidSequence = true)
+        val digest = checksums.lineSequence().single { it.endsWith("  $name") }.removeSuffix("  $name")
+        val bytes = open("plugins/$name").use { it.bounded(MAX_PACKAGE_BYTES) }
+        require(bytes.packageDigest() == digest) { "digest" }
+        val parsed = parseTemporary(bytes)
+        require(parsed.signed && parsed.manifest.id == id && parsed.manifest.version == version) { "signature" }
+        return PackagePreview(parsed.manifest, true, digest, bytes)
+    }
+
+    suspend fun previewBundled(id: String): PackagePreview = locked {
+        require(id in releases && id !in index) { "changed" }
+        bundledPackage(id, requireNotNull(bundledAssets))
+    }
+
+    // The original empty .seen file still means "do not reinstall". Recording the
+    // last offered version separately from the active revision also honors rollback.
     private fun installDefaults(open: (String) -> InputStream) {
-        val checksums by lazy {
-            open("plugins/SHA256SUMS").use { it.bounded(4096) }.decodeToString(throwOnInvalidSequence = true).lines()
-        }
-        for (id in BUNDLED_PLUGIN_IDS) {
+        for ((id, release) in releases) {
             val marker = bundledMarker(id)
-            if (marker.isFile) continue
             try {
-                val path = dir(id)
-                // Preserve even a damaged install record or an uninstall that retained settings.
-                if (!path.resolve(STATE).exists() && !path.resolve(VALUES).exists()) {
-                    val name = "$id-$BUNDLED_PLUGIN_VERSION.zip"
-                    val digest = checksums.single { it.endsWith("  $name") }.removeSuffix("  $name")
-                    val bytes = open("plugins/$name").use { it.bounded(MAX_PACKAGE_BYTES) }
-                    require(bytes.packageDigest() == digest) { "digest" }
-                    val parsed = parseTemporary(bytes)
-                    require(parsed.signed && parsed.manifest.id == id && parsed.manifest.version == BUNDLED_PLUGIN_VERSION)
-                    val revision = Revision(parsed.manifest, true, digest, emptySet(), pendingReview = true)
-                    savePackage(revision, bytes)
+                val old = index[id]?.current
+                if (old == null) {
+                    val path = dir(id)
+                    if (marker.isFile) continue
+                    if (path.resolve(STATE).exists() || path.resolve(VALUES).exists()) {
+                        marker.createNewFile()
+                        continue
+                    }
+                } else {
+                    if (!old.signed || old.digest !in release.previous ||
+                        comparePluginVersions(release.version, old.manifest.version) <= 0 ||
+                        index[id]?.error == "recovered" ||
+                        (marker.isFile && marker.readText() == release.version)) continue
                 }
-                marker.createNewFile()
+                val pkg = bundledPackage(id, open)
+                val manifest = pkg.manifest
+                val expanded = old != null && !old.manifest.domains.containsAll(manifest.domains)
+                val grants = old?.grants.orEmpty().intersect(manifest.permissions.toSet())
+                    .let { if (expanded) it - "network" else it }
+                val review = old == null || old.pendingReview || expanded ||
+                    !old.manifest.permissions.containsAll(manifest.permissions)
+                savePackage(Revision(manifest, true, pkg.digest, grants, review), pkg.bytes)
+                marker.replaceAtomically(release.version.encodeToByteArray())
             } catch (_: Exception) {
-                // Leave this ID unmarked for retry. Other defaults and user installs still load.
+                // Unchanged records remain usable. Retry this ID on the next start.
             }
         }
     }
@@ -265,9 +300,13 @@ internal class PackageStore internal constructor(
         return ready(current)
     }
 
-    suspend fun preview(uri: Uri): PackagePreview = withContext(Dispatchers.IO) {
+    suspend fun preview(uri: Uri, inferType: Boolean = false): PackagePreview = withContext(Dispatchers.IO) {
         require(uri.scheme == ContentResolver.SCHEME_CONTENT) { "uri" }
-        val bytes = requireNotNull(resolver?.openInputStream(uri)).use { it.bounded(MAX_PACKAGE_BYTES) }
+        val files = requireNotNull(resolver) { "uri" }
+        // Some document providers let Android resolve VIEW's MIME type from the URI.
+        // Keep provider calls off the main thread and still validate the actual bytes.
+        if (inferType) require(files.getType(uri)?.lowercase() in PLUGIN_FILE_TYPES) { "uri" }
+        val bytes = requireNotNull(files.openInputStream(uri)) { "uri" }.use { it.bounded(MAX_PACKAGE_BYTES) }
         preview(bytes)
     }
 
@@ -277,9 +316,10 @@ internal class PackageStore internal constructor(
         awaitReady()
         require(bytes.size in 1..MAX_PACKAGE_BYTES) { "size" }
         val snapshot = bytes.copyOf()
+        require(!snapshot.copyOfRange(0, minOf(snapshot.size, 512)).decodeToString().trimStart().startsWith("<")) { "webpage" }
         val parsed = parseTemporary(snapshot)
         val preview = PackagePreview(parsed.manifest, parsed.signed, snapshot.packageDigest(), snapshot)
-        gate.withLock { checkUpdate(preview) }
+        gate.withLock { if (index[preview.manifest.id]?.current?.digest != preview.digest) checkUpdate(preview) }
         preview
     }
 
@@ -294,7 +334,9 @@ internal class PackageStore internal constructor(
     private fun checkUpdate(preview: PackagePreview) {
         val old = index[preview.manifest.id]?.current ?: return
         require(!old.signed || preview.signed) { "signature" }
-        require(comparePluginVersions(preview.manifest.version, old.manifest.version) > 0) { "version" }
+        val comparison = comparePluginVersions(preview.manifest.version, old.manifest.version)
+        require(comparison != 0) { if (old.digest == preview.digest) "installed" else "conflict" }
+        require(comparison > 0) { "version" }
     }
 
     suspend fun install(preview: PackagePreview, granted: Set<String>, validate: suspend (String) -> Unit = {}) =
@@ -357,6 +399,7 @@ internal class PackageStore internal constructor(
         val prior = requireNotNull(record.previous)
         require(validRevision(dir(id), prior) && record.current.signed == prior.signed) { "damaged" }
         // Revoked permissions must stay revoked when an older version is restored.
+        releases[id]?.let { bundledMarker(id).replaceAtomically(it.version.encodeToByteArray()) }
         commit(id, Install(prior.copy(grants = prior.grants.intersect(record.current.grants)), enabled = record.enabled))
     }
 

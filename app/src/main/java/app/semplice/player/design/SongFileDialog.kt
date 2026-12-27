@@ -19,7 +19,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.LinearProgressIndicator
 import androidx.compose.material.MaterialTheme
-import androidx.compose.material.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -68,11 +67,11 @@ import kotlinx.coroutines.launch
                     }
                 }) { ScriptText(stringResource(R.string.delete_audio), color = MaterialTheme.colors.error) }
             },
-            dismissButton = { TextButton(dismiss, enabled = !busy) { ScriptText(stringResource(R.string.cancel)) } })
+            dismissButton = { SmallAction(dismiss, enabled = !busy) { ScriptText(stringResource(R.string.cancel)) } })
     } else GlassAlert(dismiss, title = { ScriptText(track.title, maxLines = 2) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             PillAction({ browse = true }, Modifier.fillMaxWidth()) { ScriptText(stringResource(R.string.open_folder)) }
-            TextButton({ browse = false }, Modifier.fillMaxWidth()) { ScriptText(stringResource(R.string.files_more_locations)) }
+            SmallAction({ browse = false }, Modifier.fillMaxWidth()) { ScriptText(stringResource(R.string.files_more_locations)) }
             PillAction({ model.hideTrack(track); dismiss() }, Modifier.fillMaxWidth()) {
                 ScriptText(stringResource(R.string.hide_track))
             }
@@ -81,7 +80,7 @@ import kotlinx.coroutines.launch
                 ScriptText(stringResource(R.string.delete_audio), color = MaterialTheme.colors.error)
             }
         }
-    }, confirmButton = { TextButton(dismiss) { ScriptText(stringResource(R.string.cancel)) } })
+    }, confirmButton = { SmallAction(dismiss) { ScriptText(stringResource(R.string.cancel)) } })
 }
 
 internal val SourceProblem.message: Int get() = when (this) {
@@ -163,5 +162,5 @@ internal fun BrowseLocation(model: MainViewModel, songId: String? = null, folder
                 ScriptText(stringResource(R.string.folder_reauthorize))
             }
         }
-    }, confirmButton = { TextButton(onClose) { ScriptText(stringResource(R.string.cancel)) } })
+    }, confirmButton = { SmallAction(onClose) { ScriptText(stringResource(R.string.cancel)) } })
 }

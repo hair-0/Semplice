@@ -6,8 +6,8 @@
 
 ## 先在手机上试试
 
-1. 打开「设置 → 插件管理 → 导入或更新插件」。选择本地文件，或者将下表的直链粘贴到「HTTPS 直链」后点「读取链接」。使用 GitHub 时请复制原文件链接。
-2. 核对 ID、版本、作者、签名、域名和权限。示例均为未签名脚本，可以先查看源码。仅勾选愿意授予的权限，再点「确认导入」。
+1. 在「探索」点「＋」或在「插件管理」点添加按钮。选「从手机安装」打开原始文件，或选「从链接安装」粘贴下表中的 HTTPS 直链，点「继续」。
+2. 核对 ID、版本、作者、签名、域名和权限。示例均为未签名脚本，可以先查看源码。仅勾选愿意授予的权限，再点「确认安装」。
 3. 返回「探索」打开插件。遇到问题时，在插件管理中展开对应条目，检查权限、依赖和上次运行错误。
 
 | 可导入的文件 | 操作与预期结果 | 所需权限 |
@@ -87,6 +87,14 @@ python3 sdk/test_pack.py
 | `semplice.statistics` | `listening({days})`、`ai({days})`、`history()` 读取本地数据。预算修改和撤销需用户确认 |
 | `semplice.events` | `plugins()` 和 `progress({message})` 需要 events 权限，`current()` 还需要 player 权限。自播放器 1.0.1 起，`plugins()` 跳过待授权的预装插件。跨插件的 `events.call` 仅向签名验证通过的批量操作台开放，接收曲目的插件须有曲库权限 |
 | `semplice.ui` | `message({message})` 显示进度，无须额外权限。打开外部链接的 `open({url})` 需要 network 和用户确认 |
+
+### 标签和图表
+
+播放器 v1.0.2 增加了可选页面字段，API 版本保持 1.0.0。把同组按钮放进 `toolbar`，设置相同的 `group`，用 `selected: true` 标注当前项。普通操作放在 `actions`，主按钮可设为 `kind: "primary"`。歌曲和候选项放入 `rows`。`track` 显示选中曲目，读取本地封面需要曲库权限。连续两个页面设为 `replace: true` 可在切换筛选时保留滚动位置。
+
+`metrics` 支持 12 项。每页至多 4 个 `charts`，可给每张图设置 `controls`。柱状图和折线图（`bar`、`line`）最多 720 个点，环图（`ring`）最多 8 项，日历（`calendar`）最多 366 个连续日期，标签为 `YYYY-MM-DD`。数据点提供 `label`、非负有限的 `value` 和可选的 `detail`。`failed` 代表总数中的失败部分，`unknown` 标记费用不全的日期。
+
+已声明并获得统计权限的插件可在 `input.features?.statsSummary` 为真时调用 `semplice.statistics.summary`。按本地日历统计今日、近 7 天、近 30 天或全部时间（`days: 0`）。全部时间的趋势按月汇总。日历始终覆盖过去一年。每页返回最多 50 条排行，`more` 为真时将 `offset` 增加 50。占比按所选指标取前五项及其余合计。费用只加总已知值，`unknown` 是费用未知的次数。详见[类型声明](semplice.d.ts)和[听歌统计示例](../plugins/extensions/listening-statistics/index.js)。
 
 ### 网络与音源
 

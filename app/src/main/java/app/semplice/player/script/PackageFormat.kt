@@ -119,6 +119,7 @@ internal fun parsePackage(file: File, key: String): ParsedPlugin {
     }
 
     return ZipFile(file).use { archive ->
+        require(archive.getEntry("manifest.json") != null) { "source_zip" }
         require(archive.size() in 1..128) { "count" }
         val names = mutableSetOf<String>()
         val hashes = sortedMapOf<String, String>()

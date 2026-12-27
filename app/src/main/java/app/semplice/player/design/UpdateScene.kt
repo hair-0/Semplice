@@ -12,9 +12,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.LinearProgressIndicator
 import androidx.compose.material.MaterialTheme
-import androidx.compose.material.OutlinedButton
 import app.semplice.player.design.ScriptText as Text
-import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -33,11 +31,12 @@ import app.semplice.player.updates.AppUpdateCoordinator
 import app.semplice.player.updates.UpdateIssue
 import app.semplice.player.updates.UpdateState
 
+internal val LocalUpdateInstall = androidx.compose.runtime.staticCompositionLocalOf<() -> Unit> { {} }
+
 @Composable
-internal fun UpdateScene(updates: AppUpdateCoordinator, bottom: Dp) {
+internal fun rememberUpdateInstaller(updates: AppUpdateCoordinator): () -> Unit {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val state by updates.state.collectAsStateWithLifecycle()
     val confirmation by updates.confirmation.collectAsStateWithLifecycle()
     val permissionSettings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         updates.permissionSettingsClosed()
@@ -53,6 +52,17 @@ internal fun UpdateScene(updates: AppUpdateCoordinator, bottom: Dp) {
         }
     }
 
+    return {
+        if (updates.install()) {
+            val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", context.packageName, null))
+            runCatching { permissionSettings.launch(intent) }.onFailure { updates.permissionSettingsUnavailable() }
+        }
+    }
+}
+
+@Composable
+internal fun UpdateScene(updates: AppUpdateCoordinator, bottom: Dp) {
+    val state by updates.state.collectAsStateWithLifecycle()
     TrackedColumn(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = bottom + 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -78,32 +88,24 @@ internal fun UpdateScene(updates: AppUpdateCoordinator, bottom: Dp) {
                             }),
                             modifier = Modifier.testTag("update-check-status"),
                         )
-                        OutlinedButton(updates::check, Modifier.testTag("update-check")) {
+                        PillAction(updates::check, Modifier.testTag("update-check")) {
                             Text(stringResource(R.string.update_check))
                         }
                     }
                     is UpdateState.Available -> {
                         UpdatePackage(current.offer.version.toString(), current.offer.size)
                         UpdateProblem(current.issue)
-                        OutlinedButton(updates::download, Modifier.testTag("update-download")) {
+                        PillAction(updates::download, Modifier.testTag("update-download")) {
                             Text(stringResource(R.string.update_download))
                         }
-                        TextButton(updates::check, Modifier.testTag("update-check")) {
+                        SmallAction(updates::check, Modifier.testTag("update-check")) {
                             Text(stringResource(R.string.update_check))
                         }
                     }
                     is UpdateState.Downloading -> {
                         UpdatePackage(current.offer.version.toString(), current.offer.size)
-                        LinearProgressIndicator(
-                            progress = (current.received.toDouble() / current.offer.size).toFloat().coerceIn(0f, 1f),
-                            modifier = Modifier.fillMaxWidth().testTag("update-progress"),
-                        )
-                        Text(
-                            stringResource(R.string.update_downloading,
-                                Formatter.formatFileSize(context, current.received), Formatter.formatFileSize(context, current.offer.size)),
-                            style = MaterialTheme.typography.body2,
-                        )
-                        TextButton(updates::cancelDownload, Modifier.testTag("update-cancel-download")) {
+                        DownloadProgress(current, Modifier.testTag("update-progress"))
+                        SmallAction(updates::cancelDownload, Modifier.testTag("update-cancel-download")) {
                             Text(stringResource(R.string.cancel))
                         }
                     }
@@ -112,17 +114,10 @@ internal fun UpdateScene(updates: AppUpdateCoordinator, bottom: Dp) {
                         UpdatePackage(current.update.versionName, current.update.size)
                         Text(stringResource(R.string.update_ready), Modifier.testTag("update-ready-message"))
                         UpdateProblem(current.issue)
-                        OutlinedButton(
-                            onClick = {
-                                if (updates.install()) {
-                                    val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", context.packageName, null))
-                                    runCatching { permissionSettings.launch(intent) }
-                                        .onFailure { updates.permissionSettingsUnavailable() }
-                                }
-                            },
-                            modifier = Modifier.testTag("update-install"),
-                        ) { Text(stringResource(R.string.update_install)) }
-                        TextButton(updates::discardDownload, Modifier.testTag("update-discard")) {
+                        PillAction(LocalUpdateInstall.current, Modifier.testTag("update-install"), primary = true) {
+                            Text(stringResource(R.string.update_install))
+                        }
+                        SmallAction(updates::discardDownload, Modifier.testTag("update-discard")) {
                             Text(stringResource(R.string.update_discard))
                         }
                     }
@@ -145,14 +140,14 @@ internal fun UpdateScene(updates: AppUpdateCoordinator, bottom: Dp) {
 }
 
 @Composable
-private fun UpdatePackage(version: String, size: Long) {
+internal fun UpdatePackage(version: String, size: Long) {
     Text(stringResource(R.string.update_candidate, version), style = MaterialTheme.typography.h6)
     Text(stringResource(R.string.update_size, Formatter.formatFileSize(LocalContext.current, size)),
         style = MaterialTheme.typography.body2, color = supportingColor())
 }
 
 @Composable
-private fun UpdateProblem(issue: UpdateIssue?) {
+internal fun UpdateProblem(issue: UpdateIssue?) {
     if (issue == null) return
     Text(
         stringResource(when (issue) {

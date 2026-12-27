@@ -1,0 +1,39 @@
+{
+  "id": "ai-library",
+  "name": "AI 曲库工具",
+  "nameEn": "AI library",
+  "version": "1.0.1",
+  "author": "hair-0",
+  "description": "比对歌曲信息和封面，听写、校时、翻译歌词或创建歌单。",
+  "descriptionEn": "Compare editions and covers, transcribe, align or translate lyrics and create playlists.",
+  "apiVersion": "^1.0.0",
+  "entry": "index.js",
+  "icon": "icon.png",
+  "capabilities": [
+    "explore",
+    "model",
+    "metadata",
+    "cover",
+    "translation",
+    "lyrics"
+  ],
+  "permissions": [
+    "network",
+    "storage",
+    "library",
+    "ai",
+    "lyrics"
+  ],
+  "dependencies": {},
+  "domains": [
+    "musicbrainz.org",
+    "itunes.apple.com",
+    "coverartarchive.org",
+    "*.archive.org",
+    "*.mzstatic.com",
+    "api.deezer.com",
+    "*.dzcdn.net",
+    "lrclib.net",
+    "archive.org"
+  ]
+}

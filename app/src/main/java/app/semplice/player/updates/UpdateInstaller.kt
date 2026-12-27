@@ -50,10 +50,10 @@ internal class UpdateInstaller(private val context: Context) {
         installer.openSession(id).use { it.commit(result.intentSender) }
     }
 
+    fun owns(id: Int) = installer.getSessionInfo(id)?.appPackageName == context.packageName
+
     fun abandon(id: Int?) {
-        if (id != null && installer.getSessionInfo(id)?.appPackageName == context.packageName) {
-            installer.abandonSession(id)
-        }
+        if (id != null && owns(id)) installer.abandonSession(id)
     }
 }
 

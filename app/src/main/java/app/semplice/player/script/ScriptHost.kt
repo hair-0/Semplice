@@ -49,6 +49,8 @@ internal fun decodeIcon(bytes: ByteArray, size: Int = 256): Bitmap? {
 internal class ScriptHost(private val app: Context) {
     val store = PackageStore(app)
     val engine by lazy { ScriptEngine(app) }
+    private val catalog by lazy { CatalogTransport(app) }
+    private val InstalledPlugin.usesCatalog get() = signed && manifest.id == "ai-library" && manifest.bundledUi
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val media = File(app.cacheDir, "script-audio")
     init {
@@ -76,6 +78,10 @@ internal class ScriptHost(private val app: Context) {
         store.mediaAllowed(audio, grant, url)
     suspend fun image(p: InstalledPlugin, url: String): ByteArray {
         check(store.allowed(p.manifest.id,p.digest,"network"))
+        if (p.usesCatalog) {
+            val target = pluginNetworkUrl(url, p.manifest.domains)
+            return catalog.image(target, p.manifest.domains) { store.allowed(p.manifest.id, p.digest, "network") }
+        }
         return request(p, buildJsonObject { put("url",url) }, true).second
     }
 
@@ -128,7 +134,26 @@ internal class ScriptHost(private val app: Context) {
         val calls = AtomicInteger()
         try {
             val code = store.source(id,p.digest)
-            val result = engine.invoke(code,method,input.toString()) { name, json ->
+            val params = if (p.usesCatalog || "statistics" in p.manifest.permissions)
+                JsonObject(input + ("features" to buildJsonObject {
+                put("catalog", p.usesCatalog)
+                if (p.usesCatalog && (method == "catalog" || method == "process")) {
+                    val data = input["data"] as? JsonObject
+                    val title = ((input["fields"] as? JsonObject)?.str("title")
+                        ?: (data?.get("lookup") as? JsonObject)?.str("title")
+                        ?: ((data?.get("track") ?: input["track"]) as? JsonObject)?.str("title")).orEmpty().take(320)
+                    if (title.any { it in '\u3400'..'\u9fff' }) {
+                        for (variant in listOf("Traditional-Simplified", "Simplified-Traditional")) {
+                            val alt = runCatching {
+                                android.icu.text.Transliterator.getInstance(variant).transliterate(title)
+                            }.getOrNull()
+                            if (!alt.isNullOrBlank() && alt != title) { put("alternateTitle", alt); break }
+                        }
+                    }
+                }
+                put("statsSummary", "statistics" in p.manifest.permissions)
+            })) else input
+            val result = engine.invoke(code,method,params.toString()) { name, json ->
                 check(calls.incrementAndGet() <= 4096)
                 val arg = Json.parseToJsonElement(json) as? JsonObject ?: buildJsonObject {}
                 val permission = when (name) {
@@ -145,6 +170,10 @@ internal class ScriptHost(private val app: Context) {
                         JsonPrimitive(true)
                     }
                     "network.wait" -> { delay(arg.num("ms").coerceIn(0,5000)); JsonNull }
+                    "network.catalog" -> {
+                        require(p.usesCatalog)
+                        catalog.search(arg, p.manifest.domains) { store.allowed(id, p.digest, "network") }
+                    }
                     "network.request" -> {
                         val (info, bytes) = request(p,arg)
                         val body = if (arg.str("base64") == "true") Base64.getEncoder().encodeToString(bytes) else bytes.decodeToString()

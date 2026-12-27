@@ -2,8 +2,6 @@ package app.semplice.player.design
 
 import android.content.Intent
 import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
@@ -50,7 +48,9 @@ internal class Labels(val zh: Boolean) {
         "version" -> invoke("请选择更新的版本","Choose a newer version")
         "signature" -> invoke("签名无效或标识被保留","Invalid signature or reserved ID")
         "api" -> invoke("插件接口版本不兼容","Incompatible API")
-        "domain","address" -> invoke("只接受公开 HTTPS 地址","Public HTTPS URLs only")
+        "domain" -> invoke("插件请求了未声明的域名或不安全的跳转","Unapproved domain or redirect")
+        "address" -> invoke("DNS 返回不可用的地址，请检查代理或 VPN 分流","Check your DNS and VPN rules")
+        "redirect" -> invoke("来源跳转异常，请尝试其他来源","Unexpected redirect. Try another source.")
         else -> invoke("操作失败，请检查插件、权限和连接","Check the plugin, permissions and connection")
     }
 }
@@ -59,7 +59,7 @@ internal class Labels(val zh: Boolean) {
 // These are the grants used to render home() in the bundled release. A newer
 // package can change its requirements independently of the player.
 internal fun PluginManifest.homePermissions(): Set<String> {
-    if (version != BUNDLED_PLUGIN_VERSION) return emptySet()
+    if (!bundledUi) return emptySet()
     return when (id) {
         "ai-library" -> setOf("storage", "library")
         "batch-workspace" -> setOf("storage", "library", "events")
@@ -83,115 +83,79 @@ internal fun PluginIcon(model: MainViewModel, p: InstalledPlugin) {
 }
 
 @Composable
-internal fun ImportPanel(model:MainViewModel, dismiss:()->Unit, initial: InstalledPlugin? = null,
-    onSaved: () -> Unit = dismiss) {
-    val store = model.scripts.store
+internal fun PluginAccessDialog(model: MainViewModel, dismiss: () -> Unit, initial: InstalledPlugin,
+                               onSaved: () -> Unit = dismiss) {
     val t = labels()
+    val m = initial.manifest
     val scope = rememberCoroutineScope()
-    var preview by remember { mutableStateOf<PackagePreview?>(null) }
-    var grants by remember { mutableStateOf(initial?.permissions ?: emptySet()) }
-    var url by remember { mutableStateOf("") }
+    var grants by remember(initial.digest) { mutableStateOf(initial.permissions) }
     var busy by remember { mutableStateOf(false) }
     var issue by remember { mutableStateOf<String?>(null) }
-    fun launch(block: suspend ()->Unit) {
-        if (busy) return
-        busy = true
-        issue = null
-        scope.launch {
-            try { block() } catch(e:CancellationException) { throw e }
-            catch(e:Exception) { issue = t.error(e) }
-            finally { busy = false }
-        }
-    }
-    fun show(p:PackagePreview) {
-        preview = p
-        val prior = store.installed.value.firstOrNull { it.manifest.id == p.manifest.id }
-        val unchanged = prior?.manifest?.domains.orEmpty().containsAll(p.manifest.domains)
-        grants = store.granted(p.manifest.id).intersect(p.manifest.permissions.toSet()).let {
-            if (unchanged && p.signed) it else if(p.signed) it-"network" else emptySet()
-        }
-    }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) launch { show(store.preview(uri)) }
-    }
-    val m = preview?.manifest ?: initial?.manifest
-    val signed = preview?.signed ?: initial?.signed ?: false
-    val firstReview = initial?.pendingReview == true
-    val installed by store.installed.collectAsStateWithLifecycle()
-    val old = installed.firstOrNull { it.manifest.id == m?.id }
-    val savingAccess = busy && initial != null
-    // The signature, domains and grants must remain reachable at large font scales.
-    val reviewScroll = rememberScrollState()
-    LaunchedEffect(m?.id) { reviewScroll.scrollTo(0) }
-    GlassAlert({ if (!savingAccess) dismiss() }, title = { ScriptText(if (m == null) t("导入插件","Import plugin") else t.title(m)) },
+    GlassAlert({ if (!busy) dismiss() }, title = { ScriptText(t.title(m)) },
         text = {
-            Column(Modifier.verticalScroll(reviewScroll), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (m == null) {
-                    ScriptText(t("选择 .js 脚本或 .zip 插件包，最大 8 MiB。","Choose a .js script or .zip package up to 8 MiB."))
-                    PillAction({ picker.launch(arrayOf("*/*")) },Modifier.fillMaxWidth(),!busy) {
-                        GlyphIcon(Glyph.Folder); Spacer(Modifier.width(8.dp)); ScriptText(t("选择本地文件","Choose a file"))
-                    }
-                    OutlinedTextField(url,{ url=it.take(4096) },Modifier.fillMaxWidth().testTag("plugin-url"),
-                        label={ ScriptText(t("HTTPS 直链","HTTPS link")) },singleLine=true)
-                } else {
-                    ScriptText(m.author + "  ·  " + (old?.takeIf { initial == null }?.let { it.manifest.version + " → " } ?: "") + m.version)
-                    ScriptText(t.detail(m))
-                    ScriptText(if (signed) t("已验证发行签名","Verified publisher signature") else
-                        t("未签名脚本。作者信息未经验证。请仅授予你信任的插件所需权限。","Unsigned code. The author is unverified. Grant access only if you trust this plugin."),
-                        color=if(signed) MaterialTheme.colors.primary else MaterialTheme.colors.error)
-                    if (firstReview) ScriptText(
-                        t("这是预装插件。首次使用前，请选择要授予的权限。取消将保留未授权状态。",
-                            "This plugin came with Semplice. Choose its access before first use. Cancel to leave it unapproved."),
-                        Modifier.testTag("plugin-review-" + m.id), style=MaterialTheme.typography.body2)
-                    if (m.domains.isNotEmpty()) ScriptText(m.domains.joinToString(" · "), style=MaterialTheme.typography.caption)
-                    if (m.dependencies.isNotEmpty()) ScriptText(t("依赖 ","Requires ") + m.dependencies.entries.joinToString { it.key+" "+it.value })
-                    if (!firstReview && m.permissions.any { it !in grants }) {
-                        ScriptText(t("逐项选择权限。未授权的功能将无法使用，之后可在插件管理中调整。",
-                            "Review each permission. Features without access will be unavailable. You can change this later."),
-                            style=MaterialTheme.typography.body2)
-                    }
-                    val home = m.homePermissions()
-                    m.permissions.forEach { key ->
-                        Row(Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("plugin-grant-" + key)
-                            .toggleable(key in grants, enabled = !busy, role = Role.Checkbox) { checked ->
-                            grants=if(checked) grants+key else grants-key
-                        },verticalAlignment=Alignment.CenterVertically) {
-                            Checkbox(key in grants,null,enabled = !busy)
-                            val label = t.grant(key) + if (key in home) t("（打开主页所需）"," (needed for home)") else ""
-                            ScriptText(label,Modifier.padding(start=12.dp))
-                        }
-                        if (key == "statistics" && m.id in setOf("listening-statistics", "ai-statistics")) {
-                            val note = if (m.id == "listening-statistics")
-                                t("授权后，播放器将在本机记录收听统计。","Allowing this lets Semplice log listening statistics on this device.")
-                            else t("授权后，播放器可在本机记录模型用量。","Allowing this lets Semplice log model usage on this device.")
-                            ScriptText(note,style=MaterialTheme.typography.caption)
-                        }
-                    }
-                    ScriptText(m.id + "\nSHA-256  " + (preview?.digest ?: initial?.digest.orEmpty()),style=MaterialTheme.typography.caption)
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ScriptText(m.author + "  ·  " + m.version)
+                if (initial.pendingReview) ScriptText(
+                    t("运行前请确认所需权限，取消可留到下次再决定。","Review access before running. You can decide later."),
+                    Modifier.testTag("plugin-review-" + m.id), style = MaterialTheme.typography.body2)
+                PluginGrantDetails(m, initial.signed, initial.digest, grants, busy) { key ->
+                    grants = if (key in grants) grants - key else grants + key
                 }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                issue?.let { ScriptText(it,color=MaterialTheme.colors.error) }
+                issue?.let { ScriptText(it, color = MaterialTheme.colors.error) }
             }
-        },confirmButton = {
-            PillAction({ launch {
-                when {
-                    m == null -> show(store.preview(url.trim()))
-                    initial != null -> { store.permissions(m.id,grants,initial.digest); onSaved() }
-                    else -> {
-                        store.install(checkNotNull(preview),grants) { model.scripts.engine.validate(it) }
-                        dismiss()
-                    }
+        }, confirmButton = {
+            PillAction({
+                busy = true
+                scope.launch {
+                    try {
+                        model.scripts.store.permissions(m.id, grants, initial.digest)
+                        onSaved()
+                    } catch (cancel: CancellationException) { throw cancel }
+                    catch (e: Exception) { issue = t.error(e) }
+                    finally { busy = false }
                 }
-            } },Modifier.testTag("plugin-confirm"),enabled=!busy && (m != null || url.isNotBlank()) &&
-                (!firstReview || grants.isNotEmpty())) {
-                ScriptText(when {
-                    m == null -> t("读取链接","Review link")
-                    initial != null -> t("保存权限","Save access")
-                    old != null -> t("更新","Update")
-                    else -> t("确认导入","Import")
-                })
+            }, Modifier.testTag("plugin-confirm"), enabled = !busy && (!initial.pendingReview || grants.isNotEmpty())) {
+                ScriptText(t("保存权限","Save access"))
             }
-        },dismissButton={ TextButton(dismiss,Modifier.testTag("plugin-cancel"),enabled=!savingAccess) { ScriptText(stringResource(R.string.cancel)) } })
+        }, dismissButton = {
+            SmallAction(dismiss, Modifier.testTag("plugin-cancel"), enabled = !busy) { ScriptText(stringResource(R.string.cancel)) }
+        })
+}
+
+@Composable
+internal fun PluginGrantDetails(m: PluginManifest, signed: Boolean, digest: String, grants: Set<String>,
+                               busy: Boolean, toggle: (String) -> Unit) {
+    val t = labels()
+    var more by remember(digest) { mutableStateOf(false) }
+    ScriptText(t.detail(m))
+    ScriptText(if (signed) t("已验证发行签名","Verified publisher signature") else
+        t("未签名，无法确认作者身份。请仅向可信插件授予所需权限。","Unsigned code. Grant access only if you trust its source."),
+        color = if (signed) MaterialTheme.colors.primary else MaterialTheme.colors.error)
+    if (m.domains.isNotEmpty()) ScriptText(t("可访问的网站 · ","Websites · ") + m.domains.joinToString(" · "),
+        style = MaterialTheme.typography.caption)
+    if (m.dependencies.isNotEmpty()) ScriptText(t("依赖 · ","Requires · ") +
+        m.dependencies.entries.joinToString { it.key+" "+it.value })
+    if (m.permissions.isNotEmpty()) ScriptText(t("按需授权，可随时在插件管理中调整。","Choose access. Change it later in plugin settings."),
+        style = MaterialTheme.typography.body2)
+    val home = m.homePermissions()
+    m.permissions.forEach { key ->
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("plugin-grant-" + key)
+            .toggleable(key in grants, enabled = !busy, role = Role.Checkbox) { toggle(key) },
+            verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(key in grants, null, enabled = !busy)
+            val label = t.grant(key) + if (key in home) t("（主页所需）"," (needed for home)") else ""
+            ScriptText(label, Modifier.padding(start = 12.dp))
+        }
+        if (key == "statistics" && m.id in setOf("listening-statistics", "ai-statistics")) {
+            ScriptText(if (m.id == "listening-statistics")
+                t("授权后，播放器将在本机记录收听统计。","This enables local listening statistics.")
+                else t("授权后，播放器可在本机记录模型用量。","This enables local model usage metering."),
+                style = MaterialTheme.typography.caption)
+        }
+    }
+    SmallAction({ more = !more }) { ScriptText(t("查看标识和校验值","ID and checksum")) }
+    if (more) ScriptText(m.id + "\nSHA-256  " + digest, style = MaterialTheme.typography.caption)
 }
 
 @Composable
@@ -210,7 +174,6 @@ internal fun PluginManager(model:MainViewModel,settings:AppSettings,bottom:Dp) {
     val scope=rememberCoroutineScope()
     val store=model.scripts.store
     val plugins by store.installed.collectAsStateWithLifecycle()
-    var importing by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<InstalledPlugin?>(null) }
     var expanded by remember { mutableStateOf<String?>(null) }
     var pending by remember { mutableStateOf<Pair<String,suspend () -> Unit>?>(null) }
@@ -222,12 +185,12 @@ internal fun PluginManager(model:MainViewModel,settings:AppSettings,bottom:Dp) {
             catch(_:Exception) { model.showMessage(R.string.action_failed) }
         }
     }
-    if (importing || editing != null) ImportPanel(model,{importing=false;editing=null},editing)
+    editing?.let { PluginAccessDialog(model, { editing = null }, it) }
     pending?.let { request -> ConfirmDialog(request.first,t("确认执行此操作？","Continue?"),{pending=null},
         {pending=null;run(request.second)},android.R.string.ok) }
     TrackedColumn(contentPadding=PaddingValues(16.dp,10.dp,16.dp,bottom+16.dp),modifier=Modifier.testTag("settings-PLUGINS")) {
         item {
-            PillAction({ importing=true },Modifier.fillMaxWidth().testTag("plugin-import")) {
+            PillAction({ model.pluginImport.show() },Modifier.fillMaxWidth().testTag("plugin-import")) {
                 GlyphIcon(Glyph.Import); Spacer(Modifier.width(10.dp));ScriptText(t("导入或更新插件","Import or update"))
             }
             GuideLink()
@@ -255,11 +218,11 @@ internal fun PluginManager(model:MainViewModel,settings:AppSettings,bottom:Dp) {
                     Spacer(Modifier.height(10.dp));ScriptText(t.detail(m))
                     if (p.lastError!=null) ScriptText(t("上次运行失败 · ","Last error · ")+p.lastError)
                     if (m.dependencies.isNotEmpty()) ScriptText(t("依赖 ","Requires ")+m.dependencies.keys.joinToString())
-                    TextButton({editing=p}) { ScriptText(t("权限与签名","Access and signature")) }
-                    if ("ai" in m.permissions) TextButton({config=true}) { ScriptText(t("模型设置","Model settings")) }
-                    if (p.canRollback) TextButton({pending=t("回退到上个版本","Roll back") to suspend {store.rollback(id)}}) { ScriptText(t("回退版本","Roll back")) }
-                    TextButton({pending=t("清除插件数据","Clear data") to suspend {store.clearData(id)}}) { ScriptText(t("清除插件数据","Clear data")) }
-                    TextButton({pending=t("卸载并保留配置","Remove and keep settings") to suspend {
+                    PillAction({editing=p}) { ScriptText(t("权限与签名","Access and signature")) }
+                    if ("ai" in m.permissions) PillAction({config=true}) { ScriptText(t("模型设置","Model settings")) }
+                    if (p.canRollback) PillAction({pending=t("回退到上个版本","Roll back") to suspend {store.rollback(id)}}) { ScriptText(t("回退版本","Roll back")) }
+                    PillAction({pending=t("清除插件数据","Clear data") to suspend {store.clearData(id)}}) { ScriptText(t("清除插件数据","Clear data")) }
+                    PillAction({pending=t("卸载并保留配置","Remove and keep settings") to suspend {
                         store.remove(id,false)
                         model.applicationContext.sempliceGraph.downloads.stopPluginTasks("plugin:"+id)
                     }}) { ScriptText(t("卸载并保留配置","Remove and keep settings"),color=MaterialTheme.colors.error) }

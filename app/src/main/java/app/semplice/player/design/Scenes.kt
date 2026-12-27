@@ -19,7 +19,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedTextField
 import app.semplice.player.design.ScriptText as Text
-import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -182,7 +181,7 @@ internal fun InputDialog(
             modifier = Modifier.fillMaxWidth(), singleLine = true, visualTransformation = scriptInput()
         ) },
         confirmButton = { PillAction(enabled = input.isNotBlank(), onClick = { onSubmit(input.trim()) }) { Text(submitLabel) } },
-        dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.cancel)) } },
+        dismissButton = { SmallAction(onClick = onClose) { Text(stringResource(R.string.cancel)) } },
     )
 }
 
@@ -193,7 +192,7 @@ internal fun ConfirmDialog(title: String, body: String, onClose: () -> Unit, con
         onDismissRequest = onClose,
         title = { Text(title) },
         text = { Text(body) },
-        confirmButton = { TextButton(onClick = confirm) { Text(stringResource(confirmLabel)) } },
-        dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.cancel)) } },
+        confirmButton = { SmallAction(onClick = confirm) { Text(stringResource(confirmLabel)) } },
+        dismissButton = { SmallAction(onClick = onClose) { Text(stringResource(R.string.cancel)) } },
     )
 }

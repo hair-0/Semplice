@@ -23,7 +23,6 @@ import androidx.compose.material.Switch
 import androidx.compose.material.SwitchDefaults
 import androidx.compose.material.RadioButtonDefaults
 import app.semplice.player.design.ScriptText as Text
-import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -112,7 +111,7 @@ internal fun SettingsScene(
     if (reset) GlassAlert({ reset = false }, title = { Text(stringResource(R.string.zeta_reset)) },
         text = { Text(stringResource(R.string.zeta_reset_detail)) },
         confirmButton = { PillAction({ reset = false; model.resetAppearance() }) { Text(stringResource(R.string.zeta_reset)) } },
-        dismissButton = { TextButton({ reset = false }) { Text(stringResource(R.string.cancel)) } })
+        dismissButton = { SmallAction({ reset = false }) { Text(stringResource(R.string.cancel)) } })
 
     TopLine(stringResource(page?.title ?: R.string.settings), if (page == null) null else onBack)
     if (page == SettingsPage.PIXEL || page == SettingsPage.LIST_DENSITY || page == SettingsPage.LYRICS_STYLE || page == SettingsPage.DESKTOP) {
@@ -402,7 +401,7 @@ private fun <T> ChoiceDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.cancel)) } },
+        confirmButton = { SmallAction(onClick = onClose) { Text(stringResource(R.string.cancel)) } },
     )
 }
 

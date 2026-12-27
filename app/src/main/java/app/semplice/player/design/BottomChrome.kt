@@ -286,7 +286,7 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, gravity: androi
                         if (pressure > 0.001f) InnerShadow(radius = 8.dp * pressure,
                             offset = DpOffset.Zero, alpha = pressure * .62f) else null
                     },
-                    layerBlock = { scaleX = motion.stretchX; scaleY = motion.stretchY },
+                    layerBlock = { scaleX = motion.stretchX; scaleY = motion.stretchY(size.height, size.width * Tab.entries.size + 8.dp.toPx(), 1.dp.toPx()) },
                     onDrawSurface = {
                         val pressure = motion.pressProgress
                         drawRect(bubble ?: if (dark) Color.White else Color.Black,
@@ -313,7 +313,7 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, gravity: androi
                     },
                 ) else Modifier.graphicsLayer {
                     scaleX = motion.stretchX
-                    scaleY = motion.stretchY
+                    scaleY = motion.stretchY(size.height, size.width * Tab.entries.size + 8.dp.toPx(), 1.dp.toPx())
                 }.background((bubble ?: colors.onSurface).copy(alpha = if (bubble != null) .32f else if (dark) .18f else .1f), shape)
                 Box(
                     Modifier.offset {

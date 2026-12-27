@@ -22,7 +22,6 @@ import androidx.compose.material.Divider
 import androidx.compose.material.DropdownMenuItem
 import androidx.compose.material.MaterialTheme
 import app.semplice.player.design.ScriptText as Text
-import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -178,7 +177,7 @@ private fun ManagePlaylists(entries: List<PlaylistSummary>, starred: Boolean, on
                 }
             }
         },
-        confirmButton = { TextButton(enabled = ids.isNotEmpty(), onClick = { if (starred) apply(ids) else confirm = true }) { Text(verb) } },
-        dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.cancel)) } })
+        confirmButton = { SmallAction(enabled = ids.isNotEmpty(), onClick = { if (starred) apply(ids) else confirm = true }) { Text(verb) } },
+        dismissButton = { SmallAction(onClick = onClose) { Text(stringResource(R.string.cancel)) } })
     if (confirm) ConfirmDialog(verb, stringResource(R.string.delete_playlist_body), onClose = { confirm = false }, confirm = { apply(ids) })
 }

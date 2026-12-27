@@ -1,0 +1,24 @@
+{
+  "id": "batch-workspace",
+  "name": "批量操作台",
+  "nameEn": "Batch workspace",
+  "version": "1.0.1",
+  "author": "hair-0",
+  "description": "按顺序处理多首歌，保留任务进度，支持逐项审核。",
+  "descriptionEn": "Queue multiple songs and review steps with resumable progress.",
+  "apiVersion": "^1.0.0",
+  "entry": "index.js",
+  "icon": "icon.png",
+  "capabilities": [
+    "explore",
+    "batch"
+  ],
+  "permissions": [
+    "storage",
+    "library",
+    "lyrics",
+    "events"
+  ],
+  "dependencies": {},
+  "domains": []
+}

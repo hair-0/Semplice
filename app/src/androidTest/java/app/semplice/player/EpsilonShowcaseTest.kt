@@ -12,6 +12,10 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import androidx.room.withTransaction
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.UUID
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semplice.player.data.*
@@ -194,6 +198,75 @@ class EpsilonShowcaseTest {
             graph.scripts.store.granted(id) == plugin.manifest.permissions.toSet() }
     }
 
+    private fun checkLibraryPicker() {
+        val pick = hasText("选择歌曲") or hasText("Choose a track")
+        val find = hasText("查找版本") or hasText("Find editions")
+        ui.onNodeWithTag("plugin-search").assertDoesNotExist()
+        ui.onNodeWithText(titles[0]).assertDoesNotExist()
+        ui.onNode(pick).assertIsDisplayed().performClick()
+        ready("plugin-search")
+        ui.onNodeWithText(titles[1]).assertIsDisplayed()
+        capture("plugin-track-picker")
+        val search = ui.onNodeWithTag("plugin-search")
+        search.performTextReplacement("glow")
+        click("plugin-submit")
+        ready("plugin-ready-ai-library")
+        ui.onNodeWithText(titles[1]).assertDoesNotExist()
+        ui.onNodeWithText(titles[0]).assertIsDisplayed().performClick()
+        ready("plugin-ready-ai-library")
+        ui.onNodeWithTag("plugin-search").assertDoesNotExist()
+        ui.onNodeWithText(titles[1]).assertDoesNotExist()
+        ui.onNode(find).performScrollTo().assertIsDisplayed()
+        capture("plugin-selected-track")
+        navigateBack()
+        ready("plugin-search")
+        search.assertTextContains("glow")
+        ui.onNodeWithText(titles[0]).assertIsDisplayed()
+        navigateBack()
+        ui.onNodeWithText(titles[1]).assertIsDisplayed()
+        navigateBack()
+        ui.onNodeWithTag("plugin-search").assertDoesNotExist()
+        ui.onNode(pick).assertIsDisplayed()
+    }
+
+    /** Use a temporary library and both dashboards without audio, API keys or network calls. */
+    private suspend fun sampleHistory(prefix: String) {
+        val db = graph.db
+        val today = LocalDate.now()
+        val zone = ZoneId.systemDefault()
+        db.withTransaction {
+            require(db.library().indexRows().isEmpty() &&
+                db.listening().byTrackDay(0).isEmpty() && db.aiRecords().page(0).isEmpty())
+            db.library().upsertTracks(titles.mapIndexed { i, title ->
+                Track(id = "$prefix-$i", uri = "content://app.semplice.player.test.demo/$prefix/$i",
+                    title = title, artist = artists[i], album = "Dawn", albumKey = prefix,
+                    durationMs = 134000L + i * 12000L)
+            })
+            for (i in 0 until 365) {
+                val date = today.minusDays(i.toLong())
+                val plays = (i * 13 + i * i * 5 + 8) % 23
+                if (i < 7 || i % 5 != 3) {
+                    for (n in 0..2) {
+                        val count = (plays + n * 3) % (10 + n)
+                        if (count == 0) continue
+                        val index = (i + n) % titles.size
+                        db.listening().save(ListeningDay("$prefix-$i-$n", date.toEpochDay(), "$prefix-$index",
+                            titles[index], artists[index], "Dawn", count * (134000L + index * 12000L), count))
+                    }
+                }
+                if (i % 6 == 1) continue
+                val noon = date.atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+                repeat(plays % 7 + 1) { n ->
+                    val model = listOf("Echo", "Orchid", "Nova")[n % 3]
+                    db.aiRecords().log(AiUsage("$prefix-$i-$n", noon + n, if (n == 1) "cover" else "metadata",
+                        "Demo", model, 400L + plays * 20, if ((i + n) % 13 == 0) "failed" else null,
+                        284, 84, null, 0, .0003))
+                }
+            }
+        }
+        for (i in titles.indices) graph.covers.setOverride("$prefix-$i", cover(i))
+    }
+
     /** Only a disposable test device may stage signed packages and the permissionless SDK example. */
     private fun recordPlugins(ids: Set<String>) {
         val host = graph.scripts
@@ -204,7 +277,10 @@ class EpsilonShowcaseTest {
             (it.extension == "zip" || it.name in setOf("example.js", "hello-semplice.js")) }
             .sortedBy { it.name }
         val installed = linkedSetOf<String>()
+        val samples = if (InstrumentationRegistry.getArguments().getString("chartDemo") == "true")
+            "showcase-" + UUID.randomUUID() else null
         try {
+            if (samples != null) runBlocking(Dispatchers.IO) { sampleHistory(samples) }
             for (file in fixtures) {
                 runBlocking(Dispatchers.IO) {
                     require(file.length() in 1..8L * 1024 * 1024)
@@ -242,11 +318,28 @@ class EpsilonShowcaseTest {
                     ready("batch-review-ai")
                 }
                 capture("plugin-$id")
+                if (samples != null && id == "ai-library") checkLibraryPicker()
+                if (samples != null && id in setOf("listening-statistics", "ai-statistics")) {
+                    val page = ui.onNodeWithTag(done)
+                    for ((index, kind) in listOf("ring", "calendar").withIndex()) {
+                        page.performScrollToIndex(4 + index)
+                        ready("plugin-chart-$kind")
+                        ui.onNodeWithTag("plugin-chart-$kind").assertIsDisplayed()
+                        capture("plugin-$id-$kind")
+                    }
+                }
                 navigateBack()
                 ready("discover-plugins")
             }
         } finally {
             runBlocking(Dispatchers.IO) {
+                if (samples != null) graph.db.withTransaction {
+                    val sql = graph.db.openHelper.writableDatabase
+                    sql.execSQL("DELETE FROM listening_days WHERE roundId LIKE ?", arrayOf("$samples-%"))
+                    sql.execSQL("DELETE FROM ai_usage WHERE id LIKE ?", arrayOf("$samples-%"))
+                    sql.execSQL("DELETE FROM tracks WHERE id LIKE ?", arrayOf("$samples-%"))
+                }
+                if (samples != null) for (i in titles.indices) graph.covers.clearOverride("$samples-$i")
                 installed.toList().asReversed().forEach { store.remove(it, clearData = true) }
                 store.installed.value.filter { it.manifest.id in bundled && !it.pendingReview }.forEach {
                     store.permissions(it.manifest.id, emptySet(), it.digest)

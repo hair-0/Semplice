@@ -159,9 +159,9 @@ internal fun CropDialog(model: app.semplice.player.ExtensionHost, target: app.se
                     Slider(frame.zoom, { frame = frame.adjust(bitmap.width, bitmap.height, it / frame.zoom) },
                         enabled = !saving, valueRange = 1f..8f)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        TextButton({ frame = frame.rotate() }, enabled = !saving) { ScriptText(stringResource(R.string.crop_turn)) }
-                        TextButton({ frame = CropFrame() }, enabled = !saving) { ScriptText(stringResource(R.string.crop_reset)) }
-                        TextButton({ circle = !circle }, enabled = !saving) {
+                        SmallAction({ frame = frame.rotate() }, enabled = !saving) { ScriptText(stringResource(R.string.crop_turn)) }
+                        SmallAction({ frame = CropFrame() }, enabled = !saving) { ScriptText(stringResource(R.string.crop_reset)) }
+                        SmallAction({ circle = !circle }, enabled = !saving) {
                             ScriptText(stringResource(if (circle) R.string.crop_square else R.string.crop_circle))
                         }
                     }
@@ -199,5 +199,5 @@ internal fun CropDialog(model: app.semplice.player.ExtensionHost, target: app.se
                 }
             }
         }, enabled = bitmap != null && !saving) { ScriptText(stringResource(R.string.save)) } },
-        dismissButton = { TextButton(close, enabled = !saving) { ScriptText(stringResource(R.string.cancel)) } })
+        dismissButton = { SmallAction(close, enabled = !saving) { ScriptText(stringResource(R.string.cancel)) } })
 }

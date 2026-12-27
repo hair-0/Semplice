@@ -20,10 +20,24 @@ declare namespace Semplice {
   }
   interface Input {
     lang: "zh" | "en"; query: string; track?: Track; task?: string;
+    /** Optional on players before 1.0.2. Summary still requires user-granted statistics access. */
+    features?: {statsSummary?: boolean};
     /** JSON passed back from the selected row or action. */
     data: Record<string, any>; fields: Record<string, string>; selected?: string[];
   }
-  interface Action {title: string; method: string; data?: Data}
+  interface Action {
+    title: string; method: string; data?: Data; kind?: "primary";
+    /** Same-group actions form a single tab strip. */
+    group?: string; selected?: boolean;
+  }
+  interface ChartPoint {
+    label: string; value: number; detail?: string; failed?: number; unknown?: boolean;
+  }
+  interface Chart {
+    kind: "bar" | "line" | "ring" | "calendar"; title: string;
+    points: ChartPoint[]; controls?: Action[];
+  }
+  interface Metric {label: string; value: string}
   interface Row {
     title: string; subtitle?: string; image?: string; method?: string; data?: Data;
     bar?: number; actions?: Action[]; selectable?: string;
@@ -31,6 +45,11 @@ declare namespace Semplice {
   interface Field {key: string; label: string; value: string; secret?: boolean}
   interface Page {
     title?: string; query?: string; rows?: Row[]; fields?: Field[]; actions?: Action[]; message?: string;
+    toolbar?: Action[]; hint?: string; metrics?: Metric[]; charts?: Chart[];
+    searchData?: Data; queryValue?: string;
+    track?: {id: string; title: string; subtitle?: string; action?: Action};
+    /** Consecutive replace pages preserve scroll without pushing history. */
+    replace?: boolean;
   }
   interface AudioRequest {sourceId: string; trackId: string}
   type Audio = {urls: string[]; referer?: string} | {buffered: true; referer?: string};
@@ -52,6 +71,18 @@ declare namespace Semplice {
   interface Usage {
     model: string; task: string; calls: number; success: boolean; tokens: number;
     durationMs: number; cost?: number; date: string;
+  }
+  type SummaryQuery = {days: 0 | 1 | 7 | 30; offset?: number} & (
+    {kind: "listening"; mode: "artist" | "album" | "title" | "date"; metric: "durationMs" | "plays"} |
+    {kind: "ai"; mode: "model" | "task"; metric: "calls" | "tokens" | "cost"}
+  );
+  interface StatBucket {
+    label?: string; id?: string; durationMs: number; plays: number; calls: number; failures: number;
+    tokens: number; cost: number; unknown: number;
+  }
+  interface Summary {
+    total: StatBucket; tracks: number; timeline: StatBucket[]; calendar: StatBucket[];
+    shares: StatBucket[]; other: number; rows: StatBucket[]; more: boolean;
   }
   interface History {id: string; title: string; detail: string; time: number}
   interface Budget {budget: number; prices: string}
@@ -91,6 +122,8 @@ declare namespace Semplice {
       transcribe(input: {id: string}): Promise<string>;
     };
     statistics: {
+      /** Since player 1.0.2. Check input.features?.statsSummary on older hosts. */
+      summary(input: SummaryQuery): Promise<Summary>;
       listening(input?: {days?: number}): Promise<Array<Track & {plays: number; date: string}>>;
       ai(input?: {days?: number}): Promise<Usage[]>;
       history(): Promise<History[]>;

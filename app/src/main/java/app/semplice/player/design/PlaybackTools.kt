@@ -51,7 +51,7 @@ import kotlin.math.roundToInt
     val context = LocalContext.current
     val links = LocalUriHandler.current
     if (media != null && label != null) {
-        TextButton(onClick = {
+        SmallAction(onClick = {
             runCatching { links.openUri(media.url) }.onFailure {
                 android.widget.Toast.makeText(context, R.string.action_failed, android.widget.Toast.LENGTH_SHORT).show()
             }
@@ -175,7 +175,7 @@ internal class PlaybackControl(scope: kotlinx.coroutines.CoroutineScope, initial
     var pan by remember(route) { mutableIntStateOf(options.balance) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         ScriptText(stringResource(R.string.media_eps_balance), Modifier.weight(1f))
-        TextButton({ pan = 0; save(options.copy(balance = 0)) }) {
+        SmallAction({ pan = 0; save(options.copy(balance = 0)) }) {
             ScriptText(when {
                 pan < 0 -> stringResource(R.string.media_eps_balance_left, -pan)
                 pan > 0 -> stringResource(R.string.media_eps_balance_right, pan)
@@ -312,7 +312,7 @@ internal fun PlaybackPanel(model: MainViewModel, now: NowPlaying, timer: String?
         GlyphIcon(Glyph.Volume, size = 20.dp)
         ScriptText(stringResource(R.string.app_volume), Modifier.weight(1f), style = MaterialTheme.typography.subtitle1)
         ScriptText((volume * 100).roundToInt().toString() + "%", color = MaterialTheme.colors.primary)
-        TextButton({
+        SmallAction({
             if (volume == 0f) level.finish(unmuted)
             else { rememberVolume(volume); level.finish(0f) }
         }) { ScriptText(stringResource(if (volume == 0f) R.string.unmute_app else R.string.mute_app)) }
@@ -376,7 +376,7 @@ private fun SleepOptions(model: MainViewModel, active: String?, close: () -> Uni
     if (active != null) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             ScriptText(active, Modifier.weight(1f), color = MaterialTheme.colors.primary)
-            TextButton({ select(0) }, Modifier.testTag("player-stop-timer")) { ScriptText(stringResource(R.string.timer_off)) }
+            SmallAction({ select(0) }, Modifier.testTag("player-stop-timer")) { ScriptText(stringResource(R.string.timer_off)) }
         }
     }
     PlayerChoices(listOf(15, 30, 45, 60), null, { stringResource(R.string.sleep_minutes, it) },
@@ -451,11 +451,11 @@ private fun PlaybackSchedule(model: MainViewModel, song: QueueSong?, scheduled: 
         PanelRow(stringResource(R.string.media_eps_find_song), glyph = Glyph.Search) { choose(AlarmTarget.TRACK) }
         PanelRow(stringResource(R.string.media_eps_choose_playlist), glyph = Glyph.Playlist) { choose(AlarmTarget.PLAYLIST) }
         if (message != 0) ScriptText(stringResource(message), color = MaterialTheme.colors.error)
-        if (message == R.string.media_eps_alarm_access) TextButton({
+        if (message == R.string.media_eps_alarm_access) SmallAction({
             runCatching { AlarmPlan.requestAccess(context) }.onFailure { message = R.string.media_eps_alarm_failed }
         }) { ScriptText(stringResource(R.string.media_eps_alarm_grant)) }
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-            if (scheduled != null) TextButton({
+            if (scheduled != null) SmallAction({
                 runCatching { AlarmPlan.update(context, null) }.onSuccess { close() }
                     .onFailure { message = R.string.media_eps_alarm_failed }
             }) { ScriptText(stringResource(R.string.media_eps_alarm_cancel)) }

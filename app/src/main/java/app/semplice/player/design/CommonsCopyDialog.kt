@@ -42,6 +42,6 @@ internal fun CommonsCopyDialog(model: MainViewModel, task: DownloadTask, close: 
         }
     }, confirmButton = {
         if (copy != null) PillAction(onClick = { model.downloadCommons(task, copy); close() }) { Text(stringResource(R.string.commons_save)) }
-        else if (failed) TextButton(onClick = { request++ }) { Text(stringResource(R.string.retry)) }
-    }, dismissButton = { TextButton(onClick = close) { Text(stringResource(R.string.cancel)) } })
+        else if (failed) SmallAction(onClick = { request++ }) { Text(stringResource(R.string.retry)) }
+    }, dismissButton = { SmallAction(onClick = close) { Text(stringResource(R.string.cancel)) } })
 }

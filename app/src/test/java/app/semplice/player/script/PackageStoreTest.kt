@@ -81,7 +81,7 @@ class PackageStoreTest {
         val plugins = store.installed.value.associateBy { it.manifest.id }
         assertEquals(setOf("ai-library", "batch-workspace", "ai-statistics", "listening-statistics"), plugins.keys)
         for ((id, plugin) in plugins) {
-            assertEquals("1.0.0", plugin.manifest.version)
+            assertEquals("1.0.1", plugin.manifest.version)
             assertTrue(plugin.signed && plugin.enabled && plugin.pendingReview)
             assertTrue(plugin.permissions.isEmpty())
             assertFalse(plugin.availableToBatch)
@@ -126,10 +126,50 @@ class PackageStoreTest {
         val empty = launchStore()
         assertTrue(empty.installed.value.isEmpty())
         assertTrue(reads.isEmpty())
-        val reimport = empty.preview(assets.resolve("plugins/ai-library-1.0.0.zip").readBytes())
+        val reimport = empty.preview(assets.resolve("plugins/ai-library-1.0.1.zip").readBytes())
         empty.install(reimport, setOf("storage"))
         assertEquals("metadata", empty.readValue(id, "mode"))
         assertEquals(id, launchStore().installed.value.single().manifest.id)
+    }
+
+    @Test fun updateOnlyKnownBundlesAndRespectRollbackRevocationAndRemoval() = runBlocking {
+        val root = temporary.newFolder()
+        val id = "ai-library"
+        val spec = template.copy(id = id, permissions = listOf("network", "storage"), domains = listOf("a.example.org"))
+        val old = packageZip(spec, signed = true)
+        val next = packageZip(spec.copy(version = "1.0.1", domains = spec.domains + "b.example.org",
+            permissions = spec.permissions + "library"), signed = true)
+        val initial = PackageStore(root, key)
+        initial.install(initial.preview(old), spec.permissions.toSet())
+        initial.writeValue(id, "mode", "cover")
+        initial.enable(id, false)
+        root.resolve(".bundled-$id.seen").createNewFile() // v1.0.1 player
+        suspend fun launch(previous: String = old.packageDigest()) = PackageStore(root, key,
+            bundledAssets = { name -> when (name) {
+                "plugins/SHA256SUMS" -> ("${next.packageDigest()}  $id-1.0.1.zip\n").byteInputStream()
+                "plugins/$id-1.0.1.zip" -> next.inputStream()
+                else -> error(name)
+            } }, releases = mapOf(id to BundledRelease("1.0.1", setOf(previous)))).apply { awaitReady() }
+        assertEquals(old.packageDigest(), launch("not-shipped").installed.value.single().digest)
+        val upgraded = launch()
+        val plugin = upgraded.installed.value.single()
+        assertEquals(next.packageDigest(), plugin.digest)
+        assertFalse(plugin.enabled)
+        assertTrue(plugin.pendingReview)
+        assertEquals(setOf("storage"), plugin.permissions)
+        upgraded.enable(id, true)
+        assertFalse(upgraded.allowed(id, plugin.digest))
+        upgraded.permissions(id, setOf("storage"), plugin.digest)
+        assertEquals("cover", upgraded.readValue(id, "mode"))
+        upgraded.rollback(id)
+        val rolled = launch()
+        assertEquals(old.packageDigest(), rolled.installed.value.single().digest)
+        assertEquals(setOf("storage"), rolled.granted(id))
+        rolled.remove(id, clearData = false)
+        val removed = launch()
+        assertTrue(removed.installed.value.isEmpty())
+        removed.install(removed.previewBundled(id), setOf("storage"))
+        assertEquals("cover", removed.readValue(id, "mode"))
     }
 
     @Test fun batchProvidersLoseAccessToTrackInputWhenLibraryAccessIsRevoked() = runBlocking {
@@ -159,7 +199,8 @@ class PackageStoreTest {
         val zip = packageZip(template.copy(id = removed), signed = true)
         val assets = bundledAssets(id to packageZip(template.copy(id = id), signed = true), removed to zip,
             "ai-statistics" to packageZip(template.copy(id = "ai-statistics"), signed = true))
-        val upgraded = PackageStore(location, key, bundledAssets = { assets.getValue(it).inputStream() })
+        val upgraded = PackageStore(location, key, bundledAssets = { assets.getValue(it).inputStream() },
+                releases = BUNDLED_RELEASES.mapValues { BundledRelease("1.0.0") })
         upgraded.awaitReady()
         val entries = upgraded.installed.value.associateBy { it.manifest.id }
         assertEquals(setOf(id, "ai-statistics"), entries.keys)
@@ -178,7 +219,8 @@ class PackageStoreTest {
         val valid = packageZip(spec, signed = true)
         val companion = packageZip(template.copy(id = other), signed = true)
         suspend fun launchStore(assets: Map<String, ByteArray>) =
-            PackageStore(location, key, bundledAssets = { assets.getValue(it).inputStream() }).apply { awaitReady() }
+            PackageStore(location, key, bundledAssets = { assets.getValue(it).inputStream() },
+                releases = BUNDLED_RELEASES.mapValues { BundledRelease("1.0.0") }).apply { awaitReady() }
         assertTrue(launchStore(emptyMap()).installed.value.isEmpty())
         val assets = bundledAssets(id to valid, other to companion, "example.test" to packageZip(signed = true))
         assets["plugins/$id-1.0.0.zip"] = packageZip(spec.copy(description = "Different package"), signed = true)

@@ -190,6 +190,7 @@ internal class ScriptCallbacks(
                 val other=ScriptCallbacks(target,model,t,review,authorize,progress,open,configure)
                 host.invoke(key,"process",a.getValue("input").jsonObject,digest=target.digest,callback=other::call)
             }
+            "statistics.summary" -> statisticsSummary(db, a)
             "statistics.listening" -> {
                 JsonArray(db.listening().byTrackDay(since.toEpochDay()).map { row ->
                     buildJsonObject {
@@ -268,7 +269,7 @@ internal class ScriptCallbacks(
                 }
             }
         }
-        if(bytes!=null && target!=null) {
+        if(bytes!=null) {
             val current=if(write && hasMetadata) model.coverTarget(key) else target
             val result = model.changeJournal.record(key,old.title,"COVER",id) {
                 model.savePickedCover(current,bytes,write,grant,automatic=p.signed && id=="batch-workspace") {valid("library")}

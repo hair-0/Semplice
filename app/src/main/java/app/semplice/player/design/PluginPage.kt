@@ -29,6 +29,8 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.*
 
+private data class PluginHistory(val page: JsonObject, val query: String, val fields: Map<String,String>,
+                                 val position: Int, val offset: Int)
 private data class Approval(val title:String,val body:String,val picture:ByteArray?,val answer:CompletableDeferred<Boolean>)
 
 @Composable
@@ -41,7 +43,7 @@ internal fun PluginPage(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,bac
             TopLine(t.title(plugin.manifest),back)
             // Only cancellation navigates away. A successful save publishes the
             // reviewed revision, which replaces this dialog with the plugin page.
-            ImportPanel(model,back,plugin,onSaved={})
+            PluginAccessDialog(model,back,plugin,onSaved={})
         }
         return
     }
@@ -54,7 +56,7 @@ internal fun PluginPage(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,bac
         val missing = required - plugin.permissions
         if (missing.isNotEmpty()) {
             var reviewing by remember { mutableStateOf(false) }
-            if (reviewing) ImportPanel(model,{reviewing=false},plugin)
+            if (reviewing) PluginAccessDialog(model,{reviewing=false},plugin)
             TopLine(t.title(plugin.manifest),back)
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 EmptyScene(Glyph.Permission,t("需要以下权限","Access required"),missing.joinToString("\n", transform=t::grant)) {
@@ -74,7 +76,7 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
     val t=labels()
     val m=plugin.manifest
     val host=model.scripts
-    val pendingProvider = if (m.id == "batch-workspace" && m.version == BUNDLED_PLUGIN_VERSION) {
+    val pendingProvider = if (m.id == "batch-workspace" && m.bundledUi) {
         val installed by host.store.installed.collectAsStateWithLifecycle()
         installed.firstOrNull { it.manifest.id == "ai-library" && it.enabled && !it.availableToBatch }
     } else null
@@ -86,21 +88,26 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
     var config by remember { mutableStateOf(false) }
     var working by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
+    var missingGrant by remember { mutableStateOf<String?>(null) }
+    var grantDialog by remember { mutableStateOf(false) }
     var page by remember { mutableStateOf(buildJsonObject {}) }
-    val stack=remember { mutableStateListOf<Pair<JsonObject,String>>() }
+    val stack=remember { mutableStateListOf<PluginHistory>() }
     var query by remember { mutableStateOf(initialQuery) }
     var selected by remember { mutableStateOf(initialSelection) }
     val fields=remember { mutableStateMapOf<String,String>() }
     val list=rememberLazyListState()
     var job by remember { mutableStateOf<Job?>(null) }
     var zoom by remember { mutableStateOf<Bitmap?>(null) }
-    fun display(result:JsonObject) {
+    fun display(result:JsonObject, previous: PluginHistory? = null, reset: Boolean = true) {
         page=result
+        missingGrant = null
+        if (previous == null && "queryValue" in result) query = result.str("queryValue").take(4096)
         fields.clear()
         result.array("fields").filterIsInstance<JsonObject>().take(30).forEach { fields[it.str("key")]=it.str("value").take(20000) }
         // A script may finish while the list is being measured. Apply the position
         // with the new rows on the next layout pass, without forcing a nested measure.
-        list.requestScrollToItem(0)
+        if (previous != null) fields.putAll(previous.fields)
+        if (reset) list.requestScrollToItem(previous?.position ?: 0, previous?.offset ?: 0)
     }
     val bridge=remember(plugin.digest,plugin.permissions) {
         ScriptCallbacks(plugin,model,t,{title,body,picture ->
@@ -113,6 +120,7 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
         if(working || method.isBlank()) return
         keyboard?.hide()
         working=true
+        missingGrant = null
         message=""
         job=scope.launch {
             try {
@@ -136,16 +144,19 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
                         args!=null && args.str("id").startsWith("plugin:") && args.str("writeBack")=="true"
                     })))
                 } else response
-                if (answer.containsKey("rows") || answer.containsKey("actions") || answer.containsKey("fields") || answer.containsKey("query")) {
-                    if(!first && answer != page && page.isNotEmpty()) {
-                        if(stack.size==8) stack.removeAt(0)
-                        stack.add(page to query)
+                if (listOf("rows", "actions", "fields", "query", "toolbar", "charts", "metrics", "track").any { it in answer }) {
+                    val replace = answer.str("replace") == "true" && page.str("replace") == "true"
+                    if (!first && !replace && answer != page && page.isNotEmpty()) {
+                        if (stack.size == 8) stack.removeAt(0)
+                        stack.add(PluginHistory(page, query, fields.toMap(), list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset))
                     }
-                    display(answer)
+                    display(answer, reset = !replace)
                 }
                 message=answer.str("message").take(4000)
             } catch(e:CancellationException) { throw e }
             catch(e:Exception) {
+                missingGrant = (e as? MissingPluginAccess)?.grant
+                list.requestScrollToItem(0)
                 message=when(e) {
                     is MissingPluginAccess -> t("请在「插件管理 → 权限与签名」中授权","Grant access in Plugin management → Access and signature") + " · " + t.grant(e.grant)
                     is app.semplice.player.ai.AiFailure -> when (e.issue) {
@@ -159,12 +170,13 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
             } finally { working=false }
         }
     }
+    fun search() = run("search", page["searchData"] as? JsonObject ?: buildJsonObject {})
     fun trigger(action:JsonObject) = run(action.str("method"),action["data"] as? JsonObject ?: buildJsonObject {})
     fun pop() {
         if(working) { job?.cancel();return }
         if(stack.isEmpty()) back() else {
             val previous=stack.removeAt(stack.lastIndex)
-            message="";query=previous.second;display(previous.first)
+            message=previous.page.str("message").take(4000);query=previous.query;display(previous.page, previous)
         }
     }
     BackHandler(working || stack.isNotEmpty()) { pop() }
@@ -181,6 +193,7 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
             }
         }
     }
+    if (grantDialog) PluginAccessDialog(model, { grantDialog = false }, plugin)
     if(config) ModelSettings(model) {config=false}
     zoom?.let { image ->
         GlassAlert({zoom=null}, {PillAction({zoom=null}){ScriptText(t("完成","Done"))}}, text={
@@ -190,7 +203,7 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
     approval?.let { request ->
         GlassAlert({request.answer.complete(false)},
             confirmButton={ PillAction({request.answer.complete(true)}) { ScriptText(t("确认","Confirm")) }},
-            dismissButton={ TextButton({request.answer.complete(false)}) { ScriptText(stringResource(R.string.cancel)) }},
+            dismissButton={ SmallAction({request.answer.complete(false)}) { ScriptText(stringResource(R.string.cancel)) }},
             title={ ScriptText(request.title) },
             text={
                 Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -204,32 +217,75 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
             })
     }
     TopLine(page.str("title").take(90).ifBlank {t.title(m)},::pop) {
-        if ("ai" in m.permissions) GlyphButton(Glyph.Controls,t("模型设置","Model settings"),{config=true})
+        if ("ai" in m.permissions && page.array("toolbar").isEmpty()) GlyphButton(Glyph.Controls,t("模型设置","Model settings"),{config=true})
         if(downloads!=null && "download" in m.capabilities) GlyphButton(Glyph.DownloadManager,stringResource(R.string.download_manager),downloads)
         GlyphButton(if(working) Glyph.Close else Glyph.Reload,t("停止或刷新","Stop or refresh"), {
             if(working) job?.cancel() else {stack.clear();run(initialMethod,initialData,true)}
         })
     }
     if(working) LinearProgressIndicator(Modifier.fillMaxWidth())
-    if(message.isNotBlank()) ScriptText(message,Modifier.padding(horizontal=18.dp,vertical=8.dp).testTag("plugin-message"),
-        style=MaterialTheme.typography.body2)
     TrackedColumn(state=list,contentPadding=PaddingValues(14.dp,10.dp,14.dp,bottom+18.dp),
         verticalArrangement=Arrangement.spacedBy(10.dp),modifier=Modifier.testTag((if(!working && page.isNotEmpty()) "plugin-ready-" else "plugin-page-")+m.id)) {
         if (pendingProvider != null) item {
             var reviewing by remember(pendingProvider) { mutableStateOf(false) }
-            if (reviewing) ImportPanel(model,{reviewing=false},pendingProvider)
+            if (reviewing) PluginAccessDialog(model,{reviewing=false},pendingProvider)
             PillAction({reviewing=true},Modifier.testTag("batch-review-ai"),enabled=!working) {
                 ScriptText(t("授权 AI 曲库工具访问曲库和模型","Review library and model access for AI library"))
             }
+        }
+        if (page.array("toolbar").isNotEmpty()) item {
+            PluginActions(page.array("toolbar"), !working, ::trigger)
+        }
+        if (message.isNotBlank()) item {
+            ScriptText(message, Modifier.padding(horizontal = 4.dp, vertical = 4.dp).testTag("plugin-message"),
+                style = MaterialTheme.typography.body2)
+        }
+        if (missingGrant?.let { it in m.permissions } == true) item {
+            PillAction({ grantDialog = true }, Modifier.testTag("plugin-review-access")) {
+                ScriptText(t("权限与签名", "Access and signature"))
+            }
+        }
+        if ("library" in plugin.permissions) (page["track"] as? JsonObject)?.let { track ->
+            item {
+                val id = track.str("id")
+                val cover by produceState<Bitmap?>(null, id, plugin.digest) {
+                    value = withContext(Dispatchers.IO) {
+                        try { model.library.track(id)?.let { model.covers.load(it, 200) } }
+                        catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { null }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    CoverImage(cover, Modifier.size(66.dp).clip(RoundedCornerShape(13.dp)))
+                    Column(Modifier.weight(1f)) {
+                        ScriptText(track.str("title"), style = MaterialTheme.typography.subtitle1, maxLines = 2)
+                        ScriptText(track.str("subtitle"), style = MaterialTheme.typography.body2,
+                            color = supportingColor(), maxLines = 2)
+                    }
+                    (track["action"] as? JsonObject)?.let { action ->
+                        PillAction({ trigger(action) }, enabled = !working) { ScriptText(action.str("title")) }
+                    }
+                }
+            }
+        }
+        if (page.array("metrics").isNotEmpty()) item { PluginMetrics(page.array("metrics")) }
+        page.array("charts").filterIsInstance<JsonObject>().take(4).forEach { chart ->
+            val controls = chart.array("controls")
+            if (controls.isNotEmpty()) item { PluginActions(controls, !working, ::trigger) }
+            item { PluginChart(chart) }
         }
         if ("query" in page) item {
             Row(verticalAlignment=Alignment.CenterVertically) {
                 OutlinedTextField(query,{query=it.take(4096)},Modifier.weight(1f).testTag("plugin-search"),
                     singleLine=true,label={ScriptText(page.str("query"))},
                     keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),
-                    keyboardActions=KeyboardActions(onSearch={run("search")}),
-                    trailingIcon={if(query.isNotBlank()) GlyphButton(Glyph.Close,t("清空","Clear"),{query="";stack.clear();run("home",first=true)})})
-                GlyphButton(Glyph.Search,t("搜索","Search"),{run("search")},Modifier.testTag("plugin-submit"))
+                    keyboardActions=KeyboardActions(onSearch={search()}),
+                    trailingIcon={if(query.isNotBlank()) GlyphButton(Glyph.Close,t("清空","Clear"),{
+                        query=""
+                        if ("searchData" in page) search() else { stack.clear(); run("home", first=true) }
+                    }, enabled = !working)})
+                GlyphButton(Glyph.Search,t("搜索","Search"),::search,Modifier.testTag("plugin-submit"),enabled=!working)
             }
         }
         page.array("fields").filterIsInstance<JsonObject>().take(30).forEach { field ->
@@ -240,10 +296,13 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
                     visualTransformation=if(field.str("secret")=="true") PasswordVisualTransformation() else VisualTransformation.None)
             }
         }
-        if(page.array("actions").isNotEmpty()) item { PluginActions(page,!working,::trigger) }
+        if (page.str("hint").isNotBlank()) item {
+            ScriptText(page.str("hint").take(1000), style = MaterialTheme.typography.caption, color = supportingColor())
+        }
+        if(page.array("actions").isNotEmpty()) item { PluginActions(page.array("actions"),!working,::trigger) }
         if(page.array("rows").any { it is JsonObject && it.containsKey("selectable") }) item {
             val ids=page.array("rows").filterIsInstance<JsonObject>().map { it.str("selectable") }.filter(String::isNotEmpty).toSet()
-            TextButton({selected=if(selected.containsAll(ids)) selected-ids else (selected+ids).take(500).toSet()}) {
+            PillAction({selected=if(selected.containsAll(ids)) selected-ids else (selected+ids).take(500).toSet()}, enabled = !working) {
                 ScriptText(t("全选本页","Select page")+" · "+selected.size)
             }
         }
@@ -254,10 +313,10 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
                 if(choice.isNotBlank()) selected=if(choice in selected) selected-choice else (selected+choice).take(500).toSet()
                 else trigger(row)
             }
-            Column(Modifier.fillMaxWidth().glassCard().then(if(enabled) Modifier.clickable(onClick=click) else Modifier)
-                .padding(horizontal=14.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.fillMaxWidth().then(if(enabled) Modifier.clickable(onClick=click) else Modifier)
+                .heightIn(min=48.dp).padding(horizontal=6.dp,vertical=7.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                    ScriptText((index+1).toString().padStart(2,'0'),color=supportingColor(),style=MaterialTheme.typography.caption)
+                    if (choice.isBlank() && (m.id.endsWith("-statistics") || row.str("image").isNotBlank())) ScriptText((index+1).toString().padStart(2,'0'),color=supportingColor(),style=MaterialTheme.typography.caption)
                     if (choice.isNotBlank()) Checkbox(choice in selected,null)
                     val url=row.str("image")
                     if(url.isNotBlank()) {
@@ -269,7 +328,7 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
                                 else null
                             }.getOrNull() }
                         }
-                        CoverImage(image,Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)).clickable {zoom=image})
+                        CoverImage(image,Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)).clickable(enabled = image != null) { zoom=image })
                     }
                     Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                         ScriptText(row.str("title"),style=MaterialTheme.typography.subtitle1)
@@ -280,7 +339,7 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
                 row.str("bar").toFloatOrNull()?.takeIf(Float::isFinite)?.let {
                     LinearProgressIndicator(it.coerceIn(0f,1f),Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp)))
                 }
-                if(row.array("actions").isNotEmpty()) PluginActions(row,!working,::trigger)
+                if(row.array("actions").isNotEmpty()) PluginActions(row.array("actions"),!working,::trigger)
             }
         }
     }
@@ -288,10 +347,29 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PluginActions(group:JsonObject, enabled:Boolean, trigger:(JsonObject)->Unit) {
-    FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-        group.array("actions").filterIsInstance<JsonObject>().take(40).forEach { action ->
-            PillAction({trigger(action)},enabled=enabled) { ScriptText(action.str("title")) }
+private fun PluginActions(actions: JsonArray, enabled: Boolean, trigger: (JsonObject) -> Unit) {
+    val buttons = actions.filterIsInstance<JsonObject>().take(40)
+    val groups = buttons.filter { it.str("group").isNotBlank() }.groupBy { it.str("group") }
+    val others = buttons.filter { it.str("group").isBlank() }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        groups.values.forEach { group ->
+            BubbleTabs(group.map { it.str("title").take(80) }, group.indexOfFirst { it.str("selected") == "true" }, enabled) {
+                trigger(group[it])
+            }
+        }
+        if (others.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            others.forEach { action ->
+                val primary = action.str("kind") == "primary"
+                PillAction({ trigger(action) }, if (primary && others.size == 1) Modifier.fillMaxWidth() else Modifier,
+                    enabled = enabled, primary = primary) {
+                    if (action.str("method") == "catalog") {
+                        GlyphIcon(Glyph.Search, size = 18.dp)
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    ScriptText(action.str("title").take(240))
+                }
+            }
         }
     }
 }

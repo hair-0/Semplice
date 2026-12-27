@@ -152,7 +152,10 @@ internal class ScriptEngine(context: Context) {
                 ENGINE_RESULT -> return channel.exchange { read(ENGINE_DATA) }
                 ENGINE_FAILURE -> {
                     val reason = channel.exchange { read(2048) }
-                    throw callbackFailure ?: IllegalStateException(reason)
+                    // A script can handle a failed call and then throw its own, more specific
+                    // aggregate error. Only propagate the host exception for an unhandled RPC.
+                    if ("Host call failed" in reason) callbackFailure?.let { throw it }
+                    throw IllegalStateException(reason)
                 }
                 ENGINE_CALL -> {
                     check(method.isNotEmpty() && ++count <= ENGINE_MAX_CALLS)

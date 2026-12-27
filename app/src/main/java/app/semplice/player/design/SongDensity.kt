@@ -9,7 +9,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.material.MaterialTheme
-import androidx.compose.material.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -265,11 +264,11 @@ internal fun LibraryDisplayOptions(model: MainViewModel) {
                 }, Modifier.testTag("song-density-$height"))
             }
         }
-        TextButton({ model.editVisual { it.copy(songRowHeight = 65) } },
+        SmallAction({ model.editVisual { it.copy(songRowHeight = 65) } },
             Modifier.align(Alignment.End).testTag("song-density-reset")) { ScriptText(stringResource(R.string.song_density_reset)) }
         SwitchRow(stringResource(R.string.library_pinch), stringResource(R.string.library_pinch_detail),
             style.pinchLibrary, true, "pinch-library") { v -> model.editVisual { it.copy(pinchLibrary = v) } }
-        TextButton({ model.editVisual { it.copy(libraryDensities = emptyMap()) } }, Modifier.align(Alignment.End)) {
+        SmallAction({ model.editVisual { it.copy(libraryDensities = emptyMap()) } }, Modifier.align(Alignment.End)) {
             ScriptText(stringResource(R.string.library_reset_zoom))
         }
         AppearanceHeading(stringResource(R.string.playlist_header_style))

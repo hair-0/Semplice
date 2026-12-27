@@ -20,7 +20,6 @@ import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Slider
 import androidx.compose.material.Surface
 import app.semplice.player.design.ScriptText as Text
-import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -122,7 +121,7 @@ internal fun VisualOptionsScene(model: MainViewModel, settings: AppSettings, bot
                 model.editVisual { it.copy(pinchSections = value) }
             } }
             if (style.settingsDensity != 2 || style.exploreDensity != 2) item {
-                TextButton({ model.editVisual { it.copy(settingsDensity = 2, exploreDensity = 2) } }) {
+                SmallAction({ model.editVisual { it.copy(settingsDensity = 2, exploreDensity = 2) } }) {
                     Text(stringResource(R.string.delta_zoom_reset))
                 }
             }
@@ -193,7 +192,7 @@ private fun FontOptions(model: MainViewModel, slot: FontSlot, selected: String) 
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(title), Modifier.weight(1f), style = MaterialTheme.typography.subtitle1)
-        TextButton({ picker.launch(arrayOf("*/*")) }) { Text(stringResource(R.string.import_font)) }
+        SmallAction({ picker.launch(arrayOf("*/*")) }) { Text(stringResource(R.string.import_font)) }
     }
     var expanded by rememberSaveable(slot.name) { mutableStateOf(false) }
     val label = choices.find { it.first == selected }?.second ?: app.semplice.player.data.catalogFonts.find { it.digest + ".font" == selected }?.label

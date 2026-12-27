@@ -6,12 +6,29 @@ import app.semplice.player.design.pillAt
 import app.semplice.player.design.pillDestination
 import app.semplice.player.design.pillDragEscaped
 import app.semplice.player.design.pillVelocity
+import app.semplice.player.design.pillScaleY
 import app.semplice.player.design.wallpaperFraction
 import app.semplice.player.design.wallpaperNeighbor
 import org.junit.Assert.*
 import org.junit.Test
 
 class ChromeDeltaTest {
+    @Test fun heldPillClearsBothEdgesOfTheScaledDockEvenAtSpeed() {
+        for (dp in listOf(1f, 1.75f, 3f)) for (width in listOf(288, 360, 544)) {
+            val h = 56f * dp
+            val w = width * dp
+            val dock = 64 * dp * (1f + 12f * dp / w)
+            fun height(force: Float, speed: Float, brake: Float = 0f) =
+                pillScaleY(h, w, dp, 1f, force, speed, brake) * h
+            assertTrue(height(.05f, 1f) >= dock + 3.99f * dp)
+            assertTrue(height(.9f, 0f) > height(.3f, 0f))
+            assertTrue(height(.9f, 0f) > height(.9f, 1f))
+            assertTrue(height(.5f, -.5f, .9f) > height(.5f, .5f))
+            assertTrue(height(1f, 0f, 1f) <= 78.01f * dp)
+            assertTrue(pillScaleY(h, w, dp, 0f, 1f, 1f, 1f) == 1f)
+        }
+    }
+
     @Test fun dropsFollowActualFingerAndMirrorInRtl() {
         fun index(x: Float, rtl: Boolean = false) = pillDestination(pillAt(x, 320f, 4, rtl), 4)
         assertEquals(0, index(-120f))

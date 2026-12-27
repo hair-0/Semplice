@@ -130,8 +130,8 @@ internal fun PersonalIconDialog(close: () -> Unit) {
                 ScriptText(stringResource(R.string.eps_icon_preview), style = MaterialTheme.typography.caption)
                 Slider(crop.zoom, { crop = crop.adjust(bitmap.width,bitmap.height,it/crop.zoom) }, valueRange=1f..8f)
                 Row {
-                    TextButton({ crop=crop.rotate() }) { ScriptText(stringResource(R.string.crop_turn)) }
-                    TextButton({ crop=CropFrame() }) { ScriptText(stringResource(R.string.crop_reset)) }
+                    SmallAction({ crop=crop.rotate() }) { ScriptText(stringResource(R.string.crop_turn)) }
+                    SmallAction({ crop=CropFrame() }) { ScriptText(stringResource(R.string.crop_reset)) }
                 }
             }
             if (!canPin) ScriptText(stringResource(R.string.eps_icon_no))
@@ -139,7 +139,7 @@ internal fun PersonalIconDialog(close: () -> Unit) {
                 ScriptText(stringResource(R.string.eps_icon_choose))
             }
             if (bitmap != null) {
-                TextButton({ export.launch("Semplice.png") }) { ScriptText(stringResource(R.string.eps_icon_export)) }
+                SmallAction({ export.launch("Semplice.png") }) { ScriptText(stringResource(R.string.eps_icon_export)) }
                 if (canPin) PillAction({
                     try {
                         val manager = requireNotNull(shortcuts)
@@ -155,5 +155,5 @@ internal fun PersonalIconDialog(close: () -> Unit) {
                 }) { ScriptText(stringResource(R.string.eps_icon_pin)) }
             }
         }
-    }, confirmButton = { TextButton(close) { ScriptText(stringResource(R.string.done)) } })
+    }, confirmButton = { SmallAction(close) { ScriptText(stringResource(R.string.done)) } })
 }

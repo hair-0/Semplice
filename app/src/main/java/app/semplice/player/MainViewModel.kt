@@ -22,6 +22,7 @@ import android.os.Build
 import android.provider.MediaStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import app.semplice.player.script.PluginImport
 import androidx.paging.cachedIn
 import app.semplice.player.data.DiscoverModule
 import app.semplice.player.data.FontSlot
@@ -126,6 +127,7 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
     override val aiTools = graph.aiTools
     override val changeJournal by lazy { ChangeJournal(this) }
     internal val scripts = graph.scripts
+    internal val pluginImport = PluginImport(scripts.store, viewModelScope) { scripts.engine.validate(it) }
     override val aiEnabled = scripts.store.installed.map { plugins -> plugins.any { it.readyToRun && it.manifest.id == "ai-library" && "ai" in it.permissions } }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
     override val workflow by lazy { WorkflowRunner(this, storage, graph.settings, viewModelScope) }
     override fun setAiEnabled(enabled: Boolean) = runAction { aiTools.profiles.setEnabled(enabled) }
@@ -430,10 +432,6 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
     }
     internal fun checkStartupUpdate() = viewModelScope.launch {
         if (!graph.settings.settings.first().startupUpdates) return@launch
-        val last = getApplication<Application>().getSharedPreferences("update-checks", 0)
-        val now = System.currentTimeMillis()
-        if (now - last.getLong("last", 0L) in 0 until 86_400_000L) return@launch
-        last.edit().putLong("last", now).apply()
         updates.checkOnStart()
     }
 
@@ -819,7 +817,10 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
     internal val sleep get() = graph.sleep
     internal fun setDownloadMetadata(cover: Boolean, enabled: Boolean) = runAction { graph.settings.setDownloadMetadata(cover, enabled) }
     fun setRecordHistory(value: Boolean) = runAction { graph.settings.setRecordHistory(value) }
-    fun setStartupUpdates(value: Boolean) = runAction { graph.settings.setStartupUpdates(value) }
+    fun setStartupUpdates(value: Boolean) = runAction {
+        graph.settings.setStartupUpdates(value)
+        if (value) updates.checkOnStart(force = true) else updates.disableStartup()
+    }
     fun setHistoryShortcut(value: Boolean) = runAction { graph.settings.setHistoryShortcut(value) }
     fun setDownloadsShortcut(value: Boolean) = runAction { graph.settings.setDownloadsShortcut(value) }
     fun replaceWallpaper(pack: ThemePack, uri: Uri, page: StylePage = StylePage.GLOBAL) = runAction(R.string.wallpaper_failed) { themeImages.replace(pack, uri, page) }

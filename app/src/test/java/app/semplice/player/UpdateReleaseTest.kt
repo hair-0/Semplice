@@ -9,6 +9,7 @@ import app.semplice.player.updates.UpdateIssue
 import app.semplice.player.updates.canUpdate
 import app.semplice.player.updates.officialReleaseCdn
 import app.semplice.player.updates.readRelease
+import app.semplice.player.updates.updateSnoozed
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -18,6 +19,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UpdateReleaseTest {
+    @Test fun laterDefersOnlyTheSameReleaseForOneDayAndHandlesClockChanges() {
+        val now = 100_000_000L
+        assertTrue(updateSnoozed("1.2.3", "1.2.3", now - 86_399_999, now))
+        assertFalse(updateSnoozed("1.2.3", "1.2.3", now - 86_400_000, now))
+        assertFalse(updateSnoozed("1.2.4", "1.2.3", now, now))
+        assertFalse(updateSnoozed("1.2.3", "1.2.3", now + 1, now))
+        assertFalse(updateSnoozed("1.2.3", null, now, now))
+    }
+
     private val digest = "ab".repeat(32)
     private val installed = checkNotNull(InstalledVersion.parse("0.9.1"))
 

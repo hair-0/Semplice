@@ -4,6 +4,9 @@ import android.app.ActivityManager.TaskDescription
 import android.app.SearchManager
 import android.content.Intent
 import android.os.Bundle
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Process
 import android.provider.MediaStore
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -13,6 +16,7 @@ import androidx.lifecycle.lifecycleScope
 import app.semplice.player.design.SempliceApp
 import app.semplice.player.library.TrackSelection
 import app.semplice.player.playback.PlaybackService
+import app.semplice.player.script.PLUGIN_FILE_TYPES
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,10 +39,12 @@ class PlayerActivity : AppCompatActivity() {
         enableEdgeToEdge()
         if (restored == null) {
             handleIntent(intent)
-            model.checkStartupUpdate()
         } else if (model.sharedBiliLink.value == null && model.pendingBiliInput.value == null) {
             model.sharedBiliLink.value = restored.getString(PENDING_BILI_LINK)
         }
+        // Check even on task restoration after process death. The coordinator
+        // deduplicates configuration changes within the same process.
+        model.checkStartupUpdate()
         setContent { SempliceApp(model, playerRequests) }
     }
 
@@ -73,8 +79,35 @@ class PlayerActivity : AppCompatActivity() {
         handleIntent(intent)
     }
 
+    @Suppress("DEPRECATION")
+    private fun pluginFile(intent: Intent): Uri? {
+        // Exported aliases must not turn Semplice into a reader for its own providers.
+        if (intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION == 0) return null
+        if (intent.type?.lowercase() !in PLUGIN_FILE_TYPES &&
+            !(intent.action == Intent.ACTION_VIEW && intent.type == null)) return null
+        val clip = intent.clipData
+        if (clip != null && clip.itemCount != 1) return null
+        val uri = when (intent.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: clip?.getItemAt(0)?.uri
+            else -> null
+        } ?: return null
+        val authority = uri.authority ?: return null
+        if (uri.scheme != "content" || authority.isBlank() || '@' in authority ||
+            authority.startsWith(packageName) || clip?.getItemAt(0)?.uri?.let { it != uri } == true) return null
+        val provider = packageManager.resolveContentProvider(authority, 0)
+        if (provider?.applicationInfo?.uid == Process.myUid()) return null
+        return uri.takeIf { checkUriPermission(uri, Process.myPid(), Process.myUid(),
+            Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED }
+    }
+
     private fun handleIntent(intent: Intent?) {
         voiceSearch?.cancel()
+        if (intent?.component?.className == "$packageName.ImportPlugin") {
+            val uri = runCatching { pluginFile(intent) }.getOrNull()
+            model.pluginImport.open(uri, inferType = uri != null && intent.type == null)
+            return
+        }
         if (intent?.action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {
             // Only bounded text may cross the exported alias. Never accept a
             // caller-supplied media URI, identifier, playlist or playback extras.

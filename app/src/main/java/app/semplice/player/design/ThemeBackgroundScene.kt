@@ -38,7 +38,6 @@ import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Slider
 import androidx.compose.material.SliderDefaults
 import app.semplice.player.design.ScriptText as Text
-import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -266,7 +265,7 @@ internal fun WallpaperEditor(model: MainViewModel, settings: AppSettings, page: 
         if (showGradients) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             val labels = listOf(R.string.motion_ocean, R.string.motion_dusk, R.string.motion_meadow, R.string.motion_orchid)
             gradientKeys.forEachIndexed { index, key ->
-                TextButton({ model.gradientWallpaper(pack, page, key) }, Modifier.testTag("wallpaper-" + key)) {
+                SmallAction({ model.gradientWallpaper(pack, page, key) }, Modifier.testTag("wallpaper-" + key)) {
                     Box(Modifier.size(26.dp).clip(RoundedCornerShape(8.dp)).background(Brush.linearGradient(flowColors(key))))
                     Spacer(Modifier.width(6.dp))
                     Text(stringResource(labels[index]))
@@ -283,7 +282,7 @@ internal fun WallpaperEditor(model: MainViewModel, settings: AppSettings, page: 
                     Text(stringResource(R.string.epsilon_drag), style = MaterialTheme.typography.caption)
                     ValueSlider(stringResource(R.string.epsilon_zoom), current.zoom, 100..400, "%",
                         { amount -> persist(current.copy(zoom = amount)) }, "wallpaper-zoom")
-                    TextButton({ persist(current.copy(focusX = 5_000, focusY = 5_000, zoom = 100)) }) {
+                    SmallAction({ persist(current.copy(focusX = 5_000, focusY = 5_000, zoom = 100)) }) {
                         Text(stringResource(R.string.epsilon_center))
                     }
                 }
@@ -303,7 +302,7 @@ internal fun WallpaperEditor(model: MainViewModel, settings: AppSettings, page: 
                 model.tuneWallpaper(pack, saved.file, page = page, opacity = surface.roundToInt())
             }
             Text(stringResource(R.string.wallpaper_contrast), style = MaterialTheme.typography.caption, color = supportingColor())
-            TextButton(onClick = { model.removeWallpaper(pack, page) }, modifier = Modifier.testTag("wallpaper-remove")) {
+            SmallAction(onClick = { model.removeWallpaper(pack, page) }, modifier = Modifier.testTag("wallpaper-remove")) {
                 Text(stringResource(if (page == StylePage.GLOBAL) R.string.remove else R.string.use_global))
             }
         }
