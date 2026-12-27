@@ -26,4 +26,10 @@
     <string name="eps_widget_pick">Play a song to get started</string>
     <string name="eps_widget_favorites">★  Starred playlists</string>
     <string name="eps_widget_recent">↻  Recently played</string>
+    <string-array name="widget_colors">
+        <item>Violet</item>
+        <item>Teal</item>
+        <item>Burgundy</item>
+        <item>Charcoal</item>
+    </string-array>
 </resources>

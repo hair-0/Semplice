@@ -26,4 +26,10 @@
     <string name="eps_widget_pick">从曲库播放一首歌</string>
     <string name="eps_widget_favorites">★  收藏歌单</string>
     <string name="eps_widget_recent">↻  最近播放</string>
+    <string-array name="widget_colors">
+        <item>紫罗兰</item>
+        <item>青蓝</item>
+        <item>酒红</item>
+        <item>炭灰</item>
+    </string-array>
 </resources>

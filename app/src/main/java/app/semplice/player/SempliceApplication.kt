@@ -59,6 +59,7 @@ import app.semplice.player.plugins.biliMediaClient
 import app.semplice.player.sources.CatalogRepository
 import app.semplice.player.updates.AppUpdateCoordinator
 import app.semplice.player.updates.GitHubReleases
+import app.semplice.player.widget.WidgetPlayback
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -187,6 +188,9 @@ class AppGraph(private val app: Application) {
             } finally { recoveryGate.unlock() }
         }
     }
-    init { recoverPendingWrites() }
+    init {
+        recoverPendingWrites()
+        scope.launch { WidgetPlayback.watchShortcuts(app) }
+    }
     val ai: AiPlaylistAdvisor = UnavailableAiPlaylistAdvisor
 }

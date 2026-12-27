@@ -25,7 +25,7 @@ class AppResourcesTest(unittest.TestCase):
         result = {}
         for file in (RES / directory).glob("*.xml"):
             for item in ET.parse(file).getroot():
-                if item.tag not in {"string", "plurals"} or item.get("translatable") == "false":
+                if item.tag not in {"string", "plurals", "string-array"} or item.get("translatable") == "false":
                     continue
                 key = (item.tag, item.attrib["name"])
                 self.assertNotIn(key, result, file)
@@ -35,6 +35,11 @@ class AppResourcesTest(unittest.TestCase):
                     arguments = placeholders(other)
                     for variant in item:
                         self.assertEqual(arguments, placeholders(variant), (directory, key))
+                elif item.tag == "string-array":
+                    self.assertGreater(len(item), 0, key)
+                    arguments = [placeholders(variant) for variant in item]
+                    for variant in item:
+                        self.assertTrue("".join(variant.itertext()).strip(), (directory, key))
                 else:
                     arguments = placeholders(item)
                 result[key] = (file.name, arguments)
