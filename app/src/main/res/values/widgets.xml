@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="eps_icon_subtitle">Customize a home screen shortcut</string>
+    <string name="eps_icon_help">Icon requirements</string>
+    <string name="eps_icon_specs">PNG, JPEG or static WebP up to 10 MiB. Choose an image of at least 192 × 192 px, ideally 1024 × 1024. Transparency is supported. Keep the subject inside the circle. Your launcher may mask the edges or add a badge. The app drawer and installer keep the gramophone.</string>
+    <string name="eps_icon_choose">Choose image</string>
+    <string name="eps_icon_pin">Pin shortcut</string>
+    <string name="eps_icon_export">Export PNG</string>
+    <string name="eps_icon_no">This launcher does not support pinning. You can still export the image.</string>
+    <string name="eps_icon_fail">Cannot use this image. Check the format and size.</string>
+    <string name="eps_icon_done">Image exported</string>
+    <string name="eps_icon_preview">Preview crop. Drag and pinch to adjust.</string>
+    <string name="eps_widget">Semplice player</string>
+    <string name="eps_widget_layout">Layout</string>
+    <string name="eps_widget_hint">Resize for controls, covers, shortcuts or lyrics. Tap the settings icon to customize.</string>
+    <string name="eps_widget_auto">Adaptive</string>
+    <string name="eps_widget_2">2 × 2 · Cover</string>
+    <string name="eps_widget_1">4 × 1 · Controls</string>
+    <string name="eps_widget_4">4 × 2 · Now playing</string>
+    <string name="eps_widget_3">4 × 3 · Recent and starred</string>
+    <string name="eps_widget_5">4 × 4 · Record and lyrics</string>
+    <string name="eps_widget_color">Use cover colors</string>
+    <string name="eps_widget_tint">Background</string>
+    <string name="eps_widget_radius">Corner radius</string>
+    <string name="eps_widget_opacity">Opacity</string>
+    <string name="eps_widget_pick">Play a song to get started</string>
+    <string name="eps_widget_favorites">★  Starred playlists</string>
+    <string name="eps_widget_recent">↻  Recently played</string>
+</resources>

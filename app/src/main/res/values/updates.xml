@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="update_title">App updates</string>
+    <string name="update_entry_detail">Check, download, and install a new version.</string>
+    <string name="update_installed">Installed version %1$s</string>
+    <string name="update_candidate">Version %1$s</string>
+    <string name="update_size">Package size %1$s</string>
+    <string name="update_intro">Check for a new version on GitHub. Downloads only start when you choose to download.</string>
+    <string name="update_loading">Checking downloaded files…</string>
+    <string name="update_checking">Checking GitHub Releases…</string>
+    <string name="update_check">Check for updates</string>
+    <string name="update_current">Semplice is up to date.</string>
+    <string name="update_no_release">No downloadable stable release is available yet.</string>
+    <string name="update_notes">Release notes</string>
+    <string name="update_download">Download update</string>
+    <string name="update_downloading">Downloaded %1$s of %2$s</string>
+    <string name="update_ready">The package is verified and ready to install.</string>
+    <string name="update_install">Install update</string>
+    <string name="update_discard">Delete download</string>
+    <string name="update_installing">Waiting for Android to complete the installation.</string>
+    <string name="update_error_network">Could not reach GitHub or finish the download. Try again.</string>
+    <string name="update_error_rate">GitHub is limiting requests. Try again later.</string>
+    <string name="update_error_release">GitHub did not provide valid update information.</string>
+    <string name="update_error_storage">There is not enough space, or Android could not access the download.</string>
+    <string name="update_error_apk">The APK could not be verified. It was not installed.</string>
+    <string name="update_download_canceled">Download canceled. You can download it again.</string>
+    <string name="update_install_permission">Allow Semplice to install apps in Android Settings, then return and tap Install update again.</string>
+    <string name="update_install_blocked">Android blocked this installation. The download is still available.</string>
+    <string name="update_install_failed">Android could not install this update. The download is still available.</string>
+    <string name="update_install_canceled">Installation canceled. You can install it again without downloading.</string>
+    <string name="update_incompatible">A newer release is available, but has no APK for this device.</string>
+</resources>

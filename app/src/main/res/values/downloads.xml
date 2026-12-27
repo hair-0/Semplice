@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="download_empty">No audio downloads</string>
+    <string name="download_queued">Waiting for network</string>
+    <string name="download_active">Downloading audio…</string>
+    <string name="download_finishing">Checking audio…</string>
+    <string name="download_failed">Download failed</string>
+    <string name="download_local_removed">Local file deleted</string>
+    <string name="download_cancelled">Canceled</string>
+    <string name="download_storage">Not enough storage or unable to save the file.</string>
+    <string name="download_invalid_audio">The response was not a complete audio file.</string>
+    <string name="download_size_limit">The audio exceeds the download size limit.</string>
+    <string name="download_manager">Download manager</string>
+    <string name="download_shortcut_hint">Show a shortcut to downloads on Songs.</string>
+    <string name="download_records">Download records</string>
+    <string name="download_select_records">Select downloads</string>
+    <string name="download_in_progress">In progress</string>
+    <string name="download_delete_hint">Only the records will be removed. Downloaded audio will stay in your library.</string>
+    <string name="download_delete_active">Selected active downloads will be canceled. Already downloaded audio will be kept.</string>
+    <string name="download_clear_all_hint">Clear completed, failed and canceled records? Active transfers and downloaded audio will be kept.</string>
+</resources>

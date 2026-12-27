@@ -1,6 +1,0 @@
-<resources>
-    <string name="local_search_hint">搜索歌名、歌手或专辑</string>
-    <string name="local_search_empty">没有匹配的歌曲</string>
-    <string name="workflow_batch">批量编辑</string>
-    <string name="workflow_lyrics">歌词</string>
-</resources>

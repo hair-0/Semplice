@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="independent_language_hint">Choose the title and lyric languages separately. Saved translations work offline.</string>
+    <string name="language_default">Global</string>
+    <string name="language_one">This song</string>
+    <string name="language_title_2">Second title</string>
+    <string name="language_lyrics_1">Main lyric line</string>
+    <string name="language_lyrics_2">Second lyric line</string>
+    <string name="language_off">Off</string>
+    <string name="language_none">No lyrics</string>
+    <string name="language_unknown">Unknown</string>
+    <string name="language_any">Any</string>
+    <string name="language_fill">Fill missing translations</string>
+    <string name="language_ready">Saved on this device</string>
+    <string name="language_filter">Filter by language</string>
+    <string name="language_clear">Reset filters</string>
+    <string name="language_indexing">Indexing local languages…</string>
+    <string name="language_find">Find a language</string>
+    <string name="language_local">Local preview</string>
+    <string name="language_fallback">Original text is shown where a translation is missing.</string>
+    <string name="language_no_online">The enabled lyric sources supply Chinese translations only.</string>
+    <string name="language_export_main">Export main line only</string>
+    <string name="language_export_sub">Export second line only</string>
+    <string name="language_export_missing">No text in the requested language is available yet.</string>
+    <string name="language_same">Choose different primary and secondary languages.</string>
+    <string name="language_confirm_named">%1$s · %2$s</string>
+    <string name="language_detect_hint">Originals are estimated from the writing system. Within each field, any selected language matches.</string>
+    <string name="language_select_all">Select all</string>
+    <string name="language_deselect_all">Clear</string>
+    <string name="lookup_translation">Find online translations</string>
+    <string name="undo_translation">Undo last translation change</string>
+    <string name="translation_reverted">Previous translation restored.</string>
+    <string name="translation_disabled">Online lyrics or all sources are off.</string>
+    <string name="translation_unavailable">Some lyric sources could not be reached. You can try again later.</string>
+    <string name="translation_incomplete">Existing translations will be kept. Only untranslated lines will be sent.</string>
+    <plurals name="translation_confirm">
+        <item quantity="one">Send %1$d untranslated line from this song to %2$s? The result will be cached locally.</item>
+        <item quantity="other">Send %1$d untranslated lines from this song to %2$s? The result will be cached locally.</item>
+    </plurals>
+    <string name="translation_send_title">The song title will also be sent.</string>
+    <string name="translate_one">Translate this song (beta)</string>
+    <string name="translation_missing">No matching Chinese translation found.</string>
+    <string name="compare_translation">Compare translations</string>
+    <string name="translation_preview">Only checked or missing lines will change. Your timing will stay intact.</string>
+    <string name="translation_uncertain">The recording or lyrics may differ. Check the matched lines before applying.</string>
+    <string name="translation_current">Current · %1$s</string>
+    <string name="translation_candidate">Online · %1$s</string>
+    <string name="translation_identical">No changes in matched lines.</string>
+    <string name="translation_fill">Fill missing lines (%1$d)</string>
+    <string name="translation_selected">Replace selected lines (%1$d)</string>
+    <string name="translation_replace_all">Replace all matched lines</string>
+    <plurals name="translation_replace_warning">
+        <item quantity="one">Replace the translation on %1$d line? Unmatched lines stay intact. You can undo the last change.</item>
+        <item quantity="other">Replace translations on %1$d lines? Unmatched lines stay intact. You can undo the last change.</item>
+    </plurals>
+    <string name="translation_skip">Skip this source</string>
+    <string name="translation_title_only">Send only this song title to %1$s for translation? The result will be cached locally.</string>
+</resources>

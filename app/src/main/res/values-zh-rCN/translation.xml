@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="independent_language_hint">歌名与歌词可分别选择主副语言。已保存的译文离线也能使用。</string>
+    <string name="language_default">全局默认</string>
+    <string name="language_one">当前歌曲</string>
+    <string name="language_title_2">副歌名</string>
+    <string name="language_lyrics_1">歌词主行</string>
+    <string name="language_lyrics_2">歌词副行</string>
+    <string name="language_off">关闭</string>
+    <string name="language_none">无歌词</string>
+    <string name="language_unknown">未知</string>
+    <string name="language_any">不限</string>
+    <string name="language_fill">补全缺失翻译</string>
+    <string name="language_ready">已保存在本机</string>
+    <string name="language_filter">按语言筛选</string>
+    <string name="language_clear">重置筛选</string>
+    <string name="language_indexing">正在索引本地语言…</string>
+    <string name="language_find">搜索语言</string>
+    <string name="language_local">本地预览</string>
+    <string name="language_fallback">缺少译文时显示原文。</string>
+    <string name="language_no_online">当前歌词源仅提供中文译文。</string>
+    <string name="language_export_main">单独导出歌词主行</string>
+    <string name="language_export_sub">单独导出歌词副行</string>
+    <string name="language_export_missing">本地暂时没有该语言的歌词。</string>
+    <string name="language_same">主副语言请选择不同的语言。</string>
+    <string name="language_confirm_named">%1$s · %2$s</string>
+    <string name="language_detect_hint">原文语言根据文字特征估算。每组内匹配任一语言，组间需同时满足。</string>
+    <string name="language_select_all">全选</string>
+    <string name="language_deselect_all">清空</string>
+    <string name="lookup_translation">查找在线译文</string>
+    <string name="undo_translation">撤销上次译文修改</string>
+    <string name="translation_reverted">已恢复上一版译文。</string>
+    <string name="translation_disabled">在线歌词或全部歌词来源已关闭。</string>
+    <string name="translation_unavailable">部分歌词源暂时不可用，可稍后重试。</string>
+    <string name="translation_incomplete">已有译文将保留，只发送缺少翻译的行。</string>
+    <plurals name="translation_confirm">
+        <item quantity="other">确定将这首歌中缺少翻译的 %1$d 行交给 %2$s 吗？结果会缓存在本机。</item>
+    </plurals>
+    <string name="translation_send_title">本次也会发送尚未翻译的歌名。</string>
+    <string name="translate_one">翻译本曲 (beta)</string>
+    <string name="translation_missing">未找到与原词匹配的中文译文。</string>
+    <string name="compare_translation">对比译文</string>
+    <string name="translation_preview">按行核对后选择应用方式，保留原词和时间轴。</string>
+    <string name="translation_uncertain">版本或原文可能不同，请逐行核对后再应用。</string>
+    <string name="translation_current">现有 · %1$s</string>
+    <string name="translation_candidate">在线 · %1$s</string>
+    <string name="translation_identical">可匹配的行与当前译文相同。</string>
+    <string name="translation_fill">只补缺失（%1$d）</string>
+    <string name="translation_selected">替换选中（%1$d）</string>
+    <string name="translation_replace_all">替换全部匹配行</string>
+    <plurals name="translation_replace_warning">
+        <item quantity="other">确定替换 %1$d 行译文吗？未匹配的行保持原样，可撤销上一次修改。</item>
+    </plurals>
+    <string name="translation_skip">跳过在线译文</string>
+    <string name="translation_title_only">只将这首歌的歌名发送给 %1$s 翻译吗？结果会缓存在本机。</string>
+</resources>

@@ -1,33 +1,33 @@
-"""Regenerate the system icon foreground and UI mark from the original Aria SVG."""
-import sys
+"""Regenerate the in-app Aria mark from the 1254-unit path-only master SVG."""
+from argparse import ArgumentParser
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
-root = Path(__file__).resolve().parents[1]
-default = root / "Semplice-Aria-Five-Line-Complete-Icon-Pack/Semplice-Aria-Five-Line-old/masters/semplice-aria-symbol-black.svg"
-svg = ET.parse(Path(sys.argv[1]) if len(sys.argv) > 1 else default).getroot()
-paths = svg.findall(".//{http://www.w3.org/2000/svg}path")
-size = 1254
-out = root / "app/src/main/res/drawable"
-out.mkdir(parents=True, exist_ok=True)
-for name, dp, scale, ink in (
-    ("aria_foreground", 108, 0.57, "#131416"),
-    ("aria_foreground_dark", 108, 0.57, "#FAF6EC"),
-    ("aria_mark", 108, 1, "#131416"),
-):
+
+def generate(master: Path, output: Path) -> None:
+    svg = ET.parse(master).getroot()
+    paths = svg.findall(".//{http://www.w3.org/2000/svg}path")
+    if not paths or any(not path.get("d") for path in paths):
+        raise ValueError("Expected an SVG with non-empty paths")
     vector = ET.Element("vector", {
         "xmlns:android": "http://schemas.android.com/apk/res/android",
-        "android:width": f"{dp}dp", "android:height": f"{dp}dp",
-        "android:viewportWidth": str(size), "android:viewportHeight": str(size),
+        "android:width": "108dp", "android:height": "108dp",
+        "android:viewportWidth": "1254", "android:viewportHeight": "1254",
     })
     group = ET.SubElement(vector, "group", {
-        "android:pivotX": str(size / 2), "android:pivotY": str(size / 2),
-        "android:scaleX": str(scale), "android:scaleY": str(scale),
+        "android:pivotX": "627.0", "android:pivotY": "627.0",
+        "android:scaleX": "1", "android:scaleY": "1",
     })
-    for p in paths:
+    for path in paths:
         ET.SubElement(group, "path", {
-            "android:fillColor": ink,
-            "android:pathData": p.attrib["d"],
+            "android:fillColor": "#131416",
+            "android:pathData": path.attrib["d"],
         })
     ET.indent(vector, space="    ")
-    (out / f"{name}.xml").write_bytes(ET.tostring(vector, encoding="utf-8", xml_declaration=True) + b"\n")
+    output.write_bytes(ET.tostring(vector, encoding="utf-8", xml_declaration=True) + b"\n")
+
+
+if __name__ == "__main__":
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("master", type=Path, help="Location of the original Aria mark SVG")
+    generate(parser.parse_args().master, Path(__file__).resolve().parents[1] / "app/src/main/res/drawable/aria_mark.xml")

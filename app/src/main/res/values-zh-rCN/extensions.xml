@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plugin_management">插件管理</string>
+    <string name="bili_name">bilibili</string>
+    <string name="bili_more">加载更多</string>
+    <string name="bili_limited">bilibili 暂时限制请求，请稍后再试。</string>
+    <string name="bili_invalid">视频链接或分 P 无效。</string>
+    <string name="bili_downloaded">已下载</string>
+    <string name="bili_download_queued">已加入音轨下载队列。</string>
+    <string name="bili_disabled">请在插件管理中开启当前音源后再试。</string>
+    <string name="bili_download_failed">无法下载音轨。</string>
+    <string name="discover">探索</string>
+    <string name="discover_edit">编辑探索模块</string>
+    <string name="source_artist">保留下载源的作者</string>
+    <string name="source_art">保留下载源的封面</string>
+    <string name="source_audio_missing">音源未提供可下载的音轨。</string>
+    <string name="source_audio_restricted">音源限制了这条音轨的访问。</string>
+    <string name="source_audio_protocol">音源返回的音频数据暂时无法解析。</string>
+    <string name="plugin_selection_limit">最多可选 500 首，超出上限时本次选择不会生效。</string>
+    <string name="source_cover_failed">封面缺失 · 可重新检查补全</string>
+    <string name="local_search_hint">搜索歌名、歌手或专辑</string>
+    <string name="local_search_empty">没有匹配的歌曲</string>
+    <string name="workflow_lyrics">歌词</string>
+    <string name="zeta_local">扩展你的音乐体验</string>
+    <string name="zeta_local_hint">导入脚本或插件包，为曲库添加新工具。</string>
+    <string name="zeta_hidden">全部模块已隐藏，可从右上角的编辑入口恢复。</string>
+    <string name="zeta_off">已停用 · 点按管理</string>
+</resources>

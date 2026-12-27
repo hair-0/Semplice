@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="metadata_title">Track metadata</string>
+    <string name="metadata_track_title">Title</string>
+    <string name="metadata_artist">Artist</string>
+    <string name="metadata_album">Album</string>
+    <string name="metadata_duration">Duration</string>
+    <string name="metadata_format">Format</string>
+    <string name="metadata_size">File size</string>
+    <string name="metadata_source">Source</string>
+    <string name="metadata_restore">Restore file values</string>
+    <string name="metadata_save_local">Save in Semplice</string>
+    <string name="metadata_save_file">Write to audio file</string>
+    <string name="metadata_local_only">This change only applies in Semplice.</string>
+    <string name="metadata_online">Online metadata is read-only. Download the track to edit it locally.</string>
+    <string name="metadata_file_scope">Writing changes the file tags seen by other players.</string>
+    <string name="metadata_unwritable">This file cannot be written safely. You can still save the edit in Semplice.</string>
+    <string name="metadata_choose_original">Select the same audio file to allow writing.</string>
+    <string name="metadata_saved">Metadata saved.</string>
+    <string name="metadata_write_denied">Write access was not granted. Your edits are still here.</string>
+    <string name="metadata_write_failed">The file was not changed or the original was restored.</string>
+    <string name="metadata_recovery_needed">A previous write was interrupted. The original is available. Recovery stops if the file contains other changes.</string>
+    <string name="metadata_recover">Restore original file</string>
+    <string name="metadata_recovered">The original file has been restored.</string>
+    <string name="metadata_file_changed">The file changed during editing. Reopen it and try again.</string>
+    <string name="metadata_no_track">This track is no longer available.</string>
+    <string name="metadata_empty_title">Enter a track title.</string>
+    <string name="metadata_wrong_folder">The selected folder does not contain this audio file.</string>
+    <string name="metadata_grant_folder">Allow folder access</string>
+    <string name="metadata_grant_hint">Android needs write access. Choose the folder containing this song to use it for future tag and lyric saves.</string>
+    <string name="metadata_single_file">Choose this file only</string>
+    <string name="metadata_keep_current">Keep current file</string>
+    <string name="metadata_keep_current_hint">Use this only if the current file is complete. Semplice saves a fresh copy of the original to your backup folder and verifies it before clearing this recovery record. The current file stays unchanged.</string>
+    <string name="metadata_archive_original">Archive original</string>
+    <string name="metadata_archived">Original backup verified. Current file kept.</string>
+    <string name="metadata_archive_failed">Could not verify the backup. Recovery is still available. Check the backup folder and try again.</string>
+    <string name="panel_expand">Expand panel</string>
+    <string name="panel_collapse">Collapse panel</string>
+    <string name="candidate_selected">Selected</string>
+    <string name="candidate_sources">Translations</string>
+</resources>

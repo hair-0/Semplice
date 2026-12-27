@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="download_empty">暂无音轨下载</string>
+    <string name="download_queued">等待网络</string>
+    <string name="download_active">正在下载音轨…</string>
+    <string name="download_finishing">正在验证音轨…</string>
+    <string name="download_failed">下载失败</string>
+    <string name="download_local_removed">本地文件已删除</string>
+    <string name="download_cancelled">已取消</string>
+    <string name="download_storage">空间不足或无法保存文件。</string>
+    <string name="download_invalid_audio">返回内容不是完整的音频文件。</string>
+    <string name="download_size_limit">此音频超过可下载大小。</string>
+    <string name="download_manager">下载管理</string>
+    <string name="download_shortcut_hint">在歌曲首页显示下载管理入口。</string>
+    <string name="download_records">下载记录</string>
+    <string name="download_select_records">多选下载</string>
+    <string name="download_in_progress">进行中</string>
+    <string name="download_delete_hint">只删除记录。已下载的音频仍保留在曲库中。</string>
+    <string name="download_delete_active">选中的进行中任务将取消。已经下载的音频会保留。</string>
+    <string name="download_clear_all_hint">清空已完成、失败和已取消的记录？进行中的任务和已下载音频会保留。</string>
+</resources>

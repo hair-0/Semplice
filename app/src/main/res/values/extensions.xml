@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plugin_management">Plugin management</string>
+    <string name="bili_name">bilibili</string>
+    <string name="bili_more">Load more</string>
+    <string name="bili_limited">bilibili limited requests. Try again later.</string>
+    <string name="bili_invalid">The video link or part is invalid.</string>
+    <string name="bili_downloaded">Downloaded</string>
+    <string name="bili_download_queued">Audio download queued.</string>
+    <string name="bili_disabled">Enable this audio source in Plugin management to continue.</string>
+    <string name="bili_download_failed">Could not download audio.</string>
+    <string name="discover">Explore</string>
+    <string name="discover_edit">Edit Explore</string>
+    <string name="source_artist">Save source author</string>
+    <string name="source_art">Save source artwork</string>
+    <string name="source_audio_missing">The provider did not offer a downloadable audio track.</string>
+    <string name="source_audio_restricted">The provider restricted access to this audio.</string>
+    <string name="source_audio_protocol">The provider returned an unsupported audio response.</string>
+    <string name="plugin_selection_limit">You can select up to 500 tracks. This selection was not added.</string>
+    <string name="source_cover_failed">Cover missing · check again to retry</string>
+    <string name="local_search_hint">Search title, artist or album</string>
+    <string name="local_search_empty">No matching songs</string>
+    <string name="workflow_lyrics">Lyrics</string>
+    <string name="zeta_local">Make it yours</string>
+    <string name="zeta_local_hint">Import a script or a plugin package to add tools to your library.</string>
+    <string name="zeta_hidden">All tools are hidden. Use Edit to show them.</string>
+    <string name="zeta_off">Disabled · Manage in settings</string>
+</resources>

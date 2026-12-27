@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ai_tools">AI library tools (beta)</string>
+    <string name="ai_settings_hint">Connect your own model over HTTPS. Credentials stay on this device and are only used with its configured endpoint.</string>
+    <string name="ai_configure_first">Enter a valid model address, ID and key in Settings → Plugins → AI library tools.</string>
+    <string name="ai_auth_error">The model service rejected the key.</string>
+    <string name="ai_rate_limit">The service is rate limiting requests. Retry later.</string>
+    <string name="ai_protocol_error">The model returned an unsupported response.</string>
+    <string name="ai_network_error">Could not complete the model request. Check the address and connection.</string>
+    <string name="ai_source_error">The music lookup source is unavailable.</string>
+    <string name="ai_changed">The song changed after matching. Find a new match before applying.</string>
+    <string name="ai_find_lyrics">Find lyrics (beta)</string>
+    <string name="ai_find_covers">Find covers (beta)</string>
+    <string name="ai_fix_metadata">Match music tags (beta)</string>
+    <string name="ai_no_match">No confirmed match</string>
+    <string name="ai_old_value">Before · %1$s</string>
+    <string name="ai_new_value">Suggested · %1$s</string>
+    <string name="ai_disabled">AI tools are turned off.</string>
+    <string name="ai_audio_unavailable">This audio file or transcription service is not supported.</string>
+    <string name="ai_audio_configure">Configure a transcription service, model and key in Settings → Plugins → AI library tools.</string>
+    <string name="ai_release_year">Release year · %1$d</string>
+    <string name="ai_track_number">Track number · %1$d</string>
+    <string name="ai_custom">Custom</string>
+    <string name="epsilon_ai_statistics">AI statistics</string>
+    <string name="epsilon_budget_reached">Estimated AI use has reached your monthly reminder.</string>
+    <string name="epsilon_assist">Library assistant</string>
+    <string name="epsilon_artist">Artist portrait</string>
+    <string name="epsilon_no_undo">The edit was saved but undo history could not be kept.</string>
+    <string name="epsilon_artist_search">Find artist portraits</string>
+    <string name="prompt_settings">AI prompts</string>
+    <string name="prompt_tags">Recording match</string>
+    <string name="prompt_cover">Cover match</string>
+    <string name="prompt_lyrics">Lyrics match</string>
+    <string name="prompt_search">Web search</string>
+    <string name="prompt_query">Catalogue query for compatible providers</string>
+    <string name="prompt_format">Lyrics formatting</string>
+    <string name="prompt_title">Title translation</string>
+    <string name="prompt_translate">Lyrics translation</string>
+    <string name="prompt_speech">Audio transcription</string>
+    <string name="prompt_test">Connection check</string>
+    <string name="prompt_restore">Reset to default</string>
+    <string name="prompt_instructions">Instructions</string>
+    <string name="prompt_constraints">Fixed response rules</string>
+    <string name="prompt_asr_help">Optional context for OpenAI, Groq and custom compatible services. Qwen and SiliconFlow receive audio only.</string>
+    <string name="prompt_help">Instructions apply across models and are included in configuration backups. Do not enter API keys.</string>
+</resources>

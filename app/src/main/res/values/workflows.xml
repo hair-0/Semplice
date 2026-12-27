@@ -1,6 +1,0 @@
-<resources>
-    <string name="local_search_hint">Search title, artist or album</string>
-    <string name="local_search_empty">No matching songs</string>
-    <string name="workflow_batch">Batch edit</string>
-    <string name="workflow_lyrics">Lyrics</string>
-</resources>

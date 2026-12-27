@@ -8,12 +8,13 @@
 
 ~~~sh
 ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebugAndroidTest
+python3 tools/test_app_resources.py
 python3 tools/benchmark_library.py
 git diff --check
 ~~~
 
 - 修改曲库时保留历史迁移，提交新的 Room schema，并验证从已发布版本覆盖升级。用可丢弃的测试文件验证写入、权限取消和恢复。
-- UI 同时提供英文和简体中文。请附截图、系统版本、导航模式和缩放比例。大屏、窄屏、深色模式及减少动效也应可操作。
+- UI 同时提供英文和简体中文。请在 [values](app/src/main/res/values) 和 [values-zh-rCN](app/src/main/res/values-zh-rCN) 中编辑同名功能文件，保持资源名和格式参数一致。请附截图、系统版本、导航模式和缩放比例。大屏、窄屏、深色模式及减少动效也应可操作。
 - 插件测试默认使用离线数据。发起真实网络请求、下载或提交给模型之前，先核对发送内容和授权。不同音源的结果应分别报告。
 - 涉及安全问题请查看 [安全反馈说明](SECURITY.md)。提交前删除个人曲库、签名文件、令牌、服务密钥和未脱敏日志。
 

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="eps_icon_subtitle">自定义桌面快捷方式</string>
+    <string name="eps_icon_help">图标导入要求</string>
+    <string name="eps_icon_specs">支持 PNG、JPEG 或静态 WebP，最大 10 MiB。最小 192 × 192 像素，建议 1024 × 1024，支持透明背景。请将主体放在圆形安全区内。桌面可能裁切边缘或添加角标，应用抽屉和安装界面保留留声机。</string>
+    <string name="eps_icon_choose">导入图片</string>
+    <string name="eps_icon_pin">固定到桌面</string>
+    <string name="eps_icon_export">导出 PNG</string>
+    <string name="eps_icon_no">当前桌面不支持固定快捷方式，可导出图片。</string>
+    <string name="eps_icon_fail">图片不可用，请检查格式与大小。</string>
+    <string name="eps_icon_done">已导出图片</string>
+    <string name="eps_icon_preview">裁剪预览，可拖动或双指缩放</string>
+    <string name="eps_widget">Semplice 播放器</string>
+    <string name="eps_widget_layout">组件样式</string>
+    <string name="eps_widget_hint">调整大小以显示控制、封面、快捷入口或歌词。点击设置图标自定义。</string>
+    <string name="eps_widget_auto">自适应</string>
+    <string name="eps_widget_2">2 × 2 · 封面</string>
+    <string name="eps_widget_1">4 × 1 · 控制</string>
+    <string name="eps_widget_4">4 × 2 · 正在播放</string>
+    <string name="eps_widget_3">4 × 3 · 最近与收藏</string>
+    <string name="eps_widget_5">4 × 4 · 黑胶与歌词</string>
+    <string name="eps_widget_color">跟随封面颜色</string>
+    <string name="eps_widget_tint">背景颜色</string>
+    <string name="eps_widget_radius">圆角半径</string>
+    <string name="eps_widget_opacity">不透明度</string>
+    <string name="eps_widget_pick">从曲库播放一首歌</string>
+    <string name="eps_widget_favorites">★  收藏歌单</string>
+    <string name="eps_widget_recent">↻  最近播放</string>
+</resources>
