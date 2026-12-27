@@ -68,7 +68,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
-class SempliceApplication : Application() {
+class SempliceApplication : Application(), androidx.work.Configuration.Provider {
+    override val workManagerConfiguration: androidx.work.Configuration
+        get() = androidx.work.Configuration.Builder().build()
+
     private val lazyGraph = lazy { AppGraph(this) }
     val graph by lazyGraph
 

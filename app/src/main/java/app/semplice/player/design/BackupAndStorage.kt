@@ -19,6 +19,8 @@ import app.semplice.player.MainViewModel
 import app.semplice.player.R
 import app.semplice.player.data.FontPrefetch
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flowOf
 import java.io.File
 
 @Composable internal fun BackupAndStorage(model: MainViewModel, bottom: Dp, backup: Boolean) {
@@ -34,9 +36,18 @@ import java.io.File
         { pending = null }, { pending?.let { model.restoreConfig(Uri.parse(it), pluginPreferences) }; pending = null }, R.string.restore_config)
     var revision by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
-    val scheduler = remember(context) { WorkManager.getInstance(context) }
+    val scheduler by produceState<WorkManager?>(null, context, backup) {
+        value = null
+        if (!backup) try {
+            value = withContext(Dispatchers.IO) { WorkManager.getInstance(context.applicationContext) }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { model.showMessage(R.string.action_failed) }
+    }
     val jobs by remember(scheduler, backup) {
-        if (backup) kotlinx.coroutines.flow.flowOf(emptyList<WorkInfo>()) else scheduler.getWorkInfosForUniqueWorkFlow("offline-fonts-v1")
+        val manager = scheduler
+        if (backup || manager == null) flowOf(emptyList<WorkInfo>())
+        else manager.getWorkInfosForUniqueWorkFlow(FontPrefetch.WORK_NAME)
+            .catch { model.showMessage(R.string.action_failed) }
     }.collectAsStateWithLifecycle(initialValue = emptyList())
     val running = jobs.firstOrNull { !it.state.isFinished }
     val progress = running?.progress ?: jobs.firstOrNull()?.outputData
@@ -104,10 +115,10 @@ import java.io.File
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        PillAction({ FontPrefetch.request(context) }, Modifier.weight(1f), enabled = running == null) {
+                        PillAction({ scheduler?.let(FontPrefetch::request) }, Modifier.weight(1f), enabled = scheduler != null && running == null) {
                             ScriptText(stringResource(R.string.font_prefetch))
                         }
-                        PillAction({ scheduler.cancelUniqueWork("offline-fonts-v1") }, Modifier.weight(1f), enabled = running != null) {
+                        PillAction({ scheduler?.cancelUniqueWork(FontPrefetch.WORK_NAME) }, Modifier.weight(1f), enabled = scheduler != null && running != null) {
                             ScriptText(stringResource(R.string.stop_prefetch))
                         }
                     }

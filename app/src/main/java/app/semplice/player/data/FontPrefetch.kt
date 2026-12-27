@@ -27,12 +27,14 @@ class FontPrefetch(context: Context, params: WorkerParameters) : CoroutineWorker
     companion object {
         private val offlineFamilies = setOf("Lora", "Noto Sans SC", "Noto Serif SC")
 
-        fun request(context: Context) {
+        const val WORK_NAME = "offline-fonts-v1"
+
+        fun request(scheduler: WorkManager) {
             val work = OneTimeWorkRequestBuilder<FontPrefetch>()
                 .setInputData(workDataOf("user_requested" to true))
                 .setConstraints(Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.UNMETERED).setRequiresStorageNotLow(true).build()).build()
-            WorkManager.getInstance(context).enqueueUniqueWork("offline-fonts-v1", ExistingWorkPolicy.REPLACE, work)
+            scheduler.enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.REPLACE, work)
         }
     }
 }
