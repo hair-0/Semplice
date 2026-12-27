@@ -38,7 +38,15 @@ internal class EditBatch(val id: String = UUID.randomUUID().toString(), val step
     fun hash() = MessageDigest.getInstance("SHA-256").digest(Json.encodeToString(this).toByteArray()).toHexString()
 }
 
-@Serializable internal data class UndoPayload(val old: SavedEdit, val preview: String, val file: SavedFileTags?)
+@Serializable internal data class UndoPayload(
+    val old: SavedEdit,
+    val preview: String,
+    val file: SavedFileTags?,
+    val lyricDocument: String? = null,
+) {
+    // Legacy rows have no creation proof. A local draft never owns an unrelated LRC.
+    val ownsSidecar get() = lyricDocument != null || old.lyrics?.sibling != null
+}
 
 internal fun packChange(payload: UndoPayload) = ByteArrayOutputStream().use { buffer ->
     GZIPOutputStream(buffer).bufferedWriter().use { it.write(Json.encodeToString(payload)) }
@@ -74,12 +82,12 @@ internal class ChangeJournal(private val model: MainViewModel) {
 
     suspend fun clear() = lock.withLock { records.clearChanges() }
 
-    private suspend fun snapshot(id: String, title: String, kind: String): SavedEdit {
+    private suspend fun snapshot(id: String, title: String, kind: String, includeSidecar: Boolean = true): SavedEdit {
         val track = model.library.track(id)
         val uri = track?.uri
         return when (kind) {
             "METADATA" -> SavedEdit(uri, track?.tags(), db.library().overrideFor(id), db.organizing().recordingDetailsNow(id))
-            "LYRICS" -> SavedEdit(uri, lyrics = model.lyrics.copyForHistory(id))
+            "LYRICS" -> SavedEdit(uri, lyrics = model.lyrics.copyForHistory(id, includeSidecar))
             "LANGUAGE" -> SavedEdit(uri, languages = model.languages.exportVersionData(id, title))
             "COVER", "ARTIST" -> SavedEdit(uri, picture = model.covers.coverBytes(id)?.encoded(),
                 fallback = model.covers.coverBytes(id, true)?.encoded(), credit = credits.getString(id, null))
@@ -88,24 +96,29 @@ internal class ChangeJournal(private val model: MainViewModel) {
     }
 
     suspend fun <T> record(id: String, title: String, kind: String, source: String, block: suspend () -> T): T = lock.withLock {
-        val old = withContext(Dispatchers.IO) { snapshot(id, title, kind) }
+        val lyricAudit = if (kind == "LYRICS") LyricAudit(id) else null
+        val baseline = withContext(Dispatchers.IO) {
+            if (lyricAudit == null) snapshot(id, title, kind) else SavedEdit(model.library.track(id)?.uri)
+        }
         val task = currentCoroutineContext()[EditBatch]
         val batch = task?.id.orEmpty()
         val audit = TagAudit()
-        val outcome = withContext(audit) { block() }
+        val outcome = withContext(if (lyricAudit == null) audit else audit + lyricAudit) { block() }
         withContext(Dispatchers.IO + NonCancellable) {
             // A journal error must never make the UI retry a write that has already succeeded.
             try {
-                val next = snapshot(id, title, kind)
+                val edit = lyricAudit?.let { requireNotNull(it.edit) }
+                val old = if (edit == null) baseline else baseline.copy(lyrics = edit.before)
+                val next = if (edit == null) snapshot(id, title, kind) else baseline.copy(lyrics = edit.after)
                 val saved = audit.saved.takeIf { outcome == AiApplied.FILE }
                 if (old == next && saved == null) return@withContext
-                val payload = packChange(UndoPayload(old, describe(next), saved))
+                val payload = packChange(UndoPayload(old, describe(next), saved, edit?.document))
                 val assigned = meter.options.value.assignments[kind]
                 val profile = runCatching { if (assigned == null) model.aiTools.profiles.activeInfo()
                     else model.aiTools.profiles.info(assigned) }.getOrNull()
                 val record = AiHistory(batch = batch, at = System.currentTimeMillis(), track = id,
                     title = title.take(300), kind = kind, model = profile?.takeIf { it.configured }?.model.orEmpty(),
-                    source = source.substringBefore('?').take(250), file = saved != null || next.lyrics?.sibling != old.lyrics?.sibling,
+                    source = source.substringBefore('?').take(250), file = saved != null || edit?.document != null,
                     size = payload.size.toLong(), beforeHash = old.hash(), afterHash = next.hash())
                 db.withTransaction {
                     val seq = records.record(record)
@@ -156,8 +169,9 @@ internal class ChangeJournal(private val model: MainViewModel) {
     suspend fun preview(row: AiHistory): Pair<String, Boolean> = withContext(Dispatchers.IO) {
         val data = payload(row.seq)
         if (row.kind == "ASSIST") return@withContext ("+ " + row.title + " · " + data.preview) to samePlaylist(row)
-        val now = snapshot(row.track, row.title, row.kind)
-        val safe = now.hash() == row.afterHash && data.old.hash() == row.beforeHash &&
+        val now = snapshot(row.track, row.title, row.kind, includeSidecar = data.ownsSidecar)
+        val safe = (row.kind != "LYRICS" || !row.file || data.ownsSidecar) &&
+            now.hash() == row.afterHash && data.old.hash() == row.beforeHash &&
             (data.file == null || now.uri?.let { fileDigest(it) } == data.file.writtenHash)
         (describe(data.old) + "  →  " + data.preview) to safe
     }
@@ -169,6 +183,7 @@ internal class ChangeJournal(private val model: MainViewModel) {
             while (true) {
                 val count = input.read(buffer)
                 if (count < 0) break
+                check(count > 0)
                 digest.update(buffer, 0, count)
             }
         }
@@ -194,7 +209,8 @@ internal class ChangeJournal(private val model: MainViewModel) {
                     continue
                 }
                 val old = data.old
-                val live = withContext(Dispatchers.IO) { snapshot(id, row.title, row.kind) }
+                check(row.kind != "LYRICS" || !row.file || data.ownsSidecar)
+                val live = withContext(Dispatchers.IO) { snapshot(id, row.title, row.kind, includeSidecar = data.ownsSidecar) }
                 check(live.hash() == row.afterHash && old.hash() == row.beforeHash)
                 val saved = data.file
                 if (saved != null) {
@@ -223,7 +239,7 @@ internal class ChangeJournal(private val model: MainViewModel) {
                                 else db.organizing().saveRecordingDetails(old.details)
                             }
                         }
-                        "LYRICS" -> model.lyrics.restoreCopy(id, requireNotNull(old.lyrics), requireNotNull(live.lyrics))
+                        "LYRICS" -> model.lyrics.restoreCopy(id, requireNotNull(old.lyrics), requireNotNull(live.lyrics), data.lyricDocument)
                         "LANGUAGE" -> model.languages.restoreVersionData(id, row.title, requireNotNull(old.languages))
                         "COVER", "ARTIST" -> model.covers.editCover(id) {
                             if (old.picture == null) model.covers.clearOverride(id) else model.covers.setOverride(id, old.picture.bytes64())

@@ -215,7 +215,7 @@
     <string name="metadata_saved">Metadata saved.</string>
     <string name="metadata_write_denied">Write access was not granted. Your edits are still here.</string>
     <string name="metadata_write_failed">The file was not changed or the original was restored.</string>
-    <string name="metadata_recovery_needed">Write failed. An original backup was kept. Allow writing again to restore it.</string>
+    <string name="metadata_recovery_needed">A previous write was interrupted. The original is available. Recovery stops if the file contains other changes.</string>
     <string name="metadata_recover">Restore original file</string>
     <string name="metadata_recovered">The original file has been restored.</string>
     <string name="metadata_file_changed">The file changed during editing. Reopen it and try again.</string>
@@ -538,4 +538,10 @@
     <string name="archive_size_limit">Backup size or item limit exceeded. Export and restore smaller groups.</string>
     <string name="archive_invalid">Choose an intact Semplice backup or M3U playlist.</string>
     <string name="archive_track_changed">A track changed or moved. Match it again before restoring.</string>
+    <string name="metadata_keep_current">Keep current file</string>
+    <string name="metadata_keep_current_hint">Use this only if the current file is complete. Semplice saves a fresh copy of the original to your backup folder and verifies it before clearing this recovery record. The current file stays unchanged.</string>
+    <string name="metadata_archive_original">Archive original</string>
+    <string name="metadata_archived">Original backup verified. Current file kept.</string>
+    <string name="metadata_archive_failed">Could not verify the backup. Recovery is still available. Check the backup folder and try again.</string>
+    <string name="plugin_selection_limit">You can select up to 500 tracks. This selection was not added.</string>
 </resources>

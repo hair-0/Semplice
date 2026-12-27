@@ -212,7 +212,7 @@
     <string name="metadata_saved">元数据已保存。</string>
     <string name="metadata_write_denied">未授予文件写入权限，已保留编辑草稿。</string>
     <string name="metadata_write_failed">文件未修改，或原件已恢复。</string>
-    <string name="metadata_recovery_needed">写回失败，原件备份已保留。请重新授权写入以恢复。</string>
+    <string name="metadata_recovery_needed">上次写回未完成，原件已保留。恢复时会核对文件，如有其他修改会停止。</string>
     <string name="metadata_recover">恢复原文件</string>
     <string name="metadata_recovered">已恢复原文件。</string>
     <string name="metadata_file_changed">文件在编辑时已变化。请重新打开后重试。</string>
@@ -535,4 +535,10 @@
     <string name="archive_size_limit">备份超过大小或数量限制。请分项导出，再分别恢复。</string>
     <string name="archive_invalid">文件不完整或格式不兼容，请使用完整的 Semplice 备份或 M3U 歌单。</string>
     <string name="archive_track_changed">歌曲已更改或移动，请重新匹配后再恢复。</string>
+    <string name="metadata_keep_current">保留当前文件</string>
+    <string name="metadata_keep_current_hint">仅在确认当前文件完整时使用。写入前的原件会另存到备份目录，回读校验成功后清除这次恢复记录，当前歌曲文件不会被改动。</string>
+    <string name="metadata_archive_original">另存原件</string>
+    <string name="metadata_archived">已校验原件备份，保留当前文件。</string>
+    <string name="metadata_archive_failed">未能校验原件备份。恢复记录已保留，请检查备份目录后重试。</string>
+    <string name="plugin_selection_limit">最多可选 500 首，超出上限时本次选择不会生效。</string>
 </resources>

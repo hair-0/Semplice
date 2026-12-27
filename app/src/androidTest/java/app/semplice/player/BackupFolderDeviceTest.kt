@@ -10,6 +10,12 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.semplice.player.library.BackupUnavailable
 import app.semplice.player.library.FolderGrants
 import app.semplice.player.library.OriginalBackups
+import app.semplice.player.playback.LyricAudit
+import app.semplice.player.playback.LyricLine
+import app.semplice.player.playback.LyricsChanged
+import app.semplice.player.playback.LyricsStore
+import app.semplice.player.playback.portableLyrics
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
 import kotlinx.coroutines.CompletableDeferred
@@ -84,6 +90,7 @@ class BackupFolderDeviceTest {
                 assertEquals(records.toSet(), children(tree).toSet())
                 assertTrue(grants.authorizeMusic(tree, requireWrite = true) { true })
                 assertTrue(grants.music().any { it.uri == tree && it.isWritePermission })
+                checkCompanionLyrics(tree, backups, nonce)
                 backups.choose(null)
                 assertTrue(grants.music().any { it.uri == tree && it.isWritePermission })
                 backups.choose(tree)
@@ -99,6 +106,82 @@ class BackupFolderDeviceTest {
                 backups.choose(null)
                 grants.removeMusic(tree)
             }
+        }
+    }
+
+    private suspend fun checkCompanionLyrics(tree: Uri, backups: OriginalBackups, nonce: String) {
+        val existing = children(tree).map { it.second }.toSet()
+        val folder = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        val audio = requireNotNull(DocumentsContract.createDocument(resolver, folder, "audio/mpeg", "fixture.mp3"))
+        val id = "qa-sidecar-$nonce"
+        val store = LyricsStore(context, documentFor = { audio }, backup = backups::sidecar)
+        val rows = listOf(LyricLine(300L, "Fixture A"))
+        val other = listOf(LyricLine(500L, "Fixture B"))
+        fun read(uri: Uri) = requireNotNull(resolver.openInputStream(uri)).use { it.readBytes() }
+        fun write(uri: Uri, bytes: ByteArray) = requireNotNull(resolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
+        fun companion() = children(tree).singleOrNull { it.first == "fixture.lrc" }?.second
+        try {
+            // Creating and undoing a new LRC requires proof of its identity.
+            val fresh = LyricAudit(id)
+            assertTrue(withContext(fresh) { store.saveDraft(id, rows, localOnly = false) })
+            val created = requireNotNull(fresh.edit)
+            assertNull(created.before.sibling)
+            assertNotNull(created.document)
+            assertArrayEquals(portableLyrics(rows), read(requireNotNull(companion())))
+            for (unrelated in listOf(null, "other-document")) {
+                assertTrue(runCatching { store.restoreCopy(id, created.before, created.after, unrelated) }
+                    .exceptionOrNull() is LyricsChanged)
+                assertNotNull(companion())
+            }
+            store.restoreCopy(id, created.before, created.after, created.document)
+            assertNull(companion())
+            assertTrue(children(tree).any { (name, uri) ->
+                name.endsWith(".bak") && uri !in existing && read(uri).contentEquals(portableLyrics(rows))
+            })
+
+            // An existing empty file is not a newly created file. Undo must leave it in place.
+            val empty = requireNotNull(DocumentsContract.createDocument(resolver, folder, "application/octet-stream", "fixture.lrc"))
+            val rewrite = LyricAudit(id)
+            assertTrue(withContext(rewrite) { store.saveDraft(id, rows, localOnly = false) })
+            val replaced = requireNotNull(rewrite.edit)
+            assertEquals("", replaced.before.sibling)
+            store.restoreCopy(id, replaced.before, replaced.after, replaced.document)
+            assertEquals(empty, companion())
+            assertEquals(0, read(empty).size)
+
+            // Edits confined to the app and their undo leave external changes alone.
+            write(empty, portableLyrics(rows))
+            val local = LyricAudit(id)
+            assertFalse(withContext(local) { store.saveDraft(id, other) })
+            val localEdit = requireNotNull(local.edit)
+            assertNull(localEdit.before.sibling)
+            assertNull(localEdit.after.sibling)
+            write(empty, portableLyrics(other))
+            store.restoreCopy(id, localEdit.before, localEdit.after)
+            assertArrayEquals(portableLyrics(other), read(empty))
+
+            // Simulate a second editor saving during backup.
+            val racing = LyricsStore(context, documentFor = { audio }, backup = { uri, original ->
+                backups.sidecar(uri, original)
+                write(uri, "External edit".encodeToByteArray())
+            })
+            assertTrue(runCatching { racing.saveDraft(id, rows, localOnly = false) }.exceptionOrNull() is LyricsChanged)
+            assertArrayEquals("External edit".encodeToByteArray(), read(empty))
+            assertNull(store.copyForHistory(id).local)
+
+            // Repeated exports must ask for a new destination.
+            assertTrue(store.exportVersion(id, rows, "en", "Fixture"))
+            val export = children(tree).single { it.first == "fixture.en.lrc" }.second
+            val first = read(export)
+            assertFalse(store.exportVersion(id, other, "en", "Different"))
+            assertFalse(store.exportVersion(id, other, "en", "Different", export))
+            assertArrayEquals(first, read(export))
+        } finally {
+            store.clear(id)
+            children(tree).filter { (name, uri) ->
+                uri !in existing && (name in setOf("fixture.mp3", "fixture.lrc", "fixture.en.lrc") ||
+                    name.endsWith("-fixture.lrc.bak"))
+            }.forEach { (_, uri) -> assertTrue(DocumentsContract.deleteDocument(resolver, uri)) }
         }
     }
 }

@@ -9,6 +9,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.semplice.player.data.BackupOptions
 import app.semplice.player.library.Track
 import app.semplice.player.library.TrackTags
+import app.semplice.player.playback.LyricLine
 import java.io.File
 import java.util.UUID
 import java.util.zip.ZipEntry
@@ -56,6 +57,41 @@ class EpsilonAiDeviceTest {
         } finally {
             records.allChanges().filter { it.track == id }.forEach { records.delete(it.seq) }
             dao.removeOverride(id)
+            dao.deleteTrack(id)
+            withContext(Dispatchers.Main) { store.clear() }
+        }
+    }
+
+    @Test fun undoLocalLyricsNeverIncludesAnUnrelatedSidecar(): Unit = runBlocking(Dispatchers.IO) {
+        val store = ViewModelStore()
+        val model = withContext(Dispatchers.Main) {
+            ViewModelProvider(store, ViewModelProvider.AndroidViewModelFactory(app))[MainViewModel::class.java]
+        }
+        val dao = graph.db.library()
+        val id = "qa-local-lyrics-" + UUID.randomUUID()
+        val song = Track(id, "content://test/$id", title = "Local")
+        val records = graph.db.aiRecords()
+        val journal = model.changeJournal
+        try {
+            dao.upsertTracks(listOf(song))
+            val first = listOf(LyricLine(100L, "First draft"))
+            val second = listOf(LyricLine(110L, "Second draft"))
+            graph.lyrics.saveDraft(id, first)
+            journal.record(id, song.title, "LYRICS", "test") { graph.lyrics.saveDraft(id, second) }
+            val row = records.allChanges().single { it.track == id }
+            assertFalse(row.file)
+            assertTrue(journal.preview(row).second)
+            assertEquals(0, journal.undo(listOf(row)) { null })
+            assertEquals(first, graph.lyrics.load(id, null).lines)
+            journal.record(id, song.title, "LYRICS", "test") { graph.lyrics.saveDraft(id, second) }
+            graph.lyrics.saveDraft(id, first)
+            val stale = records.allChanges().single { it.track == id }
+            assertFalse(journal.preview(stale).second)
+            assertEquals(1, journal.undo(listOf(stale)) { null })
+            assertEquals(first, graph.lyrics.load(id, null).lines)
+        } finally {
+            graph.lyrics.clear(id)
+            records.allChanges().filter { it.track == id }.forEach { records.delete(it.seq) }
             dao.deleteTrack(id)
             withContext(Dispatchers.Main) { store.clear() }
         }

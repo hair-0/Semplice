@@ -179,7 +179,7 @@ internal class FileTags(
                 val candidate = File(path, "edited.$ext")
                 try {
                     journal.write(PendingWrite(ext, "", "", preparing = true, target = target.toString()))
-                    val originalHash = copySource(target, original)
+                    val originalHash = copySource(target, original, size)
                     if (revert != null && originalHash != revert.writtenHash) throw TagWriteException(TagWriteFailure.FILE_CHANGED)
                     original.copyTo(candidate, overwrite = true)
                     updateCandidate(candidate, tags, year, trackNumber, cover, textFields, replaceArtwork, revert)
@@ -192,21 +192,32 @@ internal class FileTags(
                     currentCoroutineContext().ensureActive()
                     withContext(NonCancellable) {
                         holdPlayback()
-                        // Handing off the media session can suspend while another editor saves the file.
-                        if (digest(target) != originalHash) throw TagWriteException(TagWriteFailure.FILE_CHANGED)
-                        // Retain a durable original before any attempt to change the source.
-                        journal.write(PendingWrite(ext, originalHash, candidateHash, target = target.toString(), id = track.id, tags = tags, fields = textFields))
+                        val pending = PendingWrite(ext, originalHash, candidateHash, target = target.toString(),
+                            id = track.id, tags = tags, fields = textFields)
+                        journal.write(pending)
+                        var touched = false
+                        var completed = false
                         try {
-                            replace(target, candidate)
+                            // The session handoff and the journal sync may both outlast a concurrent edit.
+                            replace(target, candidate, originalHash) { touched = true }
+                            completed = true
                             afterWrite()
                             if (digest(target) != candidateHash) throw IOException("Written bytes did not verify")
                         } catch (failure: Exception) {
-                            val restored = runCatching {
-                                replace(target, original)
-                                check(digest(target) == originalHash)
-                            }.isSuccess
-                            if (restored) journal.delete()
-                            throw TagWriteException(if (restored) TagWriteFailure.WRITE_FAILED else TagWriteFailure.RECOVERY, failure)
+                            if (!touched) {
+                                journal.delete()
+                                throw failure
+                            }
+                            // Never roll back over an unrelated save, even after a successful fd write.
+                            try {
+                                recoverOriginal(track, target, pending, allowPartial = !completed)
+                                journal.delete()
+                            } catch (recovery: Exception) {
+                                val problem = if (recovery is TagWriteException && recovery.failure == TagWriteFailure.FILE_CHANGED)
+                                    TagWriteFailure.FILE_CHANGED else TagWriteFailure.RECOVERY
+                                throw TagWriteException(problem, failure).also { it.addSuppressed(recovery) }
+                            }
+                            throw TagWriteException(TagWriteFailure.WRITE_FAILED, failure)
                         }
                         onCommitted?.invoke(track.id, tags, textFields)
                         journal.delete()
@@ -214,7 +225,7 @@ internal class FileTags(
                 } finally {
                     val preparation = runCatching { Json.decodeFromString<PendingWrite>(journal.openRead().bufferedReader().use { it.readText() }).preparing }.getOrDefault(false)
                     if (preparation) journal.delete()
-                    if (!journal.baseFile.isFile) path.deleteRecursively() else candidate.delete()
+                    if (!journal.baseFile.isFile) path.deleteRecursively()
                 }
             }
         }
@@ -223,28 +234,62 @@ internal class FileTags(
         lock.withLock {
             if (!sameFile(track, target)) throw TagWriteException(TagWriteFailure.WRONG_FILE)
             val journal = journal(track)
-            val pending = try {
-                Json.decodeFromString<PendingWrite>(journal.openRead().bufferedReader().use { it.readText() })
-            } catch (failure: Exception) {
-                throw TagWriteException(TagWriteFailure.RECOVERY, failure)
+            val pending = readPending(track)
+            if (!pending.preparing) {
+                probe(target)
+                withContext(NonCancellable) {
+                    holdPlayback()
+                    recoverOriginal(track, target, pending, allowPartial = true)
+                }
             }
-            if (pending.ext !in supported) throw TagWriteException(TagWriteFailure.RECOVERY)
-            if (pending.preparing) { journal.delete(); directory(track).deleteRecursively(); return@withLock }
-            val original = File(directory(track), "original.${pending.ext}")
-            if (!original.isFile || original.inputStream().use { it.sha256() } != pending.originalHash) {
-                throw TagWriteException(TagWriteFailure.RECOVERY)
-            }
-            probe(target)
-            withContext(NonCancellable) {
-                holdPlayback()
-                val live = digest(target)
-                if (live != pending.originalHash && live != pending.candidateHash) throw TagWriteException(TagWriteFailure.FILE_CHANGED)
-                if (live == pending.candidateHash) replace(target, original)
-                if (digest(target) != pending.originalHash) throw TagWriteException(TagWriteFailure.RECOVERY)
-                journal.delete()
-                directory(track).deleteRecursively()
-            }
+            journal.delete()
+            directory(track).deleteRecursively()
         }
+    }
+
+    /** Explicitly keep the current document. A fresh, verified external copy must exist first. */
+    suspend fun archiveRecovery(track: Track) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val pending = readPending(track)
+            if (pending.preparing) throw TagWriteException(TagWriteFailure.RECOVERY)
+            backup(Uri.parse(track.uri), verifiedOriginal(track, pending), pending.originalHash)
+            currentCoroutineContext().ensureActive()
+            journal(track).delete()
+            directory(track).deleteRecursively()
+            Unit
+        }
+    }
+
+    private fun readPending(track: Track): PendingWrite {
+        val state = try {
+            journal(track).openRead().bufferedReader().use { Json.decodeFromString<PendingWrite>(it.readText()) }
+        } catch (failure: Exception) {
+            throw TagWriteException(TagWriteFailure.RECOVERY, failure)
+        }
+        if (state.ext !in supported || state.id != null && state.id != track.id)
+            throw TagWriteException(TagWriteFailure.RECOVERY)
+        return state
+    }
+
+    private fun verifiedOriginal(track: Track, pending: PendingWrite): File {
+        val original = File(directory(track), "original.${pending.ext}")
+        if (!original.isFile || original.inputStream().use { it.sha256() } != pending.originalHash)
+            throw TagWriteException(TagWriteFailure.RECOVERY)
+        return original
+    }
+
+    private fun recoverOriginal(track: Track, target: Uri, pending: PendingWrite, allowPartial: Boolean) {
+        val original = verifiedOriginal(track, pending)
+        val live = digest(target)
+        if (live == pending.originalHash) return
+        if (live != pending.candidateHash) {
+            val edited = File(directory(track), "edited.${pending.ext}")
+            if (!allowPartial || !edited.isFile || edited.inputStream().use { it.sha256() } != pending.candidateHash ||
+                !open(target).use { matchesInterruptedWrite(it, original, edited) })
+                throw TagWriteException(TagWriteFailure.FILE_CHANGED)
+        }
+        replace(target, original, live)
+        if (digest(target) != pending.originalHash) throw TagWriteException(TagWriteFailure.RECOVERY)
     }
 
     private fun probe(uri: Uri) {
@@ -258,19 +303,23 @@ internal class FileTags(
         } ?: throw FileNotFoundException("No writable descriptor")
     }
 
-    private suspend fun copySource(uri: Uri, output: File): String {
+    private suspend fun copySource(uri: Uri, output: File, expectedSize: Long): String {
         val context = currentCoroutineContext()
         return open(uri).use { input ->
             val digest = MessageDigest.getInstance("SHA-256")
             FileOutputStream(output).use { stream ->
                 val buffer = ByteArray(64 * 1024)
+                var total = 0L
                 while (true) {
                     context.ensureActive()
                     val bytes = input.read(buffer)
                     if (bytes < 0) break
+                    if (bytes == 0 || bytes > expectedSize - total) throw TagWriteException(TagWriteFailure.FILE_CHANGED)
+                    total += bytes
                     stream.write(buffer, 0, bytes)
                     digest.update(buffer, 0, bytes)
                 }
+                if (total != expectedSize) throw TagWriteException(TagWriteFailure.FILE_CHANGED)
                 stream.fd.sync()
             }
             digest.digest().toHexString()
@@ -355,11 +404,18 @@ internal class FileTags(
         }
     }
 
-    private fun replace(uri: Uri, file: File) {
+    private fun replace(uri: Uri, file: File, expected: String, starting: () -> Unit = {}) {
         resolver.openFileDescriptor(uri, "rw")?.use { parcel ->
+            // Compare the same open file we will write. Reopening the URI could select a different file.
+            Os.lseek(parcel.fileDescriptor, 0, OsConstants.SEEK_SET)
+            val live = ParcelFileDescriptor.AutoCloseInputStream(parcel.dup()).use { it.sha256() }
+            if (live != expected) throw TagWriteException(TagWriteFailure.FILE_CHANGED)
             Os.lseek(parcel.fileDescriptor, 0, OsConstants.SEEK_SET)
             ParcelFileDescriptor.AutoCloseOutputStream(parcel.dup()).use { out ->
-                file.inputStream().use { it.copyTo(out, 64 * 1024) }
+                file.inputStream().use {
+                    starting()
+                    it.copyTo(out, 64 * 1024)
+                }
                 Os.ftruncate(parcel.fileDescriptor, file.length())
                 out.fd.sync()
             }
@@ -377,14 +433,17 @@ internal class FileTags(
         val tags: TrackTags? = null, val fields: Set<String>? = null)
 
     private fun AtomicFile.write(pending: PendingWrite) {
+        val encoded = Json.encodeToString(pending).toByteArray()
         val stream = startWrite()
         try {
-            stream.write(Json.encodeToString(pending).toByteArray())
+            stream.write(encoded)
+            stream.fd.sync()
             finishWrite(stream)
         } catch (failure: Exception) {
             failWrite(stream)
             throw failure
         }
+        if (!openRead().use { it.readBytes().contentEquals(encoded) }) throw IOException("Journal verification failed")
     }
 
     private fun InputStream.sha256(): String {
@@ -393,6 +452,7 @@ internal class FileTags(
         while (true) {
             val bytes = read(buffer)
             if (bytes < 0) break
+            if (bytes == 0) throw IOException("Empty provider read")
             digest.update(buffer, 0, bytes)
         }
         return digest.digest().toHexString()

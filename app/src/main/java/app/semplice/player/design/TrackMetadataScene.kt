@@ -82,7 +82,8 @@ private fun EditableTags(model: MainViewModel, track: Track) {
     var revision by remember { mutableIntStateOf(0) }
     var awaitingRestore by rememberSaveable { mutableStateOf(false) }
     var writing by remember { mutableStateOf<WriteAttempt?>(null) }
-    var confirmOriginal by remember { mutableStateOf(false) }
+    var confirmOriginal by remember(track.id) { mutableStateOf(false) }
+    var keepCurrent by remember(track.id) { mutableStateOf(false) }
     var localBusy by remember { mutableStateOf(false) }
     var problem by rememberSaveable(track.id) { mutableIntStateOf(0) }
     val info by produceState<FileTagInfo?>(null, track.uri, revision) {
@@ -136,6 +137,33 @@ private fun EditableTags(model: MainViewModel, track: Track) {
         }
     }
 
+    if (keepCurrent) GlassAlert({ keepCurrent = false },
+        title = { Text(stringResource(R.string.metadata_keep_current)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.metadata_keep_current_hint))
+                OriginalBackupFolder()
+            }
+        },
+        confirmButton = { PillAction({
+            keepCurrent = false
+            scope.launch {
+                localBusy = true
+                problem = 0
+                try {
+                    model.fileTags.archiveRecovery(track)
+                    model.showMessage(R.string.metadata_archived)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    problem = R.string.metadata_archive_failed
+                } finally {
+                    revision++
+                    localBusy = false
+                }
+            }
+        }, enabled = !busy) { Text(stringResource(R.string.metadata_archive_original)) } },
+        dismissButton = { SmallAction({ keepCurrent = false }) { Text(stringResource(R.string.cancel)) } })
     if (confirmOriginal) GlassAlert({ confirmOriginal = false },
         title = { Text(stringResource(R.string.original_backup_confirm)) },
         text = {
@@ -195,8 +223,11 @@ private fun EditableTags(model: MainViewModel, track: Track) {
                 if (problem != 0) Text(stringResource(problem), color = MaterialTheme.colors.error)
                 if (info?.recovery == true) {
                     Text(stringResource(R.string.metadata_recovery_needed), style = MaterialTheme.typography.body2)
-                    OutlinedButton(onClick = { writing = WriteAttempt(restore = true) }, enabled = !busy) {
+                    PillAction({ writing = WriteAttempt(restore = true) }, enabled = !busy) {
                         Text(stringResource(R.string.metadata_recover))
+                    }
+                    SmallAction({ keepCurrent = true }, enabled = !busy) {
+                        Text(stringResource(R.string.metadata_keep_current))
                     }
                 } else if (settings.writeFileTags) {
                     PillAction({ confirmOriginal = true },

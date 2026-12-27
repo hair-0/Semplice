@@ -9,6 +9,8 @@ import app.semplice.player.plugins.PublishedTranslation
 import app.semplice.player.plugins.PublishedResult
 import androidx.compose.material.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import kotlinx.serialization.json.Json
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
@@ -54,18 +56,24 @@ private fun SongLanguagePanel(model: app.semplice.player.ExtensionHost, id: Stri
     var translating by remember { mutableStateOf(false) }
     val busy = writing || translating
     var error by remember { mutableIntStateOf(0) }
-    var export by remember { mutableStateOf<SongTextMode?>(null) }
+    var pendingExport by rememberSaveable(id, title) { mutableStateOf<String?>(null) }
     var exportMenu by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     fun update(value: DisplayLanguages) {
         if (global) globalState = value else trackState = value
     }
     val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/plain")) { uri ->
-        val requested = export
+        val requested = pendingExport
+        pendingExport = null
         if (id != null && uri != null && requested != null) scope.launch {
-            try { model.exportSongLanguage(id, title, requested, uri); model.showMessage(R.string.lyric_exported) }
-            catch (cancel: CancellationException) { throw cancel }
+            writing = true
+            try {
+                if (model.exportSongLanguage(id, title, Json.decodeFromString<SongTextMode>(requested), uri)) {
+                    model.showMessage(R.string.lyric_exported)
+                } else error = R.string.player_lyrics_failed
+            } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { error = R.string.player_lyrics_failed }
+            finally { writing = false }
         }
     }
     val settings by model.settings.collectAsStateWithLifecycle()
@@ -178,7 +186,7 @@ private fun SongLanguagePanel(model: app.semplice.player.ExtensionHost, id: Stri
                                 try {
                                     if (model.exportSongLanguage(id, title, requested)) model.showMessage(R.string.lyric_exported)
                                     else {
-                                        export = requested
+                                        pendingExport = Json.encodeToString(requested)
                                         val suffix = value.suffix(sourceLyricsTag(source?.lines.orEmpty()))
                                         picker.launch(title.take(100).replace('/', '_') + ".$suffix.lrc")
                                     }

@@ -260,6 +260,85 @@ class LibraryUpgradeTest {
         }
     }
 
+    @Test fun concurrentSaveAfterWriteSurvivesRollbackAndRecoveryUntilOriginalIsArchived() = runBlocking(Dispatchers.IO) {
+        val storage = SharedAudio(context)
+        val task = DownloadTask("qa-tag", "changed-after-write", "Conflict", "", "",
+            AudioType.MP3.mime, UUID.randomUUID().toString(), updatedAt = 0)
+        val uri = storage.reserve(task, AudioType.MP3)
+        try {
+            storage.open(uri).use { output -> instrumentation.context.assets.open("audio/qa.mp3").use { it.copyTo(output) } }
+            storage.publish(uri)
+            val track = graph.library.indexPublished(uri)
+            val initial = hash(uri)
+            var external = ""
+            val writer = tagWriter(context) {
+                requireNotNull(context.contentResolver.openOutputStream(uri, "wa")).use {
+                    it.write("external-save-after-commit".encodeToByteArray())
+                }
+                external = hash(uri)
+            }
+            val failure = runCatching { writer.write(track, uri, TrackTags("Edited", "", "")) {} }.exceptionOrNull()
+            assertEquals(TagWriteFailure.FILE_CHANGED, (failure as TagWriteException).failure)
+            assertNotEquals(initial, external)
+            assertEquals(external, hash(uri))
+            assertTrue(writer.info(track).recovery)
+            writer.discardPreparations()
+            val restore = runCatching { writer.restore(track, uri) {} }.exceptionOrNull()
+            assertEquals(TagWriteFailure.FILE_CHANGED, (restore as TagWriteException).failure)
+            assertEquals(external, hash(uri))
+            val blocked = FileTags(context, backup = { _, _, _ -> throw IOException("Folder unavailable") })
+            assertTrue(runCatching { blocked.archiveRecovery(track) }.isFailure)
+            assertTrue(writer.info(track).recovery)
+            var archived = false
+            FileTags(context, backup = { _, original, digest ->
+                assertEquals(initial, digest)
+                assertTrue(original.inputStream().use {
+                    app.semplice.player.library.verifyBackup(it, original.length(), digest)
+                })
+                archived = true
+            }).archiveRecovery(track)
+            assertTrue(archived)
+            assertFalse(writer.info(track).recovery)
+            assertEquals(external, hash(uri))
+        } finally {
+            context.contentResolver.delete(uri, null, null)
+            graph.library.refreshNow()
+        }
+    }
+
+    @Test fun interruptedSequentialOverwriteCanRestoreTheCompleteOriginal() = runBlocking(Dispatchers.IO) {
+        val storage = SharedAudio(context)
+        val task = DownloadTask("qa-tag", "partial-write", "Partial", "", "",
+            AudioType.MP3.mime, UUID.randomUUID().toString(), updatedAt = 0)
+        val uri = storage.reserve(task, AudioType.MP3)
+        fun bytes() = requireNotNull(context.contentResolver.openInputStream(uri)).use { it.readBytes() }
+        try {
+            storage.open(uri).use { output -> instrumentation.context.assets.open("audio/qa.mp3").use { it.copyTo(output) } }
+            storage.publish(uri)
+            val track = graph.library.indexPublished(uri)
+            val before = bytes()
+            val writer = tagWriter(context) {
+                val candidate = bytes()
+                val first = (0 until minOf(before.size, candidate.size)).first { before[it] != candidate[it] }
+                val incomplete = candidate.copyInto(before.clone(), endIndex = first + 1)
+                check(!incomplete.contentEquals(candidate))
+                requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { it.write(incomplete) }
+            }
+            val failure = runCatching {
+                writer.write(track, uri, TrackTags("Unfinished edit", "Edited artist", "Edited album")) {}
+            }.exceptionOrNull()
+            assertEquals(TagWriteFailure.FILE_CHANGED, (failure as TagWriteException).failure)
+            assertFalse(before.contentEquals(bytes()))
+            assertTrue(writer.info(track).recovery)
+            tagWriter(context).restore(track, uri) {}
+            assertTrue(before.contentEquals(bytes()))
+            assertFalse(writer.info(track).recovery)
+        } finally {
+            context.contentResolver.delete(uri, null, null)
+            graph.library.refreshNow()
+        }
+    }
+
     private fun hash(uri: Uri): String = context.contentResolver.openInputStream(uri)!!.use {
         MessageDigest.getInstance("SHA-256").digest(it.readBytes()).toHexString()
     }

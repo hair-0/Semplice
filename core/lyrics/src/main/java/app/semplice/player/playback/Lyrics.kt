@@ -3,7 +3,12 @@ package app.semplice.player.playback
 import android.content.Context
 import app.semplice.player.library.OriginalBackups
 import app.semplice.player.library.FolderGrants
+import app.semplice.player.library.documentKey
+import app.semplice.player.library.treeKey
 import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.system.Os
+import android.system.OsConstants
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.util.AtomicFile
@@ -16,6 +21,8 @@ import java.nio.charset.CharacterCodingException
 import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -140,13 +147,20 @@ internal class LyricsChanged : IOException("Lyrics changed since preview")
 
 @Serializable internal data class LyricCopy(val local: String?, val sibling: String?)
 
+/** Capture exactly the bytes changed by this save while the lyric writer lock is held. */
+internal class LyricAudit(val id: String) : kotlin.coroutines.AbstractCoroutineContextElement(Key) {
+    companion object Key : kotlin.coroutines.CoroutineContext.Key<LyricAudit>
+    data class Edit(val before: LyricCopy, val after: LyricCopy, val document: String?)
+    var edit: Edit? = null
+}
+
 internal class LyricsStore(private val app: Context, private val documentFor: suspend (String) -> Uri? = { null },
     private val backup: suspend (Uri, ByteArray) -> Unit = OriginalBackups(app)::sidecar,
     private val audioFor: suspend (String) -> Uri? = { null }) {
-    internal suspend fun copyForHistory(id: String): LyricCopy = withContext(Dispatchers.IO) {
+    internal suspend fun copyForHistory(id: String, includeSidecar: Boolean = true): LyricCopy = withContext(Dispatchers.IO) {
         writes.withLock {
             val cached = file(id).let { if (it.baseFile.isFile) it.openRead().use { input -> bytes64(readBounded(input, MAX_DRAFT)) } else null }
-            val sibling = try {
+            val sibling = if (!includeSidecar) null else try {
                 documentFor(id)?.let(::siblingLyrics)?.let { uri ->
                     resolver.openInputStream(uri)?.use { bytes64(readBounded(it)) }
                 }
@@ -157,7 +171,8 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
     }
 
     // Backup restoration never writes next to a user's audio file.
-    internal suspend fun restoreCopy(id: String, snapshot: LyricCopy, expected: LyricCopy? = null) = withContext(Dispatchers.IO) {
+    internal suspend fun restoreCopy(id: String, snapshot: LyricCopy, expected: LyricCopy? = null,
+        expectedDocument: String? = null) = withContext(Dispatchers.IO) {
         writes.withLock {
             val local = snapshot.local?.let(::from64)
             if (local != null) require(local.size <= MAX_DRAFT && parseBytes(local).isNotEmpty())
@@ -166,11 +181,15 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
                 if (cached != expected.local) throw LyricsChanged()
                 if (snapshot.sibling != expected.sibling) {
                     val doc = documentFor(id) ?: throw LyricsChanged()
-                    val uri = siblingLyrics(doc) ?: throw LyricsChanged()
+                    val uri = lyricVersions(doc, listOf(null), writing = true).singleOrNull()?.uri ?: throw LyricsChanged()
+                    if (expectedDocument != null && documentKey(uri) != expectedDocument) throw LyricsChanged()
                     val before = expected.sibling?.let(::from64) ?: throw LyricsChanged()
                     val after = snapshot.sibling?.let(::from64)
                     if (after != null) replaceSidecar(uri, before, after)
                     else {
+                        // Older history rows could mistake an unreadable sidecar for a missing one.
+                        // Only delete a companion file that this recorded operation actually created.
+                        if (expectedDocument == null) throw LyricsChanged()
                         if (resolver.openInputStream(uri)?.use(::readBounded)?.contentEquals(before) != true) throw LyricsChanged()
                         FolderGrants(app).ensureMusicWrite(uri)
                         backup(uri, before)
@@ -245,12 +264,16 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
 
     private suspend fun store(id: String, original: ByteArray, lines: List<LyricLine>, baseline: LyricBaseline? = null,
         localOnly: Boolean = true): Boolean = writes.withLock {
-        val doc = documentFor(id)
+        val audit = currentCoroutineContext()[LyricAudit]?.takeIf { it.id == id }
+        val doc = if (localOnly && baseline == null) null else documentFor(id)
         if (baseline != null && (load(id, doc).lines != baseline.lines || sidecarStamp(doc) != baseline.sidecar)) throw LyricsChanged()
         val portable = portableLyrics(lines)
         val sibling = if (localOnly || doc == null || portable.size > MAX_LRC) null else try {
-            val destination = siblingLyrics(doc, create = true)
-            destination?.let { uri -> resolver.openInputStream(uri)?.use(::readBounded)?.let { bytes -> uri to bytes } }
+            val target = lyricVersions(doc, listOf(null), writing = true, create = baseline?.sidecar == null).singleOrNull()
+            target?.let { file ->
+                resolver.openInputStream(file.uri)?.use(::readBounded)?.takeUnless { file.created && it.isNotEmpty() }
+                    ?.let { bytes -> file to bytes }
+            }
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { null }
         if (baseline != null && sibling != null) {
@@ -261,19 +284,28 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
 
         // Keep the previous in-app copy available until the final conflict check against the provider.
         val manual = file(id)
-        val before = if (sibling != null && manual.baseFile.exists())
+        val before = if ((sibling != null || audit != null) && manual.baseFile.exists())
             manual.openRead().use { readBounded(it, MAX_DRAFT) } else null
+        currentCoroutineContext().ensureActive()
         write(id, original)
         val mirrored = if (sibling == null) false else {
             val (destination, previous) = sibling
             try {
-                if (!previous.contentEquals(portable)) replaceSidecar(destination, previous, portable)
+                if (!previous.contentEquals(portable)) replaceSidecar(destination.uri, previous, portable)
                 true
             } catch (changed: LyricsChanged) {
                 if (before == null) manual.delete() else write(id, before)
                 throw changed
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { false }
+        }
+        if (audit != null) {
+            val written = sibling?.takeIf { mirrored && !it.second.contentEquals(portable) }
+            audit.edit = LyricAudit.Edit(
+                LyricCopy(before?.let(::bytes64), written?.takeUnless { it.first.created }?.second?.let(::bytes64)),
+                LyricCopy(bytes64(original), written?.let { bytes64(portable) }),
+                written?.let { documentKey(it.first.uri) },
+            )
         }
         changed(id)
         mirrored
@@ -309,8 +341,12 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
         require(bytes.size <= MAX_LRC)
         writes.withLock {
             val doc = if (fallback == null) documentFor(id) else null
-            val out = fallback ?: doc?.let { siblingLyrics(it, true, suffix) } ?: return@withLock false
+            // A repeated export must go through CreateDocument rather than replace an existing edition.
+            val out = fallback ?: doc?.let {
+                lyricVersions(it, listOf(suffix), writing = true, create = true).singleOrNull()?.takeIf { file -> file.created }?.uri
+            } ?: return@withLock false
             val previous = resolver.openInputStream(out)?.use(::readBounded) ?: return@withLock false
+            if (previous.isNotEmpty()) return@withLock false
             replaceSidecar(out, previous, bytes)
             changed(id)
             true
@@ -332,7 +368,7 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
         val live = resolver.openInputStream(uri)?.use(::readBounded) ?: throw IOException("Cannot check companion lyrics")
         if (!live.contentEquals(before) && !live.contentEquals(after)) {
             if (live.size >= after.size || !live.indices.all { live[it] == after[it] }) throw LyricsChanged()
-            writeSibling(uri, before)
+            writeSibling(uri, before, live)
             check(resolver.openInputStream(uri)?.use(::readBounded)?.contentEquals(before) == true)
         }
         marker.delete()
@@ -353,21 +389,41 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
             backup(uri, before)
             if (resolver.openInputStream(uri)?.use(::readBounded)?.contentEquals(before) != true) throw LyricsChanged()
         }
+        currentCoroutineContext().ensureActive()
         val data = kotlinx.serialization.json.Json.encodeToString(SidecarWrite(uri.toString(), bytes64(before), bytes64(after))).encodeToByteArray()
         if (journalDir.usableSpace < data.size + 65536L) throw IOException("Insufficient space for lyrics recovery")
         val out = marker.startWrite()
-        try { out.write(data); marker.finishWrite(out) } catch (e: Exception) { marker.failWrite(out); throw e }
         try {
-            writeSibling(uri, after)
+            out.write(data)
+            out.fd.sync()
+            marker.finishWrite(out)
+        } catch (e: Exception) { marker.failWrite(out); throw e }
+        if (!marker.openRead().use { it.readBytes().contentEquals(data) }) throw IOException("Lyric journal verification failed")
+        try {
+            currentCoroutineContext().ensureActive()
+            writeSibling(uri, after, before)
             check(resolver.openInputStream(uri)?.use(::readBounded)?.contentEquals(after) == true)
             marker.delete()
+        } catch (changed: LyricsChanged) {
+            marker.delete()
+            throw changed
         } catch (e: Exception) { runCatching { recoverSidecar(marker) }; throw e }
     }
 
-    private fun writeSibling(uri: Uri, bytes: ByteArray) {
+    private fun writeSibling(uri: Uri, bytes: ByteArray, expected: ByteArray) {
         FolderGrants(app).ensureMusicWrite(uri)
-        val stream = resolver.openOutputStream(uri, "wt") ?: throw IOException("Read-only document")
-        stream.use { it.write(bytes) }
+        val document = resolver.openFileDescriptor(uri, "rw") ?: throw IOException("Read-only document")
+        document.use { fd ->
+            Os.lseek(fd.fileDescriptor, 0, OsConstants.SEEK_SET)
+            val actual = ParcelFileDescriptor.AutoCloseInputStream(fd.dup()).use(::readBounded)
+            if (!actual.contentEquals(expected)) throw LyricsChanged()
+            Os.lseek(fd.fileDescriptor, 0, OsConstants.SEEK_SET)
+            ParcelFileDescriptor.AutoCloseOutputStream(fd.dup()).use { output ->
+                Os.ftruncate(fd.fileDescriptor, 0L)
+                output.write(bytes)
+                output.fd.sync()
+            }
+        }
     }
 
     private fun write(id: String, bytes: ByteArray) {
@@ -389,13 +445,14 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
     private fun file(id: String) = AtomicFile(File(directory, MessageDigest.getInstance("SHA-256")
         .digest(id.toByteArray()).joinToString("") { "%02x".format(it) } + ".lrc"))
 
-    private fun siblingLyrics(doc: Uri, create: Boolean = false, suffix: String? = null): Uri? =
-        lyricVersions(doc, listOf(suffix), create).firstOrNull()?.second
+    private fun siblingLyrics(doc: Uri): Uri? = lyricVersions(doc, listOf(null)).singleOrNull()?.uri
 
-    /** A folder can contain thousands of tracks. Resolve all language variants in one provider query. */
-    private fun lyricVersions(doc: Uri, suffixes: List<String?>, create: Boolean = false): List<Pair<String?, Uri>> {
+    private data class LyricTarget(val suffix: String?, val uri: Uri, val created: Boolean = false)
+
+    private fun lyricVersions(doc: Uri, suffixes: List<String?>, writing: Boolean = false,
+        create: Boolean = false): List<LyricTarget> {
         if (!DocumentsContract.isTreeUri(doc)) return emptyList()
-        if (create) FolderGrants(app).ensureMusicWrite(doc)
+        if (writing) FolderGrants(app).ensureMusicWrite(doc)
         val id = DocumentsContract.getDocumentId(doc)
         val tree = DocumentsContract.getTreeDocumentId(doc)
         val parent = runCatching { DocumentsContract.findDocumentPath(resolver, doc)?.path?.dropLast(1)?.lastOrNull() }
@@ -416,22 +473,31 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
             val label = cursor.getColumnIndexOrThrow(Document.COLUMN_DISPLAY_NAME)
             while (cursor.moveToNext()) {
                 val sibling = cursor.getString(label).orEmpty()
-                if (create && cursor.getString(key) != id && cursor.getString(2).orEmpty().startsWith("audio/") &&
+                if (writing && cursor.getString(key) != id && cursor.getString(2).orEmpty().startsWith("audio/") &&
                     sibling.substringBeforeLast('.').equals(stem, ignoreCase = true)) return emptyList()
                 if (!sibling.endsWith(".lrc", ignoreCase = true)) continue
                 val index = targets.indexOfFirst { sibling.equals(it, ignoreCase = true) }
-                if (index < 0 || index in found) continue
+                if (index < 0) continue
+                if (index in found) {
+                    if (writing) return emptyList()
+                    continue
+                }
                 val other = cursor.getString(key) ?: continue
+                if (other == id || cursor.getString(2) == Document.MIME_TYPE_DIR) return emptyList()
                 found[index] = DocumentsContract.buildDocumentUriUsingTree(doc, other)
-                if (!create && found.size == targets.size) break
+                if (!writing && found.size == targets.size) break
             }
-        }
+        } ?: return emptyList()
         if (found.isEmpty() && create) {
             val uri = DocumentsContract.createDocument(resolver, DocumentsContract.buildDocumentUriUsingTree(doc, parent),
                 "application/octet-stream", targets.single()) ?: return emptyList()
-            return listOf(suffixes.single() to uri)
+            if (treeKey(uri) != treeKey(doc) || documentKey(uri) == null || documentKey(uri) == documentKey(doc)) return emptyList()
+            val label = resolver.query(uri, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)
+                ?.use { if (it.moveToFirst()) it.getString(0) else null }
+            if (!targets.single().equals(label, ignoreCase = true)) return emptyList()
+            return listOf(LyricTarget(suffixes.single(), uri, created = true))
         }
-        return suffixes.mapIndexedNotNull { index, suffix -> found[index]?.let { suffix to it } }
+        return suffixes.mapIndexedNotNull { index, suffix -> found[index]?.let { LyricTarget(suffix, it) } }
     }
 
     private fun readLyrics(input: InputStream) = parseBytes(readBounded(input))
