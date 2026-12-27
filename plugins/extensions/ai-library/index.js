@@ -344,11 +344,13 @@ async function home(i) {
   const selected=i.data?.task||await semplice.storage.get({key:"mode"})||i.task;
   const task=Object.hasOwn(tasks,selected)?selected:"metadata";
   const track=i.data?.track||i.track;
-  if (track?.id && !track.id.startsWith("plugin:")) {
-    try {return await prepare({...i,data:{track,task}});} catch (_) { /* Removed from the local library. */ }
+  const current=typeof track?.id==="string" && track.id && !track.id.startsWith("plugin:");
+  if (current) {
+    try {return await prepare({...i,data:{track,task}});} catch (_) { /* Offer the picker when this row is unavailable. */ }
   }
   return {title:local(i,"AI 曲库工具","AI library"),toolbar:controls(i,task),rows:[],
-    message:local(i,"选择一首本地歌曲开始整理。","Choose a local track to get started."),
+    message:current?local(i,"暂时无法读取当前歌曲，请检查文件或重新选择。","Cannot read this track. Check the file or choose another track."):
+      local(i,"选择一首本地歌曲开始整理。","Choose a local track to get started."),
     actions:[{...action(local(i,"选择歌曲","Choose a track"),"choose",{task}),kind:"primary"},...(!i.features?controls(i,task):[])]};
 }
 async function choose(i) {
@@ -362,9 +364,13 @@ async function choose(i) {
   return {title:local(i,"选择歌曲","Choose a track"),query:local(i,"搜索本地歌曲","Search local tracks"),queryValue:query,searchData:{task},
     message:rows.length?"":local(i,"没有找到本地歌曲。","No local tracks found."),rows,actions};
 }
+async function modeOrder() {
+  const current=await semplice.storage.get({key:"order"});
+  const valid=Array.isArray(current)?current.filter(t=>typeof t==="string" && Object.hasOwn(tasks,t)):[];
+  return [...new Set([...valid,...Object.keys(tasks)])];
+}
 async function modes(i) {
-  const current=await semplice.storage.get({key:"order"})||Object.keys(tasks);
-  const order=current.filter(t=>Object.hasOwn(tasks,t));
+  const order=await modeOrder();
   return {title:local(i,"切换模式","Choose a mode"),rows:order.map(task=>({
     ...action((task===i.data.task?"✓  ":"")+promptName(i,task),"switchMode",{task,track:i.data.track}),
     actions:[action(local(i,"置顶","Pin first"),"pin",{...i.data,pin:task})]
@@ -375,14 +381,24 @@ async function switchMode(i) {
   return home(i);
 }
 async function pin(i) {
-  const current=await semplice.storage.get({key:"order"})||Object.keys(tasks);
+  if (!Object.hasOwn(tasks,i.data.pin)) throw Error("INVALID");
+  const current=await modeOrder();
   await semplice.storage.set({key:"order",value:[i.data.pin,...current.filter(k=>k!==i.data.pin)]});
   return modes(i);
 }
 async function prepare(i) {
-  const task=i.data.task;
+  const task=Object.hasOwn(tasks,i.data.task)?i.data.task:"metadata";
   const preview=task==="metadata"||task==="cover"?"artwork":"lyrics";
-  const track=await semplice.library.get({id:i.data.track.id,preview});
+  const needsLyrics=preview==="lyrics" && i.features?.editPreviews===true && i.features.lyricRows===false;
+  const track=await semplice.library.get({id:i.data.track.id,...(needsLyrics?{}:{preview})});
+  const selection={id:track.id,title:track.title,subtitle:[track.artist,track.album].filter(Boolean).join(" · "),
+    action:action(local(i,"选择歌曲","Choose a track"),"choose",{task})};
+  if (needsLyrics) return {
+    title:local(i,"AI 曲库工具","AI library"),toolbar:controls(i,task,track),track:selection,rows:[],actions:[],
+    lyricAccessTask:task,
+    message:local(i,"此模式需要歌词权限。可以在下方授权，也可以切换到歌曲元数据或专辑封面。",
+      "This mode needs lyrics access. Review access below or switch to Metadata or Cover.")
+  };
   const requiresAudio=task==="transcribe" || task==="align";
   const catalog=["metadata","cover","search"].includes(task);
   const fields=catalog?[field("title",local(i,"歌名","Title"),i.data.lookup?.title??track.title),field("artist",local(i,"艺人","Artist"),i.data.lookup?.artist??track.artist)]:
@@ -391,8 +407,7 @@ async function prepare(i) {
     requiresAudio ? local(i,"会把本曲音频发送至你配置的听写服务，可能产生费用。","Sends audio to your transcription service. Charges may apply."):
       local(i,"会向你配置的模型发送歌词文本，可能产生费用。","Sends lyric text to your model. Charges may apply.");
   return {title:local(i,"AI 曲库工具","AI library"),toolbar:controls(i,task,track),fields,hint,rows:[],
-    track:{id:track.id,title:track.title,subtitle:[track.artist,track.album].filter(Boolean).join(" · "),
-      action:action(local(i,"选择歌曲","Choose a track"),"choose",{task})},
+    track:selection,
     actions:[{...action(catalog?local(i,"查找版本","Find editions"):local(i,"同意并继续","Accept & continue"),
       catalog?"catalog":"run",{track,task}),kind:"primary"},...(!i.features?[action(local(i,"选择歌曲","Choose a track"),"choose",{task}),...controls(i,task,track)]:[])]};
 }

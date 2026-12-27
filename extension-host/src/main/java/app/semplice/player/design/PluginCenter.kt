@@ -296,5 +296,5 @@ internal fun ExtensionPage(id:String,model:MainViewModel,now:NowPlaying,bottom:D
         EmptyScene(Glyph.Puzzle, labels()("插件未启用或缺少依赖","Disabled or missing dependencies")) {
             PillAction(manage) { ScriptText(stringResource(R.string.plugin_management)) }
         }
-    } else key(p.digest,p.permissions) { PluginPage(p,model,bottom,back,downloads,now.song?.id,onFolders=onFolders) }
+    } else key(p.digest) { PluginPage(p,model,bottom,back,downloads,now.song?.id,onFolders=onFolders) }
 }

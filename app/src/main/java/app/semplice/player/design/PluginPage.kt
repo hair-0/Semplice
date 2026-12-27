@@ -33,6 +33,9 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.*
 
+// Retain only a selection while reviewing lyrics access. Never carry drafts or edit handles across a grant.
+private data class LyricSelection(val id: String, val task: String)
+
 private data class PluginHistory(val page: JsonObject, val query: String, val fields: Map<String,String>,
                                  val position: Int, val offset: Int)
 private data class Approval(val title:String,val body:String,val picture:ByteArray?,val backup:Boolean,val answer:CompletableDeferred<Boolean>)
@@ -52,7 +55,10 @@ internal fun PluginPage(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,bac
         }
         return
     }
+    var pendingLyrics by remember(plugin.digest) { mutableStateOf<LyricSelection?>(null) }
     key(plugin.digest,plugin.permissions) {
+        val resume = remember { pendingLyrics?.takeIf { "lyrics" in plugin.permissions && "library" in plugin.permissions } }
+        LaunchedEffect(Unit) { pendingLyrics = null }
         val required = when {
             initialMethod == "home" -> plugin.manifest.homePermissions()
             initialId != null || initialMethod in setOf("lookupForm","localEntry") -> setOf("library")
@@ -70,7 +76,10 @@ internal fun PluginPage(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,bac
                     }
                 }
             }
-        } else PluginContent(plugin,model,bottom,back,downloads,initialId,initialMethod,initialQuery,task,initialSelection,initialData,onFolders)
+        } else PluginContent(plugin, model, bottom, back, downloads,
+            resume?.id ?: initialId, if (resume == null) initialMethod else "prepare", initialQuery,
+            resume?.task ?: task, initialSelection, if (resume == null) initialData else buildJsonObject {},
+            onFolders, onLyricsAccess = { pendingLyrics = it })
     }
 }
 
@@ -78,7 +87,7 @@ internal fun PluginPage(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,bac
 private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,back:()->Unit,
     downloads:(()->Unit)?=null,initialId:String?=null,initialMethod:String="home",initialQuery:String="",
     task:String="",initialSelection:Set<String> = emptySet(),initialData:JsonObject=buildJsonObject {},
-    onFolders:(()->Unit)?=null) {
+    onFolders:(()->Unit)?=null, onLyricsAccess: (LyricSelection?) -> Unit) {
     val t=labels()
     val m=plugin.manifest
     val host=model.scripts
@@ -113,10 +122,18 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
         if (next != null) selected = next
         else model.showMessage(R.string.plugin_selection_limit)
     }
+    fun lyricSelection(result: JsonObject): LyricSelection? {
+        if (!plugin.signed || m.id != "ai-library" || "library" !in plugin.permissions ||
+            "lyrics" in plugin.permissions) return null
+        val mode = result.str("lyricAccessTask")
+        if (mode !in setOf("search", "format", "transcribe", "align", "language")) return null
+        val id = (result["track"] as? JsonObject)?.str("id")?.takeIf { it.isNotBlank() } ?: return null
+        return LyricSelection(id, mode)
+    }
     fun display(result:JsonObject, previous: PluginHistory? = null, reset: Boolean = true) {
         if (healthPage && !sameCategory(result)) selected = emptySet()
         page=result
-        missingGrant = null
+        missingGrant = if (lyricSelection(result) == null) null else "lyrics"
         if (previous == null && "queryValue" in result) query = result.str("queryValue").take(4096)
         fields.clear()
         result.array("fields").filterIsInstance<JsonObject>().take(30).forEach { fields[it.str("key")]=it.str("value").take(20000) }
@@ -261,7 +278,8 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
             }
         }
     }
-    if (grantDialog) PluginAccessDialog(model, { grantDialog = false }, plugin)
+    if (grantDialog) PluginAccessDialog(model, { onLyricsAccess(null); grantDialog = false }, plugin,
+        onSaved = { grantDialog = false })
     if(config) ModelSettings(model) {config=false}
     zoom?.let { image ->
         GlassAlert({zoom=null}, {PillAction({zoom=null}){ScriptText(t("完成","Done"))}}, text={
@@ -347,7 +365,10 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
             }
         }
         if (missingGrant?.let { it in m.permissions } == true) item {
-            PillAction({ grantDialog = true }, Modifier.testTag("plugin-review-access")) {
+            PillAction({
+                onLyricsAccess(lyricSelection(page))
+                grantDialog = true
+            }, Modifier.testTag("plugin-review-access")) {
                 ScriptText(t("权限与签名", "Access and signature"))
             }
         }

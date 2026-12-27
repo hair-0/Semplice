@@ -742,3 +742,43 @@ test("Library health offers folder management only where the user can act on fil
     assert.equal(page.showFolders,!["same","similar","lyrics"].includes(category));
   }
 });
+test("A remembered lyrics mode keeps the selected song without requesting lyrics before access",async()=>{
+  const reads=[];
+  const {plugin,values}=load(ai,{library:{get:async params=>{
+    reads.push(params);
+    return track;
+  }}});
+  values.set("mode","language");
+  const features={editPreviews:true,lyricRows:false};
+  const blocked=await plugin.home({track,features});
+  assert.equal(blocked.track.id,track.id);
+  assert.equal(blocked.lyricAccessTask,"language");
+  assert.match(blocked.message,/歌词权限/);
+  assert.equal(blocked.actions.length,0);
+  assert.equal(reads[0].preview,undefined);
+  const other=await plugin.switchMode({features,data:{task:"metadata",track}});
+  assert.equal(other.actions[0].method,"catalog");
+  assert.equal(reads.at(-1).preview,"artwork");
+  const granted=await plugin.prepare({features:{...features,lyricRows:true},data:{task:"language",track}});
+  assert.equal(granted.track.id,track.id);
+  assert.equal(granted.actions[0].method,"run");
+  assert.equal(reads.at(-1).preview,"lyrics");
+});
+
+test("Outdated library mode lists remain complete, ordered and selectable",async()=>{
+  const {plugin,values}=load(ai);
+  const context={data:{task:"metadata",track}};
+  const original=await plugin.modes(context);
+  for (const order of [{},["language","language","old",null],[]]) {
+    values.set("order",order);
+    const items=(await plugin.modes(context)).rows.map(r=>r.data.task);
+    assert.equal(new Set(items).size,original.rows.length);
+    assert.equal(items.length,original.rows.length);
+    if(order.length) assert.equal(items[0],"language");
+  }
+  const dead=load(ai,{library:{get:async()=>{throw Error("private file path");}}});
+  const page=await dead.plugin.home({track});
+  assert.match(page.message,/暂时无法读取/);
+  assert.equal(page.actions[0].method,"choose");
+  assert.doesNotMatch(JSON.stringify(page),/private file path/);
+});
