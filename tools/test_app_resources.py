@@ -5,6 +5,11 @@ import re
 import unittest
 import xml.etree.ElementTree as ET
 
+if __package__:
+    from .check_apk_resources import check_launcher
+else:
+    from check_apk_resources import check_launcher
+
 MAIN = Path(__file__).resolve().parents[1] / "app/src/main"
 RES = MAIN / "res"
 ANDROID = "{http://schemas.android.com/apk/res/android}"
@@ -43,6 +48,32 @@ class AppResourcesTest(unittest.TestCase):
         for key in default:
             with self.subTest(key=key):
                 self.assertEqual(default[key], chinese[key])
+
+    def test_compiled_launcher_needs_a_fallback_and_real_layer_files(self):
+        table = """
+    resource 0x7f07005a drawable/gram_light_background
+      (mdpi) (file) res/41.webp
+    resource 0x7f07005b drawable/gram_light_foreground
+      (mdpi) (file) res/JQ.webp
+    resource 0x7f07005c drawable/gram_light_monochrome
+      () (file) res/QB.xml type=XML
+    resource 0x7f0d0000 mipmap/gram_light
+      (anydpi) (file) res/xu.xml type=XML
+      (anydpi-v33) (file) res/R-.xml type=XML
+    resource 0x7f0d0001 mipmap/unrelated
+      (anydpi) (file) res/other.xml type=XML
+"""
+        files = {"res/" + name for name in ("41.webp", "JQ.webp", "QB.xml", "xu.xml", "R-.xml", "other.xml")}
+        check_launcher(table, files)
+        for qualifier in ("anydpi", "anydpi-v33"):
+            broken = "\n".join(line for line in table.splitlines()
+                               if f"({qualifier})" not in line or "other.xml" in line)
+            with self.assertRaisesRegex(ValueError, "launcher icon"):
+                check_launcher(broken, files)
+        with self.assertRaisesRegex(ValueError, "launcher asset"):
+            check_launcher(table, files - {"res/41.webp"})
+        with self.assertRaisesRegex(ValueError, "launcher layer"):
+            check_launcher(table.replace("gram_light_foreground", "other"), files)
 
     def test_local_data_is_excluded_from_automatic_transfers(self):
         app = ET.parse(MAIN / "AndroidManifest.xml").find("application")

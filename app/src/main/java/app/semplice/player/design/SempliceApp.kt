@@ -99,10 +99,16 @@ internal fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
         val context = LocalContext.current
         val edge = with(LocalDensity.current) { 160.dp.roundToPx() }
         val icon = remember(context, edge, LocalConfiguration.current) {
-            androidx.appcompat.content.res.AppCompatResources.getDrawable(context, R.mipmap.gram_light)?.toBitmap(edge, edge)?.asImageBitmap()
+            try {
+                androidx.appcompat.content.res.AppCompatResources.getDrawable(context, R.mipmap.gram_light)
+                    ?.toBitmap(edge, edge)?.asImageBitmap()
+            } catch (_: android.content.res.Resources.NotFoundException) {
+                null
+            }
         }
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             if (icon != null) Image(icon, null, Modifier.size(160.dp))
+            else androidx.compose.material.Text(stringResource(R.string.app_name))
         }
         return
     }

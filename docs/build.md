@@ -17,9 +17,10 @@ for plugin in app/src/main/assets/plugins/*.zip; do
   python3 sdk/pack.py "$plugin" --require-signature
 done
 python3 tools/check_bundled_plugins.py app/build/outputs/apk/debug/app-debug.apk
+python3 tools/check_apk_resources.py --aapt2 "$ANDROID_HOME/build-tools/36.0.0/aapt2" app/build/outputs/apk/debug/app-debug.apk
 ```
 
-调试包位于 `app/build/outputs/apk/debug/`。SDK 测试使用 Node.js 22 或更新版本、Python 3 和 OpenSSL。示例和模板只用于开发，不会被打进应用。
+调试包位于 `app/build/outputs/apk/debug/`。调整资源目录后，如果 APK 缺少默认图标，请先运行 `./gradlew :app:clean` 再重建。CI 与正式签名、归档复核流程会读取实际资源表，检查 Android 10 的兼容图标、Android 13 的主题图标及所引用的图层。SDK 测试使用 Node.js 22 或更新版本、Python 3 和 OpenSSL。示例和模板只用于开发，不会被打进应用。
 
 ## 默认插件
 
@@ -27,7 +28,7 @@ python3 tools/check_bundled_plugins.py app/build/outputs/apk/debug/app-debug.apk
 
 发布插件时，先递增该插件的清单版本。用仓库外的发行密钥打包，保留其他插件原包。更新 `PackageStore.kt` 的 `BUNDLED_RELEASES`，将已发版本的摘要保留在 `previous` 中。同步检查首页授权提示，更新校验文件和 `tools/check_bundled_plugins.py` 中的 `INDEX_SHA256`。[插件开发说明](../plugins/docs/development.md)列出具体流程。私有插件通过各自的授权渠道单独分发。
 
-使用 `tools/benchmark_library.py` 在本机 SQLite 加载最新的 Room 架构，检查一万和五万首合成曲目的首尾页顺序、全量 ID 顺序及索引命中。耗时用于本地对比，CI 只检查正确性与是否触发临时排序。
+使用 `tools/benchmark_library.py` 在本机 SQLite 加载最新的 Room 架构，检查一万和五万首合成曲目的首尾页顺序、全量 ID 顺序及索引命中。另用三万和十五万条收听记录核对排行的首尾页、历史名称和索引查询。耗时用于本地对比，CI 检查结果及查询计划。
 
 在专用模拟器上安装调试包及测试包后，执行以下命令检查脚本隔离、超时、取消、图片解码和本地文件导入。
 
@@ -36,6 +37,12 @@ adb install -r -t app/build/outputs/apk/debug/app-debug.apk
 adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb shell am instrument -w -e class app.semplice.player.script.EngineDeviceTest,app.semplice.player.script.PackageDeviceTest,app.semplice.player.script.StatisticsDeviceTest,app.semplice.player.UpdatePipelineTest,app.semplice.player.UpdateOverlayTest,app.semplice.player.PluginChartTest,app.semplice.player.BubbleTabsDeviceTest app.semplice.player.test/androidx.test.runner.AndroidJUnitRunner
 adb shell am instrument -w -e class app.semplice.player.LibraryUpgradeTest,app.semplice.player.LibrarySectionsTest,app.semplice.player.ArchiveTransferDeviceTest,app.semplice.player.CollectionDeviceTest app.semplice.player.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+冷启动检查要在独立的测试进程中执行。`coldWork` 用于核实打开界面前尚未初始化 WorkManager。测试会提交一个缺少用户下载标记的旧字体任务，确认它在离线状态下直接结束。
+
+```sh
+adb shell am instrument -w -e coldWork true -e class app.semplice.player.DeferredWorkDeviceTest app.semplice.player.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
 以下两项测试按顺序在全新、无个人数据的专用模拟器上运行。第一项检查默认入口、未授权状态和取消操作。第二项会实际授权并打开五个插件，随后撤销权限，保留已审核状态。
@@ -47,10 +54,10 @@ adb shell am instrument -w -e showcase true -e pluginsOnly true -e class app.sem
 
 在同样的空白模拟器上，可为第二条命令增加 `-e chartDemo true`，用临时曲目信息和封面检查选歌、搜索与返回操作，并用模拟收听和调用记录检查趋势、占比和活动日历。测试收尾时会清理生成的记录和封面。可用 `-e showcaseLanguage zh-CN` 或 `-e showcaseLanguage en` 指定演示语言。
 
-单独使用另一台全新、无个人数据的模拟器检查曲库健康流程。测试会在空曲库中写入两份测试音频，授权曲库健康检查，核对重复分组、只读对照和跨分类选择。退出时撤销插件权限，清理报告和测试音频。
+以下两项使用另一台全新、无个人数据的模拟器。健康检查先从空曲库打开音乐文件夹管理，再写入两份测试音频，核对重复分组、只读对照和跨分类选择。AI 曲库工具先仅授予曲库和插件存储权限，选歌后再授权歌词，检查授权前后的歌曲和模式是否一致。测试停在发送前的确认页，不调用模型。退出时撤销插件权限，清理报告和测试音频。
 
 ```sh
-adb shell am instrument -w -e healthDemo true -e class app.semplice.player.HealthFlowDeviceTest app.semplice.player.test/androidx.test.runner.AndroidJUnitRunner
+adb shell am instrument -w -e healthDemo true -e grantDemo true -e class app.semplice.player.HealthFlowDeviceTest,app.semplice.player.PluginAccessDeviceTest app.semplice.player.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
 ### 用系统选择器验证备份目录

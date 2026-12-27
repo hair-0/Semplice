@@ -67,5 +67,9 @@ jobs:
           test ! -d SempliceExtension
           test ! -d SempliceExtension-Public
           ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
-      - name: Verify the APK contains only the approved plugins
-        run: python3 tools/check_bundled_plugins.py app/build/outputs/apk/debug/app-debug.apk
+      - name: Verify compiled launcher resources and approved plugins
+        run: |
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK directory missing}}"
+          python3 tools/check_apk_resources.py --aapt2 "$sdk/build-tools/36.0.0/aapt2" "$apk"
+          python3 tools/check_bundled_plugins.py "$apk"

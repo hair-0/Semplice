@@ -14,6 +14,11 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DeferredWorkDeviceTest {
+    @Test fun launcherAndLoadingScreenIconResolvesOnThisAndroidVersion() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        assertNotNull(context.getDrawable(R.mipmap.gram_light))
+    }
+
     /** Run this class alone with -e coldWork true to check startup before any activity asks for work. */
     @Test fun backgroundJobsStartOnDemandAndOldFontJobsStayOffline() = runBlocking(Dispatchers.IO) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

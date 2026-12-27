@@ -12,8 +12,10 @@ from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 
 if __package__:
+    from .check_apk_resources import check_apk_resources
     from .check_bundled_plugins import check_bundled_plugins
 else:
+    from check_apk_resources import check_apk_resources
     from check_bundled_plugins import check_bundled_plugins
 
 
@@ -98,6 +100,7 @@ def check_apks(build_tools, inputs, version, version_code, mapping, tagged_plugi
         elif contents != {name: digest for name, digest in universal.items()
                           if not name.startswith("lib/") or name.startswith(f"lib/{abi}/")}:
             raise ValueError(f"{abi} APK payload differs from the universal APK")
+        check_apk_resources(aapt2, source)
         badging = run(aapt2, "dump", "badging", source)
         if not badging.startswith(package) or "\napplication-debuggable" in badging:
             raise ValueError(f"Invalid release manifest in {source.name}")

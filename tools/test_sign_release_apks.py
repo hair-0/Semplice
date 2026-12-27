@@ -149,9 +149,11 @@ class ReleaseTests(unittest.TestCase):
                     for name in names:
                         z.writestr(name, "different" if abi == "x86" and name == mismatch else "original")
             package = "package: name='app.semplice.player' versionCode='45' versionName='2.3.4'"
-            with patch.object(release, "run", return_value=package):
+            with patch.object(release, "run", return_value=package), patch.object(release, "check_apk_resources") as resources:
                 if mismatch is None:
                     release.check_apks(Path("tools"), inputs, version, code, None, {})
+                    self.assertEqual(resources.call_count, 5)
+                    self.assertSetEqual({call.args[1] for call in resources.call_args_list}, set(inputs.values()))
                 else:
                     with self.assertRaisesRegex(ValueError, "x86 APK payload"):
                         release.check_apks(Path("tools"), inputs, version, code, None, {})
