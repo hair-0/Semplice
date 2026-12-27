@@ -229,6 +229,8 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
                 }
             }
             is AiChange.Metadata -> {
+                val dao = graph.db.organizing()
+                val previous = dao.recordingDetailsNow(current.id)
                 var written = false
                 if (writeBack && graph.settings.settings.first().writeFileTags && fileTags.info(current).canWriteFormat) {
                     val attempt = writeMetadata(current.id, change.tags, null, true, false, change.releaseYear, change.trackNumber, textFields = textFields, expectedUri = current.uri)
@@ -247,12 +249,13 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
                     }
                 }
                 if (!aiEnabled.value && !written) throw AiFailure(AiIssue.DISABLED)
-                if (!written && change.tags != TrackTags(current.title, current.artist, current.album)) library.saveMetadata(current.id, change.tags)
-                val dao = graph.db.organizing()
-                val previous = dao.recordingDetailsNow(current.id)
-                dao.saveRecordingDetails(app.semplice.player.data.RecordingDetails(
-                    current.id, change.releaseYear ?: previous?.releaseYear,
-                    change.trackNumber ?: previous?.trackNumber, candidate.source))
+                val details = app.semplice.player.data.RecordingDetails(current.id, change.releaseYear ?: previous?.releaseYear,
+                    change.trackNumber ?: previous?.trackNumber, candidate.source)
+                if (written) dao.saveRecordingDetails(details)
+                else {
+                    validate()
+                    if (!library.saveReviewedMetadata(current, previous, change.tags, details)) throw AiFailure(AiIssue.CHANGED)
+                }
                 if (written) AiApplied.FILE else if (writeBack) AiApplied.LOCAL_ONLY else AiApplied.LOCAL
             }
             }

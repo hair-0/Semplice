@@ -32,7 +32,7 @@ class EpsilonAiDeviceTest {
         }
         val dao = graph.db.library()
         val id = "qa-metadata-" + UUID.randomUUID()
-        val song = Track(id, "content://test/$id", title = "Before")
+        val song = Track(id, "content://test/$id", title = "Before", artist = "A".repeat(320), album = "  Untrimmed  ")
         val records = graph.db.aiRecords()
         val journal = model.changeJournal
         try {
@@ -46,6 +46,8 @@ class EpsilonAiDeviceTest {
             assertTrue(records.data(first.seq).isNotEmpty())
             assertEquals(0, journal.undo(listOf(first)) { null })
             assertEquals(song.title, dao.track(id)?.title)
+            assertEquals(song.artist, dao.track(id)?.artist)
+            assertEquals(song.album, dao.track(id)?.album)
             assertTrue(records.data(first.seq).isEmpty())
             assertNull(dao.overrideFor(id))
             edit()

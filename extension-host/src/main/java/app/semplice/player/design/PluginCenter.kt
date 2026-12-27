@@ -13,7 +13,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -28,34 +27,6 @@ import app.semplice.player.playback.NowPlaying
 import app.semplice.player.script.*
 import app.semplice.player.sempliceGraph
 import kotlinx.coroutines.*
-
-internal class Labels(val zh: Boolean) {
-    operator fun invoke(cn: String, en: String) = if (zh) cn else en
-    fun title(m: PluginManifest) = invoke(m.name, m.nameEn ?: m.name)
-    fun detail(m: PluginManifest) = invoke(m.description, m.descriptionEn ?: m.description)
-    fun grant(key:String) = when(key) {
-        "network" -> invoke("访问声明的网站","Contact listed websites")
-        "player" -> invoke("查看和控制播放","Read and control playback")
-        "lyrics" -> invoke("读取歌词和建议修改","Read and propose lyrics")
-        "library" -> invoke("查看曲库并建议修改","Read library and propose edits")
-        "events" -> invoke("查看已启用插件、调用任务","List enabled plugins and invoke tasks")
-        "storage" -> invoke("保存插件数据","Store private plugin data")
-        "downloads" -> invoke("添加下载任务","Queue downloads")
-        "ai" -> invoke("请求使用模型，可能产生费用","Request model calls, which may incur fees")
-        "statistics" -> invoke("读取统计和修改记录","Read statistics and change history")
-        else -> key
-    }
-    fun error(e: Exception) = when(e.message) {
-        "version" -> invoke("请选择更新的版本","Choose a newer version")
-        "signature" -> invoke("签名无效或标识被保留","Invalid signature or reserved ID")
-        "api" -> invoke("插件接口版本不兼容","Incompatible API")
-        "domain" -> invoke("插件请求了未声明的域名或不安全的跳转","Unapproved domain or redirect")
-        "address" -> invoke("DNS 返回不可用的地址，请检查代理或 VPN 分流","Check your DNS and VPN rules")
-        "redirect" -> invoke("来源跳转异常，请尝试其他来源","Unexpected redirect. Try another source.")
-        else -> invoke("操作失败，请检查插件、权限和连接","Check the plugin, permissions and connection")
-    }
-}
-@Composable internal fun labels() = Labels(LocalConfiguration.current.locales[0].language == "zh")
 
 // These are the grants used to render home() in the bundled release. A newer
 // package can change its requirements independently of the player.

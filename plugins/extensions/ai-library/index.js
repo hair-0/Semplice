@@ -307,8 +307,9 @@ async function process(i) {
     if (!text?.trim()) throw Error("NO_TRANSCRIPT");
     return {text};
   }
-  const original=typeof i.text==="string"?i.text:await semplice.lyrics.get({id:track.id});
-  const rows=splitLines(original||"");
+  const sourceRows=task==="language" && i.features?.lyricRows && typeof i.text!=="string";
+  const original=typeof i.text==="string"?i.text:await semplice.lyrics.get({id:track.id,...(sourceRows?{format:"sourceRows"}:{})});
+  const rows=sourceRows && Array.isArray(original)?original.map(text=>({text,stamp:""})):splitLines(original||"");
   if (!rows.length || rows.length>5000) throw Error("NO_LYRICS");
   const lines=rows.map(r=>r.text);
   if(task==="align") {
@@ -328,7 +329,7 @@ async function process(i) {
   const translation=answer.map((s,n)=>rows[n].stamp+s).join("\n");
   if (task==="format") return {text:translation};
   const text=rows.map((r,n)=>r.stamp+r.text+"\n"+r.stamp+answer[n]).join("\n");
-  return {text,translation,translatedTitle,target};
+  return {text,translation,translatedTitle,target,...(sourceRows && Array.isArray(original)?{translations:answer}:{})};
 }
 
 function controls(i,task,track) {
@@ -380,7 +381,8 @@ async function pin(i) {
 }
 async function prepare(i) {
   const task=i.data.task;
-  const track=await semplice.library.get({id:i.data.track.id});
+  const preview=task==="metadata"||task==="cover"?"artwork":"lyrics";
+  const track=await semplice.library.get({id:i.data.track.id,preview});
   const requiresAudio=task==="transcribe" || task==="align";
   const catalog=["metadata","cover","search"].includes(task);
   const fields=catalog?[field("title",local(i,"歌名","Title"),i.data.lookup?.title??track.title),field("artist",local(i,"艺人","Artist"),i.data.lookup?.artist??track.artist)]:
@@ -418,12 +420,15 @@ async function catalog(i) {
     rows:items.map(r=>choice(i,track,task,r))};
 }
 
+// Older hosts do not return a preview handle.
+const targetFor=(track,mode)=>({id:track.id,mode,...(track.previewId?{previewId:track.previewId}:{})});
+
 // Make the origin of every selected value explicit. No field is initially selected.
 function merge(i) {
   const {track,items,picks={}}=i.data;
   const fields={title:["歌名","Title"],artist:["艺人","Artist"],album:["专辑","Album"],
     year:["年份","Year"],trackNumber:["曲序","Track"],artwork:["封面","Artwork"]};
-  const rows=[],params={id:track.id};
+  const rows=[],params={};
   for (const [field,label] of Object.entries(fields)) {
     const seen=new Set(), indexes=[];
     for (let index=0;index<items.length;index++) {
@@ -442,8 +447,8 @@ function merge(i) {
       subtitle:chosen?[value,from.source,confidence(i,track,from).detail].filter(Boolean).join(" · "):local(i,"保留原值","Keep original")});
   }
   return {title:local(i,"组合字段","Combine fields"),rows,message:local(i,"点字段切换来源，循环至保留原值。","Tap each field to cycle through sources and the original value."),
-    actions:Object.keys(params).length>1?[action(local(i,"仅应用内","App only"),"save",params),
-      action(local(i,"写入原文件","Write to file"),"save",{...params,writeBack:true})]:[]};
+    actions:Object.keys(params).length?[action(local(i,"仅应用内","App only"),"save",{...targetFor(track,"metadata"),...params}),
+      action(local(i,"写入原文件","Write to file"),"save",{...targetFor(track,"metadata"),...params,writeBack:true})]:[]};
 }
 async function recommend(i) {
   const {track,task,items}=i.data;
@@ -473,7 +478,7 @@ async function compare(i) {
         subtitle:(track[k]||"–")+" → "+v});
     }
   }
-  const params={id:track.id,...approved};
+  const params={...targetFor(track,task),...approved};
   return {title:track.title,rows,message:[match.detail,item.source,item.album,item.year,item.version,item.region,!rows.length?local(i,"无需修改","No changes"):""].filter(Boolean).join(" · "),
     actions:Object.keys(approved).length?[
       action(local(i,"仅应用内","App only"),"save",params),
@@ -481,18 +486,24 @@ async function compare(i) {
     ]:[]};
 }
 async function run(i) {
-  const result=await process({...i.data,target:i.fields?.target});
+  const result=await process({...i.data,features:i.features,target:i.fields?.target});
   return preview(i,result);
 }
-function preview(i,{text}) {
+function preview(i,{text,translations}) {
+  const payload={...targetFor(i.data.track,i.data.task),
+    ...(i.data.track.previewId && Array.isArray(translations)?{translations}:{text})};
   return {title:i.data.track.title,rows:text.split(/\r?\n/).filter(Boolean).map(title=>({title})),
-    actions:[action(local(i,"仅应用内","App only"),"save",{id:i.data.track.id,text}),
-      action(local(i,"保存至音频旁","Write sidecar"),"save",{id:i.data.track.id,text,writeBack:true})]};
+    actions:[action(local(i,"仅应用内","App only"),"save",payload),
+      action(local(i,"保存至音频旁","Write sidecar"),"save",{...payload,writeBack:true})]};
 }
 async function save(i) {
-  if (i.data.text) await semplice.lyrics.propose(i.data);
-  else await semplice.library.propose(i.data);
-  return {message:local(i,"请核对修改","Review changes")};
+  const {mode,...params}=i.data;
+  const saved=params.text||params.translations?await semplice.lyrics.propose(params):await semplice.library.propose(params);
+  if (saved===false) throw Error("SAVE_FAILED");
+  const task=Object.hasOwn(tasks,mode)?mode:"metadata";
+  return {title:local(i,"修改已保存","Changes saved"),saved:true,rows:[],
+    actions:[{...action(local(i,"继续整理这首歌","Continue with this track"),"prepare",{track:{id:params.id},task}),kind:"primary"},
+      action(local(i,"选择下一首歌","Choose another track"),"choose",{task})]};
 }
 function assistant(i) {
   return {title:promptName(i,"assistant"),message:local(i,"只将你填写的指令发送给模型，歌曲在本地匹配。","Only your request is sent. Tracks are matched on device."),

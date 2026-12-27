@@ -83,10 +83,12 @@ internal class ChangeJournal(private val model: MainViewModel) {
     suspend fun clear() = lock.withLock { records.clearChanges() }
 
     private suspend fun snapshot(id: String, title: String, kind: String, includeSidecar: Boolean = true): SavedEdit {
-        val track = model.library.track(id)
-        val uri = track?.uri
+        if (kind == "METADATA") return db.withTransaction {
+            val track = model.library.track(id)
+            SavedEdit(track?.uri, track?.tags(), db.library().overrideFor(id), db.organizing().recordingDetailsNow(id))
+        }
+        val uri = model.library.track(id)?.uri
         return when (kind) {
-            "METADATA" -> SavedEdit(uri, track?.tags(), db.library().overrideFor(id), db.organizing().recordingDetailsNow(id))
             "LYRICS" -> SavedEdit(uri, lyrics = model.lyrics.copyForHistory(id, includeSidecar))
             "LANGUAGE" -> SavedEdit(uri, languages = model.languages.exportVersionData(id, title))
             "COVER", "ARTIST" -> SavedEdit(uri, picture = model.covers.coverBytes(id)?.encoded(),
@@ -231,13 +233,10 @@ internal class ChangeJournal(private val model: MainViewModel) {
                 withContext(NonCancellable + Dispatchers.IO) {
                     when (row.kind) {
                         "METADATA" -> {
-                            model.library.saveMetadata(id, requireNotNull(old.tags))
-                            db.withTransaction {
-                                if (old.override == null) db.library().removeOverride(id)
-                                else db.library().saveOverrides(listOf(old.override))
-                                if (old.details == null) db.organizing().deleteRecordingDetails(id)
-                                else db.organizing().saveRecordingDetails(old.details)
-                            }
+                            fun SavedEdit.metadata() = LibraryRepository.MetadataSnapshot(
+                                requireNotNull(uri), requireNotNull(tags), override, details)
+                            model.library.restoreMetadata(id, live.metadata(), old.metadata()) { records.delete(row.seq) }
+                            return@withContext
                         }
                         "LYRICS" -> model.lyrics.restoreCopy(id, requireNotNull(old.lyrics), requireNotNull(live.lyrics), data.lyricDocument)
                         "LANGUAGE" -> model.languages.restoreVersionData(id, row.title, requireNotNull(old.languages))

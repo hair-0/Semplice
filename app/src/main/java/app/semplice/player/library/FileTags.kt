@@ -12,6 +12,7 @@ import android.provider.OpenableColumns
 import android.system.Os
 import android.system.OsConstants
 import android.util.AtomicFile
+import androidx.core.net.toUri
 import com.kyant.taglib.TagLib
 import com.kyant.taglib.Picture
 import java.io.File
@@ -92,7 +93,7 @@ internal class FileTags(
 
     internal suspend fun pictureStamp(track: Track): String? = withContext(Dispatchers.IO) {
         try {
-            val source = resolver.openFileDescriptor(Uri.parse(track.uri), "r") ?: return@withContext null
+            val source = resolver.openFileDescriptor(track.uri.toUri(), "r") ?: return@withContext null
             artworkStamp(TagLib.getPictures(source.detachFd()).orEmpty())
         } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
         catch (_: Exception) { null }
@@ -106,7 +107,7 @@ internal class FileTags(
             if (pending?.preparing == true) dir.deleteRecursively()
             else if (pending != null && pending.id != null && pending.tags != null && pending.target != null) {
                 try {
-                    val hash = digest(Uri.parse(pending.target))
+                    val hash = digest(pending.target.toUri())
                     if (hash == pending.candidateHash) {
                         onCommitted?.invoke(pending.id, pending.tags, pending.fields)
                         marker.delete(); dir.deleteRecursively()
@@ -118,7 +119,7 @@ internal class FileTags(
     } }
 
     suspend fun info(track: Track): FileTagInfo = withContext(Dispatchers.IO) {
-        val uri = Uri.parse(track.uri)
+        val uri = track.uri.toUri()
         val details = runCatching {
             resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
                 ?.use { if (it.moveToFirst()) it.getString(0).orEmpty() to it.getLong(1) else null }
@@ -132,10 +133,10 @@ internal class FileTags(
 
     fun sameFile(track: Track, uri: Uri): Boolean {
         if (uri.scheme != ContentResolver.SCHEME_CONTENT) return false
-        val original = Uri.parse(track.uri)
+        val original = track.uri.toUri()
         if (uri == original || uri.toString() == track.documentUri) return true
         val key = documentKey(uri)
-        if (key != null && (key == documentKey(original) || key == track.documentUri?.let { documentKey(Uri.parse(it)) })) return true
+        if (key != null && (key == documentKey(original) || key == track.documentUri?.let { documentKey(it.toUri()) })) return true
         fun canonical(value: Uri): Pair<String, String>? {
             val media = if (value.authority == MediaStore.AUTHORITY) value
                 else runCatching { MediaStore.getMediaUri(context, value) }.getOrNull()
@@ -147,7 +148,7 @@ internal class FileTags(
     }
 
     suspend fun writeTarget(track: Track, tree: Uri?): Uri = withContext(Dispatchers.IO) {
-        val original = Uri.parse(track.uri)
+        val original = track.uri.toUri()
         val documents = listOfNotNull(tree, track.documentUri?.let(Uri::parse), original).distinct()
         val media = documents.firstNotNullOfOrNull { uri ->
             if (uri.authority == MediaStore.AUTHORITY) uri
@@ -252,7 +253,7 @@ internal class FileTags(
         lock.withLock {
             val pending = readPending(track)
             if (pending.preparing) throw TagWriteException(TagWriteFailure.RECOVERY)
-            backup(Uri.parse(track.uri), verifiedOriginal(track, pending), pending.originalHash)
+            backup(track.uri.toUri(), verifiedOriginal(track, pending), pending.originalHash)
             currentCoroutineContext().ensureActive()
             journal(track).delete()
             directory(track).deleteRecursively()
@@ -332,6 +333,8 @@ internal class FileTags(
             TagLib.getMetadata(it.detachFd(), false)?.propertyMap
         } ?: throw TagWriteException(TagWriteFailure.UNSUPPORTED)
         val updated = HashMap(read())
+        fun pictures() = TagLib.getPictures(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).detachFd()).orEmpty()
+        val existingArt = if (cover == null && revert?.pictures == null) artworkStamp(pictures()) else null
         val expected = mapOf("TITLE" to tags.title, "ARTIST" to tags.artist, "ALBUM" to tags.album)
             .filterKeys { textFields == null || it in textFields }.toMutableMap()
         year?.let { expected["DATE"] = it.toString() }
@@ -358,7 +361,6 @@ internal class FileTags(
             if (!TagLib.savePropertyMap(fd.detachFd(), updated)) throw TagWriteException(TagWriteFailure.UNSUPPORTED)
         }
         if (cover != null) {
-            fun pictures() = TagLib.getPictures(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).detachFd()).orEmpty()
             val original = pictures()
             if (if (replaceArtwork == null) original.isNotEmpty() else artworkStamp(original) != replaceArtwork)
                 throw TagWriteException(TagWriteFailure.FILE_CHANGED)
@@ -380,14 +382,11 @@ internal class FileTags(
             }
         }
         val after = read()
-        if (revert != null && (updated.any { (key, values) -> !values.contentEquals(after[key]) } ||
-                revert.values.any { (key, values) -> after[key].orEmpty().toList() != values }))
-            throw TagWriteException(TagWriteFailure.WRITE_FAILED)
-        // An artwork-only repair must never silently drop other fields, including credits.
-        if (cover != null && textFields?.isEmpty() == true &&
-            updated.any { (field, values) -> !values.contentEquals(after[field]) })
-            throw TagWriteException(TagWriteFailure.WRITE_FAILED)
-        if (expected.any { (key, text) -> after[key]?.firstOrNull().orEmpty() != text }) {
+        // A format conversion must not drop credits, secondary values or artwork in an unrelated edit.
+        if (updated.any { (field, values) -> !values.contentEquals(after[field]) } ||
+            expected.any { (key, text) -> text.isEmpty() && !after[key].isNullOrEmpty() } ||
+            revert?.values?.any { (key, values) -> after[key].orEmpty().toList() != values } == true ||
+            existingArt != null && artworkStamp(pictures()) != existingArt) {
             throw TagWriteException(TagWriteFailure.WRITE_FAILED)
         }
         val extractor = MediaExtractor()

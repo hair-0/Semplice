@@ -1,9 +1,6 @@
 package app.semplice.player.playback
 
-import java.security.MessageDigest
-import java.util.Base64
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 
 /** Independent word offsets. A backing singer may start before the lead. */
 @Serializable
@@ -42,31 +39,4 @@ internal data class Vocals(
         return copy(roman = roman?.adjust(), kana = kana?.adjust(), backing = backing?.adjust(),
             backingTranslation = backingTranslation?.adjust(), backingRoman = backingRoman?.adjust(), translated = translated?.adjust())
     }
-}
-
-// Keep the visible LRC interoperable. Ignore our optional extension if another editor changed it.
-private const val PREFIX = "[semplicevocals:"
-private fun digest(text: String) = MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray()).toHexString()
-
-internal fun portableVocals(lines: List<LyricLine>, body: String): ByteArray {
-    if (lines.none { it.vocals != null }) return body.encodeToByteArray()
-    val meta = Json.encodeToString(lines.map { it.vocals }).encodeToByteArray()
-    val extra = PREFIX + digest(body) + "." + Base64.getEncoder().encodeToString(meta) + "]\n"
-    if (extra.length + body.encodeToByteArray().size > 512 * 1024) return body.encodeToByteArray()
-    return (extra + body).encodeToByteArray()
-}
-
-internal fun parsePortableVocals(text: String): List<LyricLine>? {
-    // A named language edition puts its interoperable title tag before our extension.
-    val edition = if (text.startsWith("[ti:", ignoreCase = true)) text.substringAfter('\n', "") else text
-    if (!edition.startsWith(PREFIX)) return null
-    val body = edition.substringAfter('\n', "").replace("\r\n", "\n")
-    val rows = parseLrc(body)
-    val line = edition.substringBefore('\n').removeSuffix("\r").removePrefix(PREFIX).removeSuffix("]")
-    if (line.length !in 66..524288 || !line.startsWith(digest(body) + ".")) return rows
-    return runCatching {
-        val values = Json.decodeFromString<List<Vocals?>>(Base64.getDecoder().decode(line.substring(65)).decodeToString())
-        require(values.size == rows.size)
-        rows.mapIndexed { i, row -> row.copy(vocals = values[i]) }.also { require(validLyricDraft(it)) }
-    }.getOrDefault(rows)
 }

@@ -22,6 +22,7 @@ import app.semplice.player.library.StarredPlaylist
 import app.semplice.player.playback.HistoryEntry
 import app.semplice.player.playback.ResumeRow
 import app.semplice.player.sources.AudioType
+import com.kyant.taglib.TagLib
 import java.security.MessageDigest
 import java.io.IOException
 import java.util.UUID
@@ -195,6 +196,18 @@ class LibraryUpgradeTest {
                 graph.library.refreshNow()
                 assertEquals(local.title, graph.library.track(track.id)?.title)
                 assertEquals(initial, hash(uri))
+                fun properties(): Map<String, List<String>> {
+                    val fd = requireNotNull(context.contentResolver.openFileDescriptor(uri, "r"))
+                    return requireNotNull(TagLib.getMetadata(fd.detachFd(), false)).propertyMap.mapValues { it.value.toList() }
+                }
+                val original = properties()
+                tagWriter(context).write(track, uri, local, year = 2007, textFields = emptySet()) {}
+                val partial = properties()
+                assertEquals("2007", partial["DATE"]?.firstOrNull())
+                for (field in original.keys + listOf("TITLE", "ARTIST", "ALBUM")) {
+                    if (field != "DATE") assertEquals("${type.name} · $field", original[field], partial[field])
+                }
+                assertEquals(local.title, graph.library.track(track.id)?.title)
                 val updated = TrackTags("写回 ${type.name}", "QA author", "QA album")
                 tagWriter(context).write(track, uri, updated) {}
                 assertNotEquals(initial, hash(uri))

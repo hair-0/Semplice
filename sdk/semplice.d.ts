@@ -13,6 +13,8 @@ declare namespace Semplice {
   interface Track {
     id: string; title: string; artist: string; album: string; durationMs: number;
     year?: number; trackNumber?: number; hasCover?: boolean;
+    /** Short-lived reference to what the user reviewed. Pass it back only to the matching proposal. */
+    previewId?: string;
   }
   interface Media {
     providerId: string; sourceId: string; trackId: string; title: string; artist: string;
@@ -28,6 +30,10 @@ declare namespace Semplice {
       statsPeriods?: boolean;
       /** Library permission required. Missing lyrics also requires lyrics permission. */
       filterMissing?: boolean;
+      /** Since 1.0.3. A lyrics preview also requires the lyrics grant. */
+      editPreviews?: boolean;
+      /** Get the original text and provide one translation per original row. */
+      lyricRows?: boolean;
     };
     /** JSON passed back from the selected row or action. */
     data: Record<string, any>; fields: Record<string, string>; selected?: string[];
@@ -73,7 +79,7 @@ declare namespace Semplice {
     body?: string; bodyBase64?: string; base64?: boolean;
   }
   interface Response {status: number; headers: Record<string, string>; body: string}
-  interface Metadata {id: string; title?: string; artist?: string; album?: string; year?: number;
+  interface Metadata {id: string; previewId?: string; title?: string; artist?: string; album?: string; year?: number;
     trackNumber?: number; artwork?: string; writeBack?: boolean}
   interface Usage {
     model: string; task: string; calls: number; success: boolean; tokens: number;
@@ -111,14 +117,16 @@ declare namespace Semplice {
       /** The returned offset is the next library position, including skipped items. */
       filterMissing(input: {missing: "metadata" | "lyrics"; query?: string; limit?: number; offset?: number}):
         Promise<{items: Track[]; offset: number; total: number}>;
-      get(input: {id: string}): Promise<Track>;
+      get(input: {id: string; preview?: "tags" | "artwork" | "lyrics"}): Promise<Track>;
       playlist(input: {name: string; ids: string[]}): Promise<boolean>;
       propose(input: Metadata): Promise<boolean>;
       portrait(input: {artist: string; artwork: string; credit?: string}): Promise<boolean>;
     };
     lyrics: {
       get(input: {id: string}): Promise<string>;
-      propose(input: {id: string; text: string; translation?: string; writeBack?: boolean}): Promise<boolean>;
+      get(input: {id: string; format: "sourceRows"}): Promise<string[]>;
+      propose(input: {id: string; previewId?: string; text: string; translation?: string; writeBack?: boolean} |
+        {id: string; previewId: string; translations: string[]; writeBack?: boolean}): Promise<boolean>;
     };
     network: {
       request(input: Request): Promise<Response>;

@@ -83,6 +83,10 @@ class DownloadArtGammaTest {
                 covers.load(track, 128)
                 tagWriter(context).write(track, uri, track.tags().copy(title = "Ignored"),
                     cover = source, textFields = emptySet()) {}
+                tagWriter(context).write(track, uri, track.tags().copy(title = "Not approved"),
+                    year = 2016, textFields = emptySet()) {}
+                val readArt = checkNotNull(context.contentResolver.openFileDescriptor(uri, "r"))
+                assertArrayEquals(source, TagLib.getPictures(readArt.detachFd()).orEmpty().single().data)
                 covers.invalidate(track.id)
                 val visible = checkNotNull(covers.load(track, 128))
                 assertTrue(Color.red(visible.getPixel(0, 0)) > 200)

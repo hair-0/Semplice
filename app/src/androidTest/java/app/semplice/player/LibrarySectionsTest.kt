@@ -4,6 +4,7 @@ import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semplice.player.data.ListeningDay
+import app.semplice.player.data.RecordingDetails
 import app.semplice.player.data.SempliceDatabase
 import app.semplice.player.library.*
 import kotlinx.coroutines.Dispatchers
@@ -12,11 +13,88 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class LibrarySectionsTest {
+    @Test fun reviewedFieldsCommitTogetherAndStaleProposalsLeaveTheLibraryAlone() = runBlocking(Dispatchers.IO) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, SempliceDatabase::class.java).build()
+        try {
+            val repo = LibraryRepository(context, db)
+            val song = Track("test", "content://fixture/test", title = "Title", artist = "A".repeat(300), album = "Album")
+            db.library().upsertTracks(listOf(song))
+            val first = RecordingDetails(song.id, 2001, 5, "fixture")
+            assertTrue(repo.saveReviewedMetadata(song, null, song.tags(), first))
+            assertNull(db.library().overrideFor(song.id))
+            val next = first.copy(releaseYear = 2003)
+            val edit = song.tags().copy(album = "Preview")
+            assertFalse(repo.saveReviewedMetadata(song, null, edit, next))
+            assertEquals(song, db.library().track(song.id))
+            assertEquals(first, db.organizing().recordingDetailsNow(song.id))
+            assertTrue(repo.saveReviewedMetadata(song, first, edit, next))
+            assertEquals(edit, db.library().track(song.id)?.tags())
+            val override = requireNotNull(db.library().overrideFor(song.id))
+            assertNull(override.title)
+            assertNull(override.artist)
+            assertEquals("Preview", override.album)
+            assertFalse(repo.saveReviewedMetadata(song, next, song.tags(), first))
+            assertEquals(next, db.organizing().recordingDetailsNow(song.id))
+            assertEquals(edit, db.library().track(song.id)?.tags())
+            // A later file-only artist change must retain the app-only album.
+            repo.saveMetadata(song.id, TrackTags("Unapproved", "Artist", "Unapproved"), written = true,
+                writtenFields = setOf("ARTIST"))
+            assertEquals(edit.copy(artist = "Artist"), db.library().track(song.id)?.tags())
+            assertEquals("Preview", db.library().overrideFor(song.id)?.album)
+
+            // Even overrides equal to today's on-disk value must survive an unrelated edit.
+            val pinned = TrackTags("Title", "Artist", "Album")
+            val local = requireNotNull(repo.saveMetadata(song.id, pinned))
+            assertTrue(repo.saveReviewedMetadata(local, next, pinned.copy(album = "Other"), next))
+            val saved = requireNotNull(db.library().overrideFor(song.id))
+            assertEquals("Title", saved.title)
+            assertEquals("Artist", saved.artist)
+            assertEquals("Other", saved.album)
+        } finally { db.close() }
+    }
+
+    @Test fun undoChecksTheLatestMetadataAndRollsBackIfHistoryRemovalFails() = runBlocking(Dispatchers.IO) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, SempliceDatabase::class.java).build()
+        try {
+            val repo = LibraryRepository(context, db)
+            val song = Track("undo", "content://fixture/undo", title = "Before", artist = "A".repeat(320))
+            db.library().upsertTracks(listOf(song))
+            val original = LibraryRepository.MetadataSnapshot(song.uri, song.tags(), null, null)
+            val details = RecordingDetails(song.id, 2002, 4, "local")
+            val proposal = song.tags().copy(title = "After")
+            assertTrue(repo.saveReviewedMetadata(song, null, proposal, details))
+            val edited = LibraryRepository.MetadataSnapshot(song.uri, proposal, db.library().overrideFor(song.id), details)
+            val failed = runCatching {
+                repo.restoreMetadata(song.id, edited, original) { error("fixture history deletion failed") }
+            }
+            assertEquals("fixture history deletion failed", failed.exceptionOrNull()?.message)
+            assertEquals(edited.tags, db.library().track(song.id)?.tags())
+            assertEquals(edited.override, db.library().overrideFor(song.id))
+            assertEquals(edited.details, db.organizing().recordingDetailsNow(song.id))
+            val newer = details.copy(releaseYear = 2021)
+            db.organizing().saveRecordingDetails(newer)
+            var removed = false
+            assertTrue(runCatching { repo.restoreMetadata(song.id, edited, original) { removed = true } }.isFailure)
+            assertFalse(removed)
+            assertEquals(newer, db.organizing().recordingDetailsNow(song.id))
+            repo.restoreMetadata(song.id, edited.copy(details = newer), original) { removed = true }
+            assertTrue(removed)
+            assertEquals(song.tags(), db.library().track(song.id)?.tags())
+            assertNull(db.library().overrideFor(song.id))
+            assertNull(db.organizing().recordingDetailsNow(song.id))
+        } finally { db.close() }
+    }
+
     @Test fun playlistSearchSectionsAndSelectionStayInSync() = runBlocking(Dispatchers.IO) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val db = Room.inMemoryDatabaseBuilder(context, SempliceDatabase::class.java).build()

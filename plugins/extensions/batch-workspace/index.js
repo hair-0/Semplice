@@ -150,7 +150,7 @@ async function review(i) {
   if (candidate && ready && track) {
     rows.push({title:local(i,"待核对 · ","Check match · ")+candidate.title,subtitle:[candidate.artist,candidate.album].filter(Boolean).join(" · ")});
     if (task==="metadata" || task==="cover")
-      actions.push(action(local(i,"手动核对此版本","Review this version"),"run",{...data,candidate}));
+      actions.push(action(local(i,"手动核对此版本","Review this version"),"run",{...data,candidate,previewId:i.data.previewId}));
   }
   const problem=!ready?local(i,"请启用 ","Enable ")+provider(task):i.data?.error||"";
   return {title:progress(job)+" · "+title(i,task),rows,actions,
@@ -170,9 +170,12 @@ async function run(i) {
       if (await taskOp("status",stepArgs(job))==="writing") break;
       await checkpoint(job,"running");
     }
-    let candidate;
+    let candidate,previewId,notice;
     try {
-      const track=await semplice.library.get({id});
+      const preview=task==="metadata"?"tags":task==="cover"?"artwork":"lyrics";
+      const {previewId:loadedPreview,...track}=await semplice.library.get({id,preview});
+      // A manual match belongs to the song as it was when the source returned it.
+      previewId=n===0 && i.data.candidate?i.data.previewId:loadedPreview;
       await semplice.events.progress({message:progress(job)+" · "+track.title+" · "+title(i,task)});
       if (task==="cover" && track.hasCover!==false) await advance(job,false);
       else {
@@ -181,22 +184,26 @@ async function run(i) {
           await semplice.events.call({id:plugin,method:"process",input:{track,lang:i.lang,task}});
         if (result?.error) {
           candidate=result.review;
-          throw Error(result.error);
+          if (plugin==="ai-library") notice=String(result.error).slice(0,300);
+          throw Error("PROVIDER");
         }
-        const target={id,writeBack:job.writeBack===true,...(job.batch?{batch:job.batch,ordinal:cursor(job)}:{})};
-        if (result?.text) await semplice.lyrics.propose({...target,text:result.text,translation:result.translation||""});
+        const target={id,...(previewId?{previewId}:{}),writeBack:job.writeBack===true,...(job.batch?{batch:job.batch,ordinal:cursor(job)}:{})};
+        if (task==="language" && previewId && Array.isArray(result?.translations)) await semplice.lyrics.propose({...target,translations:result.translations});
+        else if (result?.text) await semplice.lyrics.propose({...target,text:result.text,translation:result.translation||""});
         else if (result?.artwork || result?.title || result?.artist || result?.album)
           await semplice.library.propose({...result,...target});
         else throw Error("NO_MATCH");
         await advance(job,true);
       }
     } catch (e) {
-      const error=String(e).slice(0,150);
+      const error=notice||(e?.message==="NO_MATCH"?
+        local(i,"没有可靠的匹配版本，请重新预览或跳过。","No reliable match. Preview again or skip this step."):
+        local(i,"本步未完成，请核对歌曲和插件权限后重新预览。","Step not completed. Check the track and plugin access, then preview again."));
       if (job.batch && inProgress(job)) {
         await taskOp("fail",{...stepArgs(job),problem:candidate?"MATCH":"REVIEW"});
         await checkpoint(job,"failed");
       }
-      return review({...i,data:{error,candidate}});
+      return review({...i,data:{error,candidate,previewId}});
     }
     if (job.manual || i.data.candidate) break;
   }

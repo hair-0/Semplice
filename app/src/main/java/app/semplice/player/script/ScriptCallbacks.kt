@@ -39,8 +39,7 @@ internal class ScriptCallbacks(
     private val graph = model.applicationContext.sempliceGraph
     private val db = graph.db
     private val profiles = model.aiTools.profiles
-    private val observed = mutableMapOf<String,Track>()
-    private val lyricsSeen = mutableMapOf<String,LyricBaseline>()
+    private val previews = EditPreviews()
     private fun valid(grant:String) {
         if (grant !in p.permissions) throw MissingPluginAccess(grant)
         check(host.store.allowed(id,p.digest,grant))
@@ -50,8 +49,10 @@ internal class ScriptCallbacks(
         check(host.store.allowed(id,p.digest) && host.store.granted(id)==p.permissions)
     }
     private suspend fun local(key:String):Track = requireNotNull(model.library.track(key)?.takeIf { it.available })
-    private suspend fun snapshot(key:String) = local(key).also {
-        if (observed.size < 512) observed[key]=it
+    private suspend fun validate(preview: EditPreview) {
+        valid("library")
+        val id = preview.track.id
+        preview.check(model.library.track(id), model.storage.recording(id))
     }
     private suspend fun lyrics(key:String):LyricBaseline {
         val doc = model.library.grantedTreeDocument(key)
@@ -127,7 +128,7 @@ internal class ScriptCallbacks(
                             } catch (_: SecurityException) { false }
                         } else app.semplice.player.library.missingMetadata(item)
                         if (match) {
-                            if (observed.size < 512) observed[item.id] = item
+                            previews.observe(item)
                             matches.add(item.asScriptItem())
                         }
                         if (matches.size == limit || android.os.SystemClock.elapsedRealtime() >= deadline) break
@@ -145,15 +146,25 @@ internal class ScriptCallbacks(
                     offset = a.num("offset").coerceIn(0, Int.MAX_VALUE.toLong()).toInt(),
                     limit = (a.str("limit").toIntOrNull() ?: 100).coerceIn(1, 250))
                 val rows = model.library.availableByIds(ids)
-                JsonArray(ids.mapNotNull { rows[it]?.also { item -> if (observed.size<512) observed[item.id]=item }?.asScriptItem() })
+                JsonArray(ids.mapNotNull { rows[it]?.also(previews::observe)?.asScriptItem() })
             }
             "library.get" -> {
-                val track = snapshot(key)
+                val track = local(key).also(previews::observe)
                 val details = model.storage.recording(key)
+                val preview = when (a.str("preview")) {
+                    "tags" -> EditPreview(track, details)
+                    "artwork" -> EditPreview(track, details, cover = model.coverTarget(key))
+                    "lyrics" -> {
+                        valid("lyrics")
+                        EditPreview(track, details, lyrics = lyrics(key).proof())
+                    }
+                    else -> null
+                }
                 val cover=model.covers.hasOverride(key) || model.covers.load(track,96)!=null
                 buildJsonObject {
                     track.asScriptItem().forEach { (k,v)->put(k,v) }
                     put("hasCover",cover)
+                    if (preview != null) put("previewId", previews.remember(preview))
                     details?.releaseYear?.let { put("year",it) }
                     details?.trackNumber?.let { put("trackNumber",it) }
                 }
@@ -212,8 +223,9 @@ internal class ScriptCallbacks(
             "lyrics.get" -> {
                 local(key)
                 val loaded=lyrics(key)
-                if(lyricsSeen.size<20) lyricsSeen[key]=loaded
-                JsonPrimitive(if (loaded.lines.isEmpty()) "" else portableLyrics(loaded.lines).decodeToString())
+                previews.observe(key, loaded)
+                if (a.str("format") == "sourceRows") JsonArray(loaded.lines.map { JsonPrimitive(it.text) })
+                else JsonPrimitive(if (loaded.lines.isEmpty()) "" else portableLyrics(loaded.lines).decodeToString())
             }
             "lyrics.propose" -> {
                 val stream=if (onlineMediaId(key) != null) {
@@ -221,18 +233,35 @@ internal class ScriptCallbacks(
                     model.playback.now.value.song?.takeIf { it.id == key } ?: throw AiFailure(AiIssue.CHANGED)
                 } else null
                 val title=stream?.title ?: local(key).title
-                val before=lyricsSeen[key] ?: lyrics(key)
+                val preview = previews.find(a.str("previewId"), key)
+                if (preview != null) validate(preview)
+                val before = lyrics(key)
+                if (preview != null) (preview.lyrics ?: changedPreview()).check(before)
+                else previews.observedLyrics(key)?.check(before)
                 val text=a.str("text")
-                val lines=if (a.str("translation").isBlank()) parseLyrics(text) else attachTranslatedRows(parseLyrics(text),parseLyrics(a.str("translation")))
+                val lines = when {
+                    "translations" in a -> {
+                        require(preview?.lyrics != null && text.isEmpty() && a.str("translation").isEmpty())
+                        translatedDraft(before.lines, a.array("translations"))
+                    }
+                    a.str("translation").isBlank() -> parseLyrics(text)
+                    else -> attachTranslatedRows(parseLyrics(text), parseLyrics(a.str("translation")))
+                }
                 require(validLyricDraft(lines) && lines.isNotEmpty())
                 val write=stream==null && a.str("writeBack")=="true"
                 val label=if (stream==null) t("保存歌词","Save lyrics")
                     else t("在线歌曲的歌词仅保存在应用内","Save streaming lyrics in the app only")
-                ask(label,title+"\n\n"+text+"\n\n"+a.str("translation"))
+                val review = if ("translations" in a) lines.joinToString("\n\n") { it.text + "\n" + it.translation }
+                    else listOf(text, a.str("translation")).filter(String::isNotBlank).joinToString("\n\n")
+                ask(label, title + "\n\n" + review)
                 if(write) ask(t("写入音频旁的歌词文件","Write a sidecar file"),title,backup=true)
-                if (stream!=null) model.saveLyricDraft(stream,lines,before)
-                else model.saveTrackDraft(key,lines,before,localOnly=!write)
-                lyricsSeen.remove(key)
+                if (preview != null) validate(preview)
+                valid("lyrics")
+                try {
+                    if (stream!=null) model.saveLyricDraft(stream,lines,before)
+                    else model.saveTrackDraft(key,lines,before,localOnly=!write)
+                } catch (_: LyricsChanged) { changedPreview() }
+                previews.committed(key)
                 JsonPrimitive(true)
             }
             "ai.configure" -> { withContext(Dispatchers.Main){configure()};JsonPrimitive(true) }
@@ -288,7 +317,10 @@ internal class ScriptCallbacks(
                 check(id=="batch-workspace" && p.signed && key in BATCH_PROVIDERS && a.str("method")=="process")
                 val target=host.store.installed.value.first { it.manifest.id==key && it.availableToBatch && it.signed }
                 val other=ScriptCallbacks(target,model,t,review,authorize,progress,open,configure)
-                host.invoke(key,"process",a.getValue("input").jsonObject,digest=target.digest,callback=other::call)
+                try {
+                    host.invoke(key,"process",a.getValue("input").jsonObject,digest=target.digest,callback=other::call)
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { buildJsonObject { put("error", t.error(e)) } }
             }
             "statistics.summary" -> {
                 val music = p.signed && id == "listening-statistics"
@@ -375,16 +407,33 @@ internal class ScriptCallbacks(
         }
     }
     private suspend fun propose(a:JsonObject,key:String):JsonElement {
-        val old=observed[key] ?: local(key)
-        val tags=TrackTags(a.str("title").ifBlank {old.title},a.str("artist").ifBlank {old.artist},a.str("album").ifBlank {old.album}).normalized()
+        val preview = previews.find(a.str("previewId"), key)
+            ?: EditPreview(previews.observed(key) ?: local(key), model.storage.recording(key))
+        if (preview.lyrics != null) changedPreview()
+        validate(preview)
+        val old = preview.track
+        val tags = proposedTags(old.tags(), a)
         val year=a.str("year").toIntOrNull()?.takeIf { it in 1..9999 }
         val number=a.str("trackNumber").toIntOrNull()?.takeIf { it in 1..9999 }
-        val target=if(a.str("artwork").isNotBlank()) model.coverTarget(key) else null
+        val target = if (a.str("artwork").isNotBlank()) {
+            val now = model.coverTarget(key)
+            if (preview.cover != null && preview.cover != now) changedPreview()
+            now
+        } else null
         val bytes=target?.let {pickImage(a.str("artwork"))}
         val write=a.str("writeBack")=="true"
-        val diff=listOf(old.title to tags.title,old.artist to tags.artist,old.album to tags.album)
-            .filter { it.first!=it.second }.joinToString("\n"){ it.first+" → "+it.second }
-        val hasMetadata = diff.isNotEmpty() || year != null || number != null
+        val fields = changedTextFields(old.tags(), tags)
+        val diff = buildList {
+            fun show(label: String, from: String?, to: String) {
+                add("$label  ${from?.takeIf { it.isNotBlank() } ?: "–"} → $to")
+            }
+            if ("TITLE" in fields) show(t("歌名", "Title"), old.title, tags.title)
+            if ("ARTIST" in fields) show(t("艺人", "Artist"), old.artist, tags.artist)
+            if ("ALBUM" in fields) show(t("专辑", "Album"), old.album, tags.album)
+            if (year != null) show(t("年份", "Year"), preview.details?.releaseYear?.toString(), year.toString())
+            if (number != null) show(t("曲序", "Track number"), preview.details?.trackNumber?.toString(), number.toString())
+        }
+        val hasMetadata = diff.isNotEmpty()
         if (write && hasMetadata && (!model.aiEnabled.value || !model.settings.value.writeFileTags)) {
             withContext(Dispatchers.Main) { progress(t(
                 "写入标签需要启用 AI 曲库工具并开启「写入音频文件」。也可选择仅在应用中保存。",
@@ -392,33 +441,39 @@ internal class ScriptCallbacks(
             )) }
             throw CancellationException("File tags disabled")
         }
-        ask(t("核对修改","Review changes"),old.title+"\n"+diff+listOfNotNull(year,number).joinToString(" · ","\n"),bytes)
+        ask(t("核对修改","Review changes"), (listOf(old.title) + diff).joinToString("\n"), bytes)
         if(write) ask(t("写入原始音频文件","Write to original audio"),old.title,backup=true)
-        check(local(key)==old)
+        validate(preview)
+        if (target != null && model.coverTarget(key) != target) changedPreview()
         val grant:WorkflowAuthorization={ withContext(Dispatchers.Main){ authorize(it) } }
         if (hasMetadata) {
             if (model.aiEnabled.value) {
                 val choice=MusicCandidate(tags, old.durationMs,p.manifest.name,AiChange.Metadata(tags,year,number))
-                val result = model.applyAiChange(old,choice,write,grant,validate={valid("library")})
+                val result = model.applyAiChange(old, choice, write, grant, textFields = fields, validate = { validate(preview) })
                 if (write && result != AiApplied.FILE) model.showMessage(R.string.metadata_local_only)
             } else {
                 check(!write)
                 model.changeJournal.record(key,old.title,"METADATA",id) {
-                    model.library.saveMetadata(key,tags)
-                    val details=model.storage.recording(key)
-                    db.organizing().saveRecordingDetails(app.semplice.player.data.RecordingDetails(
-                        key,year?:details?.releaseYear,number?:details?.trackNumber,id))
+                    validate(preview)
+                    val details = app.semplice.player.data.RecordingDetails(
+                        key, year ?: preview.details?.releaseYear, number ?: preview.details?.trackNumber, id)
+                    if (!model.library.saveReviewedMetadata(old, preview.details, tags, details)) changedPreview()
                 }
             }
         }
         if(bytes!=null) {
-            val current=if(write && hasMetadata) model.coverTarget(key) else target
+            val current = if (write && hasMetadata) {
+                // Tagging can rewrite the container but must not replace a newer cover.
+                model.coverTarget(key).also {
+                    if (it.revision != target.revision || it.uri != target.uri) changedPreview()
+                }
+            } else target
             val result = model.changeJournal.record(key,old.title,"COVER",id) {
                 model.savePickedCover(current,bytes,write,grant,automatic=p.signed && id=="batch-workspace") {valid("library")}
             }
             if (write && result != AiApplied.FILE) model.showMessage(R.string.metadata_local_only)
         }
-        observed.remove(key)
+        previews.committed(key)
         return JsonPrimitive(true)
     }
 }

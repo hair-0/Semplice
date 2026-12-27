@@ -72,7 +72,7 @@ internal fun validLyricDraft(lines: List<LyricLine>): Boolean {
 private val timeTag = Regex("""\[([0-9]{1,4}):([0-9]{2})(?:[.:]([0-9]{1,3}))?]""")
 private val offsetTag = Regex("""\[offset:([+-]?[0-9]+)]""", RegexOption.IGNORE_CASE)
 private val otherTag = Regex("""^\[[A-Za-z][A-Za-z0-9]*:.*]$""")
-private const val MAX_LRC = 512 * 1024
+internal const val MAX_LRC = 512 * 1024
 // A compact TTML/LRC grows when per-word offsets are represented as typed JSON records.
 private const val MAX_DRAFT = 4 * 1024 * 1024
 private const val DRAFT_HEADER = "SempliceLyrics/1\n"
@@ -96,7 +96,7 @@ internal fun parseLyrics(text: String): List<LyricLine> {
     if (clean.trimStart().let { it.startsWith("<?xml") || it.startsWith("<tt ") || it.startsWith("<tt>") }) {
         return runCatching { ttmlLines(clean) }.getOrDefault(emptyList())
     }
-    return parsePortableVocals(clean) ?: parseLrc(clean)
+    return parsePortableLyrics(clean) ?: parseLrc(clean)
 }
 
 internal fun parseLrc(clean: String): List<LyricLine> {
@@ -136,11 +136,6 @@ private fun parseBytes(bytes: ByteArray): List<LyricLine> {
     }
     return decodeLyricDraft(text) ?: parseLyrics(text)
 }
-
-internal fun portableLyrics(lines: List<LyricLine>): ByteArray = portableVocals(lines, lines.joinToString("\n", postfix = "\n") { line ->
-    val prefix = line.timeMs?.let { "[${lrcStamp(it)}]" }.orEmpty()
-    (line.enhancedText().lines() + line.translation?.lines().orEmpty()).joinToString("\n") { prefix + it }
-})
 
 internal data class LyricBaseline(val lines: List<LyricLine>, val sidecar: String?)
 internal class LyricsChanged : IOException("Lyrics changed since preview")

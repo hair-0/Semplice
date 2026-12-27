@@ -10,7 +10,7 @@ PREFIX = "assets/plugins/"
 INDEX = PREFIX + "SHA256SUMS"
 # Pin the approved release index independently of the APK. CI also verifies
 # the five package signatures, so release signing only needs the standard library.
-INDEX_SHA256 = "b727b61d539878f34ce0e2c797e8dea6c5491fb9e6ef0229b23c11463c3e2fe0"
+INDEX_SHA256 = "7879d164f72f67a7b6deded2e4b6eb3eca75b9bc5c070aadafdeb59f38c133c5"
 
 
 def check_bundled_plugins(apk):

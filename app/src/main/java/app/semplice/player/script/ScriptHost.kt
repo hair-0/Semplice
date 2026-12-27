@@ -175,6 +175,8 @@ internal class ScriptHost(private val app: Context) {
                 put("health", p.signed && id == "library-health")
                 put("tasks", p.signed && id == "batch-workspace")
                 put("filterMissing", "library" in p.permissions)
+                put("editPreviews", "library" in p.permissions)
+                put("lyricRows", "lyrics" in p.permissions && "library" in p.permissions)
                 put("catalog", p.usesCatalog)
                 put("progressive", progressive)
                 if (p.usesCatalog && method in setOf("catalog", "process", "compare", "recommend")) {

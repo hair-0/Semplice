@@ -437,7 +437,8 @@ function batchJournal() {
     if(op==="undo") return {count:1,conflicts:2,missing:3};
     throw Error("Unexpected "+op);
   };
-  const services={library:{...library,propose:async input=>{
+  let previews=0;
+  const services={library:{...library,get:async({preview})=>preview?{...track,previewId:"ref"+(++previews)}:track,propose:async input=>{
     writes.push(input);
     steps.set(input.batch+":"+input.ordinal,"done");
   }},events:{plugins:async()=>[batch,ai],progress:async()=>{},task,call:async input=>{calls.push(input);return result;}}};
@@ -489,6 +490,8 @@ test("Batch keeps low confidence matches for explicit review and reports incompl
   assert.equal(writes.length,0);
   await call("run",page.actions.find(x=>x.data.candidate).data);
   assert.equal(writes[0].title,"Other");
+  assert.equal(writes[0].previewId,"ref1");
+  assert.equal(calls[0].input.track.previewId,undefined);
   assert.equal(writes[0].writeBack,false);
   assert.equal(calls.length,1);
   assert.match((await call("undo",{id:"batch0"})).message,/已撤销 1 · 冲突 2 · 无记录 3/);
@@ -655,4 +658,74 @@ test("Unchanged fallback URLs are not sent again for an empty catalogue",async()
   await plugin.catalog({features:{catalog:true},data:{task:"metadata",track:{...track,artist:""}}});
   assert.equal(all.length,4);
   assert.equal(new Set(all).size,all.length);
+});
+test("A comparison, a merged edition and a lyric preview keep the original host review",async()=>{
+  const writes=[];
+  const {plugin}=load(ai,{
+    library:{...library,get:async({preview})=>({...track,previewId:"opaque-"+preview}),propose:async x=>writes.push(x)},
+    lyrics:{propose:async x=>writes.push(x)},ai:{transcribe:async()=>"test line"},network:catalogue
+  });
+  const prepare=task=>plugin.prepare({data:{task,track}});
+  const versions=await plugin.catalog((await prepare("metadata")).actions[0]);
+  const compare=await plugin.compare(versions.rows[0]);
+  await plugin.save(compare.actions[0]);
+  assert.equal(writes[0].previewId,"opaque-artwork");
+  const combined=plugin.merge(versions.actions.find(a=>a.method==="merge"));
+  assert.equal(combined.actions.length,0);
+  const changed=plugin.merge(combined.rows.find(r=>r.title.includes("年份")));
+  await plugin.save(changed.actions[1]);
+  assert.equal(writes[1].previewId,"opaque-artwork");
+  assert.equal(writes[1].writeBack,true);
+  assert.equal(writes[1].title,undefined);
+  const text=await plugin.run((await prepare("transcribe")).actions[0]);
+  const done=await plugin.save(text.actions[0]);
+  assert.equal(done.saved,true);
+  assert.equal(done.actions[0].method,"prepare");
+  assert.equal(done.actions[0].data.task,"transcribe");
+  assert.equal(done.actions[1].method,"choose");
+  assert.equal(done.actions.some(row=>row.method==="save"),false);
+  assert.equal(writes[2].mode,undefined);
+  assert.equal(writes[2].previewId,"opaque-lyrics");
+  assert.equal(writes[2].text,"test line");
+});
+test("Translating a lyric preview sends only original rows and saves the result against the same review",async()=>{
+  const sent=[],saved=[];
+  const {plugin}=load(ai,{
+    library:{...library,get:async({preview})=>({...track,previewId:"review-"+preview})},
+    lyrics:{
+      get:async ({format})=>{assert.equal(format,"sourceRows");return ["row A","row B"];},
+      propose:async data=>{saved.push(data);return true;}
+    },
+    ai:{generate:async({prompt})=>{sent.push(prompt);return '["uno","dos"]';}}
+  });
+  const start=await plugin.prepare({data:{track,task:"language"}});
+  const result=await plugin.run({...start.actions[0],features:{lyricRows:true},fields:{target:"es"}});
+  assert.match(sent[0],/"lines":\["row A","row B"\]/);
+  assert.doesNotMatch(sent[0],/review-lyrics|semplicevocals/);
+  assert.equal(result.rows.map(x=>x.title).join("/"),"row A/uno/row B/dos");
+  await plugin.save(result.actions[0]);
+  assert.equal(saved[0].previewId,"review-lyrics");
+  assert.equal(saved[0].translations.join("/"),"uno/dos");
+  assert.equal(saved[0].text,undefined);
+});
+test("Batch translation uses the review from the batch, never an ID returned by its provider",async()=>{
+  const writes=[];
+  const {plugin}=load(batch,{
+    library:{...library,get:async({preview})=>({...track,previewId:preview?"owned":undefined})},
+    events:{plugins:async()=>[ai,batch],progress:async()=>{},call:async()=>({translations:["uno"],previewId:"other"})},
+    lyrics:{propose:async input=>writes.push(input)}
+  });
+  const start=await plugin.start({data:{ids:[track.id],tasks:["language"],manual:true}});
+  await plugin.run(start.actions[0]);
+  assert.equal(writes[0].previewId,"owned");
+  assert.equal(writes[0].translations[0],"uno");
+  assert.equal(writes[0].text,undefined);
+});
+test("A failed provider call never copies private exception details into a batch review",async()=>{
+  const {plugin}=load(batch,{library,events:{plugins:async()=>[ai,batch],progress:async()=>{},
+    call:async()=>{throw Error("content://example.private/secret");}}});
+  const start=await plugin.start({data:{ids:[track.id],tasks:["metadata"],manual:true}});
+  const page=await plugin.run(start.actions[0]);
+  assert.doesNotMatch(page.message,/secret|content:\/\//);
+  assert.match(page.message,/重新预览/);
 });

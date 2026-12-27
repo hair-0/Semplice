@@ -11,6 +11,7 @@ import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.room.withTransaction
 import app.semplice.player.data.SempliceDatabase
+import app.semplice.player.data.RecordingDetails
 import app.semplice.player.sempliceGraph
 import app.semplice.player.data.ScanExclusion
 import app.semplice.player.data.ListMode
@@ -272,11 +273,61 @@ class LibraryRepository(
     internal suspend fun originalTags(id: String): TrackTags? =
         dao.overrideFor(id)?.originalTags() ?: dao.track(id)?.tags()
 
+    internal data class MetadataSnapshot(
+        val uri: String,
+        val tags: TrackTags,
+        val override: MetadataOverride?,
+        val details: RecordingDetails?,
+    )
+
+    /**
+     * Restore the exact original strings, including longer legacy names. A scan, a manual edit or
+     * a change to recording details between checking history and applying it invalidates the undo.
+     * Deleting the history entry must commit in the same Room transaction as the restored tags.
+     */
+    internal suspend fun restoreMetadata(id: String, expected: MetadataSnapshot, before: MetadataSnapshot,
+        removeHistory: suspend () -> Unit) = withContext(Dispatchers.IO) {
+        require(before.uri == expected.uri && (before.override == null || before.override.trackId == id) &&
+            (before.details == null || before.details.trackId == id))
+        val restored = scanLock.withLock {
+            db.withTransaction {
+                val current = checkNotNull(dao.track(id))
+                check(expected == MetadataSnapshot(current.uri, current.tags(), dao.overrideFor(id),
+                    organization.recordingDetailsNow(id)))
+                if (before.override == null) dao.removeOverride(id) else dao.saveOverrides(listOf(before.override))
+                if (before.details == null) organization.deleteRecordingDetails(id)
+                else organization.saveRecordingDetails(before.details)
+                val result = current.withTags(before.tags)
+                dao.upsertTracks(listOf(result))
+                removeHistory()
+                result
+            }
+        }
+        mutableMetadataChanges.emit(restored)
+    }
+
+    /** Take the scan lock before entering Room, just as a rescan does. Never hold Room while awaiting the lock. */
+    internal suspend fun saveReviewedMetadata(expected: Track, previous: RecordingDetails?, tags: TrackTags,
+        details: RecordingDetails): Boolean {
+        require(details.trackId == expected.id)
+        return storeMetadata(expected.id, tags, false, null, expected, previous, details) != null
+    }
+
     internal suspend fun saveMetadata(id: String, tags: TrackTags?, written: Boolean = false, writtenFields: Set<String>? = null): Track? =
+        storeMetadata(id, tags, written, writtenFields)
+
+    private suspend fun storeMetadata(id: String, tags: TrackTags?, written: Boolean, writtenFields: Set<String>?,
+        expected: Track? = null, previous: RecordingDetails? = null, details: RecordingDetails? = null): Track? =
         withContext(Dispatchers.IO) {
             scanLock.withLock {
                 db.withTransaction {
                     val old = dao.track(id) ?: return@withTransaction null
+                    if (expected != null) {
+                        if (!expected.sameContentAs(old) || !old.available || organization.recordingDetailsNow(id) != previous)
+                            return@withTransaction null
+                        organization.saveRecordingDetails(requireNotNull(details))
+                        if (tags == old.tags()) return@withTransaction old
+                    }
                     if (written && writtenFields?.isEmpty() == true) return@withTransaction old
                     val saved = dao.overrideFor(id)
                     val original = saved?.originalTags() ?: old.tags()
@@ -285,15 +336,31 @@ class LibraryRepository(
                         else dao.removeOverride(id)
                         organization.deleteRecordingDetails(id)
                     }
-                    val next = if (tags == null) original else tags.normalized().also { edit ->
+                    val next = if (tags == null) original else tags.normalized().let { normal ->
+                        // Never trim, truncate or override fields not approved in a partial edit.
+                        fun use(field: String, source: String, incoming: String, cleaned: String) = when {
+                            written && writtenFields != null && field !in writtenFields -> source
+                            expected != null && source == incoming -> source
+                            else -> cleaned
+                        }
+                        TrackTags(use("TITLE", old.title, tags.title, normal.title),
+                            use("ARTIST", old.artist, tags.artist, normal.artist),
+                            use("ALBUM", old.album, tags.album, normal.album))
+                    }.also { edit ->
                         require(edit.title.isNotBlank())
                         fun wrote(field: String) = written && (writtenFields == null || field in writtenFields)
-                        fun localOverride(field: String, value: String, previous: String?) =
-                            if (!written) value else if (wrote(field)) null else previous
+                        fun localOverride(field: String, value: String, current: String, base: String, prior: String?) = when {
+                            written -> if (wrote(field)) null else prior
+                            expected == null -> value
+                            value == current -> prior
+                            else -> value.takeUnless { it == base }
+                        }
                         if (!written || writtenFields == null || writtenFields.isNotEmpty()) {
                             dao.saveOverrides(listOf(MetadataOverride(id,
-                                localOverride("TITLE", edit.title, saved?.title), localOverride("ARTIST", edit.artist, saved?.artist),
-                                localOverride("ALBUM", edit.album, saved?.album), if (wrote("TITLE")) edit.title else original.title,
+                                localOverride("TITLE", edit.title, old.title, original.title, saved?.title),
+                                localOverride("ARTIST", edit.artist, old.artist, original.artist, saved?.artist),
+                                localOverride("ALBUM", edit.album, old.album, original.album, saved?.album),
+                                if (wrote("TITLE")) edit.title else original.title,
                                 if (wrote("ARTIST")) edit.artist else original.artist, if (wrote("ALBUM")) edit.album else original.album,
                                 written || saved?.fileBacked == true)))
                         }
