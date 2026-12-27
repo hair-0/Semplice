@@ -15,6 +15,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MediaGammaTest {
+    @Test fun playbackVolumeIsFiniteAndWithinPlayerRange() {
+        for (value in listOf(null, "0.3", Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY)) {
+            assertEquals(1f, restoredPlayerVolume(value), 0f)
+        }
+        assertEquals(0f, restoredPlayerVolume(-1f), 0f)
+        assertEquals(0f, restoredPlayerVolume(0f), 0f)
+        assertEquals(.25f, restoredPlayerVolume(.25f), 0f)
+        assertEquals(1f, restoredPlayerVolume(1.5f), 0f)
+    }
+
     private val fft = SpectrumAnalyzer()
     private fun tone(hz: Int, volume: Float = 1f) =
         FloatArray(FFT_SIZE) { volume * sin(it * 2 * PI * hz / 48000).toFloat() }

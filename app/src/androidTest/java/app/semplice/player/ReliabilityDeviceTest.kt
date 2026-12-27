@@ -1,5 +1,7 @@
 package app.semplice.player
 
+import android.content.Context
+import android.content.ContextWrapper
 import android.net.Uri
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -158,16 +160,26 @@ class ReliabilityDeviceTest {
     }
 
     @Test fun sleepTimerUsesElapsedTimeAndRestoresItsDeadlineForTheSameBoot() {
-        val timer = app.semplice.player.playback.SleepTimer(context)
+        val unique = "sleep-test-" + java.util.UUID.randomUUID()
+        val sandbox = object : ContextWrapper(context) {
+            override fun getSharedPreferences(name: String, mode: Int) =
+                super.getSharedPreferences(unique, Context.MODE_PRIVATE)
+        }
         try {
+            val prefs = context.getSharedPreferences(unique, Context.MODE_PRIVATE)
+            check(prefs.edit().putString("boot", "old").putBoolean("end", true).commit())
+            val timer = app.semplice.player.playback.SleepTimer(sandbox)
+            assertEquals(0L, timer.deadline.value)
             val before = android.os.SystemClock.elapsedRealtime()
             timer.set(15)
             val after = android.os.SystemClock.elapsedRealtime()
             assertTrue(timer.deadline.value in before + 900000..after + 900000)
-            assertEquals(timer.deadline.value, app.semplice.player.playback.SleepTimer(context).deadline.value)
+            assertEquals(timer.deadline.value, app.semplice.player.playback.SleepTimer(sandbox).deadline.value)
+            check(prefs.edit().putLong("end", before - 1).commit())
+            assertEquals(0L, app.semplice.player.playback.SleepTimer(sandbox).deadline.value)
             timer.set(-1)
             assertEquals(-1L, timer.deadline.value)
-        } finally { timer.set(0) }
+        } finally { context.deleteSharedPreferences(unique) }
     }
 
     @Test fun bundledWenKaiLoadsFromApkWithoutANetworkConnection() {

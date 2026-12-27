@@ -6,6 +6,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LyricsGammaTest {
+    @Test fun damagedDesktopPositionsCannotMoveLyricsOffScreen() {
+        val bounds = LyricWindowBounds(1000, 600, 180, 88)
+        val saved = mapOf("x" to Double.NaN, "y" to 2f, "width" to Float.NaN, "height" to Float.NEGATIVE_INFINITY)
+        val position = LyricWindowFractions.read(saved)
+        assertEquals(LyricWindowFractions(.5f, 1f, .83f, 0f), position)
+        assertEquals(LyricWindowRect(85, 512, 830, 88), bounds.restore(position))
+        val rotated = LyricWindowBounds(600, 1000, 180, 88)
+        assertEquals(LyricWindowRect(51, 912, 498, 88), rotated.restore(position))
+    }
+
     @Test fun originalLanguageIgnoresTranslationAndHandlesEnglishLrc() {
         val english = parseLyrics("[00:01.00]Line one\n[00:01.00]第一行\n[00:02.00]Line two")
         assertEquals(2, english.size)

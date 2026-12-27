@@ -10,6 +10,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Process
 import androidx.annotation.OptIn
+import androidx.core.content.edit
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -44,6 +45,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal fun restoredPlayerVolume(saved: Any?): Float =
+    (saved as? Float)?.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 1f
+
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaLibraryService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -53,7 +57,7 @@ class PlaybackService : MediaLibraryService() {
     private lateinit var tuning: PlaybackEngine
     private var volumeSave: Job? = null
     private fun saveVolume() {
-        getSharedPreferences("playback", MODE_PRIVATE).edit().putFloat("volume", player.volume).apply()
+        getSharedPreferences("playback", MODE_PRIVATE).edit { putFloat("volume", player.volume) }
     }
     private var initialized = false
     private var queueIds: List<String> = emptyList()
@@ -87,7 +91,7 @@ class PlaybackService : MediaLibraryService() {
         player = ExoPlayer.Builder(this, SpectrumRenderers(this, mixer)).setMediaSourceFactory(DefaultMediaSourceFactory(source).setLoadErrorHandlingPolicy(PluginLoadPolicy())).build().apply {
             setAudioAttributes(AudioAttributes.DEFAULT, true)
             setHandleAudioBecomingNoisy(true)
-            volume = getSharedPreferences("playback", MODE_PRIVATE).getFloat("volume", 1f).coerceIn(0f, 1f)
+            volume = restoredPlayerVolume(getSharedPreferences("playback", MODE_PRIVATE).all["volume"])
             setWakeMode(C.WAKE_MODE_LOCAL)
         }
         app.semplice.player.widget.WidgetPlayback.attach(this, player, scope)
@@ -109,9 +113,13 @@ class PlaybackService : MediaLibraryService() {
             graph.sleep.deadline.collectLatest { end ->
                 player.pauseAtEndOfMediaItems = end == -1L
                 if (end > 0) {
-                    delay((end - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0))
-                    player.pause()
-                    graph.sleep.set(0)
+                    // The service may have been stopped when an old deadline passed.
+                    val remaining = end - android.os.SystemClock.elapsedRealtime()
+                    if (remaining > 0L) delay(remaining)
+                    if (graph.sleep.deadline.value == end) {
+                        if (remaining > 0L) player.pause()
+                        graph.sleep.set(0)
+                    }
                 }
             }
         }
@@ -337,7 +345,8 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
             if (controller.uid == Process.myUid() || session.isMediaNotificationController(controller)) {
-                return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                return MediaSession.ConnectionResult.AcceptedResultBuilder()
+                    .setAvailablePlayerCommands(MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS)
                     .setAvailableSessionCommands(favorites.commands).build()
             }
             if (!controller.isTrusted) return MediaSession.ConnectionResult.reject()
