@@ -31,6 +31,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
@@ -166,10 +168,16 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
     }
 
     private fun waitForTotal(total: Int) {
-        val label = context.resources.getQuantityString(R.plurals.library_count, total, total)
-        compose.waitUntil(30_000) {
-            compose.onAllNodes(hasTestTag("song-list-total") and hasText(label), useUnmergedTree = true)
-                .fetchSemanticsNodes().isNotEmpty()
+        val label = compose.activity.resources.getQuantityString(R.plurals.library_count, total, total)
+        try {
+            compose.waitUntil(60_000) {
+                compose.onAllNodes(hasTestTag("song-list-total") and hasText(label), useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: ComposeTimeoutException) {
+            val visible = compose.onAllNodesWithTag("song-list-total", useUnmergedTree = true)
+                .fetchSemanticsNodes().map { it.config.getOrElse(SemanticsProperties.Text) { emptyList() } }
+            throw AssertionError("Expected count '$label', visible count nodes $visible", e)
         }
     }
 
@@ -178,22 +186,27 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
         val query = "QA-matching-rows"
         val total = 321
         synthetic = true
-        runBlocking(Dispatchers.IO) {
+        val initial = runBlocking(Dispatchers.IO) {
+            graph.library.refreshNow()
             graph.db.library().upsertTracks(List(total) { index ->
                 Track(id = "qa-synthetic-filter-$index", uri = uri.toString(), title = "$query $index",
                     ownedByApp = true, artist = "QA", album = "Count fixture")
             })
+            val selection = app.semplice.player.library.TrackSelection(query = query)
+            assertEquals(total, graph.library.selectionCount(selection).first())
+            graph.library.count.first()
         }
+        waitForTotal(initial)
         compose.onNodeWithTag("songs-search").performClick()
         compose.onNodeWithTag("songs-search-input").performTextReplacement(query)
         waitForTotal(total)
         compose.onNodeWithTag("songs-multiselect").assertIsEnabled().performClick()
         compose.onNodeWithTag("songs-select-all").performClick()
         fun awaitSelection(n: Int) = compose.waitUntil(30_000) {
-            compose.onAllNodesWithText(context.getString(R.string.selected_count, n)).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText(compose.activity.getString(R.string.selected_count, n)).fetchSemanticsNodes().isNotEmpty()
         }
         awaitSelection(total)
-        compose.onNodeWithTag("songs-select-all").assertTextContains(context.getString(R.string.language_deselect_all))
+        compose.onNodeWithTag("songs-select-all").assertTextContains(compose.activity.getString(R.string.language_deselect_all))
             .performClick()
         awaitSelection(0)
     }

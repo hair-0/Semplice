@@ -23,7 +23,7 @@ class HealthFlowDeviceTest : PlayerSmokeFixture() {
             require(graph.db.library().indexRows().isEmpty() && graph.db.features().scan() == null)
             require(store.installed.value.single { it.manifest.id == id }.pendingReview)
         }
-        val zh = context.resources.configuration.locales[0].language == "zh"
+        val zh = compose.activity.resources.configuration.locales[0].language == "zh"
         fun find(cn: String, en: String) = hasText(if (zh) cn else en)
         fun clickRow(cn: String, en: String) {
             waitForTag(ready)
@@ -31,7 +31,7 @@ class HealthFlowDeviceTest : PlayerSmokeFixture() {
             compose.onNodeWithTag(ready).performScrollToNode(item)
             compose.onNode(item).performClick()
         }
-        fun back() = compose.onNodeWithContentDescription(context.getString(R.string.back)).performClick()
+        fun back() = compose.onNodeWithContentDescription(compose.activity.getString(R.string.back)).performClick()
         try {
             compose.onNodeWithTag("tab-Search").performClick()
             waitForTag("discover-list")
@@ -66,7 +66,7 @@ class HealthFlowDeviceTest : PlayerSmokeFixture() {
                 compose.onAllNodes(find("对照文件 1", "Match 1")).fetchSemanticsNodes().isNotEmpty()
             }
             compose.onNode(find("所选文件", "Selected file")).assertIsDisplayed()
-            compose.onNodeWithText(context.getString(R.string.done)).performClick()
+            compose.onNodeWithText(compose.activity.getString(R.string.done)).performClick()
             back()
             clickRow("缺少歌词", "Missing lyrics")
             waitForTag("plugin-select-page")

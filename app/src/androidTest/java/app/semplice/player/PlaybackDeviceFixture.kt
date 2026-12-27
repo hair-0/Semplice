@@ -36,6 +36,7 @@ abstract class PlaybackDeviceFixture {
     private var playerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     protected val media = mutableListOf<Uri>()
+    private val indexedFixtures = mutableMapOf<String, String>()
     protected val createdPlaylists = mutableListOf<Long>()
     protected var synthetic = false
 
@@ -54,7 +55,13 @@ abstract class PlaybackDeviceFixture {
                 graph.db.openHelper.writableDatabase.execSQL("DELETE FROM tracks WHERE id LIKE 'qa-synthetic-%'")
             }
             for (uri in media) context.contentResolver.delete(uri, null, null)
-            if (media.isNotEmpty() || synthetic) graph.library.refreshNow()
+            if (indexedFixtures.isNotEmpty() || synthetic) graph.library.refreshNow()
+            // A normal scan preserves unavailable tracks. Only remove the exact MediaStore
+            // rows created by this test so another empty-library scenario can run after it.
+            for ((id, uri) in indexedFixtures) {
+                val row = graph.db.library().track(id) ?: continue
+                if (!row.available && row.uri == uri && row.documentUri == null) graph.library.deletedFile(row)
+            }
         }
     }
 
@@ -90,7 +97,8 @@ abstract class PlaybackDeviceFixture {
                 instrumentation.context.assets.open("audio/" + asset).use { it.copyTo(sink) }
             }
             resolver.update(uri, ContentValues().apply { put(Audio.IS_PENDING, 0) }, null, null)
-            graph.library.indexPublished(uri)
+            val indexed = graph.library.indexPublished(uri)
+            indexedFixtures[indexed.id] = indexed.uri
             uri
         }
     }

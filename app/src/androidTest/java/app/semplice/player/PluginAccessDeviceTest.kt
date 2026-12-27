@@ -26,7 +26,7 @@ class PluginAccessDeviceTest : PlayerSmokeFixture() {
             requireNotNull(graph.library.track(trackId(uri))).title
         }
         val ready = "plugin-ready-$id"
-        val zh = context.resources.configuration.locales[0].language == "zh"
+        val zh = compose.activity.resources.configuration.locales[0].language == "zh"
         val list = compose.onNodeWithTag(ready)
         val track = hasText(title) and hasAnyAncestor(hasTestTag(ready))
         try {
