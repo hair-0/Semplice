@@ -321,15 +321,10 @@ internal class PackageStore internal constructor(
         return ready(current)
     }
 
-    suspend fun preview(uri: Uri, inferType: Boolean = false): PackagePreview = withContext(Dispatchers.IO) {
-        require(uri.scheme == ContentResolver.SCHEME_CONTENT) { "uri" }
-        val files = requireNotNull(resolver) { "uri" }
-        // Some document providers let Android resolve VIEW's MIME type from the URI.
-        // Keep provider calls off the main thread and still validate the actual bytes.
-        if (inferType) require(files.getType(uri)?.lowercase() in PLUGIN_FILE_TYPES) { "uri" }
-        val bytes = requireNotNull(files.openInputStream(uri)) { "uri" }.use { it.bounded(MAX_PACKAGE_BYTES) }
-        preview(bytes)
-    }
+    suspend fun displayName(uri: Uri): String = resolver?.importLabel(uri).orEmpty()
+
+    suspend fun preview(uri: Uri, inferType: Boolean = false): PackagePreview =
+        preview(requireNotNull(resolver) { "uri" }.importBytes(uri, inferType))
 
     suspend fun preview(url: String): PackagePreview = preview(downloadPackage(url))
 

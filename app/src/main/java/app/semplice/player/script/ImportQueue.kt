@@ -7,6 +7,18 @@ import kotlinx.coroutines.ensureActive
 internal const val MAX_IMPORT_FILES = 12
 private const val MAX_REVIEW_BYTES = 16 * 1024 * 1024
 
+/** A label from a document provider is untrusted and never used for identity or file I/O. */
+internal fun importFileName(value: String?): String {
+    if (value == null || value.length > 4096 || "://" in value || '?' in value) return ""
+    val name = value.substringAfterLast('/').substringAfterLast('\\').filterNot {
+        it.isISOControl() || it.category == CharCategory.FORMAT ||
+            it.category == CharCategory.LINE_SEPARATOR || it.category == CharCategory.PARAGRAPH_SEPARATOR
+    }.trim()
+    if (name == "." || name == "..") return ""
+    return if (name.length <= 100) name else name.take(66).trimEnd { it.isHighSurrogate() } +
+        "…" + name.takeLast(32).trimStart { it.isLowSurrogate() }
+}
+
 /** Only keep approved snapshots in memory until the sheet closes. Never persist grant URIs. */
 internal data class ImportItem(
     val number: Int,
@@ -14,6 +26,7 @@ internal data class ImportItem(
     val manifest: PluginManifest? = preview?.manifest,
     val issue: String? = null,
     val installed: Boolean = false,
+    val fileName: String = "",
 )
 
 internal suspend fun inspectPackages(
@@ -40,7 +53,7 @@ internal suspend fun inspectPackages(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            ImportItem(number, issue = importFailure(e))
+            ImportItem(number, issue = importFailure(e, "uri"))
         }
     }
 }

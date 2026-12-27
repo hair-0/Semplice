@@ -15,12 +15,17 @@ internal val PLUGIN_FILE_TYPES = setOf(
 )
 
 internal enum class ImportStep { CHOOSE, LINK, RESTORE, HELP, BATCH, REVIEW, COMPLETE }
+/** Only lives while another package is being reviewed. No grant or preview is carried over. */
+internal class IncomingFiles(val files: List<Uri>, val inferType: Boolean)
+
+internal data class FileProgress(val number: Int, val total: Int)
 internal data class ImportState(
     val step: ImportStep = ImportStep.CHOOSE,
     val url: String = "",
     val browser: String? = null,
     val issue: String? = null,
     val busy: Boolean = false,
+    val checking: FileProgress? = null,
     val preview: PackagePreview? = null,
     val grants: Set<String> = emptySet(),
     val duplicate: Boolean = false,
@@ -58,13 +63,14 @@ internal fun importLink(raw: String): ImportLink {
     return ImportLink(if (direct) url.toString() else null, page)
 }
 
-internal fun importFailure(e: Exception): String = when (e) {
-    is SecurityException, is FileNotFoundException -> "uri"
+internal fun importFailure(e: Exception, ioIssue: String = "network"): String = when (e) {
+    is SecurityException, is FileNotFoundException -> if (ioIssue == "install") "install" else "uri"
+    is DocumentReadTimeout -> "slow_file"
     is ZipException -> "damaged"
     is UnknownHostException -> if (e.message == "address") "address" else "network"
     is java.io.IOException -> when (e.message) {
         "http_401", "http_403", "http_404" -> "access"
-        else -> "network"
+        else -> ioIssue
     }
     else -> e.message?.takeIf { it in setOf("uri", "signature", "changed", "conflict", "version", "domain",
         "address", "api", "webpage", "source_zip", "size", "header", "github", "https", "installed", "limit", "count") } ?: "damaged"
@@ -78,6 +84,8 @@ internal class PluginImport(
 ) {
     private val mutable = MutableStateFlow<ImportState?>(null)
     val state = mutable.asStateFlow()
+    private val waiting = MutableStateFlow<IncomingFiles?>(null)
+    val incoming = waiting.asStateFlow()
     private var job: Job? = null
 
     fun show(step: ImportStep = ImportStep.CHOOSE) {
@@ -86,6 +94,7 @@ internal class PluginImport(
     fun close() {
         if (mutable.value?.let { it.busy && it.step == ImportStep.REVIEW } == true) return
         job?.cancel()
+        waiting.value = null
         mutable.value = null
     }
     fun fail(code: String) {
@@ -103,15 +112,27 @@ internal class PluginImport(
         }
     }
 
-    private fun perform(block: suspend (ImportState) -> ImportState) {
+    private fun perform(
+        ioIssue: String = "uri",
+        block: suspend (ImportState, (FileProgress) -> Unit) -> ImportState,
+    ) {
         val start = mutable.value ?: return
-        if (start.busy) return
-        val working = start.copy(busy = true, issue = null)
+        if (start.busy || waiting.value != null) return
+        var working = start.copy(busy = true, issue = null)
         mutable.value = working
         job = scope.launch {
-            val result = try { block(start) }
-            catch (e: CancellationException) { throw e }
-            catch (e: Exception) { start.copy(issue = importFailure(e)) }
+            val result = try {
+                block(start) { progress ->
+                    val next = working.copy(checking = progress)
+                    if (mutable.compareAndSet(working, next)) working = next
+                }
+            } catch (e: CancellationException) {
+                // An isolated validator can time out while the import screen is still active.
+                currentCoroutineContext().ensureActive()
+                start.copy(issue = "interrupted")
+            } catch (e: Exception) {
+                start.copy(issue = importFailure(e, ioIssue))
+            }
             currentCoroutineContext().ensureActive()
             mutable.compareAndSet(working, result)
         }
@@ -124,6 +145,25 @@ internal class PluginImport(
             grants = inheritedGrants(existing, pkg), duplicate = same, previous = existing)
     }
 
+    fun receive(uris: List<Uri>, inferType: Boolean = false) {
+        val current = mutable.value
+        if (current != null && (current.busy || current.step == ImportStep.REVIEW ||
+                current.step == ImportStep.BATCH || current.url.isNotBlank() || waiting.value != null)) {
+            // A second share must never silently replace a review or its permission choices.
+            waiting.value = IncomingFiles(uris.take(MAX_IMPORT_FILES + 1), inferType)
+        } else {
+            waiting.value = null
+            openMany(uris, inferType)
+        }
+    }
+
+    fun resolve(offer: IncomingFiles, accept: Boolean) {
+        if (accept && mutable.value?.let { it.step == ImportStep.REVIEW && it.busy } == true) return
+        if (!waiting.compareAndSet(offer, null) || !accept || offer.files.size !in 1..MAX_IMPORT_FILES) return
+        close()
+        openMany(offer.files, offer.inferType)
+    }
+
     fun openMany(uris: List<Uri>, inferType: Boolean = false) {
         if (mutable.value?.busy == true) return
         if (uris.size > MAX_IMPORT_FILES) {
@@ -133,9 +173,14 @@ internal class PluginImport(
         val files = uris.distinct()
         if (files.size <= 1) return open(files.singleOrNull(), inferType)
         show(ImportStep.BATCH)
-        perform {
-            val rows = inspectPackages(files.size) { store.preview(files[it], inferType) }
-            ImportState(ImportStep.BATCH, queue = rows)
+        perform { _, progress ->
+            val labels = Array(files.size) { "" }
+            val rows = inspectPackages(files.size) { i ->
+                progress(FileProgress(i + 1, files.size))
+                labels[i] = store.displayName(files[i])
+                store.preview(files[i], inferType)
+            }
+            ImportState(ImportStep.BATCH, queue = rows.mapIndexed { i, row -> row.copy(fileName = labels[i]) })
         }
     }
 
@@ -166,10 +211,10 @@ internal class PluginImport(
             return
         }
         show()
-        perform { review(store.preview(uri, inferType)) }
+        perform { _, _ -> review(store.preview(uri, inferType)) }
     }
-    fun restore(id: String) = perform { review(store.previewBundled(id)) }
-    fun fetch() = perform { state ->
+    fun restore(id: String) = perform("install") { _, _ -> review(store.previewBundled(id)) }
+    fun fetch() = perform("network") { state, _ ->
         val target = importLink(state.url)
         if (target.download == null) state.copy(browser = target.browser, issue = "github")
         else try { review(store.preview(target.download)) }
@@ -178,7 +223,7 @@ internal class PluginImport(
             state.copy(browser = target.browser, issue = importFailure(e))
         }
     }
-    fun confirm() = perform { state ->
+    fun confirm() = perform("install") { state, _ ->
         val pkg = requireNotNull(state.preview)
         require(state.step == ImportStep.REVIEW)
         store.installReviewed(pkg, state.grants, state.previous, validate)

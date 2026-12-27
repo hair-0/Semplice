@@ -12,6 +12,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -125,11 +126,38 @@ class PackageDeviceTest {
             val first = ready()
             assertEquals(ImportStep.BATCH, first.step)
             assertEquals(3, first.queue.size)
+            assertEquals(sources.map { it.name }, first.queue.map { it.fileName })
+            assertNull(first.checking)
             assertEquals("webpage", first.queue.last().issue)
             controller.inspect(3)
             assertEquals(ImportStep.BATCH, ready().step)
             controller.inspect(1)
             val grant = requireNotNull(ready().preview).manifest.permissions.first()
+            controller.toggle(grant)
+            // Invalid secondary intents must not discard a pending review or inherit its grants.
+            controller.receive(emptyList())
+            controller.resolve(requireNotNull(controller.incoming.value), true)
+            assertEquals(ImportStep.REVIEW, ready().step)
+            assertEquals(setOf(grant), ready().grants)
+            controller.receive(List(MAX_IMPORT_FILES + 1) { files[0] })
+            controller.resolve(requireNotNull(controller.incoming.value), true)
+            assertEquals(setOf(grant), ready().grants)
+            controller.receive(listOf(files[1]))
+            val firstOffer = requireNotNull(controller.incoming.value)
+            assertEquals(setOf(grant), ready().grants)
+            controller.resolve(firstOffer, false)
+            assertEquals(setOf(grant), ready().grants)
+            controller.receive(listOf(files[1]))
+            val nextOffer = requireNotNull(controller.incoming.value)
+            controller.resolve(firstOffer, true)
+            assertSame(nextOffer, controller.incoming.value)
+            controller.resolve(nextOffer, true)
+            assertEquals(ids[1], ready().preview?.manifest?.id)
+            assertTrue(ready().grants.isEmpty())
+            controller.receive(files)
+            controller.resolve(requireNotNull(controller.incoming.value), true)
+            assertEquals(ImportStep.BATCH, ready().step)
+            controller.inspect(1)
             controller.toggle(grant)
             controller.back()
             assertTrue(store.installed.value.isEmpty())

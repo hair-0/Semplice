@@ -27,6 +27,9 @@ private fun Labels.importIssue(code: String) = when (code) {
     "memory" -> invoke("本批预览达到 16 MiB，请单独导入此文件。","Batch preview reached 16 MiB. Import this file separately.")
     "duplicate" -> invoke("本批次已有这个文件。","Already in this selection.")
     "count" -> invoke("最多可安装 128 个插件。请先移除不再使用的插件。","Remove an unused plugin to stay within the 128 plugin limit.")
+    "install" -> invoke("安装未完成，请检查本机存储空间后重试。","Installation failed. Check device storage and try again.")
+    "interrupted" -> invoke("插件检查中断，请重试或关闭。","The plugin check was interrupted. Retry or close this window.")
+    "slow_file" -> invoke("读取超时。请先将文件下载到手机，再单独选择它。","Reading timed out. Download the file to your phone, then select it separately.")
     "uri" -> invoke("无法读取文件，请将 ZIP 保存到手机后重新选择。", "Cannot read this file. Save it on your phone and select it again.")
     "https" -> invoke("请使用 HTTPS 链接，不要粘贴账号、密码或访问令牌。","Use an HTTPS link without credentials or tokens.")
     "github", "webpage" -> invoke("这是网页。请在浏览器登录后下载单个插件 ZIP，再用 Semplice 打开或分享。","Open the page in a browser, sign in and download one plugin ZIP. Open or share it with Semplice.")
@@ -63,7 +66,7 @@ internal fun PluginImportSheet(model: MainViewModel, open: (String) -> Unit, man
     val controller = model.pluginImport
     val state by controller.state.collectAsStateWithLifecycle()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { files ->
-        if (files.isNotEmpty()) controller.openMany(files)
+        if (files.isNotEmpty()) controller.receive(files)
     }
     val s = state ?: return
     val t = labels()
@@ -72,6 +75,7 @@ internal fun PluginImportSheet(model: MainViewModel, open: (String) -> Unit, man
     val pkg = s.preview
     val old = installed.firstOrNull { it.manifest.id == pkg?.manifest?.id }
     val saving = s.busy && s.step == ImportStep.REVIEW
+    val incoming by controller.incoming.collectAsStateWithLifecycle()
     fun choose(all: Boolean) {
         val types = if (all) arrayOf("*/*") else (PLUGIN_FILE_TYPES + setOf("text/plain", "application/octet-stream")).toTypedArray()
         runCatching { picker.launch(types) }.onFailure { controller.fail("picker") }
@@ -101,8 +105,14 @@ internal fun PluginImportSheet(model: MainViewModel, open: (String) -> Unit, man
                         GlyphButton(Glyph.Close, t("关闭","Close"), controller::close, Modifier.testTag("import-close"), enabled = !saving)
                     }
                     if (s.busy) {
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
-                        ScriptText(if (saving) t("正在安装…","Installing…") else t("正在读取并检查插件…","Checking the package…"))
+                        val file = s.checking
+                        if (file != null) {
+                            LinearProgressIndicator((file.number - 1).toFloat() / file.total, Modifier.fillMaxWidth())
+                            ScriptText(t("正在检查文件 ", "Checking file ") + file.number + " / " + file.total)
+                        } else {
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                            ScriptText(if (saving) t("正在安装…","Installing…") else t("正在读取并检查插件…","Checking the package…"))
+                        }
                     } else key(s.step, pkg?.digest) {
                         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -208,7 +218,28 @@ internal fun PluginImportSheet(model: MainViewModel, open: (String) -> Unit, man
             }
         }
     }
+    if (!saving) incoming?.let { offer ->
+        val count = offer.files.size
+        val problem = when {
+            count == 0 -> "uri"
+            count > MAX_IMPORT_FILES -> "limit"
+            else -> null
+        }
+        val keep = { controller.resolve(offer, false) }
+        GlassAlert(keep, title = { ScriptText(t("收到新的插件文件", "New plugin files")) }, text = {
+            ScriptText(if (problem != null) t.importIssue(problem) else t(
+                "切换到新收到的 $count 个文件？未安装的选择会清空，已安装的插件不受影响。",
+                "Review the new selection ($count)? This clears pending choices and keeps installed plugins."))
+        }, confirmButton = {
+            if (problem == null) PillAction({ controller.resolve(offer, true) }, Modifier.testTag("import-switch")) {
+                ScriptText(t("检查新文件", "Check new files"))
+            }
+        }, dismissButton = {
+            SmallAction(keep, Modifier.testTag("import-keep")) { ScriptText(t("继续当前导入", "Keep current import")) }
+        })
+    }
 }
+
 @Composable
 private fun BatchImportList(queue: List<ImportItem>, installed: List<InstalledPlugin>, review: (Int) -> Unit) {
     val t = labels()
@@ -238,6 +269,8 @@ private fun BatchImportList(queue: List<ImportItem>, installed: List<InstalledPl
                     Modifier.weight(1f), style = MaterialTheme.typography.subtitle1)
                 if (available) GlyphIcon(Glyph.Forward, size = 16.dp)
             }
+            if (item.fileName.isNotBlank()) ScriptText(item.fileName, style = MaterialTheme.typography.caption,
+                color = supportingColor())
             if (m != null) ScriptText("${m.id}  ·  $version", style = MaterialTheme.typography.caption)
             ScriptText(message, color = when {
                 available -> MaterialTheme.colors.primary

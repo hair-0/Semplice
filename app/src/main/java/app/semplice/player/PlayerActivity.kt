@@ -113,7 +113,7 @@ class PlayerActivity : AppCompatActivity() {
         voiceSearch?.cancel()
         if (intent?.component?.className == "$packageName.ImportPlugin") {
             val files = runCatching { pluginFiles(intent) }.getOrNull()
-            model.pluginImport.openMany(files.orEmpty(), inferType = files != null && intent.type == null)
+            model.pluginImport.receive(files.orEmpty(), inferType = files != null && intent.type == null)
             return
         }
         if (intent?.action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {

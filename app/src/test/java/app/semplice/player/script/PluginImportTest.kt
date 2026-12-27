@@ -48,6 +48,56 @@ class PluginImportTest {
         assertEquals(ImportLink(ordinary, null), importLink(ordinary))
     }
 
+    @Test fun localLabelsDropDirectoriesAndControlsAndPreserveTheExtension() {
+        assertEquals("hello.zip", importFileName("remote/folder/hell\u202eo.\nzip"))
+        assertEquals("test.js", importFileName("C:\\Downloads\\test.js"))
+        assertEquals("", importFileName("content://private/folder/document"))
+        assertEquals("", importFileName("pkg.zip?token=private"))
+        assertEquals("", importFileName(null))
+        val long = importFileName("📁".repeat(120) + ".zip")
+        assertTrue(long.length <= 100)
+        assertTrue(long.endsWith(".zip"))
+        assertEquals(long, long.encodeToByteArray().decodeToString())
+    }
+
+    @Test fun interruptedReviewAndStorageFailureLeaveTheSheetUsable() = runBlocking {
+        val store = PackageStore(temporary.newFolder(), PLUGIN_PUBLIC_KEY, bundledAssets = {
+            File("src/main/assets", it).inputStream()
+        })
+        store.awaitReady()
+        store.remove("library-health", clearData = true)
+        var attempt = 0
+        val importer = PluginImport(store, this) {
+            when (++attempt) {
+                1 -> throw kotlinx.coroutines.CancellationException("detached validator")
+                2 -> throw IOException("private storage path")
+            }
+        }
+        suspend fun ready() = withTimeout(5_000) { requireNotNull(importer.state.first { it?.busy == false }) }
+        importer.show(ImportStep.RESTORE)
+        importer.restore("library-health")
+        assertEquals(ImportStep.REVIEW, ready().step)
+        importer.confirm()
+        assertEquals("interrupted", ready().issue)
+        importer.confirm()
+        assertEquals("install", ready().issue)
+        assertTrue(store.installed.value.none { it.manifest.id == "library-health" })
+        importer.confirm()
+        assertEquals(ImportStep.COMPLETE, ready().step)
+        assertNull(ready().issue)
+        importer.close()
+        assertNull(importer.state.value)
+    }
+
+    @Test fun failedLocalReadsDoNotAskUsersToChangeNetworkSettings() = runBlocking {
+        val rows = inspectPackages(2) {
+            if (it == 0) throw IOException("bad provider")
+            throw java.util.zip.ZipException("bad zip")
+        }
+        assertEquals(listOf("uri", "damaged"), rows.map { it.issue })
+        assertEquals("network", importFailure(IOException("http_502")))
+    }
+
     @Test fun passwordsTokensAndNonHttpsLinksAreNeverSubmitted() {
         for (url in listOf("https://one:two@example.org/demo.zip", "https://x.org/a?ToKeN=abc",
             "https://x.org/?access_token=abc", "http://x.org/a", "file:///a", "https://x.org/a#b",
