@@ -54,13 +54,18 @@
     <string name="media_eps_skip">快进 10 秒</string>
     <string name="media_eps_play_pause">播放 / 暂停</string>
     <string name="media_eps_resume">两分钟内重新连接耳机时继续播放</string>
-    <string name="media_eps_alarm">定时启动播放</string>
+    <string name="media_eps_alarm">定时开播</string>
     <string name="media_eps_alarm_hint">请选择本地歌曲或歌单。未选择重复日期时仅执行一次，若正在播放则跳过。</string>
     <string name="media_eps_alarm_cancel">取消定时开播</string>
     <string name="media_eps_alarm_access">请在系统设置中允许闹钟权限，然后返回保存。</string>
     <string name="media_eps_alarm_grant">前往系统设置</string>
     <string name="media_eps_alarm_failed">保存失败，请检查系统权限。</string>
     <string name="media_eps_alarm_days">重复日期</string>
+    <plurals name="alarm_local_tracks">
+        <item quantity="other">%1$d 首本地歌曲</item>
+    </plurals>
+    <string name="alarm_unavailable">当前选择没有可用的本地音频，请换一首歌或选择其他歌单。</string>
+    <string name="alarm_next_playback">下次开播　%1$s %2$s</string>
     <string name="media_eps_quality">音源与输出</string>
     <string name="media_eps_source">音源</string>
     <string name="media_eps_pcm">音轨输出</string>
