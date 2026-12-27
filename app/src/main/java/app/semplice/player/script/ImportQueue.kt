@@ -71,6 +71,27 @@ internal fun ImportItem.problem(old: InstalledPlugin?): String? {
     }
 }
 
+/** The summary and the clickable rows reflect the same installed versions. */
+internal class ImportBatch(queue: List<ImportItem>, installed: List<InstalledPlugin>) {
+    class Row(val item: ImportItem, val old: InstalledPlugin?) {
+        val problem = item.problem(old)
+        val available = !item.installed && problem == null && item.preview != null
+    }
+
+    val rows: List<Row>
+    val pending: Int
+    val completed: Int
+    val skipped: Int
+
+    init {
+        val current = installed.associateBy { it.manifest.id }
+        rows = queue.map { Row(it, current[it.manifest?.id]) }
+        pending = rows.count { it.available }
+        completed = rows.count { it.item.installed }
+        skipped = rows.size - completed - pending
+    }
+}
+
 internal fun inheritedGrants(existing: InstalledPlugin?, pkg: PackagePreview): Set<String> {
     if (existing?.signed != true || !pkg.signed) return emptySet()
     val prior = existing.permissions.intersect(pkg.manifest.permissions.toSet())

@@ -92,6 +92,33 @@ class PackageStoreTest {
         assertEquals("installed", inspected.first().problem(store.installed.value.single()))
     }
 
+    @Test fun batchSummaryMatchesActionableFilesWhenInstalledVersionsChange() = runBlocking {
+        val store = PackageStore(temporary.newFolder(), key)
+        val one = store.preview(packageZip(signed = true))
+        val two = store.preview(standalone(template.copy(id = "other")))
+        val inspected = inspectPackages(4) {
+            when (it) {
+                0, 1 -> one
+                2 -> throw IllegalArgumentException("webpage")
+                else -> two
+            }
+        }
+        fun checkBatch(items: List<ImportItem>, done: Int, skipped: Int, vararg available: Int) {
+            val batch = ImportBatch(items, store.installed.value)
+            assertEquals(available.toList(), batch.rows.filter { it.available }.map { it.item.number })
+            assertEquals(available.size, batch.pending)
+            assertEquals(done, batch.completed)
+            assertEquals(skipped, batch.skipped)
+        }
+        checkBatch(inspected, 0, 2, 1, 4)
+        store.install(one, setOf("player"))
+        checkBatch(inspected, 0, 3, 4)
+        val reviewed = inspected.map { if (it.number == 1) it.copy(preview = null, installed = true) else it }
+        checkBatch(reviewed, 1, 2, 4)
+        store.install(two, emptySet())
+        checkBatch(reviewed, 1, 3)
+    }
+
     @Test fun reviewRejectsStaleGrantsEvenIfTheSamePackageIsStillInstalled() = runBlocking {
         val store = PackageStore(temporary.newFolder(), key)
         val one = store.preview(packageZip(signed = true))

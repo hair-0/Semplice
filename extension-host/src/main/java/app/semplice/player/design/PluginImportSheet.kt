@@ -72,6 +72,9 @@ internal fun PluginImportSheet(model: MainViewModel, open: (String) -> Unit, man
     val t = labels()
     val context = LocalContext.current
     val installed by model.scripts.store.installed.collectAsStateWithLifecycle()
+    // Keep the batch position across individual reviews, including the install progress pane.
+    val batchScroll = key(s.queue.isNotEmpty()) { rememberScrollState() }
+    val batch = remember(s.queue, installed) { ImportBatch(s.queue, installed) }
     val pkg = s.preview
     val old = installed.firstOrNull { it.manifest.id == pkg?.manifest?.id }
     val saving = s.busy && s.step == ImportStep.REVIEW
@@ -85,7 +88,8 @@ internal fun PluginImportSheet(model: MainViewModel, open: (String) -> Unit, man
         ImportStep.CHOOSE -> t("添加插件", "Add a plugin")
         ImportStep.LINK -> t("从链接安装", "Install from a link")
         ImportStep.RESTORE -> t("恢复内置插件", "Restore built-in plugins")
-        ImportStep.BATCH -> t("检查所选插件", "Review selected plugins")
+        ImportStep.BATCH -> if (s.busy || batch.pending > 0) t("检查所选插件", "Review selected plugins")
+            else t("导入结果", "Import results")
         ImportStep.HELP -> t("如何安装插件", "How to install")
         ImportStep.REVIEW -> if (old == null) t("确认安装", "Review installation") else t("确认更新", "Review update")
         ImportStep.COMPLETE -> if (s.duplicate) t("已安装此版本", "Already installed") else t("安装完成", "Installed")
@@ -114,7 +118,8 @@ internal fun PluginImportSheet(model: MainViewModel, open: (String) -> Unit, man
                             ScriptText(if (saving) t("正在安装…","Installing…") else t("正在读取并检查插件…","Checking the package…"))
                         }
                     } else key(s.step, pkg?.digest) {
-                        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                        val scroll = if (s.step == ImportStep.BATCH) batchScroll else rememberScrollState()
+                        Column(Modifier.weight(1f, fill = false).verticalScroll(scroll),
                             verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             s.issue?.let { ScriptText(t.importIssue(it),
                                 color = if (it == "github") supportingColor() else MaterialTheme.colors.error,
@@ -131,7 +136,7 @@ internal fun PluginImportSheet(model: MainViewModel, open: (String) -> Unit, man
                                         t("私有仓库、文件格式和签名","Private repositories, file types and signatures"), "import-help") { controller.show(ImportStep.HELP) }
                                     SmallAction({ choose(true) }) { ScriptText(t("找不到文件？显示所有文件","Missing a file? Show all files")) }
                                 }
-                                ImportStep.BATCH -> BatchImportList(s.queue, installed, controller::inspect)
+                                ImportStep.BATCH -> BatchImportList(batch, controller::inspect)
                                 ImportStep.HELP -> {
                                     ScriptText(t("1. 在手机浏览器打开插件发布页。私有仓库需要先登录有权限的 GitHub 账号。","1. Open the release in your browser. Sign in to an authorized GitHub account for private repositories."))
                                     ScriptText(t("2. 点开 Assets，下载所需插件的 ZIP。跳过 Source code，保留 ZIP 原样。","2. Under Assets, download the individual ZIP. Skip Source code. Keep the ZIP intact."))
@@ -200,7 +205,8 @@ internal fun PluginImportSheet(model: MainViewModel, open: (String) -> Unit, man
                         }
                         if (s.step == ImportStep.BATCH)
                             PillAction(controller::close, Modifier.fillMaxWidth().testTag("import-done"), primary = true) {
-                                ScriptText(t("完成，跳过其余插件","Done and skip the rest"))
+                                ScriptText(if (batch.pending == 0) t("完成", "Done")
+                                    else t("完成，跳过剩余 ${batch.pending} 项", "Done and skip the remaining ${batch.pending}"))
                             }
                         if (s.step == ImportStep.REVIEW)
                             PillAction(controller::confirm, Modifier.fillMaxWidth().testTag("plugin-confirm"), primary = true) {
@@ -241,19 +247,21 @@ internal fun PluginImportSheet(model: MainViewModel, open: (String) -> Unit, man
 }
 
 @Composable
-private fun BatchImportList(queue: List<ImportItem>, installed: List<InstalledPlugin>, review: (Int) -> Unit) {
+private fun BatchImportList(batch: ImportBatch, review: (Int) -> Unit) {
     val t = labels()
-    val current = installed.associateBy { it.manifest.id }
-    val done = queue.count { it.installed }
-    ScriptText(t("共 ${queue.size} 个文件，已安装 $done 个。点选需要的插件，逐个确认权限。",
-        "${queue.size} files, $done installed. Select each plugin to review its access."))
-    for (item in queue) {
+    ScriptText(t("待确认 ${batch.pending}  ·  已安装 ${batch.completed}  ·  已跳过 ${batch.skipped}",
+        "To review ${batch.pending}  ·  Installed ${batch.completed}  ·  Skipped ${batch.skipped}"),
+        Modifier.testTag("import-summary"))
+    if (batch.pending > 0) ScriptText(t("点选需要的插件，逐个确认权限。", "Select each plugin to review its access."),
+        style = MaterialTheme.typography.body2)
+    for (row in batch.rows) {
+        val item = row.item
         val m = item.manifest
-        val old = m?.let { current[it.id] }
-        val problem = item.problem(old)
-        val available = !item.installed && problem == null && item.preview != null
+        val old = row.old
+        val problem = row.problem
+        val available = row.available
         val version = if (old != null && !item.installed && problem != "installed")
-            "${old.manifest.version} → ${m.version}" else m?.version.orEmpty()
+            "${old.manifest.version} → ${m?.version.orEmpty()}" else m?.version.orEmpty()
         val message = when {
             item.installed -> t("安装完成","Installed")
             problem == "installed" -> t("已是此版本","Already installed")
