@@ -29,6 +29,34 @@ class PackageDeviceTest {
         assertTrue(image.height in 32..64)
         image.recycle()
         assertEquals(null, decodeIcon(byteArrayOf(1, 2)))
+        assertNull(decodeIcon(png, 0))
+        assertNull(decodeIcon(png, Int.MAX_VALUE))
+    }
+
+    @Test fun manifestIconsStayWarmAcrossPermissionChangesAndClearOnMemoryPressure(): Unit = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = Files.createTempDirectory(context.cacheDir.toPath(), "icon-test-").toFile()
+        try {
+            val store = PackageStore(root, PLUGIN_PUBLIC_KEY, context.contentResolver, context.assets::open)
+            store.awaitReady()
+            val icons = PluginIcons(store)
+            val bundled = store.installed.value
+            assertEquals(BUNDLED_PLUGIN_IDS, bundled.map { it.manifest.id }.toSet())
+            for (p in bundled) {
+                assertTrue(p.pendingReview)
+                assertNull(icons.cached(p))
+                assertTrue(requireNotNull(icons.load(p)).width > 0)
+            }
+            for (p in bundled) {
+                val first = requireNotNull(icons.cached(p))
+                assertTrue(first === icons.load(p.copy(permissions = setOf("storage"))))
+                val newer = p.copy(digest = "0".repeat(64))
+                assertNull(icons.cached(newer))
+                assertTrue(runCatching { icons.load(newer) }.isFailure)
+            }
+            icons.clear()
+            for (p in bundled) assertNull(icons.cached(p))
+        } finally { root.deleteRecursively() }
     }
 
     @Test fun importingRequiresReviewAndAnIdenticalZipDoesNotInstallTwice() = runBlocking {

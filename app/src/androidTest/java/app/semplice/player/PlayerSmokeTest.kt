@@ -41,11 +41,11 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.onRoot
 import androidx.core.content.ContextCompat
-import androidx.core.os.LocaleListCompat
 import androidx.media3.common.Player
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.semplice.player.library.Track
 import app.semplice.player.library.TrackOrder
+import app.semplice.player.data.AppSettings
 import app.semplice.player.data.ThemeMode
 import app.semplice.player.data.LauncherIconMode
 import app.semplice.player.data.SystemThemeSlot
@@ -621,8 +621,20 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
         }
     }
 
+    private suspend fun useBackdrops(settings: AppSettings?) {
+        graph.settings.setBackground(ThemePack.LIGHT, settings?.lightBackground)
+        graph.settings.setBackground(ThemePack.DARK, settings?.darkBackground)
+    }
+
     @Test fun settingsOwnAudioPermissionAndLanguageAndThemeSurviveRecreation() {
+        val original = runBlocking { graph.settings.settings.first() }
+        val locales = AppCompatDelegate.getApplicationLocales()
         try {
+            // Check the solid palette separately from the colors of the default wallpaper.
+            runBlocking {
+                useBackdrops(null)
+                graph.settings.editVisual { it.copy(wallpapers = emptyMap()) }
+            }
             compose.onNodeWithTag("setting-audio-permission").assertDoesNotExist()
             compose.onNodeWithTag("tab-Library").performClick()
             compose.onNodeWithTag("setting-audio-permission").assertDoesNotExist()
@@ -644,16 +656,22 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
             compose.onNodeWithTag("tab-Settings").performClick()
             compose.onNodeWithTag("settings-open-THEME").performClick()
             chooseTheme("LIGHT")
-            assertTrue(rootColorLuminance() > .85f)
+            assertBackground(light = true)
             chooseTheme("DARK")
-            assertTrue(rootColorLuminance() < .08f)
+            assertBackground(light = false)
             compose.activityRule.scenario.recreate()
             waitForTag("settings-THEME")
-            assertTrue(rootColorLuminance() < .08f)
+            assertBackground(light = false)
             compose.onNodeWithTag("theme-DARK").assertIsSelected()
         } finally {
-            runBlocking { graph.settings.setTheme(ThemeMode.SYSTEM) }
-            compose.runOnUiThread { AppCompatDelegate.setApplicationLocales(LocaleListCompat.getEmptyLocaleList()) }
+            runBlocking {
+                graph.settings.setTheme(original.theme)
+                graph.settings.bindTheme(SystemThemeSlot.DAY, original.dayTheme)
+                graph.settings.bindTheme(SystemThemeSlot.NIGHT, original.nightTheme)
+                graph.settings.editVisual { original.visual }
+                useBackdrops(original)
+            }
+            compose.runOnUiThread { AppCompatDelegate.setApplicationLocales(locales) }
         }
     }
 
@@ -685,7 +703,8 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
         compose.onNodeWithText(name).assertIsDisplayed()
         compose.onNodeWithTag("playlist-local-tab").performClick()
         compose.onNodeWithText(name).performClick()
-        compose.onNodeWithTag("playlist-add-songs").performClick()
+        waitForTag("playlist-add-songs")
+        compose.onNodeWithTag("playlist-add-songs").assertIsDisplayed().assertIsEnabled().performClick()
         waitForTag("playlist-pick:$track")
         compose.onNodeWithTag("playlist-pick:$track").performClick()
         compose.onNodeWithTag("playlist-picker-done").performClick()
@@ -829,9 +848,12 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
         val custom = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.MAGENTA) }
         val bytes = ByteArrayOutputStream().use { out -> custom.compress(Bitmap.CompressFormat.PNG, 100, out); out.toByteArray() }
         try {
-            runBlocking { graph.settings.editVisual {
-                it.copy(coverPresentation = app.semplice.player.data.CoverPresentation.STATIC, playerRoundCover = false)
-            } }
+            runBlocking {
+                useBackdrops(null)
+                graph.settings.editVisual { AppSettings().visual.copy(
+                    coverPresentation = app.semplice.player.data.CoverPresentation.STATIC, playerRoundCover = false,
+                ) }
+            }
             waitForTag("track:$id")
             compose.onNodeWithTag("track:$id").performClick()
             waitPlaying(player, id)
@@ -843,28 +865,37 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
                 runBlocking { graph.settings.setTheme(mode) }
                 checkLegacyMark(mode == ThemeMode.DARK)
             }
+            runBlocking { useBackdrops(AppSettings()) }
+            for (mode in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
+                runBlocking { graph.settings.setTheme(mode) }
+                checkLegacyMark(mode == ThemeMode.DARK, onWallpaper = true)
+            }
             runBlocking { graph.covers.setOverride(id, bytes) }
             checkPlayerCover(custom)
             runBlocking { graph.covers.clearOverride(id) }
-            checkLegacyMark(true)
+            checkLegacyMark(true, onWallpaper = true)
         } finally {
             runBlocking {
                 graph.covers.clearOverride(id)
+                useBackdrops(original)
                 graph.settings.setTheme(original.theme)
                 graph.settings.editVisual { original.visual }
             }
         }
     }
 
-    private fun checkLegacyMark(dark: Boolean) {
-        compose.waitUntil(10_000) {
+    private fun checkLegacyMark(dark: Boolean, onWallpaper: Boolean = false) {
+        compose.waitUntil(30_000) {
             val pixels = compose.onNodeWithTag("player-cover").captureToImage().toPixelMap()
             val background = pixels[pixels.width / 6, pixels.height / 2].luminance()
             val center = (8..24).flatMap { x -> (8..24).map { y ->
                 pixels[x * pixels.width / 32, y * pixels.height / 32].luminance()
             } }
-            if (dark) background < .22f && center.any { it > .65f }
-            else background > .55f && center.any { it < .22f }
+            // A translucent tile over the default gradient must keep a legible mark too.
+            val mark = if (dark) center.max() else center.min()
+            val contrast = (maxOf(mark, background) + .05f) / (minOf(mark, background) + .05f)
+            contrast >= 4.5f && if (dark) mark > .65f && (onWallpaper || background < .22f)
+                else mark < .22f && (onWallpaper || background > .55f)
         }
     }
 
@@ -929,8 +960,14 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
 
             compose.onNodeWithTag("tab-Settings").performClick()
             compose.onNodeWithTag("settings-open-THEME").performClick()
-            compose.onNodeWithTag("settings-THEME").performScrollToNode(hasTestTag("setting-launcher-icon"))
-            compose.onNodeWithTag("setting-launcher-icon").performClick()
+            val list = compose.onNodeWithTag("settings-THEME")
+            list.performScrollToNode(hasTestTag("setting-launcher-icon"))
+            val icon = compose.onNodeWithTag("setting-launcher-icon")
+            // A partially visible row can still be behind the floating mini player.
+            val distance = icon.fetchSemanticsNode().boundsInRoot.center.y - list.fetchSemanticsNode().boundsInRoot.center.y
+            list.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, distance) }
+            icon.assertIsDisplayed().performClick()
+            waitForTag("launcher-icon-import")
             compose.onNodeWithTag("launcher-icon-import").assertExists()
             compose.onNodeWithTag("launcher-icon-help").performClick()
             compose.onNodeWithTag("launcher-icon-specs").assertExists()
@@ -968,9 +1005,21 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
         compose.waitUntil(10_000) { runBlocking { graph.settings.settings.first().theme.name } == value }
     }
 
+    private fun assertBackground(light: Boolean) {
+        val selected = if (light) "theme-LIGHT" else "theme-DARK"
+        compose.waitUntil(15_000) { compose.onAllNodes(hasTestTag(selected) and isSelected()).fetchSemanticsNodes().size == 1 }
+        val median = rootColorLuminance()
+        assertTrue("Theme " + selected + " edge luminance " + median,
+            if (light) median > .85f else median < .08f)
+    }
+
     private fun rootColorLuminance(): Float {
         val pixels = compose.onRoot().captureToImage().toPixelMap()
-        return pixels[2, pixels.height / 2].luminance()
+        // The exact middle scanline can intersect a section divider. Sample both page margins.
+        val edges = (2..8).flatMap { n ->
+            listOf(2, pixels.width - 3).map { x -> pixels[x, pixels.height * n / 10].luminance() }
+        }.sorted()
+        return edges[edges.size / 2]
     }
 
     private fun benchmarkName(index: Int) = String.format(Locale.ROOT, "Benchmark %05d", index)

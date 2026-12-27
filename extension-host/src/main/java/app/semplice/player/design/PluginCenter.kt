@@ -72,13 +72,15 @@ internal fun PluginManifest.homePermissions(): Set<String> {
 
 @Composable
 internal fun PluginIcon(model: MainViewModel, p: InstalledPlugin) {
-    val icon = p.manifest.icon
-    val bitmap by produceState<android.graphics.Bitmap?>(null, p.digest) {
-        value = if (icon == null) null else runCatching {
-            withContext(Dispatchers.IO) {
-                decodeIcon(model.scripts.store.asset(p.manifest.id,icon,p.digest),96)
-            }
-        }.getOrNull()
+    val icons = model.scripts.icons
+    val bitmap by key(p.digest) {
+        produceState(icons.cached(p), icons) {
+            if (value == null) value = try {
+                icons.load(p)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) { null }
+        }
     }
     if (bitmap != null) CoverImage(bitmap, Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)))
     else Box(Modifier.size(46.dp).glassCard(),contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Puzzle) }

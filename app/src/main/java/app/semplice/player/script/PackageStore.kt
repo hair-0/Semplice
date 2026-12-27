@@ -139,7 +139,7 @@ internal class PackageStore internal constructor(
             when (id) {
                 "library-health" -> context.sempliceGraph.health.clear()
                 "listening-statistics" -> context.sempliceGraph.insights.hourly(false, clear = true)
-                "ai-library" -> context.sempliceGraph.scripts.trimMemory()
+                "ai-library" -> context.sempliceGraph.scripts.clearCatalog()
                 "batch-workspace" -> with(context.sempliceGraph.db) {
                     withTransaction { features().clearSteps(); features().clearTasks() }
                 }

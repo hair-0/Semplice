@@ -38,6 +38,7 @@ internal fun Track.asScriptItem() = buildJsonObject {
 }
 internal typealias ScriptCallback = suspend (String, JsonObject) -> JsonElement
 internal fun decodeIcon(bytes: ByteArray, size: Int = 256): Bitmap? {
+    if (size !in 1..4096) return null
     val opt = BitmapFactory.Options().apply { inJustDecodeBounds = true; inSampleSize = 1 }
     BitmapFactory.decodeByteArray(bytes,0,bytes.size,opt)
     if (opt.outWidth !in 1..13000 || opt.outHeight !in 1..13000) return null
@@ -49,11 +50,16 @@ internal fun decodeIcon(bytes: ByteArray, size: Int = 256): Bitmap? {
 /** Every host call belongs to one revision, including callbacks from a suspended script. */
 internal class ScriptHost(private val app: Context) {
     val store = PackageStore(app)
+    val icons = PluginIcons(store)
     val engine by lazy { ScriptEngine(app) }
     private val catalogDelegate = lazy { CatalogTransport(app) }
     private val catalog by catalogDelegate
-    fun trimMemory() {
+    fun clearCatalog() {
         if (catalogDelegate.isInitialized()) catalog.clear()
+    }
+    fun trimMemory() {
+        clearCatalog()
+        icons.clear()
     }
     private val InstalledPlugin.usesCatalog get() = signed && manifest.id == "ai-library" && manifest.bundledUi
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -64,7 +70,7 @@ internal class ScriptHost(private val app: Context) {
                 val old = ScriptRegistry.packages.value.firstOrNull { it.manifest.id == "ai-library" }
                 val next = entries.firstOrNull { it.manifest.id == "ai-library" }
                 if (old != null && (old.digest != next?.digest || old.permissions != next.permissions || !next.readyToRun))
-                    trimMemory()
+                    clearCatalog()
                 ScriptRegistry.packages.value = entries
                 val component = android.content.ComponentName(app, app.packageName + ".ShareBilibili")
                 val manager = app.packageManager
