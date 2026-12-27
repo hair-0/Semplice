@@ -19,7 +19,7 @@ git diff --check
 
 ## 编写插件
 
-[JavaScript 开发指南](sdk/README.md)涵盖文件格式、API、权限和可导入示例。使用独立 ID，更新时提高插件版本，明确说明联网域名和发送的数据。先在测试设备上验证首次导入、拒绝授权、更新和回退。播放器仓库只接收宿主、SDK 和演示代码。
+[JavaScript 开发指南](sdk/README.md)涵盖文件格式、API、权限和可导入示例。使用独立 ID，更新时提高插件版本，明确说明联网域名和发送的数据。先在测试设备上验证首次导入、拒绝授权、更新和回退。默认插件的源码在 [SempliceExtension-Public](https://github.com/hair-0/SempliceExtension-Public) 维护，主仓库按[构建说明](docs/build.md)同步四个已签名的公开发行包与校验清单。
 
 ```sh
 node sdk/test.mjs

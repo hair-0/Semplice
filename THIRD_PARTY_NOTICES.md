@@ -68,6 +68,11 @@ The original license is included in `app/src/main/assets/licenses/OFL-Dancing-Sc
 - 探索按功能分组和管理入口参考 [MusicFree](https://github.com/maotoumao/MusicFree)。播放页的布局和封面选项参考 [Retro Music](https://github.com/RetroMusicPlayer/RetroMusicPlayer)，黑胶唱臂结构参考 [Technics SL-1200MK7](https://www.technics.com/uk/products/dj-series/sl-1200mk7.html)，由 Compose 绘制。
 - 发行版本的组织参考 [MusicBrainz Picard](https://github.com/metabrainz/picard)，弹窗和选择列表沿用 [Compose Dialog](https://developer.android.com/develop/ui/compose/components/dialog) 与项目的玻璃面板。
 
+## v1.0.1 默认插件
+
+- AI 曲库工具、批量操作台、听歌统计和 AI 统计的脚本及图标来自 [SempliceExtension-Public v1.0.0](https://github.com/hair-0/SempliceExtension-Public/tree/ade66b0691c3c0a87088e9473408dfba99044cac)。代码采用 [GPL-3.0-only](LICENSE)。每个 ZIP 均含可读的 JavaScript 源码、清单、图标和发行签名。
+- 外部音乐目录的曲目信息、歌词和封面归相应权利人所有，详见[插件第三方说明](https://github.com/hair-0/SempliceExtension-Public/blob/v1.0.0/THIRD_PARTY_NOTICES.md)。
+
 ## v1.0.0 脚本运行环境
 
 - [QuickJS-KT 1.1.3](https://github.com/dokar3/quickjs-kt/tree/v1.1.3) 使用 [Apache License 2.0](app/src/main/assets/licenses/Apache-2.0.txt)。原生库包含 [QuickJS](https://github.com/bellard/quickjs) 和 [C Vector](https://github.com/eteran/c-vector)。这两项的 MIT 许可与版权声明见随应用提供的 [NOTICE](app/src/main/assets/licenses/NOTICE.txt)。

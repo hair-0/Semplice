@@ -2,7 +2,7 @@
 
 [中文](README.md) · [Type declarations](semplice.d.ts) · [Manifest schema](manifest.schema.json) · [Examples](examples) · [Project home](../README.en.md)
 
-**Plug-in API 1.0.0** lets JavaScript describe the content and actions for native Semplice pages. To get started, you need a text editor, this public repository and an Android device running Semplice 1.0.0.
+**Plug-in API 1.0.0** lets JavaScript describe the content and actions for native Semplice pages. To get started, you need a text editor, this public repository and an Android device running Semplice 1.0.0 or later.
 
 ## Try the demos
 
@@ -85,7 +85,7 @@ Bridge calls return promises. Permission names match the namespace except where 
 | `semplice.downloads` | `add(media)` queues a download after review |
 | `semplice.ai` | `configure()` opens model settings, `generate({task,prompt})` requests text and `transcribe({id})` requests transcription. Users review outgoing data. Providers may charge fees |
 | `semplice.statistics` | `listening({days})`, `ai({days})` and `history()` query local data. Budget changes and undo require approval |
-| `semplice.events` | `plugins()` and `progress({message})` require events permission. `current()` also requires player permission. Cross-plug-in `events.call` is reserved for the signed batch workspace |
+| `semplice.events` | `plugins()` and `progress({message})` require events permission. `current()` also requires player permission. Starting with Semplice 1.0.1, `plugins()` skips bundled plug-ins awaiting review. Only the signed batch workspace can use `events.call`, and a recipient needs library access to receive track data. |
 | `semplice.ui` | `message({message})` displays progress without a grant. `open({url})` requires network access and confirmation |
 
 ### Network and media sources

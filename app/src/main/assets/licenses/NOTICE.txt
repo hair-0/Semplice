@@ -2,6 +2,10 @@ Semplice
 
 Original application code is licensed under GPL-3.0-only.
 See GPL-3.0-only.txt for the license and https://github.com/hair-0/Semplice for source.
+The four bundled plugins include their JavaScript source and icons from
+SempliceExtension-Public v1.0.0 (GPL-3.0-only). AI library, Batch workspace,
+Listening statistics and AI statistics are distributed as signed ZIPs.
+https://github.com/hair-0/SempliceExtension-Public/tree/v1.0.0
 The four built-in animated backgrounds are rendered from gradients and shapes in the app.
 LXGW WenKai Regular is distributed under the SIL Open Font License 1.1 (OFL-LXGW.txt).
 Optional weather data is provided by MET Norway under CC BY 4.0.

@@ -61,6 +61,144 @@ class PackageStoreTest {
         } catch (_: Exception) { /* expected */ }
     }
 
+    private fun bundledAssets(vararg packages: Pair<String, ByteArray>): MutableMap<String, ByteArray> {
+        val assets = packages.associate { (id, bytes) -> "plugins/$id-1.0.0.zip" to bytes }.toMutableMap()
+        assets["plugins/SHA256SUMS"] = assets.entries.joinToString("\n") { (path, bytes) ->
+            "${bytes.packageDigest()}  ${path.substringAfter('/')}"
+        }.encodeToByteArray()
+        return assets
+    }
+
+    @Test fun publishedDefaultsRequireReviewAndRespectRemovalAcrossRestarts() = runBlocking {
+        val location = temporary.newFolder()
+        val assets = File("src/main/assets")
+        val reads = mutableListOf<String>()
+        suspend fun launchStore() = PackageStore(location, PLUGIN_PUBLIC_KEY, bundledAssets = {
+            reads.add(it)
+            assets.resolve(it).inputStream()
+        }).apply { awaitReady() }
+        val store = launchStore()
+        val plugins = store.installed.value.associateBy { it.manifest.id }
+        assertEquals(setOf("ai-library", "batch-workspace", "ai-statistics", "listening-statistics"), plugins.keys)
+        for ((id, plugin) in plugins) {
+            assertEquals("1.0.0", plugin.manifest.version)
+            assertTrue(plugin.signed && plugin.enabled && plugin.pendingReview)
+            assertTrue(plugin.permissions.isEmpty())
+            assertFalse(plugin.availableToBatch)
+            assertFalse(store.allowed(id, plugin.digest))
+            fails { store.source(id) }
+            assertTrue(store.asset(id, requireNotNull(plugin.manifest.icon)).isNotEmpty())
+        }
+        val id = "ai-library"
+        val digest = plugins.getValue(id).digest
+        // A third-party ID must not collide with the one-time installation marker.
+        val userPlugin = store.preview(standalone(template.copy(id = "bundled-ai-library.seen")))
+        store.install(userPlugin, emptySet())
+        val dependent = store.preview(standalone(template.copy(dependencies = mapOf(id to "^1.0.0"))))
+        store.install(dependent, emptySet())
+        store.enable(id, false)
+        store.enable(id, true)
+        fails { store.permissions(id, setOf("storage"), "stale") }
+        assertFalse(store.allowed(template.id, dependent.digest))
+        store.permissions(id, setOf("storage", "library"), digest)
+        assertFalse(store.installed.value.single { it.manifest.id == id }.availableToBatch)
+        store.permissions(id, setOf("storage", "library", "ai"), digest)
+        assertTrue(store.installed.value.single { it.manifest.id == id }.availableToBatch)
+        store.permissions(id, setOf("storage"), digest)
+        assertFalse(store.installed.value.single { it.manifest.id == id }.availableToBatch)
+        assertTrue(store.allowed(template.id, dependent.digest))
+        assertFalse(store.allowed(id, digest, "network"))
+        store.writeValue(id, "mode", "metadata")
+        store.permissions("ai-statistics", emptySet())
+        store.remove("batch-workspace", clearData = false)
+        reads.clear()
+        val restored = launchStore()
+        assertTrue(reads.isEmpty())
+        val entries = restored.installed.value.associateBy { it.manifest.id }
+        assertTrue(userPlugin.manifest.id in entries)
+        assertFalse("batch-workspace" in entries)
+        assertTrue(entries.getValue("listening-statistics").pendingReview)
+        assertFalse(entries.getValue("ai-statistics").pendingReview)
+        assertEquals(setOf("storage"), restored.granted(id))
+        assertEquals("metadata", restored.readValue(id, "mode"))
+
+        for (remaining in entries.keys) restored.remove(remaining, clearData = false)
+        val empty = launchStore()
+        assertTrue(empty.installed.value.isEmpty())
+        assertTrue(reads.isEmpty())
+        val reimport = empty.preview(assets.resolve("plugins/ai-library-1.0.0.zip").readBytes())
+        empty.install(reimport, setOf("storage"))
+        assertEquals("metadata", empty.readValue(id, "mode"))
+        assertEquals(id, launchStore().installed.value.single().manifest.id)
+    }
+
+    @Test fun batchProvidersLoseAccessToTrackInputWhenLibraryAccessIsRevoked() = runBlocking {
+        val store = PackageStore(temporary.newFolder(), key)
+        for (id in listOf("ai-library", "online-lyrics")) {
+            val grants = if (id == "ai-library") setOf("network", "ai") else setOf("network")
+            val spec = template.copy(id = id, permissions = grants.toList() + "library")
+            store.install(store.preview(packageZip(spec, signed = true)), spec.permissions.toSet())
+            fun provider() = store.installed.value.single { it.manifest.id == id }
+            assertTrue(provider().availableToBatch)
+            store.permissions(id, grants)
+            assertTrue(provider().readyToRun)
+            assertFalse(provider().availableToBatch)
+        }
+    }
+
+    @Test fun defaultsRespectExistingRevisionsAndRetainedSettingsFromEarlierPlayers() = runBlocking {
+        val location = temporary.newFolder()
+        val original = PackageStore(location, key)
+        val id = "ai-library"
+        val old = original.preview(packageZip(template.copy(id = id, version = "2.0.0"), signed = true))
+        original.install(old, setOf("storage"))
+        original.writeValue(id, "key", "saved")
+        original.enable(id, false)
+        val removed = "batch-workspace"
+        location.resolve(removed).apply { mkdirs() }.resolve("values.json").writeText("""{"key":"retained"}""")
+        val zip = packageZip(template.copy(id = removed), signed = true)
+        val assets = bundledAssets(id to packageZip(template.copy(id = id), signed = true), removed to zip,
+            "ai-statistics" to packageZip(template.copy(id = "ai-statistics"), signed = true))
+        val upgraded = PackageStore(location, key, bundledAssets = { assets.getValue(it).inputStream() })
+        upgraded.awaitReady()
+        val entries = upgraded.installed.value.associateBy { it.manifest.id }
+        assertEquals(setOf(id, "ai-statistics"), entries.keys)
+        assertEquals(original.installed.value.single(), entries.getValue(id))
+        upgraded.enable(id, true)
+        assertEquals("saved", upgraded.readValue(id, "key"))
+        upgraded.install(upgraded.preview(zip), setOf("storage"))
+        assertEquals("retained", upgraded.readValue(removed, "key"))
+    }
+
+    @Test fun badDefaultsAreIsolatedAndOnlyFailedPackagesRetry() = runBlocking {
+        val location = temporary.newFolder()
+        val id = "ai-library"
+        val spec = template.copy(id = id)
+        val other = "ai-statistics"
+        val valid = packageZip(spec, signed = true)
+        val companion = packageZip(template.copy(id = other), signed = true)
+        suspend fun launchStore(assets: Map<String, ByteArray>) =
+            PackageStore(location, key, bundledAssets = { assets.getValue(it).inputStream() }).apply { awaitReady() }
+        assertTrue(launchStore(emptyMap()).installed.value.isEmpty())
+        val assets = bundledAssets(id to valid, other to companion, "example.test" to packageZip(signed = true))
+        assets["plugins/$id-1.0.0.zip"] = packageZip(spec.copy(description = "Different package"), signed = true)
+        val partial = launchStore(assets)
+        assertEquals(other, partial.installed.value.single().manifest.id)
+        partial.remove(other, clearData = true)
+        for (invalid in listOf(packageZip(spec), packageZip(spec, signed = true, tamper = true),
+            companion, packageZip(spec.copy(version = "1.0.1"), signed = true))) {
+            assertTrue(launchStore(bundledAssets(id to invalid, other to companion)).installed.value.isEmpty())
+        }
+        val restored = launchStore(bundledAssets(id to valid, other to companion))
+        assertEquals(id, restored.installed.value.single().manifest.id)
+        val update = restored.preview(packageZip(spec.copy(version = "1.0.1"), signed = true))
+        restored.install(update, setOf("storage"))
+        assertTrue(restored.allowed(id, update.digest))
+        restored.rollback(id)
+        assertTrue(restored.installed.value.single().pendingReview)
+        assertFalse(restored.allowed(id, valid.packageDigest()))
+    }
+
     @Test fun standaloneInstallAndPermissionsSurviveRestart() = runBlocking {
         val location = temporary.newFolder()
         val store = PackageStore(location, key)

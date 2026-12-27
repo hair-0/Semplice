@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.*
 import androidx.compose.runtime.*
@@ -17,6 +18,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -54,6 +56,18 @@ internal class Labels(val zh: Boolean) {
 }
 @Composable internal fun labels() = Labels(LocalConfiguration.current.locales[0].language == "zh")
 
+// These are the grants used to render home() in the bundled release. A newer
+// package can change its requirements independently of the player.
+internal fun PluginManifest.homePermissions(): Set<String> {
+    if (version != BUNDLED_PLUGIN_VERSION) return emptySet()
+    return when (id) {
+        "ai-library" -> setOf("storage", "library")
+        "batch-workspace" -> setOf("storage", "library", "events")
+        "ai-statistics", "listening-statistics" -> setOf("statistics")
+        else -> emptySet()
+    }
+}
+
 @Composable
 internal fun PluginIcon(model: MainViewModel, p: InstalledPlugin) {
     val icon = p.manifest.icon
@@ -69,7 +83,8 @@ internal fun PluginIcon(model: MainViewModel, p: InstalledPlugin) {
 }
 
 @Composable
-internal fun ImportPanel(model:MainViewModel, dismiss:()->Unit, initial: InstalledPlugin? = null) {
+internal fun ImportPanel(model:MainViewModel, dismiss:()->Unit, initial: InstalledPlugin? = null,
+    onSaved: () -> Unit = dismiss) {
     val store = model.scripts.store
     val t = labels()
     val scope = rememberCoroutineScope()
@@ -101,12 +116,14 @@ internal fun ImportPanel(model:MainViewModel, dismiss:()->Unit, initial: Install
     }
     val m = preview?.manifest ?: initial?.manifest
     val signed = preview?.signed ?: initial?.signed ?: false
+    val firstReview = initial?.pendingReview == true
     val installed by store.installed.collectAsStateWithLifecycle()
     val old = installed.firstOrNull { it.manifest.id == m?.id }
+    val savingAccess = busy && initial != null
     // The signature, domains and grants must remain reachable at large font scales.
     val reviewScroll = rememberScrollState()
     LaunchedEffect(m?.id) { reviewScroll.scrollTo(0) }
-    GlassAlert(dismiss, title = { ScriptText(if (m == null) t("导入插件","Import plugin") else t.title(m)) },
+    GlassAlert({ if (!savingAccess) dismiss() }, title = { ScriptText(if (m == null) t("导入插件","Import plugin") else t.title(m)) },
         text = {
             Column(Modifier.verticalScroll(reviewScroll), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (m == null) {
@@ -122,19 +139,32 @@ internal fun ImportPanel(model:MainViewModel, dismiss:()->Unit, initial: Install
                     ScriptText(if (signed) t("已验证发行签名","Verified publisher signature") else
                         t("未签名脚本。作者信息未经验证。请仅授予你信任的插件所需权限。","Unsigned code. The author is unverified. Grant access only if you trust this plugin."),
                         color=if(signed) MaterialTheme.colors.primary else MaterialTheme.colors.error)
+                    if (firstReview) ScriptText(
+                        t("这是预装插件。首次使用前，请选择要授予的权限。取消将保留未授权状态。",
+                            "This plugin came with Semplice. Choose its access before first use. Cancel to leave it unapproved."),
+                        Modifier.testTag("plugin-review-" + m.id), style=MaterialTheme.typography.body2)
                     if (m.domains.isNotEmpty()) ScriptText(m.domains.joinToString(" · "), style=MaterialTheme.typography.caption)
                     if (m.dependencies.isNotEmpty()) ScriptText(t("依赖 ","Requires ") + m.dependencies.entries.joinToString { it.key+" "+it.value })
-                    if (m.permissions.any { it !in grants }) {
+                    if (!firstReview && m.permissions.any { it !in grants }) {
                         ScriptText(t("逐项选择权限。未授权的功能将无法使用，之后可在插件管理中调整。",
                             "Review each permission. Features without access will be unavailable. You can change this later."),
                             style=MaterialTheme.typography.body2)
                     }
+                    val home = m.homePermissions()
                     m.permissions.forEach { key ->
-                        Row(Modifier.fillMaxWidth().heightIn(min=48.dp).clickable(enabled = !busy) {
-                            grants=if(key in grants) grants-key else grants+key
+                        Row(Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("plugin-grant-" + key)
+                            .toggleable(key in grants, enabled = !busy, role = Role.Checkbox) { checked ->
+                            grants=if(checked) grants+key else grants-key
                         },verticalAlignment=Alignment.CenterVertically) {
                             Checkbox(key in grants,null,enabled = !busy)
-                            ScriptText(t.grant(key),Modifier.padding(start=12.dp))
+                            val label = t.grant(key) + if (key in home) t("（打开主页所需）"," (needed for home)") else ""
+                            ScriptText(label,Modifier.padding(start=12.dp))
+                        }
+                        if (key == "statistics" && m.id in setOf("listening-statistics", "ai-statistics")) {
+                            val note = if (m.id == "listening-statistics")
+                                t("授权后，播放器将在本机记录收听统计。","Allowing this lets Semplice log listening statistics on this device.")
+                            else t("授权后，播放器可在本机记录模型用量。","Allowing this lets Semplice log model usage on this device.")
+                            ScriptText(note,style=MaterialTheme.typography.caption)
                         }
                     }
                     ScriptText(m.id + "\nSHA-256  " + (preview?.digest ?: initial?.digest.orEmpty()),style=MaterialTheme.typography.caption)
@@ -146,13 +176,14 @@ internal fun ImportPanel(model:MainViewModel, dismiss:()->Unit, initial: Install
             PillAction({ launch {
                 when {
                     m == null -> show(store.preview(url.trim()))
-                    initial != null -> { store.permissions(m.id,grants,initial.digest); dismiss() }
+                    initial != null -> { store.permissions(m.id,grants,initial.digest); onSaved() }
                     else -> {
                         store.install(checkNotNull(preview),grants) { model.scripts.engine.validate(it) }
                         dismiss()
                     }
                 }
-            } },enabled=!busy && (m != null || url.isNotBlank())) {
+            } },Modifier.testTag("plugin-confirm"),enabled=!busy && (m != null || url.isNotBlank()) &&
+                (!firstReview || grants.isNotEmpty())) {
                 ScriptText(when {
                     m == null -> t("读取链接","Review link")
                     initial != null -> t("保存权限","Save access")
@@ -160,7 +191,7 @@ internal fun ImportPanel(model:MainViewModel, dismiss:()->Unit, initial: Install
                     else -> t("确认导入","Import")
                 })
             }
-        },dismissButton={ TextButton(dismiss) { ScriptText(stringResource(R.string.cancel)) } })
+        },dismissButton={ TextButton(dismiss,Modifier.testTag("plugin-cancel"),enabled=!savingAccess) { ScriptText(stringResource(R.string.cancel)) } })
 }
 
 @Composable
@@ -211,6 +242,8 @@ internal fun PluginManager(model:MainViewModel,settings:AppSettings,bottom:Dp) {
                     Column(Modifier.weight(1f).padding(horizontal=10.dp)) {
                         ScriptText(t.title(m),style=MaterialTheme.typography.subtitle1)
                         ScriptText("v"+m.version+" · "+m.author,style=MaterialTheme.typography.caption)
+                        if (p.pendingReview) ScriptText(t("首次使用前需确认权限","Review access before first use"),
+                            style=MaterialTheme.typography.caption, color=MaterialTheme.colors.primary)
                     }
                     Switch(p.enabled,{checked->run {
                         store.enable(id,checked)
@@ -244,7 +277,7 @@ internal fun PluginManager(model:MainViewModel,settings:AppSettings,bottom:Dp) {
 internal fun ExtensionPage(id:String,model:MainViewModel,now:NowPlaying,bottom:Dp,back:()->Unit,manage:()->Unit,downloads:()->Unit) {
     val list by model.scripts.store.installed.collectAsStateWithLifecycle()
     val p = list.firstOrNull { it.manifest.id == id }
-    if(p == null || !model.scripts.store.allowed(id,p.digest)) {
+    if(p == null || !p.enabled || (!p.pendingReview && !model.scripts.store.allowed(id,p.digest))) {
         BackOnly(back)
         EmptyScene(Glyph.Puzzle, labels()("插件未启用或缺少依赖","Disabled or missing dependencies")) {
             PillAction(manage) { ScriptText(stringResource(R.string.plugin_management)) }

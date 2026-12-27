@@ -268,7 +268,7 @@ class SettingsRepository(context: Context) {
         .map(::decode)
 
     val settings = kotlinx.coroutines.flow.combine(savedSettings, app.semplice.player.script.ScriptRegistry.packages) { saved, installed ->
-        val enabled = installed.filter { it.enabled }.associate { it.manifest.id to it.permissions }
+        val enabled = installed.filter { it.readyToRun }.associate { it.manifest.id to it.permissions }
         fun allowed(id: String, perm: String) = enabled[id]?.contains(perm) == true
         saved.copy(youtubeEnabled = allowed("youtube", "network"),
             bilibiliEnabled = allowed("bilibili", "network"),

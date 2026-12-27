@@ -15,6 +15,10 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.captureToImage
@@ -49,6 +53,8 @@ import app.semplice.player.data.VisualStyle
 import app.semplice.player.library.LibraryCategory
 import app.semplice.player.playback.asMediaItem
 import app.semplice.player.playback.sessionCoverLoader
+import app.semplice.player.script.BUNDLED_PLUGIN_IDS
+import app.semplice.player.script.BUNDLED_PLUGIN_VERSION
 import java.io.ByteArrayOutputStream
 import kotlin.math.abs
 import java.util.Locale
@@ -63,6 +69,38 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class PlayerSmokeTest : PlayerSmokeFixture() {
+    @Test fun bundledPluginsAskForAccessBeforeRunning() {
+        val store = graph.scripts.store
+        runBlocking { store.awaitReady() }
+        val initial = store.installed.value
+        assertEquals(BUNDLED_PLUGIN_IDS, initial.map { it.manifest.id }.toSet())
+        for (plugin in initial) {
+            assertEquals(BUNDLED_PLUGIN_VERSION, plugin.manifest.version)
+            assertTrue(plugin.signed && plugin.enabled && plugin.pendingReview && plugin.permissions.isEmpty())
+            assertTrue(!store.allowed(plugin.manifest.id, plugin.digest))
+        }
+        compose.onNodeWithTag("tab-Search").performClick()
+        waitForSelectedTab("Search")
+        compose.onNodeWithTag("discover-import").assertIsDisplayed()
+        val list = compose.onNodeWithTag("discover-list")
+        for (id in BUNDLED_PLUGIN_IDS) {
+            list.performScrollToNode(hasTestTag("discover-$id"))
+            compose.onNodeWithTag("discover-$id").assertIsDisplayed()
+        }
+        list.performScrollToNode(hasTestTag("discover-ai-library"))
+        compose.onNodeWithTag("discover-ai-library").performClick()
+        waitForTag("plugin-review-ai-library")
+        compose.onNodeWithTag("plugin-ready-ai-library").assertDoesNotExist()
+        compose.onNodeWithTag("plugin-confirm").assertIsNotEnabled()
+        val storage = compose.onNodeWithTag("plugin-grant-storage")
+        storage.performScrollTo().assertIsOff().performClick()
+        storage.assertIsOn()
+        compose.onNodeWithTag("plugin-confirm").assertIsEnabled()
+        compose.onNodeWithTag("plugin-cancel").performClick()
+        waitForTag("discover-list")
+        assertEquals(initial, store.installed.value)
+    }
+
     @Test fun nativeBottomBarUsesTheCorrectRenderingPath() {
         val preferred = if (Build.VERSION.SDK_INT >= 33) "glass-bottom" else if (Build.VERSION.SDK_INT >= 31) "frosted-bottom" else "solid-bottom"
         waitForTag(preferred)

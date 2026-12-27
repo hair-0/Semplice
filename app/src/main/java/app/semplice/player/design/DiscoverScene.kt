@@ -64,6 +64,7 @@ internal fun DiscoverScene(model: MainViewModel, bottom: Dp, open: (String) -> U
     var excluded by remember { mutableStateOf(favorites.getStringSet("hidden",null)?.toSet() ?: prefs.hiddenModules.map { it.pluginId }.toSet()) }
     val byId = records.associateBy { it.manifest.id }
     val all = (customOrder + byId.keys).distinct().filter { it in byId }
+    val visible = all.filterNot { it in excluded }
     var editing by rememberSaveable { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     if (adding) ImportPanel(model,{adding=false})
@@ -88,13 +89,14 @@ internal fun DiscoverScene(model: MainViewModel, bottom: Dp, open: (String) -> U
         return
     }
     TopLine(stringResource(R.string.discover)) {
+        if (visible.isNotEmpty()) GlyphButton(Glyph.Plus,t("导入插件","Import plugin"),{adding=true},Modifier.testTag("discover-import"))
         if (all.isNotEmpty()) GlyphButton(Glyph.Edit,stringResource(R.string.discover_edit),{editing=true})
         if (records.any { "download" in it.manifest.capabilities })
             GlyphButton(Glyph.DownloadManager,stringResource(R.string.download_manager),downloads,Modifier.testTag("discover-downloads"))
         GlyphButton(Glyph.Puzzle,stringResource(R.string.plugin_management),plugins,Modifier.testTag("discover-plugins"))
     }
     TrackedColumn(modifier=Modifier.testTag("discover-list"),contentPadding=PaddingValues(16.dp,16.dp,16.dp,bottom+16.dp)) {
-        if (all.none { it !in excluded }) item {
+        if (visible.isEmpty()) item {
             Column(Modifier.fillMaxWidth().glassCard().padding(22.dp), horizontalAlignment=Alignment.CenterHorizontally,
                 verticalArrangement=Arrangement.spacedBy(14.dp)) {
                 GlyphIcon(Glyph.Layers,size=46.dp,tint=LocalDecorativeAccent.current)
@@ -110,7 +112,7 @@ internal fun DiscoverScene(model: MainViewModel, bottom: Dp, open: (String) -> U
             SettingRow(stringResource(R.string.plugin_management),null,Glyph.Puzzle,"explore-manage",onClick=plugins)
             GuideLink()
         }
-        items(all.filterNot { it in excluded },key={it}) { id ->
+        items(visible,key={it}) { id ->
             val p=byId.getValue(id)
             Row(Modifier.fillMaxWidth().padding(bottom=10.dp).glassCard().clickable {
                 if(p.enabled) open(id) else plugins()
@@ -120,6 +122,8 @@ internal fun DiscoverScene(model: MainViewModel, bottom: Dp, open: (String) -> U
                     Text(t.title(p.manifest),style=MaterialTheme.typography.subtitle1)
                     Text(if(p.enabled) t.detail(p.manifest) else stringResource(R.string.zeta_off),
                         color=supportingColor(),style=MaterialTheme.typography.body2)
+                    if (p.enabled && p.pendingReview) Text(t("首次使用前需确认权限","Review access before first use"),
+                        color=MaterialTheme.colors.primary,style=MaterialTheme.typography.caption)
                 }
                 GlyphIcon(Glyph.Forward,size=16.dp)
             }

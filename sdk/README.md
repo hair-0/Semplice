@@ -2,7 +2,7 @@
 
 [English](README.en.md) · [类型声明](semplice.d.ts) · [清单规范](manifest.schema.json) · [示例](examples) · [项目主页](../README.md)
 
-插件 API **1.0.0**。使用 JavaScript 编写功能，返回页面内容，由 Semplice 绘制列表、表单和按钮。只需要公开仓库、一个文本编辑器和安装了 Semplice 1.0.0 的安卓设备。
+插件 API **1.0.0**。使用 JavaScript 编写功能，返回页面内容，由 Semplice 绘制列表、表单和按钮。只需要公开仓库、一个文本编辑器和安装了 Semplice 1.0.0 或更新版本的安卓设备。
 
 ## 先在手机上试试
 
@@ -85,7 +85,7 @@ python3 sdk/test_pack.py
 | `semplice.downloads` | `add(media)` 提交下载请求。用户确认后由宿主管理队列 |
 | `semplice.ai` | `configure()` 打开模型设置，`generate({task,prompt})` 请求生成，`transcribe({id})` 请求听写。调用前由用户确认发送内容，可能产生费用 |
 | `semplice.statistics` | `listening({days})`、`ai({days})`、`history()` 读取本地数据。预算修改和撤销需用户确认 |
-| `semplice.events` | `plugins()` 和 `progress({message})` 需要 events 权限，`current()` 还需要 player 权限。跨插件的 `events.call` 仅向签名验证通过的批量操作台开放 |
+| `semplice.events` | `plugins()` 和 `progress({message})` 需要 events 权限，`current()` 还需要 player 权限。自播放器 1.0.1 起，`plugins()` 跳过待授权的预装插件。跨插件的 `events.call` 仅向签名验证通过的批量操作台开放，接收曲目的插件须有曲库权限 |
 | `semplice.ui` | `message({message})` 显示进度，无须额外权限。打开外部链接的 `open({url})` 需要 network 和用户确认 |
 
 ### 网络与音源

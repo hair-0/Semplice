@@ -8,7 +8,7 @@ plugins {
 
 val packageSeparateAbis = providers.gradleProperty("sempliceAbiApks").map { it.toBoolean() }.orElse(false)
 
-val playerVersion = "1.0.0"
+val playerVersion = "1.0.1"
 
 android {
     namespace = "app.semplice.player"
@@ -19,7 +19,7 @@ android {
         minSdk = 29
         targetSdk = 36
         // Keep Android's install counter increasing independently of the displayed version.
-        versionCode = 17
+        versionCode = 18
         versionName = playerVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -58,6 +58,16 @@ android {
 }
 
 room { schemaDirectory("$projectDir/schemas") }
+
+// Wildcard domains in the signed manifests use OkHttp's public suffix list.
+// Local JVM tests need the classpath resource instead of Android's AssetManager.
+configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configureEach {
+    resolutionStrategy.eachDependency {
+        if (requested.group == "com.squareup.okhttp3" && requested.name == "okhttp") {
+            useTarget("com.squareup.okhttp3:okhttp-jvm:${requested.version}")
+        }
+    }
+}
 
 dependencies {
     implementation("io.github.dokar3:quickjs-kt:1.1.3")

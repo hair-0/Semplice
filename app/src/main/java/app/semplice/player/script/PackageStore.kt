@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
@@ -23,6 +24,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
+internal val BUNDLED_PLUGIN_IDS = setOf("ai-library", "batch-workspace", "listening-statistics", "ai-statistics")
+internal const val BUNDLED_PLUGIN_VERSION = "1.0.0"
+internal val BATCH_PROVIDERS = setOf("online-lyrics", "ai-library")
+
 internal class PackagePreview internal constructor(
     val manifest: PluginManifest,
     val signed: Boolean,
@@ -38,7 +43,16 @@ internal data class InstalledPlugin(
     val enabled: Boolean,
     val canRollback: Boolean,
     val lastError: String?,
-)
+    val pendingReview: Boolean = false,
+) {
+    // An enabled default is visible in Explore before it can run or accept calls.
+    val readyToRun: Boolean get() = enabled && !pendingReview
+
+    // The batch workspace passes a full track to each processing provider.
+    val availableToBatch: Boolean get() = readyToRun &&
+        (manifest.id !in BATCH_PROVIDERS || "library" in permissions) &&
+        (manifest.id != "ai-library" || manifest.version != BUNDLED_PLUGIN_VERSION || "ai" in permissions)
+}
 
 @Serializable
 private data class Revision(
@@ -46,6 +60,7 @@ private data class Revision(
     val signed: Boolean,
     val digest: String,
     val grants: Set<String>,
+    val pendingReview: Boolean = false,
 )
 
 @Serializable
@@ -56,7 +71,7 @@ private data class Install(
     val error: String? = null,
 ) {
     fun view() = InstalledPlugin(current.manifest, current.signed, current.digest, current.grants,
-        enabled, previous != null, error)
+        enabled, previous != null, error, current.pendingReview)
 }
 
 private fun File.replaceAtomically(bytes: ByteArray) {
@@ -89,7 +104,7 @@ private fun File.matchesPackage(digest: String): Boolean {
 }
 
 /**
- * APK updates are independent of this store. Only the atomic install record selects executable
+ * APK defaults never replace an installation. Only the atomic install record selects executable
  * bytes. Package paths derive solely from checked IDs and hashes. A cancelled or failed update
  * cannot partially replace a working installation.
  */
@@ -97,9 +112,10 @@ internal class PackageStore internal constructor(
     private val root: File,
     private val key: String,
     private val resolver: ContentResolver? = null,
+    private val bundledAssets: ((String) -> InputStream)? = null,
 ) {
     constructor(context: Context) : this(context.noBackupFilesDir.resolve("extensions-v1"),
-        PLUGIN_PUBLIC_KEY, context.contentResolver)
+        PLUGIN_PUBLIC_KEY, context.contentResolver, context.assets::open)
 
     private val gate = Mutex()
     private val index = linkedMapOf<String, Install>()
@@ -132,10 +148,43 @@ internal class PackageStore internal constructor(
                 prune(dir, null)
             }
         }
+        bundledAssets?.let(::installDefaults)
         publish()
     }
 
     suspend fun awaitReady() { startup.await() }
+
+    // A leading dot keeps these files outside the namespace of valid plugin IDs.
+    private fun bundledMarker(id: String) = root.resolve(".bundled-$id.seen")
+
+    // Run after restoration and before the first publication. Public install/preview wait on
+    // this very coroutine. No script runs during startup or before the user reviews access.
+    private fun installDefaults(open: (String) -> InputStream) {
+        val checksums by lazy {
+            open("plugins/SHA256SUMS").use { it.bounded(4096) }.decodeToString(throwOnInvalidSequence = true).lines()
+        }
+        for (id in BUNDLED_PLUGIN_IDS) {
+            val marker = bundledMarker(id)
+            if (marker.isFile) continue
+            try {
+                val path = dir(id)
+                // Preserve even a damaged install record or an uninstall that retained settings.
+                if (!path.resolve(STATE).exists() && !path.resolve(VALUES).exists()) {
+                    val name = "$id-$BUNDLED_PLUGIN_VERSION.zip"
+                    val digest = checksums.single { it.endsWith("  $name") }.removeSuffix("  $name")
+                    val bytes = open("plugins/$name").use { it.bounded(MAX_PACKAGE_BYTES) }
+                    require(bytes.packageDigest() == digest) { "digest" }
+                    val parsed = parseTemporary(bytes)
+                    require(parsed.signed && parsed.manifest.id == id && parsed.manifest.version == BUNDLED_PLUGIN_VERSION)
+                    val revision = Revision(parsed.manifest, true, digest, emptySet(), pendingReview = true)
+                    savePackage(revision, bytes)
+                }
+                marker.createNewFile()
+            } catch (_: Exception) {
+                // Leave this ID unmarked for retry. Other defaults and user installs still load.
+            }
+        }
+    }
 
     private fun validRevision(dir: File, revision: Revision): Boolean = runCatching {
         val pkg = revision.file(dir)
@@ -175,12 +224,16 @@ internal class PackageStore internal constructor(
         return root.resolve(id)
     }
 
-    private fun commit(id: String, next: Install) {
+    private fun saveRecord(id: String, next: Install) {
         val path = dir(id)
         path.resolve(STATE).replaceAtomically(Json.encodeToString(next).encodeToByteArray())
         index[id] = next
-        publish()
         prune(path, next)
+    }
+
+    private fun commit(id: String, next: Install) {
+        saveRecord(id, next)
+        publish()
     }
 
     fun granted(id: String): Set<String> =
@@ -190,7 +243,8 @@ internal class PackageStore internal constructor(
     fun allowed(id: String, digest: String, permission: String? = null): Boolean {
         val snapshot = installed.value
         val current = snapshot.firstOrNull { it.manifest.id == id } ?: return false
-        if (current.digest != digest || !current.enabled || permission != null && permission !in current.permissions) return false
+        if (current.digest != digest || !current.readyToRun ||
+            permission != null && permission !in current.permissions) return false
         if (current.manifest.dependencies.isEmpty()) return true
         val byId = snapshot.associateBy { it.manifest.id }
         val done = hashSetOf<String>()
@@ -201,7 +255,8 @@ internal class PackageStore internal constructor(
             if (!checking.add(name)) return false
             for ((target, range) in plugin.manifest.dependencies) {
                 val dependency = byId[target] ?: return false
-                if (!dependency.enabled || !pluginVersionMatches(dependency.manifest.version, range) || !ready(dependency)) return false
+                if (!dependency.readyToRun ||
+                    !pluginVersionMatches(dependency.manifest.version, range) || !ready(dependency)) return false
             }
             checking.remove(name)
             done.add(name)
@@ -255,23 +310,27 @@ internal class PackageStore internal constructor(
             currentCoroutineContext().ensureActive()
             gate.withLock {
                 checkUpdate(preview)
-                val id = record.manifest.id
-                val old = index[id]
-                require(old != null || index.size < 128) { "count" }
-                val revision = Revision(record.manifest, record.signed, preview.digest, grants)
-                val path = dir(id)
-                check(path.isDirectory || path.mkdirs())
-                revision.file(path).replaceAtomically(bytes)
-                // Copy settings into the new revision before switching the pointer. The previous
-                // copy is kept intact in case a newer script changes its settings schema.
-                val prior = old?.current?.settings(path) ?: path.resolve(VALUES)
-                if (prior.exists()) revision.settings(path).replaceAtomically(prior.readBytes())
-                else Files.deleteIfExists(revision.settings(path).toPath())
-                // A transition to a signed distribution must not be reversible to arbitrary code.
-                commit(id, Install(revision, old?.current?.takeIf { it.signed == record.signed },
-                    enabled = old?.enabled ?: true))
+                savePackage(Revision(record.manifest, record.signed, preview.digest, grants), bytes)
+                publish()
             }
         }
+
+    private fun savePackage(revision: Revision, bytes: ByteArray) {
+        val id = revision.manifest.id
+        val old = index[id]
+        require(old != null || index.size < 128) { "count" }
+        val path = dir(id)
+        check(path.isDirectory || path.mkdirs())
+        revision.file(path).replaceAtomically(bytes)
+        // Copy settings into the new revision before switching the pointer. The previous
+        // copy is kept intact in case a newer script changes its settings schema.
+        val prior = old?.current?.settings(path) ?: path.resolve(VALUES)
+        if (prior.exists()) revision.settings(path).replaceAtomically(prior.readBytes())
+        else Files.deleteIfExists(revision.settings(path).toPath())
+        // A transition to a signed distribution must not be reversible to arbitrary code.
+        saveRecord(id, Install(revision, old?.current?.takeIf { it.signed == revision.signed },
+            enabled = old?.enabled ?: true))
+    }
 
     suspend fun enable(id: String, enabled: Boolean) = locked {
         val record = requireNotNull(index[id])
@@ -283,7 +342,7 @@ internal class PackageStore internal constructor(
         require(digest == null || record.current.digest == digest) { "changed" }
         val grants = granted.toSet()
         require(record.current.manifest.permissions.containsAll(grants)) { "permissions" }
-        commit(id, record.copy(current = record.current.copy(grants = grants)))
+        commit(id, record.copy(current = record.current.copy(grants = grants, pendingReview = false)))
     }
 
     suspend fun error(id: String, digest: String, message: String?) = locked {
@@ -304,6 +363,8 @@ internal class PackageStore internal constructor(
     suspend fun remove(id: String, clearData: Boolean) = locked {
         val path = dir(id)
         val active = index[id]?.current?.settings(path)
+        // A manual install can follow a failed attempt to read this bundled package.
+        if (id in BUNDLED_PLUGIN_IDS && active != null) bundledMarker(id).createNewFile()
         if (!clearData && active?.isFile == true) path.resolve(VALUES).replaceAtomically(active.readBytes())
         else if (clearData || active != null) Files.deleteIfExists(path.resolve(VALUES).toPath())
         Files.deleteIfExists(path.resolve(STATE).toPath())

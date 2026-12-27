@@ -57,7 +57,7 @@ internal class ScriptCallbacks(
         return LyricBaseline(model.lyrics.load(key,doc).lines,model.lyrics.sidecarStamp(doc))
     }
     private suspend fun pickImage(url:String):ByteArray {
-        val owner = if (id=="batch-workspace" && p.signed) host.store.installed.value.first { it.enabled && it.manifest.id=="ai-library" } else p
+        val owner = if (id=="batch-workspace" && p.signed) host.store.installed.value.first { it.availableToBatch && it.manifest.id=="ai-library" } else p
         return host.image(owner,url).also { require(decodeIcon(it)!=null) }
     }
 
@@ -185,8 +185,8 @@ internal class ScriptCallbacks(
                 JsonPrimitive(portableLyrics(lines).decodeToString())
             }
             "events.call" -> {
-                check(id=="batch-workspace" && p.signed && key in setOf("online-lyrics","ai-library") && a.str("method")=="process")
-                val target=host.store.installed.value.first { it.manifest.id==key && it.enabled && it.signed }
+                check(id=="batch-workspace" && p.signed && key in BATCH_PROVIDERS && a.str("method")=="process")
+                val target=host.store.installed.value.first { it.manifest.id==key && it.availableToBatch && it.signed }
                 val other=ScriptCallbacks(target,model,t,review,authorize,progress,open,configure)
                 host.invoke(key,"process",a.getValue("input").jsonObject,digest=target.digest,callback=other::call)
             }

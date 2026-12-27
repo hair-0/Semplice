@@ -7,7 +7,12 @@ from pathlib import Path
 import re
 import subprocess
 from tempfile import TemporaryDirectory
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
+
+if __package__:
+    from .check_bundled_plugins import check_bundled_plugins
+else:
+    from check_bundled_plugins import check_bundled_plugins
 
 
 APP_ID = "app.semplice.player"
@@ -52,10 +57,7 @@ def sign_release(args):
         checksums = {}
         for abi, source in sorted(inputs.items(), key=lambda item: item[0] != "universal"):
             with ZipFile(source) as apk:
-                if any(name.lower().endswith((".js", ".mjs", ".qbc")) or
-                       name.startswith("assets/plugins/") or name == "assets/example-source.json"
-                       for name in apk.namelist()):
-                    raise ValueError(f"Player must not bundle plugin payloads or demos: {source.name}")
+                check_bundled_plugins(apk)
                 libraries = {name for name in apk.namelist() if re.fullmatch(r"lib/[^/]+/[^/]+\.so", name)}
             if abi == "universal":
                 universal_libraries = libraries
@@ -108,5 +110,5 @@ if __name__ == "__main__":
     options = parser.parse_args()
     try:
         sign_release(options)
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, BadZipFile, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Release signing failed: {error}\n")

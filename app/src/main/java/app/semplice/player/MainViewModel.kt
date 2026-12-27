@@ -126,7 +126,7 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
     override val aiTools = graph.aiTools
     override val changeJournal by lazy { ChangeJournal(this) }
     internal val scripts = graph.scripts
-    override val aiEnabled = scripts.store.installed.map { plugins -> plugins.any { it.enabled && it.manifest.id == "ai-library" && "ai" in it.permissions } }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    override val aiEnabled = scripts.store.installed.map { plugins -> plugins.any { it.readyToRun && it.manifest.id == "ai-library" && "ai" in it.permissions } }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
     override val workflow by lazy { WorkflowRunner(this, storage, graph.settings, viewModelScope) }
     override fun setAiEnabled(enabled: Boolean) = runAction { aiTools.profiles.setEnabled(enabled) }
     override fun recordingDetails(id: String) = graph.db.organizing().recordingDetails(id)

@@ -19,6 +19,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.semplice.player.MainViewModel
 import app.semplice.player.R
 import app.semplice.player.script.*
@@ -34,11 +35,34 @@ private data class Approval(val title:String,val body:String,val picture:ByteArr
 internal fun PluginPage(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,back:()->Unit,
     downloads:(()->Unit)?=null,initialId:String?=null,initialMethod:String="home",initialQuery:String="",
     task:String="",initialSelection:Set<String> = emptySet(),initialData:JsonObject=buildJsonObject {}) {
-    val access = "library" in plugin.permissions
+    val t = labels()
+    if (plugin.pendingReview) {
+        key(plugin.digest) {
+            TopLine(t.title(plugin.manifest),back)
+            // Only cancellation navigates away. A successful save publishes the
+            // reviewed revision, which replaces this dialog with the plugin page.
+            ImportPanel(model,back,plugin,onSaved={})
+        }
+        return
+    }
     key(plugin.digest,plugin.permissions) {
-        if (!access && (initialId!=null && initialMethod!="home" || initialMethod in setOf("lookupForm","localEntry"))) {
-            BackOnly(back)
-            EmptyScene(Glyph.Permission,labels()("请先授权曲库访问","Library access required"))
+        val required = when {
+            initialMethod == "home" -> plugin.manifest.homePermissions()
+            initialId != null || initialMethod in setOf("lookupForm","localEntry") -> setOf("library")
+            else -> emptySet()
+        }
+        val missing = required - plugin.permissions
+        if (missing.isNotEmpty()) {
+            var reviewing by remember { mutableStateOf(false) }
+            if (reviewing) ImportPanel(model,{reviewing=false},plugin)
+            TopLine(t.title(plugin.manifest),back)
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                EmptyScene(Glyph.Permission,t("需要以下权限","Access required"),missing.joinToString("\n", transform=t::grant)) {
+                    PillAction({reviewing=true},Modifier.testTag("plugin-review-access")) {
+                        ScriptText(t("权限与签名","Access and signature"))
+                    }
+                }
+            }
         } else PluginContent(plugin,model,bottom,back,downloads,initialId,initialMethod,initialQuery,task,initialSelection,initialData)
     }
 }
@@ -50,6 +74,10 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
     val t=labels()
     val m=plugin.manifest
     val host=model.scripts
+    val pendingProvider = if (m.id == "batch-workspace" && m.version == BUNDLED_PLUGIN_VERSION) {
+        val installed by host.store.installed.collectAsStateWithLifecycle()
+        installed.firstOrNull { it.manifest.id == "ai-library" && it.enabled && !it.availableToBatch }
+    } else null
     val uri=LocalUriHandler.current
     val keyboard=LocalSoftwareKeyboardController.current
     val scope=rememberCoroutineScope()
@@ -140,7 +168,7 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
         }
     }
     BackHandler(working || stack.isNotEmpty()) { pop() }
-    LaunchedEffect(plugin.digest,initialMethod) {
+    LaunchedEffect(plugin.digest,initialMethod,pendingProvider?.digest) {
         val handlesShares=m.id=="bilibili" && initialMethod=="home"
         if (!handlesShares || model.pendingBiliInput.value==null) run(initialMethod,initialData,true)
         if (handlesShares) model.pendingBiliInput.filterNotNull().collect { link ->
@@ -187,6 +215,13 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
         style=MaterialTheme.typography.body2)
     TrackedColumn(state=list,contentPadding=PaddingValues(14.dp,10.dp,14.dp,bottom+18.dp),
         verticalArrangement=Arrangement.spacedBy(10.dp),modifier=Modifier.testTag((if(!working && page.isNotEmpty()) "plugin-ready-" else "plugin-page-")+m.id)) {
+        if (pendingProvider != null) item {
+            var reviewing by remember(pendingProvider) { mutableStateOf(false) }
+            if (reviewing) ImportPanel(model,{reviewing=false},pendingProvider)
+            PillAction({reviewing=true},Modifier.testTag("batch-review-ai"),enabled=!working) {
+                ScriptText(t("授权 AI 曲库工具访问曲库和模型","Review library and model access for AI library"))
+            }
+        }
         if ("query" in page) item {
             Row(verticalAlignment=Alignment.CenterVertically) {
                 OutlinedTextField(query,{query=it.take(4096)},Modifier.weight(1f).testTag("plugin-search"),

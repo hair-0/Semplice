@@ -17,6 +17,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.semplice.player.data.*
 import app.semplice.player.library.*
 import app.semplice.player.playback.*
+import app.semplice.player.script.BUNDLED_PLUGIN_IDS
+import app.semplice.player.script.InstalledPlugin
+import app.semplice.player.script.packageDigest
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
@@ -168,32 +171,60 @@ class EpsilonShowcaseTest {
         android.util.Log.i("SempliceShowcase","Saved $name")
     }
 
+    private fun reviewBundled(plugin: InstalledPlugin) {
+        val id = plugin.manifest.id
+        ready("plugin-review-$id")
+        ui.onNodeWithTag("plugin-confirm").assertIsNotEnabled()
+        if (id == "ai-library") {
+            // A partial grant is not enough to read the library or show the home page.
+            ui.onNodeWithTag("plugin-grant-storage").performScrollTo().performClick()
+            click("plugin-confirm")
+            ready("plugin-review-access")
+            check(graph.scripts.store.granted(id) == setOf("storage"))
+            check(!visible("plugin-ready-$id"))
+            click("plugin-review-access")
+        }
+        for (permission in plugin.manifest.permissions) {
+            val toggle = ui.onNodeWithTag("plugin-grant-$permission").performScrollTo()
+            if (permission in graph.scripts.store.granted(id)) toggle.assertIsOn()
+            else toggle.assertIsOff().performClick()
+        }
+        click("plugin-confirm")
+        ui.waitUntil(30_000) { graph.scripts.store.allowed(id, plugin.digest) &&
+            graph.scripts.store.granted(id) == plugin.manifest.permissions.toSet() }
+    }
+
     /** Only a disposable test device may stage signed packages and the permissionless SDK example. */
     private fun recordPlugins(ids: Set<String>) {
         val host = graph.scripts
         val store = host.store
+        val bundled = store.installed.value.associateBy { it.manifest.id }
         val testDir = context.filesDir.resolve("test-plugins")
         val fixtures = testDir.listFiles().orEmpty().filter { it.isFile &&
             (it.extension == "zip" || it.name in setOf("example.js", "hello-semplice.js")) }
             .sortedBy { it.name }
-        require(fixtures.isNotEmpty()) { "Stage plugin ZIP files or hello-semplice.js under files/test-plugins/" }
         val installed = linkedSetOf<String>()
         try {
             for (file in fixtures) {
                 runBlocking(Dispatchers.IO) {
                     require(file.length() in 1..8L * 1024 * 1024)
-                    val preview = store.preview(file.readBytes())
+                    val bytes = file.readBytes()
+                    val digest = bytes.packageDigest()
+                    if (bundled.values.any { it.digest == digest }) return@runBlocking
+                    val preview = store.preview(bytes)
                     val m = preview.manifest
+                    require(m.id !in bundled) { "Do not replace bundled plugins with staged fixtures" }
                     require(preview.signed || m.id == "example.hello-semplice" && m.permissions.isEmpty())
                     android.util.Log.i("SempliceShowcase","Validating ${m.id}")
                     store.install(preview, m.permissions.toSet(), host.engine::validate)
                     installed += m.id
                 }
             }
-            require(installed.containsAll(ids)) { "Missing requested demo packages: ${ids - installed}" }
-            val selected = ids.ifEmpty { installed }
+            val available = BUNDLED_PLUGIN_IDS + installed
+            require(available.containsAll(ids)) { "Missing requested demo packages: ${ids - available}" }
+            val selected = ids.ifEmpty { available }
             ready("discover-list")
-            ui.waitUntil(100_000) { !visible("discover-import") }
+            ready("discover-import")
             if (ids.isEmpty()) capture("plugin-list")
             for (id in selected) {
                 android.util.Log.i("SempliceShowcase","Opening $id")
@@ -201,11 +232,15 @@ class EpsilonShowcaseTest {
                 val tag = "discover-$id"
                 ui.onNodeWithTag("discover-list").performScrollToNode(hasTestTag(tag))
                 click(tag)
+                bundled[id]?.let { reviewBundled(it) }
                 val loading = "plugin-page-$id"
                 val done = "plugin-ready-$id"
                 ui.waitUntil(100_000) { visible(loading) || visible(done) }
                 ui.waitUntil(100_000) { visible(done) && !visible(loading) || visible("plugin-message") }
                 check(visible(done) && !visible(loading)) { "Plugin $id failed to render" }
+                if (id == "batch-workspace" && store.installed.value.any { it.manifest.id == "ai-library" && it.pendingReview }) {
+                    ready("batch-review-ai")
+                }
                 capture("plugin-$id")
                 navigateBack()
                 ready("discover-plugins")
@@ -213,12 +248,16 @@ class EpsilonShowcaseTest {
         } finally {
             runBlocking(Dispatchers.IO) {
                 installed.toList().asReversed().forEach { store.remove(it, clearData = true) }
+                store.installed.value.filter { it.manifest.id in bundled && !it.pendingReview }.forEach {
+                    store.permissions(it.manifest.id, emptySet(), it.digest)
+                }
             }
         }
     }
 
-    private fun recordEmptyHost() {
+    private fun recordDefaultHost() {
         ready("discover-import")
+        ready("discover-ai-library")
         capture("explore")
         click("tab-Settings")
         ready("settings-root")
@@ -244,14 +283,18 @@ class EpsilonShowcaseTest {
         }
         runBlocking(Dispatchers.IO) {
             graph.scripts.store.awaitReady()
-            require(graph.scripts.store.installed.value.isEmpty()) { "Use a clean demo AVD without plugins" }
+            val plugins = graph.scripts.store.installed.value
+            require(plugins.map { it.manifest.id }.toSet() == BUNDLED_PLUGIN_IDS &&
+                plugins.all { it.signed && it.enabled && it.pendingReview && it.permissions.isEmpty() }) {
+                "Use a clean demo AVD with only the four unreviewed default plugins"
+            }
             require(graph.db.library().indexRows().all { it.title in titles }) { "Use a clean demo AVD" }
         }
-        // Exercise the empty state independently from the optional audio fixtures.
+        // Keep the original argument for taking screenshots without audio fixtures.
         if (args.getString("emptyHost") == "true") {
             ready("song-list")
             click("tab-Search")
-            recordEmptyHost()
+            recordDefaultHost()
             return
         }
         if (pluginsOnly) {
@@ -352,7 +395,7 @@ class EpsilonShowcaseTest {
             click("tab-Search")
             ready("discover-plugins")
             if (!libraryOnly) {
-                recordEmptyHost()
+                recordDefaultHost()
                 if (withPlugins) {
                     navigateBack()
                     ready("settings-root")

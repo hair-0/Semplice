@@ -25,7 +25,7 @@ internal fun bufferedMediaExtension(file: File): String {
 internal object ScriptRegistry {
     val packages = MutableStateFlow<List<InstalledPlugin>>(emptyList())
     fun active(id: String, grant: String) = packages.value.any {
-        it.enabled && it.manifest.id == id && grant in it.permissions
+        it.readyToRun && it.manifest.id == id && grant in it.permissions
     }
 }
 
@@ -68,10 +68,10 @@ internal class ScriptHost(private val app: Context) {
         scope.launch { media.listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 86400000L }?.forEach { it.delete() } }
     }
     fun has(id: String, permission: String) = store.installed.value.any {
-        it.enabled && it.manifest.id == id && permission in it.permissions
+        it.readyToRun && it.manifest.id == id && permission in it.permissions
     }
     fun provider(id: String) = entry(id)?.takeIf { "stream" in it.manifest.capabilities }?.let { ScriptSource(id, this) }
-    private fun entry(id: String) = store.installed.value.firstOrNull { it.manifest.id == id && it.enabled }
+    private fun entry(id: String) = store.installed.value.firstOrNull { it.manifest.id == id && it.readyToRun }
     fun allowedMedia(audio: PluginAudio, grant: String, url: HttpUrl? = null) =
         store.mediaAllowed(audio, grant, url)
     suspend fun image(p: InstalledPlugin, url: String): ByteArray {
@@ -118,9 +118,10 @@ internal class ScriptHost(private val app: Context) {
         store.awaitReady()
         val p = entry(id) ?: throw PluginFailure(PluginIssue.DISABLED)
         check(digest == null || p.digest == digest)
+        if (method == "process") check(p.availableToBatch)
         val job = currentCoroutineContext().job
         val watcher = launch {
-            store.installed.first { entries -> entries.none { it.enabled && it.manifest.id == id &&
+            store.installed.first { entries -> entries.none { it.readyToRun && it.manifest.id == id &&
                 it.digest == p.digest && it.permissions == p.permissions } }
             job.cancel(CancellationException("Plugin changed"))
         }
@@ -155,7 +156,9 @@ internal class ScriptHost(private val app: Context) {
                         audio.appendBytes(data)
                         JsonPrimitive(data.size)
                     }
-                    "events.plugins" -> JsonArray(store.installed.value.filter { it.enabled }.map { JsonPrimitive(it.manifest.id) })
+                    "events.plugins" -> JsonArray(store.installed.value.filter {
+                        if (id == "batch-workspace") it.availableToBatch else it.readyToRun
+                    }.map { JsonPrimitive(it.manifest.id) })
                     "ui.open" -> {
                         val url = pluginNetworkUrl(arg.str("url"), p.manifest.domains)
                         checkNotNull(callback)(name,buildJsonObject { put("url",url.toString()) })

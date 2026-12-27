@@ -29,6 +29,12 @@ jobs:
           grep -Fq "PLUGIN_PUBLIC_KEY = \"$key\"" app/src/main/java/app/semplice/player/script/OfficialKey.kt
           node sdk/test.mjs
           python3 sdk/test_pack.py
+      - name: Verify the bundled public plugins
+        run: |
+          python3 tools/test_bundled_plugins.py
+          for plugin in app/src/main/assets/plugins/*.zip; do
+            python3 sdk/pack.py "$plugin" --require-signature
+          done
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
@@ -54,14 +60,7 @@ jobs:
       - name: Test and build the standalone player
         run: |
           test ! -d SempliceExtension
+          test ! -d SempliceExtension-Public
           ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
-      - name: Verify the APK ships without plugin scripts
-        run: |
-          python3 - <<'PY'
-          from zipfile import ZipFile
-          with ZipFile('app/build/outputs/apk/debug/app-debug.apk') as apk:
-              scripts = [name for name in apk.namelist()
-                         if name.lower().endswith(('.js', '.mjs', '.qbc')) or name.startswith('assets/plugins/')]
-              if scripts:
-                  raise SystemExit(f'Unexpected plugin files in the player: {scripts}')
-          PY
+      - name: Verify the APK contains only the approved plugins
+        run: python3 tools/check_bundled_plugins.py app/build/outputs/apk/debug/app-debug.apk
