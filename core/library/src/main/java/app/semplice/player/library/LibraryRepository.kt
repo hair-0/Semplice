@@ -27,6 +27,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -55,7 +57,15 @@ class LibraryRepository(
     val folders = dao.musicFolders()
     internal val folderCounts = dao.folderCounts().map { rows -> rows.associate { it.folderUri to it.count } }
     internal val removedCount = dao.hiddenCount()
-    internal fun removedSongs(query: String) = dao.removedSongs(searchPattern(query))
+    // ICU's first conversion may load large tables. Never initialize them in composition
+    // or in a paging source factory, which can run more than once for a single query.
+    private suspend fun patternFor(query: String): String = if (query.isBlank()) ""
+        else withContext(Dispatchers.Default) { searchPattern(query) }
+
+    private fun <T> matching(query: String, observe: (String) -> Flow<T>): Flow<T> =
+        if (query.isBlank()) observe("") else flow { emitAll(observe(patternFor(query))) }
+
+    internal fun removedSongs(query: String) = matching(query, dao::removedSongs)
     private val mutableFolderReports = MutableStateFlow(emptyMap<String, FolderScanReport>())
     internal val folderReports = mutableFolderReports.asStateFlow()
     private val mutableMetadataChanges = MutableSharedFlow<Track>(extraBufferCapacity = 8)
@@ -137,15 +147,20 @@ class LibraryRepository(
     }
 
     internal fun selectionCount(selection: TrackSelection) = with(selection) {
-        when {
-            filter == TrackFilter.PLAYLIST -> dao.playlistMatches(key.toLong(), searchPattern(query), scope)
-            byLanguage -> dao.languageCount(filter.name, key, searchPattern(query), scope, titles, mains, subs)
-            query.isEmpty() && filter == TrackFilter.ALL -> count
-            else -> dao.matches(filter.name, key, searchPattern(query), scope)
+        matching(query) { pattern ->
+            when {
+                filter == TrackFilter.PLAYLIST -> dao.playlistMatches(key.toLong(), pattern, scope)
+                byLanguage -> dao.languageCount(filter.name, key, pattern, scope, titles, mains, subs)
+                pattern.isEmpty() && filter == TrackFilter.ALL -> count
+                else -> dao.matches(filter.name, key, pattern, scope)
+            }
         }
     }
 
-    fun tracks(selection: TrackSelection, initialOffset: Int? = null): Flow<PagingData<Track>> {
+    fun tracks(selection: TrackSelection, initialOffset: Int? = null): Flow<PagingData<Track>> =
+        matching(selection.query) { pattern -> trackPages(selection, initialOffset, pattern) }
+
+    private fun trackPages(selection: TrackSelection, initialOffset: Int?, pattern: String): Flow<PagingData<Track>> {
         val indexable = selection.indexed
         // Room can seek to an absolute row in filtered results and playlists too. A
         // rail/locate jump needs placeholders or an offset past the first page is lost.
@@ -156,10 +171,10 @@ class LibraryRepository(
                 indexable && selection.order == TrackOrder.RECENT -> dao.indexedRecent()
                 indexable -> dao.indexedArtist()
                 selection.filter == TrackFilter.PLAYLIST -> dao.playlistTracks(selection.key.toLong(), selection.order.name,
-                    selection.scope, searchPattern(selection.query))
-                selection.byLanguage -> with(selection) { dao.languageTracks(filter.name, key, searchPattern(query),
+                    selection.scope, pattern)
+                selection.byLanguage -> with(selection) { dao.languageTracks(filter.name, key, pattern,
                     order.name, scope, titles, mains, subs) }
-                else -> dao.tracks(selection.filter.name, selection.key, searchPattern(selection.query), selection.order.name, selection.scope)
+                else -> dao.tracks(selection.filter.name, selection.key, pattern, selection.order.name, selection.scope)
             }
         }.flow
     }
@@ -167,13 +182,13 @@ class LibraryRepository(
     fun alphabet(order: TrackOrder): Flow<Map<String, Int>> =
         (if (order == TrackOrder.ARTIST) dao.artistBuckets() else dao.titleBuckets()).map(::alphabetPositions)
 
-    internal fun collectionAlphabet(selection: TrackSelection): Flow<Map<String, Int>> {
-        val pattern = searchPattern(selection.query)
-        val buckets = if (selection.filter == TrackFilter.PLAYLIST)
-            dao.playlistSections(selection.key.toLong(), pattern, selection.scope)
-        else dao.trackSections(selection.filter.name, selection.key, pattern, selection.scope)
-        return buckets.map { alphabetPositions(it) - "-" }
-    }
+    internal fun collectionAlphabet(selection: TrackSelection): Flow<Map<String, Int>> =
+        matching(selection.query) { pattern ->
+            val buckets = if (selection.filter == TrackFilter.PLAYLIST)
+                dao.playlistSections(selection.key.toLong(), pattern, selection.scope)
+            else dao.trackSections(selection.filter.name, selection.key, pattern, selection.scope)
+            buckets.map { alphabetPositions(it) - "-" }
+        }
 
     fun groups(filter: TrackFilter) = dao.groups(filter.name)
 
@@ -182,9 +197,9 @@ class LibraryRepository(
             indexed && order == TrackOrder.TITLE -> dao.titleQueue()
             indexed && order == TrackOrder.RECENT -> dao.recentQueue()
             indexed -> dao.artistQueue()
-            filter == TrackFilter.PLAYLIST -> dao.playlistTracksForQueue(key.toLong(), order.name, scope, searchPattern(query))
-            byLanguage -> dao.languageQueue(filter.name, key, searchPattern(query), order.name, scope, titles, mains, subs)
-            else -> dao.tracksForQueue(filter.name, key, searchPattern(query), order.name, scope)
+            filter == TrackFilter.PLAYLIST -> dao.playlistTracksForQueue(key.toLong(), order.name, scope, patternFor(query))
+            byLanguage -> dao.languageQueue(filter.name, key, patternFor(query), order.name, scope, titles, mains, subs)
+            else -> dao.tracksForQueue(filter.name, key, patternFor(query), order.name, scope)
         }
     }
 
@@ -196,9 +211,9 @@ class LibraryRepository(
             indexed && order == TrackOrder.TITLE -> dao.titleIds(limit, offset)
             indexed && order == TrackOrder.RECENT -> dao.recentIds(limit, offset)
             indexed -> dao.artistIds(limit, offset)
-            filter == TrackFilter.PLAYLIST -> dao.playlistOrder(key.toLong(), order.name, scope, searchPattern(query), limit, offset)
-            byLanguage -> dao.languageOrder(filter.name, key, searchPattern(query), order.name, scope, titles, mains, subs, limit, offset)
-            else -> dao.orderedIds(filter.name, key, searchPattern(query), order.name, scope, limit, offset)
+            filter == TrackFilter.PLAYLIST -> dao.playlistOrder(key.toLong(), order.name, scope, patternFor(query), limit, offset)
+            byLanguage -> dao.languageOrder(filter.name, key, patternFor(query), order.name, scope, titles, mains, subs, limit, offset)
+            else -> dao.orderedIds(filter.name, key, patternFor(query), order.name, scope, limit, offset)
         }
     }
 

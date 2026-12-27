@@ -250,7 +250,8 @@ interface LibraryDao {
     suspend fun upsertTracks(tracks: List<Track>) {
         upsertIndexedTracks(tracks.map { row ->
             val key = searchFields(row.title, row.artist, row.album)
-            if (row.searchKey == key) row else row.copy(searchKey = key)
+            if (row.searchKey == key && row.titleSort.isNotEmpty() && row.artistSort.isNotEmpty()) row
+            else row.copy(searchKey = key, titleSort = alphabetSortKey(row.title), artistSort = alphabetSortKey(row.artist))
         })
     }
 

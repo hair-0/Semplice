@@ -7,7 +7,7 @@ import app.semplice.player.design.centerDelta
 import app.semplice.player.design.Glyph
 import app.semplice.player.design.SettingsPage
 import app.semplice.player.design.closestSongHeight
-import app.semplice.player.design.collectionSections
+import app.semplice.player.library.orderItems
 import app.semplice.player.design.songHeights
 import app.semplice.player.design.songMetrics
 import app.semplice.player.design.songPageOffset
@@ -69,7 +69,7 @@ class LibraryDisplayTest {
         val rows = listOf("Zero", "1", "A", "Another", "Étude", "🎵")
         val ranks = mapOf("Zero" to ListRank("test", "Zero", pinned = true))
         assertEquals(mapOf("0" to 1, "A" to 2, "E" to 4, "#" to 5),
-            collectionSections(rows, ranks, TrackOrder.TITLE, { it }, { it }))
-        assertTrue(collectionSections(rows, ranks, TrackOrder.CUSTOM, { it }, { it }).isEmpty())
+            orderItems(rows, ranks, TrackOrder.TITLE, { it }, { it }).alphabet)
+        assertTrue(orderItems(rows, ranks, TrackOrder.CUSTOM, { it }, { it }).alphabet.isEmpty())
     }
 }

@@ -7,6 +7,8 @@ import app.semplice.player.data.ListeningDay
 import app.semplice.player.data.SempliceDatabase
 import app.semplice.player.library.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -45,6 +47,34 @@ class LibrarySectionsTest {
             assertEquals(listOf("item-2"), repo.selectionIds(filtered))
             assertEquals(1, repo.selectionCount(filtered).first())
             assertEquals(5, repo.queueTracks(TrackSelection()).size)
+        } finally { db.close() }
+    }
+
+    @Test fun chineseAndLatinKeysStayConsistentAcrossWorkersAndCopiedTracks() = runBlocking(Dispatchers.IO) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, SempliceDatabase::class.java).build()
+        try {
+            val repo = LibraryRepository(context, db)
+            val selection = TrackSelection(query = "音乐")
+            val tasks = List(8) { n ->
+                async(Dispatchers.Default) {
+                    val title = if (n % 2 == 0) "音樂" else "音乐"
+                    List(10) { searchScript(title) to alphabetSortKey(title).first() }
+                }
+            }
+            assertEquals(setOf("音乐" to 'Y'), tasks.awaitAll().flatten().toSet())
+            val initial = Track("changed", "content://test/a", title = "Alpha", artist = "Zulu")
+            val copy = initial.copy(title = "音樂", artist = "Étude")
+            db.library().upsertTracks(listOf(copy, Track("x", "content://test/x", title = "Jazz", artist = "Fox")))
+            val actual = requireNotNull(db.library().track(copy.id))
+            assertEquals("音乐\nétude\n", actual.searchKey)
+            assertEquals('Y', actual.titleSort.first())
+            assertEquals('E', actual.artistSort.first())
+            assertEquals(1, repo.selectionCount(selection).first())
+            assertEquals(listOf("changed"), repo.selectionIds(selection))
+            assertEquals(mapOf("Y" to 0), repo.collectionAlphabet(selection).first())
+            assertEquals(1, repo.rankOf(copy.id, TrackSelection(order = TrackOrder.TITLE)))
+            assertEquals(0, repo.rankOf(copy.id, TrackSelection(order = TrackOrder.ARTIST)))
         } finally { db.close() }
     }
 

@@ -11,7 +11,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.semplice.player.data.ListRank
 import app.semplice.player.library.TrackOrder
-import app.semplice.player.library.alphabetSortKey
+import app.semplice.player.library.OrderedItems
+import app.semplice.player.library.orderItems
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -51,17 +55,19 @@ internal fun libraryColumns(availableDp: Float, height: Float): Int {
 
 internal val LocalCollectionGrid = compositionLocalOf { false }
 
-internal fun <T> collectionSections(entries: List<T>, ranks: Map<String, ListRank>, order: TrackOrder,
-    key: (T) -> String, title: (T) -> String): Map<String, Int> {
-    if (order != TrackOrder.TITLE) return emptyMap()
-    return buildMap {
-        entries.forEachIndexed { index, row ->
-            if (ranks[key(row)]?.pinned != true) {
-                val letter = alphabetSortKey(title(row)).first().let { if (it == '~') "#" else it.toString() }
-                putIfAbsent(letter, index)
-            }
+@Composable
+internal fun <T> rememberCollectionOrder(
+    items: List<T>, ranks: Map<String, ListRank>, order: TrackOrder,
+    id: (T) -> String, name: (T) -> String,
+): OrderedItems<T> {
+    // Never keep rows from a previous list. For example a finished download may now be active.
+    var result by remember(items) { mutableStateOf(OrderedItems(items)) }
+    LaunchedEffect(items, ranks, order) {
+        result = withContext(Dispatchers.Default) {
+            orderItems(items, ranks, order, id, name) { ensureActive() }
         }
     }
+    return result
 }
 
 @Composable

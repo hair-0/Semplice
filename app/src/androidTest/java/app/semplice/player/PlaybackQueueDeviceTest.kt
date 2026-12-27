@@ -33,16 +33,16 @@ class PlaybackQueueDeviceTest : PlayerSmokeFixture() {
             }
             waitPlaying(observer, first)
             compose.waitUntil(30_000) {
-                compose.runOnIdle { observer.mediaItemCount == 2 && observer.getMediaItemAt(1).mediaId == second }
+                compose.runOnUiThread { observer.mediaItemCount == 2 && observer.getMediaItemAt(1).mediaId == second }
             }
-            compose.runOnIdle {
+            compose.runOnUiThread {
                 observer.pause()
                 client.close()
             }
             // Binding a second time must not depend on any previous controller.
             runBlocking(Dispatchers.Main) { assertTrue(client.play(listOf(a, b, a), 1)) }
             waitPlaying(observer, second)
-        } finally { compose.runOnIdle { client.close() } }
+        } finally { compose.runOnUiThread { client.close() } }
     }
 
     @Test fun savedShuffleSurvivesDuplicateTracksAndStalePreviewsRequireASecondReview() {
@@ -60,9 +60,9 @@ class PlaybackQueueDeviceTest : PlayerSmokeFixture() {
             service.save(name)
             return dao.queues().first().single { it.title == name }.id.also(savedIds::add)
         }
-        val previous = compose.runOnIdle { player.repeatMode to player.shuffleModeEnabled }
+        val previous = compose.runOnUiThread { player.repeatMode to player.shuffleModeEnabled }
         try {
-            compose.runOnIdle {
+            compose.runOnUiThread {
                 player.pause()
                 player.setMediaItems(order.map { songs.getValue(it).asMediaItem().withQueueIdentity() }, 2, 1500)
                 player.repeatMode = Player.REPEAT_MODE_ALL
@@ -70,7 +70,7 @@ class PlaybackQueueDeviceTest : PlayerSmokeFixture() {
                 player.prepare()
             }
             compose.waitUntil(45_000) {
-                compose.runOnIdle { player.currentMediaItemIndex == 2 && player.playbackState == Player.STATE_READY }
+                compose.runOnUiThread { player.currentMediaItemIndex == 2 && player.playbackState == Player.STATE_READY }
             }
             val id = runBlocking { snapshot() }
             val original = runBlocking { dao.members(id) }
@@ -93,17 +93,17 @@ class PlaybackQueueDeviceTest : PlayerSmokeFixture() {
                 assertTrue(runCatching { service.restore(preview) }.isFailure)
                 replace(0)
             }
-            compose.runOnIdle {
+            compose.runOnUiThread {
                 player.shuffleModeEnabled = false
                 player.repeatMode = Player.REPEAT_MODE_OFF
                 player.clearMediaItems()
             }
-            compose.waitUntil(15_000) { compose.runOnIdle { player.mediaItemCount == 0 } }
+            compose.waitUntil(15_000) { compose.runOnUiThread { player.mediaItemCount == 0 } }
             runBlocking { service.restore(preview) }
             compose.waitUntil(45_000) {
-                compose.runOnIdle { player.mediaItemCount == 4 && player.playbackState == Player.STATE_READY }
+                compose.runOnUiThread { player.mediaItemCount == 4 && player.playbackState == Player.STATE_READY }
             }
-            compose.runOnIdle {
+            compose.runOnUiThread {
                 assertFalse(player.playWhenReady)
                 assertEquals(2, player.currentMediaItemIndex)
                 assertEquals(1500L, player.currentPosition)
@@ -124,14 +124,14 @@ class PlaybackQueueDeviceTest : PlayerSmokeFixture() {
                 assertEquals(2, revised.missing.size)
                 service.restore(revised)
             }
-            compose.waitUntil(30_000) { compose.runOnIdle { player.mediaItemCount == 2 } }
-            compose.runOnIdle {
+            compose.waitUntil(30_000) { compose.runOnUiThread { player.mediaItemCount == 2 } }
+            compose.runOnUiThread {
                 assertEquals(1, player.currentMediaItemIndex)
                 assertEquals(first, player.currentMediaItem?.mediaId)
                 assertFalse(player.playWhenReady)
             }
         } finally {
-            compose.runOnIdle {
+            compose.runOnUiThread {
                 player.repeatMode = previous.first
                 player.shuffleModeEnabled = previous.second
             }

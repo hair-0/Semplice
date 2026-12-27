@@ -1,18 +1,15 @@
 package app.semplice.player.library
 
-import android.icu.text.Transliterator
 import java.text.Normalizer
 import java.util.Locale
 
-private val hanLatin = ThreadLocal.withInitial {
-    runCatching { Transliterator.getInstance("Han-Latin") }.getOrNull()
-}
+private val hanLatin = LibraryTransliterator("Han-Latin")
 private val accents = Regex("\\p{M}+")
 
 internal fun alphabetSortKey(text: String): String {
     val original = text.trim()
     val romanized = if (original.any { it in '\u3400'..'\u9fff' || it in '\uf900'..'\ufaff' }) {
-        runCatching { hanLatin.get()?.transliterate(original) }.getOrNull() ?: original
+        hanLatin.convert(original)
     } else original
     val normalized = Normalizer.normalize(romanized, Normalizer.Form.NFKD)
         .replace(accents, "").uppercase(Locale.ROOT)

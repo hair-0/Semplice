@@ -71,7 +71,6 @@ import app.semplice.player.library.Track
 import app.semplice.player.library.TrackFilter
 import app.semplice.player.library.TrackOrder
 import app.semplice.player.library.TrackSelection
-import app.semplice.player.library.orderItems
 import app.semplice.player.data.OnlineFavorite
 import app.semplice.player.data.ListRank
 import kotlinx.coroutines.flow.catch
@@ -270,7 +269,8 @@ internal fun LibraryScene(
                 val selection = TrackSelection(TrackFilter.FAVORITES, order = order)
                 val online by model.library.onlineFavorites.collectAsStateWithLifecycle(emptyList())
                 val ranks = listRanks(model, scope)
-                val ordered = remember(online, ranks, order) { orderItems(online, ranks, order, OnlineFavorite::key, OnlineFavorite::title) }
+                val ordered = rememberCollectionOrder(if (onlineFavorites) online else emptyList(), ranks, order,
+                    OnlineFavorite::key, OnlineFavorite::title)
                 Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp)
                     .selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
                     PlaylistTab(stringResource(R.string.local_favorites_tab), !onlineFavorites,
@@ -278,11 +278,11 @@ internal fun LibraryScene(
                     PlaylistTab(stringResource(R.string.online_favorites_tab), onlineFavorites,
                         Modifier.weight(1f).testTag("favorite-online-tab")) { onlineFavorites = true }
                     ListOrderButton(model, scope, order) {
-                        if (onlineFavorites) ordered.map { OrderRow(it.key, it.title) }
+                        if (onlineFavorites) ordered.entries.map { OrderRow(it.key, it.title) }
                         else model.library.queueTracks(selection).map { OrderRow(it.id, it.title) }
                     }
                 }
-                if (onlineFavorites) OnlineFavoritesList(model, ordered, ranks, scope, bottom, order)
+                if (onlineFavorites) OnlineFavoritesList(model, ordered.entries, ranks, scope, bottom, ordered.alphabet)
                 else SongList(model, selection, playingId, bottom, R.string.empty_favorites, R.string.empty_favorites_detail,
                     allowPlaylistActions = true)
             }
@@ -372,13 +372,12 @@ private fun GroupList(
     val groups by model.groups(group).collectAsStateWithLifecycle()
     val ranks = listRanks(model, scope)
     val order = listOrder(model, scope)
-    val sorted = remember(groups, ranks, order) { orderItems(groups, ranks, order, { it.id }, { it.name }) }
+    val (sorted, sections) = rememberCollectionOrder(groups, ranks, order, { it.id }, { it.name })
     val names = sorted.associate { it.id to groupTitle(group, it.id, it.name) }
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(R.string.sort), Modifier.weight(1f), color = supportingColor())
         ListOrderButton(model, scope, order) { sorted.map { OrderRow(it.id, names.getValue(it.id)) } }
     }
-    val sections = remember(sorted, ranks, order) { collectionSections(sorted, ranks, order, { it.id }, { it.name }) }
     val albums = group == TrackFilter.ALBUM
     LibraryItems(sorted, bottom, { it.id }, alphabet = sections, albumTiles = albums || group == TrackFilter.ARTIST,
         empty = { EmptyScene(Glyph.Library, stringResource(R.string.empty_library)) }) { item ->
@@ -410,8 +409,7 @@ private fun GroupList(
 
 @Composable
 private fun OnlineFavoritesList(model: MainViewModel, entries: List<OnlineFavorite>, ranks: Map<String, ListRank>,
-    scope: String, bottom: Dp, order: TrackOrder) {
-    val sections = remember(entries, ranks, order) { collectionSections(entries, ranks, order, OnlineFavorite::key, OnlineFavorite::title) }
+    scope: String, bottom: Dp, sections: Map<String, Int>) {
     LibraryItems(entries, bottom, { it.key }, alphabet = sections,
         empty = { EmptyScene(Glyph.Heart, stringResource(R.string.empty_favorites)) }) { row ->
             var menu by remember { mutableStateOf(false) }

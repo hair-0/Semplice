@@ -35,7 +35,7 @@ abstract class PlayerSmokeFixture {
     @After
     fun cleanFixtures() {
         playerFuture?.let { pending ->
-            compose.runOnIdle {
+            compose.runOnUiThread {
                 controller?.pause()
                 if (media.isNotEmpty()) controller?.clearMediaItems()
                 MediaController.releaseFuture(pending)
@@ -53,7 +53,7 @@ abstract class PlayerSmokeFixture {
 
     protected fun connect(): MediaController {
         if (controller != null) return checkNotNull(controller)
-        val future = compose.runOnIdle {
+        val future = compose.runOnUiThread {
             MediaController.Builder(context, SessionToken(context, ComponentName(context, PlaybackService::class.java))).buildAsync()
         }
         playerFuture = future
@@ -61,8 +61,10 @@ abstract class PlayerSmokeFixture {
     }
 
     protected fun waitPlaying(player: MediaController, id: String) {
+        // Position and animation updates can keep the UI busy past the end of a short fixture.
+        // The controller must be read on its application looper, independently of Compose idleness.
         compose.waitUntil(35_000) {
-            compose.runOnIdle { player.currentMediaItem?.mediaId == id && player.isPlaying && player.playerError == null }
+            compose.runOnUiThread { player.currentMediaItem?.mediaId == id && player.isPlaying && player.playerError == null }
         }
     }
 

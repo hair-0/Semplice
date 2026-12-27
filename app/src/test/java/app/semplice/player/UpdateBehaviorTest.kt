@@ -58,8 +58,15 @@ class UpdateBehaviorTest {
         val rows = listOf("c", "b", "d", "a")
         val ranks = listOf(ListRank("test", "d", pinned = true, position = 2), ListRank("test", "c", position = 1),
             ListRank("test", "b", position = 0)).associateBy { it.itemId }
-        assertEquals(listOf("d", "b", "c", "a"), orderItems(rows, ranks, TrackOrder.CUSTOM, { it }, { it }))
-        assertEquals(listOf("d", "a", "b", "c"), orderItems(rows, ranks, TrackOrder.TITLE, { it }, { it }))
+        assertEquals(listOf("d", "b", "c", "a"), orderItems(rows, ranks, TrackOrder.CUSTOM, { it }, { it }).entries)
+        var calls = 0
+        val result = orderItems(rows, ranks, TrackOrder.TITLE, { it }, { calls++; it })
+        assertEquals(4, calls)
+        assertEquals(listOf("d", "a", "b", "c"), result.entries)
+        assertEquals(mapOf("A" to 1, "B" to 2, "C" to 3), result.alphabet)
+        val history = orderItems(rows, ranks, TrackOrder.RECENT, { it }, { error("No alphabetical order requested") })
+        assertEquals(listOf("d", "c", "b", "a"), history.entries)
+        assertTrue(history.alphabet.isEmpty())
     }
 
     @Test fun groupedQueueUsesEntryIdentityAndKeepsRelativeOrder() {

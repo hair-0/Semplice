@@ -44,7 +44,6 @@ import app.semplice.player.MainViewModel
 import app.semplice.player.R
 import app.semplice.player.library.PlaylistSummary
 import app.semplice.player.library.Track
-import app.semplice.player.library.orderItems
 import app.semplice.player.data.ListRank
 import kotlinx.coroutines.flow.flowOf
 
@@ -57,9 +56,8 @@ internal fun PlaylistsSection(model: MainViewModel, bottom: Dp, starred: Boolean
     val scope = if (starred) "playlists:starred" else "playlists:local"
     val ranks = listRanks(model, scope)
     val order = listOrder(model, scope)
-    val entries = remember(playlists, starred, ranks, order) {
-        orderItems(if (starred) playlists.filter { it.starred } else playlists, ranks, order, { it.id.toString() }, { it.name })
-    }
+    val visible = remember(playlists, starred) { if (starred) playlists.filter { it.starred } else playlists }
+    val (entries, sections) = rememberCollectionOrder(visible, ranks, order, { it.id.toString() }, { it.name })
     Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp).selectableGroup(),
         verticalAlignment = Alignment.CenterVertically) {
         PlaylistTab(stringResource(R.string.local_playlists), !starred, Modifier.weight(1f).testTag("playlist-local-tab")) {
@@ -74,9 +72,6 @@ internal fun PlaylistsSection(model: MainViewModel, bottom: Dp, starred: Boolean
                 Text(stringResource(R.string.playlist_manage))
             }
         }) { entries.map { OrderRow(it.id.toString(), it.name) } }
-    }
-    val sections = remember(entries, ranks, order) {
-        collectionSections(entries, ranks, order, { it.id.toString() }, { it.name })
     }
     PlaylistList(starred, entries, model, bottom, scope, ranks, sections, open)
     if (create) InputDialog(stringResource(R.string.new_playlist), stringResource(R.string.playlist_name), stringResource(R.string.save),

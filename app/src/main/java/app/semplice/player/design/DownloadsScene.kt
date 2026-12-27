@@ -10,7 +10,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import app.semplice.player.downloads.DownloadTask
-import app.semplice.player.library.orderItems
 import app.semplice.player.library.TrackOrder
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -67,10 +66,7 @@ internal fun DownloadsScene(model: MainViewModel, bottom: Dp) {
         androidx.compose.runtime.LaunchedEffect(task.token) { checkCopy = null }
     }
     val (active, finished) = remember(tasks) { tasks.partition { it.state in activeStages } }
-    val history = remember(finished, ranks, order) {
-        if (order == TrackOrder.RECENT) finished.sortedByDescending { ranks[it.trackId]?.pinned == true }
-        else orderItems(finished, ranks, order, DownloadTask::trackId, DownloadTask::title)
-    }
+    val history = rememberCollectionOrder(finished, ranks, order, DownloadTask::trackId, DownloadTask::title).entries
     val forDelete = tasks.filter { it.token in selected }
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(if (editing) R.string.download_select_records else R.string.download_records), Modifier.weight(1f),
