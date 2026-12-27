@@ -33,12 +33,13 @@
 
 - In **Library → Playlists**, save smart rules for artists, languages, release years, favorites and listening activity. Open a rule to see current matches.
 - Save a queue by name. Preview missing songs before restoring playback position, duplicates and shuffle order. Playback stays paused.
+- Add the **Semplice player** widget to your home screen. Tap the gear to change its layout. Play and pause remain accessible at the smallest size.
 - Daily mixes and hourly listening totals are independent, local opt-ins. Turn them off or clear them in **Settings → General → Listening data and recommendations**. Historical days have no inferred hourly data.
 - Edits stay in the player by default. Choose an original backup folder before writing files. Replacing existing content requires separate confirmation and a verified backup.
 
 ## Open Explore
 
-Semplice v1.0.3 includes five [signed plugins](plugins/README.en.md). **Library health** 1.0.0 flags missing tags, artwork, lyrics, inaccessible files and potential duplicates. It never deletes tracks. The other four plugins ship at 1.0.2. Compare editions by source in **AI library**, resume or undo work in **Batch workspace**, and compare periods or share reports from **Listening statistics** and **AI statistics**.
+Semplice v1.0.3 includes five [signed plugins](plugins/README.en.md). **Library health** 1.0.0 flags missing tags, artwork, lyrics, inaccessible files and potential duplicates. Tap a duplicate to compare file names, folders, lengths and audio quality on the device. The scan never deletes tracks. Open **Music folders** from an empty library or an access warning to add a folder or renew access. The other four plugins ship at 1.0.2. Compare editions by source in **AI library**, resume or undo work in **Batch workspace**, and compare periods or share reports from **Listening statistics** and **AI statistics**.
 
 **Each plugin starts enabled with no access.** Open it to review its signature, domains and permissions. Select the permissions you want and save, or cancel to decide later. Grant AI library access to your library and models before using its batch steps. Each statistics plugin starts recording only after you grant access, subject to your recording preferences.
 
