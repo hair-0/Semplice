@@ -106,7 +106,7 @@ internal fun SongsScene(model: MainViewModel, playingId: String?, bottom: Dp, on
     }
     val selection = TrackSelection(filter = if (favoritesOnly) TrackFilter.FAVORITES else TrackFilter.ALL, query = query, order = order,
         titleLanguages = titleLanguages, mainLanguages = mainLanguages, subLanguages = subLanguages)
-    val count by remember(selection) { model.library.selectionCount(selection) }.collectAsStateWithLifecycle(0)
+    var count by remember(selection) { mutableIntStateOf(0) }
     var pendingRank by remember { mutableIntStateOf(-1) }
     var pendingId by remember { mutableStateOf<String?>(null) }
     var clearForLocate by remember { mutableStateOf(false) }
@@ -176,8 +176,8 @@ internal fun SongsScene(model: MainViewModel, playingId: String?, bottom: Dp, on
             if (filtering) null else R.string.empty_songs_detail,
             alphabet = positions.takeIf { preferences.alphabet && order != TrackOrder.RECENT && !selecting && !filtering }.orEmpty(),
             allowPlaylistActions = true, locateRank = pendingRank, locateSongId = pendingId,
-            finishLocate = { pendingRank = -1; pendingId = null }, headerCount = songHeaders(shortcuts, showBanner), selected = entryIds, numberCount = count,
-            selectTrack = if (selecting) ({ id -> selected = if (id in entryIds) selected - id else selected + id }) else null) {
+            finishLocate = { pendingRank = -1; pendingId = null }, headerCount = songHeaders(shortcuts, showBanner), selected = entryIds, onCount = { count = it },
+            selectTrack = if (selecting) ({ id -> selected = if (id in entryIds) selected - id else selected + id }) else null) { total ->
             if (shortcuts) item(key = "songs-shortcuts") {
                 HomeShortcuts(model, preferences.showHistoryShortcut, preferences.showDownloadsShortcut, onHistory, onDownloads)
             }
@@ -188,7 +188,7 @@ internal fun SongsScene(model: MainViewModel, playingId: String?, bottom: Dp, on
                 BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp)) {
                     val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale * preferences.fontPercent / 100f
                     val title = stringResource(R.string.song_list_heading)
-                    val counter = pluralStringResource(R.plurals.library_count, count, count)
+                    val counter = if (total == null) "…" else pluralStringResource(R.plurals.library_count, total, total)
                     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
                     val desired = measurer.measure(title, MaterialTheme.typography.subtitle2).size.width +
                         measurer.measure(counter, MaterialTheme.typography.caption).size.width
@@ -201,7 +201,7 @@ internal fun SongsScene(model: MainViewModel, playingId: String?, bottom: Dp, on
                                 maxLines = 1, onTextLayout = { if (it.hasVisualOverflow) overflow = true })
                             Box((if (split) Modifier.weight(1f) else Modifier).heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onFolders)
                                 .testTag("songs-folders"), contentAlignment = Alignment.Center) {
-                                Text(counter, style = MaterialTheme.typography.caption, color = supportingColor())
+                                Text(counter, Modifier.testTag("song-list-total"), style = MaterialTheme.typography.caption, color = supportingColor())
                             }
                             val locate = LocalLocateSong.current
                             GlyphButton(Glyph.Locate, stringResource(R.string.locate_song), { playingId?.let(locate) },
@@ -681,13 +681,14 @@ internal fun SongList(
     model: MainViewModel, selection: TrackSelection, playingId: String?, bottom: Dp,
     empty: Int, detail: Int? = null, playlistId: Long? = null, allowPlaylistActions: Boolean = false,
     alphabet: Map<String, Int> = emptyMap(), headerCount: Int = 0,
-    selected: Set<String> = emptySet(), selectTrack: ((String) -> Unit)? = null, numberCount: Int? = null,
+    selected: Set<String> = emptySet(), selectTrack: ((String) -> Unit)? = null, onCount: ((Int) -> Unit)? = null,
     locateRank: Int = -1, locateSongId: String? = null, finishLocate: () -> Unit = {},
     onScrolled: ((Boolean) -> Unit)? = null,
-    header: LazyListScope.() -> Unit = {},
+    header: LazyListScope.(Int?) -> Unit = {},
 ) {
     val settings = LocalStyleSettings.current
-    val libraryIndex = numberCount == null && settings.alphabet && selection.order == TrackOrder.TITLE &&
+    val numbered = onCount != null
+    val libraryIndex = !numbered && settings.alphabet && selection.order == TrackOrder.TITLE &&
         selection.query.isBlank() && selectTrack == null
     val letters = if (libraryIndex) {
         val buckets by remember(selection) { model.library.collectionAlphabet(selection) }
@@ -718,11 +719,19 @@ internal fun SongList(
     // Starting a page at the exact target avoids briefly measuring placeholders
     // at the old viewport, which can send Paging's refresh anchor back there.
     val paged = remember(selection, list) {
-        val offset = songPageOffset(list.firstVisibleItemIndex, headerCount, requestedRank.takeIf { jumpPending }, numberCount != null)
-        if (offset != null) model.library.tracks(selection, offset) else model.tracks(selection)
+        val offset = songPageOffset(list.firstVisibleItemIndex, headerCount, requestedRank.takeIf { jumpPending }, numbered)
+        // A numbered search also needs placeholders. Room then exposes the full filtered total
+        // in the very same snapshot as its first page, including results beyond the page limit.
+        when {
+            offset != null -> model.library.tracks(selection, offset)
+            numbered && !selection.indexed -> model.library.tracks(selection, 0)
+            else -> model.tracks(selection)
+        }
     }
     val songs = paged.collectAsLazyPagingItems()
     val ready = songs.loadState.refresh is LoadState.NotLoading
+    val total = songs.itemCount.takeIf { ready || it > 0 }
+    LaunchedEffect(songs, total) { onCount?.invoke(total ?: 0) }
     LaunchedEffect(jumpGeneration, list, songs, headerCount, centering, ready) {
         if (ready && jumpPending && requestedRank >= 0) {
             val rank = requestedRank
@@ -744,7 +753,7 @@ internal fun SongList(
     val favorites by model.favorites.collectAsStateWithLifecycle()
     val ranks = if (selection.scope.isNotBlank()) listRanks(model, selection.scope) else emptyMap()
     val target = LocalLibraryZoom.current ?: LibraryZoomTarget(model, selection.filter.name + ":detail")
-    val height = if (numberCount == null) settings.visual.libraryDensities[target.key] ?: 65 else settings.visual.songRowHeight
+    val height = if (!numbered) settings.visual.libraryDensities[target.key] ?: 65 else settings.visual.songRowHeight
     val zoom = remember(list, target) { SongZoom(height) }
     LaunchedEffect(zoom, height) { zoom.height = closestSongHeight(height.toFloat()).toFloat() }
     if (LocalCollectionGrid.current && selection.filter == TrackFilter.FAVORITES && songs.itemCount > 0) {
@@ -770,7 +779,7 @@ internal fun SongList(
         return
     }
     val metrics = songMetrics(zoom.height)
-    val rankStyle = if (numberCount != null) songRankStyle(maxOf(numberCount, songs.itemCount), metrics.font) else null
+    val rankStyle = if (numbered) songRankStyle(songs.itemCount, metrics.font) else null
     Box(Modifier.fillMaxSize().scrollIndicator(list)) {
         // Measuring only headers or the loading row would clamp a restored deep
         // index before Paging has provided the real item count.
@@ -779,10 +788,10 @@ internal fun SongList(
         } else {
             androidx.compose.foundation.lazy.LazyColumn(state = list, contentPadding = centering.padding(bottom + 8.dp),
                 modifier = Modifier.fillMaxSize().testTag("song-list").padding(end = if (letters.isEmpty()) 0.dp else 32.dp)
-                    .songZoom(list, zoom, if (numberCount != null) settings.visual.pinchSongRows else settings.visual.pinchLibrary) { value ->
-                        if (numberCount == null) target.save(value) else model.editVisual { it.copy(songRowHeight = value) }
+                    .songZoom(list, zoom, if (numbered) settings.visual.pinchSongRows else settings.visual.pinchLibrary) { value ->
+                        if (!numbered) target.save(value) else model.editVisual { it.copy(songRowHeight = value) }
                     }) {
-                header()
+                header(total)
                 if (songs.itemCount == 0 && songs.loadState.refresh is LoadState.NotLoading) item {
                     EmptyScene(Glyph.Music, stringResource(empty), detail?.let { stringResource(it) })
                 }
@@ -794,7 +803,7 @@ internal fun SongList(
                     }
                     TrackRow(model, track, track.id in favorites, track.id == playingId, playlistId, allowPlaylistActions,
                         selection.scope, ranks[track.id]?.pinned == true, track.id in selected, selectTrack != null,
-                        if (numberCount == null) null else index + 1, rankStyle, metrics,
+                        if (!numbered) null else index + 1, rankStyle, metrics,
                         centering.highlight == "track:" + track.id) {
                         if (selectTrack != null) selectTrack(track.id) else model.play(track, selection)
                     }

@@ -21,6 +21,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -164,6 +165,39 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
         compose.onNodeWithTag("song-list").assertIsDisplayed()
     }
 
+    private fun waitForTotal(total: Int) {
+        val label = context.resources.getQuantityString(R.plurals.library_count, total, total)
+        compose.waitUntil(30_000) {
+            compose.onAllNodes(hasTestTag("song-list-total") and hasText(label), useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test fun filteredTotalIncludesLaterPagesAndAgreesWithSelectAll() {
+        val uri = fixture("qa.wav", "audio/wav")
+        val query = "QA-matching-rows"
+        val total = 321
+        synthetic = true
+        runBlocking(Dispatchers.IO) {
+            graph.db.library().upsertTracks(List(total) { index ->
+                Track(id = "qa-synthetic-filter-$index", uri = uri.toString(), title = "$query $index",
+                    ownedByApp = true, artist = "QA", album = "Count fixture")
+            })
+        }
+        compose.onNodeWithTag("songs-search").performClick()
+        compose.onNodeWithTag("songs-search-input").performTextReplacement(query)
+        waitForTotal(total)
+        compose.onNodeWithTag("songs-multiselect").assertIsEnabled().performClick()
+        compose.onNodeWithTag("songs-select-all").performClick()
+        fun awaitSelection(n: Int) = compose.waitUntil(30_000) {
+            compose.onAllNodesWithText(context.getString(R.string.selected_count, n)).fetchSemanticsNodes().isNotEmpty()
+        }
+        awaitSelection(total)
+        compose.onNodeWithTag("songs-select-all").assertTextContains(context.getString(R.string.language_deselect_all))
+            .performClick()
+        awaitSelection(0)
+    }
+
     @Test fun localSearchUsesTitleArtistAlbumAndRestoresRowsAfterClosing() {
         val source = trackId(fixture("qa.wav", "audio/wav"))
         val other = trackId(fixture("qa.m4a", "audio/mp4"))
@@ -175,9 +209,11 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
         for (query in listOf("Paper Moon", "Quartet", "%_Live", "台湾恋曲", "臺灣戀曲")) {
             compose.onNodeWithTag("songs-search-input").performTextReplacement(query)
             waitForTag("track:" + source)
+            waitForTotal(1)
             compose.waitUntil(10_000) { compose.onAllNodesWithTag("track:" + other).fetchSemanticsNodes().isEmpty() }
         }
         compose.onNodeWithTag("songs-search-input").performTextReplacement("definitely-missing-recording")
+        waitForTotal(0)
         compose.waitUntil(10_000) { compose.onAllNodesWithText(context.getString(R.string.local_search_empty)).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription(context.getString(R.string.clear_search)).performClick()
         waitForTag("track:" + other)
@@ -364,6 +400,7 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
                 title = "Zzz QA index endpoint", artist = "Test", ownedByApp = true)))
         }
         waitForTag("track:qa-synthetic-0")
+        waitForTotal(runBlocking { graph.library.count.first() })
         val index = runBlocking {
             graph.library.queueTracks(app.semplice.player.library.TrackSelection()).indexOfFirst { it.id == "qa-synthetic-99" }
         }
