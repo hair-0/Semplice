@@ -238,6 +238,9 @@ interface LibraryDao {
     @Query("SELECT * FROM tracks WHERE available = 1 AND id IN (:ids)")
     suspend fun availableTracks(ids: List<String>): List<Track>
 
+    @Query("SELECT COUNT(*) FROM tracks WHERE available = 1 AND id IN (:ids)")
+    suspend fun countAvailable(ids: List<String>): Int
+
     @Query("SELECT trackKey FROM published_downloads")
     suspend fun publishedIds(): List<String>
 

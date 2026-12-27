@@ -55,6 +55,33 @@ class CollectionDeviceTest {
         } finally { database.close() }
     }
 
+    @Test fun largePlaylistKeepsDisplayedOrderAndRollsBackWhenTheLastPageChanged(): Unit = runBlocking {
+        val db = database()
+        try {
+            val library = LibraryRepository(context, db)
+            val tracks = List(1_035) { i ->
+                Track("local-$i", "content://sample/$i", title = "Song $i", artist = "Test", album = "Test")
+            }
+            db.library().upsertTracks(tracks)
+            val ids = tracks.map { it.id }.reversed()
+            val target = library.createSelectionPlaylist("Reviewed order", ids)
+            assertEquals(ids, db.aiRecords().playlistSongs(target))
+
+            suspend fun rejected(selection: List<String>) {
+                try {
+                    library.createSelectionPlaylist("Should roll back", selection)
+                    fail("A stale or duplicated result must not create a partial playlist")
+                } catch (_: PlaylistSelectionChanged) { }
+                assertEquals(listOf(target), db.library().playlists().first().map { it.id })
+                assertEquals(ids, db.aiRecords().playlistSongs(target))
+            }
+            rejected(ids + ids.first())
+            rejected(ids + "absent")
+            db.library().upsertTracks(listOf(tracks.first().copy(available = false)))
+            rejected(ids)
+        } finally { db.close() }
+    }
+
     @Test fun hourlyOptInAndClearFenceQueuedSamplesWithoutChangingDays(): Unit = runBlocking {
         val db = database()
         val unique = "insights-test-" + UUID.randomUUID()

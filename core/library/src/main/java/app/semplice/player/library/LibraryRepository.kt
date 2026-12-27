@@ -40,6 +40,8 @@ internal data class FolderScanReport(
     val phase: FolderScanPhase, val added: Int = 0, val skipped: Int = 0, val failed: Int = 0,
 )
 
+internal class PlaylistSelectionChanged : IllegalStateException()
+
 class LibraryRepository(
     private val context: Context,
     private val db: SempliceDatabase,
@@ -698,6 +700,23 @@ class LibraryRepository(
     }
 
     suspend fun createPlaylist(name: String) = dao.createPlaylist(Playlist(name = playlistName(name)))
+    /** Save exactly the displayed order. Reject the entire snapshot if a member disappeared. */
+    internal suspend fun createSelectionPlaylist(name: String, ids: List<String>): Long = db.withTransaction {
+        require(ids.isNotEmpty())
+        val target = createPlaylist(name)
+        for (start in ids.indices step 500) {
+            currentCoroutineContext().ensureActive()
+            val page = ids.subList(start, minOf(start + 500, ids.size))
+            if (dao.countAvailable(page) != page.size) throw PlaylistSelectionChanged()
+            val inserted = dao.addPlaylistEntries(page.mapIndexed { offset, id ->
+                PlaylistEntry(target, id, start + offset)
+            })
+            // A duplicate across pages is rejected by the compound primary key.
+            if (inserted.any { it == -1L }) throw PlaylistSelectionChanged()
+        }
+        target
+    }
+
     internal suspend fun setPlaylistStar(id: Long, star: Boolean) {
         if (star) db.withTransaction { if (dao.playlistExists(id)) dao.starPlaylist(StarredPlaylist(id)) }
         else dao.unstarPlaylists(listOf(id))

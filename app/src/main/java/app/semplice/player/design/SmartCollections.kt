@@ -31,7 +31,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.semplice.player.MainViewModel
 import app.semplice.player.R
 import app.semplice.player.data.*
-import app.semplice.player.library.Track
+import app.semplice.player.library.PlaylistSelectionChanged
 import app.semplice.player.sempliceGraph
 import java.time.LocalDate
 import java.util.UUID
@@ -258,19 +258,26 @@ private fun DailySuggestions(model: MainViewModel, bottom: Dp) {
     }
 }
 
+private class MatchedResult(val rows: List<Pair<String, MixReason?>>) {
+    val ids = rows.map { it.first }
+}
+
 @Composable
 private fun MatchedSongs(model: MainViewModel, bottom: Dp, title: String, key: Any,
     find: suspend (Boolean) -> List<Pair<String, MixReason?>>, controls: @Composable RowScope.() -> Unit) {
     val t = labels()
-    var songs by remember(key) { mutableStateOf<List<Pair<String, MixReason?>>?>(null) }
-    val ids = remember(songs) { songs.orEmpty().map { it.first } }
+    var result by remember(key) { mutableStateOf<MatchedResult?>(null) }
+    val songs = result?.rows
+    val ids = result?.ids.orEmpty()
     var error by remember(key) { mutableStateOf(false) }
     var refresh by remember(key) { mutableIntStateOf(0) }
-    var save by remember { mutableStateOf(false) }
+    // Never apply the name in an open dialog to a different day, rule or permission set.
+    var save by remember(key, result) { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(key, refresh) {
         error = false
-        try { songs = withContext(Dispatchers.Default) { find(refresh > 0) } }
+        try { result = withContext(Dispatchers.Default) { MatchedResult(find(refresh > 0)) } }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { error = true }
     }
@@ -289,13 +296,13 @@ private fun MatchedSongs(model: MainViewModel, bottom: Dp, title: String, key: A
                             catch (_: Exception) { model.showMessage(R.string.failed_playback) }
                         }
                     }) { ScriptText(t("全部播放", "Play all")) }
-                    SmallAction({ save = true }) { ScriptText(t("另存为歌单", "Save as playlist")) }
+                    SmallAction({ save = true }, enabled = !saving) { ScriptText(t("另存为歌单", "Save as playlist")) }
                 }
                 SmallAction({ refresh++ }) { ScriptText(t("刷新", "Refresh")) }
             }
             when {
+                saving || songs == null && !error -> LinearProgressIndicator(Modifier.fillMaxWidth())
                 error -> ScriptText(stringResource(R.string.action_failed), color = MaterialTheme.colors.error)
-                songs == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
                 ids.isEmpty() -> HintText(t("暂无匹配歌曲。可以导入音乐或调整筛选条件。", "No matches. Add music or edit the filters."))
             }
         }
@@ -323,17 +330,20 @@ private fun MatchedSongs(model: MainViewModel, bottom: Dp, title: String, key: A
     if (save) InputDialog(t("另存为歌单", "Save as playlist"), stringResource(R.string.playlist_name), stringResource(R.string.save),
         initial = title.take(80), onClose = { save = false }) { name ->
         save = false
+        if (saving) return@InputDialog
+        saving = true
         scope.launch {
             try {
-                val rows = withContext(Dispatchers.Default) {
-                    val tracks = model.library.availableByIds(ids)
-                    ids.mapNotNull { tracks[it] }
-                }
-                check(rows.isNotEmpty())
-                model.createReviewedPlaylist(name, rows)
+                model.createMatchedPlaylist(name, ids)
                 model.showMessage(R.string.done)
             } catch (e: CancellationException) { throw e }
+            catch (_: PlaylistSelectionChanged) {
+                model.showText(t("歌曲已变化，未创建歌单。请核对刷新后的列表。",
+                    "Songs changed. No playlist was saved. Review the refreshed list."))
+                refresh++
+            }
             catch (_: Exception) { model.showMessage(R.string.action_failed) }
+            finally { saving = false }
         }
     }
 }

@@ -28,7 +28,7 @@
     <string name="files_custom">Custom folders</string>
     <string name="files_storage">Storage and permissions</string>
     <string name="files_grants">Manage folder access</string>
-    <string name="files_grants_summary">Authorized · %1$d   Access needed · %2$d</string>
+    <string name="files_grants_summary">Authorized %1$d · Access needed %2$d</string>
     <string name="files_no_scan">Not scanned yet</string>
     <string name="files_authorized">Authorized</string>
     <string name="files_unauthorized">Access needed</string>
@@ -43,7 +43,7 @@
     <string name="files_all">Select all results</string>
     <string name="files_none">Deselect all</string>
     <string name="files_restore_selected">Restore selected (%1$d)</string>
-    <string name="files_restore_summary">Restored · %1$d   Still unavailable · %2$d</string>
+    <string name="files_restore_summary">Restored %1$d · Still unavailable %2$d</string>
     <string name="files_restore_busy">Checking access and restoring songs…</string>
     <string name="files_missing">The audio file was moved or deleted.</string>
     <string name="files_access_lost">Access was lost. Select the original file or authorize its folder again.</string>

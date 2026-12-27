@@ -30,7 +30,7 @@
     <string name="epsilon_archive_export">Back up library</string>
     <string name="epsilon_archive_restore">Preview library backup</string>
     <string name="epsilon_archive_preview">Review import</string>
-    <string name="epsilon_archive_summary">Songs matched · %1$d / %2$d   Playlists · %3$d   Name conflicts · %4$d</string>
+    <string name="epsilon_archive_summary">Songs matched %1$d / %2$d · Playlists %3$d · Name conflicts %4$d</string>
     <string name="epsilon_archive_notice">Unmatched songs are skipped. Duplicate playlists get a new name. Audio files stay unchanged.</string>
     <string name="epsilon_archive_warning">Import replaces settings, model addresses, prompts and profile links. Only use a backup you trust.</string>
     <string name="epsilon_archive_replace">Replace existing local edits, lyrics and pictures</string>

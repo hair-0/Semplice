@@ -106,6 +106,12 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
             changeJournal.playlist(target, name, ids)
         }
     }
+    internal suspend fun createMatchedPlaylist(name: String, ids: List<String>) {
+        graph.db.withTransaction {
+            val target = library.createSelectionPlaylist(name, ids)
+            changeJournal.playlist(target, name, ids)
+        }
+    }
     internal fun resetAppearance() = runAction { graph.themeImages.resetAppearance() }
     internal fun setLocalModule(module: DiscoverModule, enabled: Boolean) = runAction {
         graph.settings.setLocalModule(module, enabled)
@@ -334,7 +340,6 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
     fun onVisible() {
         graph.recoverPendingWrites()
         runAction { library.refreshNow() }
-        playback.connect()
         runAction { graph.downloads.retireLegacyDownloads(); graph.downloads.reconcilePluginDownloads() }
         runAction(R.string.launcher_icon_failed) { graph.launcherIcons.reconcile() }
     }
