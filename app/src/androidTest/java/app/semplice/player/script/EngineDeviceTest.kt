@@ -109,7 +109,7 @@ class EngineDeviceTest {
                     else -> result.code(429).header("Retry-After", "60").body("".toResponseBody()).build()
                 }
             }.build()
-            val catalog = CatalogTransport(context, http)
+            val catalog = CatalogTransport(http) { CatalogRoute(null) { true } }
             val domains = store.installed.value.single { it.manifest.id == id }.manifest.domains
             val comparison = Json.parseToJsonElement(engine.invoke(source, "catalog", input.toString()) { name, args ->
                 assertEquals("network.catalog", name)

@@ -1,7 +1,6 @@
 package app.semplice.player.script
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -49,13 +48,16 @@ class CatalogDeviceTest {
 
     private fun client(body: (String) -> String) = byteClient { body(it).encodeToByteArray() }
 
-    private fun byteClient(body: (String) -> ByteArray) = CatalogTransport(
-        InstrumentationRegistry.getInstrumentation().targetContext,
+    // Intercepted responses must not depend on the emulator acquiring its first network.
+    private fun byteClient(
+        route: () -> CatalogRoute = { CatalogRoute(null) { true } },
+        body: (String) -> ByteArray,
+    ) = CatalogTransport(
         OkHttpClient.Builder().addInterceptor { call ->
             val request = call.request()
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("offline")
                 .body(body(request.url.host).toResponseBody()).build()
-        }.build()
+        }.build(), route
     )
 
     private fun requests(both: Boolean = false, refresh: Boolean = false) = buildJsonObject {
@@ -105,6 +107,46 @@ class CatalogDeviceTest {
         assertEquals("false", second[0].str("cached"))
         assertEquals("true", second[1].str("cached"))
         assertEquals(2, calls.get())
+    }
+
+    @Test fun switchingNetworksDiscardsTheOldResponseAndCachesOnlyTheNewOne() = runBlocking {
+        val generation = AtomicInteger()
+        val calls = AtomicInteger()
+        val route = {
+            val start = generation.get()
+            CatalogRoute(null) { generation.get() == start }
+        }
+        val catalog = byteClient(route) {
+            if (calls.incrementAndGet() == 1) {
+                generation.incrementAndGet()
+                byteArrayOf(0xc2.toByte())
+            } else good.encodeToByteArray()
+        }
+        val out = Channel<JsonObject>(1)
+        repeat(2) { attempt ->
+            catalog.progressive(requests(), domains, out) { true }
+            val row = out.receive()
+            assertEquals(good, row.getValue("result").jsonObject.str("body"))
+            assertEquals((attempt > 0).toString(), row.str("cached"))
+        }
+        assertEquals(2, calls.get())
+    }
+
+    @Test fun continuousNetworkChangesExhaustOneRetryWithoutKeepingStaleResults() = runBlocking {
+        val calls = AtomicInteger()
+        val catalog = byteClient({ CatalogRoute(null) { calls.get() > 2 } }) {
+            calls.incrementAndGet()
+            good.encodeToByteArray()
+        }
+        val out = Channel<JsonObject>(1)
+        catalog.progressive(requests(), domains, out) { true }
+        assertEquals("connection", out.receive().getValue("result").jsonObject.str("error"))
+        assertEquals(2, calls.get())
+        catalog.progressive(requests(), domains, out) { true }
+        val recovered = out.receive()
+        assertEquals("false", recovered.str("cached"))
+        assertEquals(good, recovered.getValue("result").jsonObject.str("body"))
+        assertEquals(3, calls.get())
     }
 
     @Test fun errorsAreNotCachedAndRefreshMakesOnlyOneNewRequest() = runBlocking {

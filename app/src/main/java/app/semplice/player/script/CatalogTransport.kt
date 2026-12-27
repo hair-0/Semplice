@@ -92,9 +92,32 @@ internal fun catalogError(error: Exception): String = when (error) {
     else -> "connection"
 }
 
-/** Narrow, GET-only transport. General plugin downloads never use this resolver. */
-internal class CatalogTransport(context: Context, http: OkHttpClient = safeNetworkClient()) {
+/** Capture the route of one HTTP attempt, including whether the active network is a VPN. */
+internal class CatalogRoute(val vpn: Network?, private val current: () -> Boolean) {
+    fun verify() {
+        if (!current()) throw IOException("network_changed")
+    }
+}
+
+private class CatalogConnections(context: Context) {
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
+
+    private fun vpn(network: Network?): Boolean = network != null &&
+        connectivity?.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+
+    fun capture(): CatalogRoute {
+        val network = connectivity?.activeNetwork
+        val useVpn = vpn(network)
+        return CatalogRoute(network.takeIf { useVpn }) {
+            connectivity?.activeNetwork == network && vpn(network) == useVpn
+        }
+    }
+}
+
+/** Narrow, GET-only transport. General plugin downloads never use this resolver. */
+internal class CatalogTransport(http: OkHttpClient, private val captureRoute: () -> CatalogRoute) {
+    constructor(context: Context) : this(safeNetworkClient(), CatalogConnections(context)::capture)
+
     private val slots = Semaphore(4)
     private val musicBrainz = Mutex()
     private var lastMusicBrainz = 0L
@@ -102,22 +125,16 @@ internal class CatalogTransport(context: Context, http: OkHttpClient = safeNetwo
         .connectTimeout(5, TimeUnit.SECONDS).readTimeout(7, TimeUnit.SECONDS)
         .callTimeout(9, TimeUnit.SECONDS).retryOnConnectionFailure(false).build()
 
-    private fun vpn(network: Network?): Boolean = network != null &&
-        connectivity?.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
-
-    private fun client(network: Network?, useVpn: Boolean): OkHttpClient {
+    private fun client(route: CatalogRoute): OkHttpClient {
         val builder = base.newBuilder()
-        if (useVpn) {
-            val bound = requireNotNull(network)
-            builder.socketFactory(bound.socketFactory)
-        }
+        route.vpn?.let { builder.socketFactory(it.socketFactory) }
         return builder.dns(object : Dns {
             override fun lookup(hostname: String): List<InetAddress> {
-                val addresses = if (useVpn) {
-                    if (connectivity?.activeNetwork != network || !vpn(network)) throw IOException("network_changed")
-                    requireNotNull(network).getAllByName(hostname).toList()
-                } else Dns.SYSTEM.lookup(hostname)
-                return catalogAddresses(addresses, useVpn)
+                route.verify()
+                val addresses = if (route.vpn != null) route.vpn.getAllByName(hostname).toList()
+                    else Dns.SYSTEM.lookup(hostname)
+                route.verify()
+                return catalogAddresses(addresses, route.vpn != null)
             }
         }).build()
     }
@@ -139,9 +156,8 @@ internal class CatalogTransport(context: Context, http: OkHttpClient = safeNetwo
             if (!valid()) throw MissingPluginAccess("network")
             throttle(url)
             if (!valid()) throw MissingPluginAccess("network")
-            val network = connectivity?.activeNetwork
-            val useVpn = vpn(network)
-            val http = client(network, useVpn)
+            val route = captureRoute()
+            val http = client(route)
             val request = Request.Builder().url(url)
                 .header("Accept", if (image) "image/*" else "application/json")
                 .header("User-Agent", "Semplice/" + BuildConfig.VERSION_NAME + " (Android; https://github.com/hair-0/Semplice)")
@@ -152,7 +168,7 @@ internal class CatalogTransport(context: Context, http: OkHttpClient = safeNetwo
                 Reply(response.code, response.header("Location"), response.header("Retry-After"), bytes)
             }
             if (!valid()) throw MissingPluginAccess("network")
-            if (connectivity?.activeNetwork != network || vpn(network) != useVpn) throw IOException("network_changed")
+            route.verify()
             if (reply.code !in setOf(301, 302, 303, 307, 308)) return reply
             val next = requireNotNull(reply.next?.let(url::resolve)) { "redirect" }
             val checked = if (image) coverRedirect(origin, next) else next.also {
