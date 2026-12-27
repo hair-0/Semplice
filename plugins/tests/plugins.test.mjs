@@ -592,3 +592,67 @@ test("Health shows a distinct count and only opens comparisons for scanned match
     }
   }
 });
+test("A conflicting performer triggers a second query without repeating failed sources",async()=>{
+  const calls=[];
+  const unrelated={...editions[0],artistName:"Another",trackId:19};
+  const {plugin}=load(ai,{library,network:{catalog:async({urls})=>{
+    calls.push(urls);
+    return calls.length===1?[json({results:[unrelated]}),{status:429},json({data:[]})]:
+      [json({results:[editions[0]]}),json({data:[]})];
+  }}});
+  const page=await plugin.catalog({features:{catalog:true},data:{track,task:"metadata"}});
+  assert.equal(calls.length,2);
+  assert.equal(calls[1].length,2);
+  assert.ok(calls[1].every(url=>!url.includes("musicbrainz.org")&&!calls[0].includes(url)));
+  assert.equal(page.rows[0].data.item.artist,"Ada");
+  assert.match(page.rows[1].subtitle,/艺人不同/);
+  assert.ok(page.actions.some(a=>a.data.source==="MusicBrainz"));
+});
+
+test("Chinese variants compare against the original fields, independent of manual search text",async()=>{
+  const variants={catalog:true,originalTitle:"音樂",alternateTitle:"音乐",originalArtist:"樂隊",alternateArtist:"乐队"};
+  const song={...track,title:"音樂",artist:"樂隊"};
+  const entry={...editions[0],trackName:"音乐",artistName:"乐队"};
+  let runs=0;
+  const {plugin}=load(ai,{library,network:{catalog:async({urls})=>{
+    runs++;
+    return [json({results:[entry]}),json({recordings:[]}),json({data:[]})];
+  }}});
+  const page=await plugin.catalog({features:variants,data:{track:song,task:"metadata"}});
+  assert.match(page.message,/高度匹配/);
+  assert.equal(runs,1);
+  const manual=await plugin.catalog({features:variants,data:{track,task:"metadata"},
+    fields:{title:"音樂",artist:"樂隊"}});
+  assert.match(manual.message,/歌名不同/);
+  assert.equal(manual.actions.length,0);
+});
+
+test("Track numbers and short recordings never make a doubtful result look certain",async()=>{
+  const requests=[];
+  const {plugin}=load(ai,{library,network:{catalog:async({urls})=>{
+    requests.push(...urls);
+    return [json({results:[editions[0]]}),json({recordings:[]}),json({data:[]})];
+  }}});
+  const page=await plugin.catalog({features:{catalog:true},
+    data:{task:"metadata",track:{...track,title:"01 - Ada - Waves.flac",artist:"<unknown>"}}});
+  assert.match(decodeURIComponent(requests[0]),/term=Ada Waves&/);
+  assert.match(page.message,/高度匹配/);
+  const mismatch=await plugin.compare({data:{task:"metadata",track:{...track,durationMs:9000},
+    item:{title:"Waves",artist:"Ada",album:"Second",durationMs:19000}}});
+  assert.match(mismatch.message,/请手动核对/);
+  assert.equal(mismatch.actions.length,0);
+  const weak=await plugin.compare({data:{task:"metadata",track:{id:"a",title:"Waves"},
+    item:{title:"Waves",artist:"Other",album:"Second"}}});
+  assert.equal(weak.actions.length,0);
+});
+
+test("Unchanged fallback URLs are not sent again for an empty catalogue",async()=>{
+  const all=[];
+  const {plugin}=load(ai,{library,network:{catalog:async({urls})=>{
+    all.push(...urls);
+    return urls.map(url=>json(url.includes("deezer")?{data:[]}:url.includes("musicbrainz")?{recordings:[]}:{results:[]}));
+  }}});
+  await plugin.catalog({features:{catalog:true},data:{task:"metadata",track:{...track,artist:""}}});
+  assert.equal(all.length,4);
+  assert.equal(new Set(all).size,all.length);
+});

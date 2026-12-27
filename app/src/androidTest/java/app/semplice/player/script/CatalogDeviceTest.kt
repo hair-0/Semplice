@@ -22,6 +22,27 @@ import org.junit.runner.RunWith
 /** No provider traffic. The interceptor runs inside the real cancellable HTTP call. */
 @RunWith(AndroidJUnit4::class)
 class CatalogDeviceTest {
+    @Test fun sourceRetryUsesReviewedTitleAndArtistButNeverReplacesAnEditedSearch() {
+        fun params(retry: Boolean) = buildJsonObject {
+            putJsonObject("fields") { put("title", "Changed"); put("artist", "") }
+            putJsonObject("data") {
+                if (retry) put("source", "Apple Music")
+                putJsonObject("lookup") { put("title", "音樂"); put("artist", "樂隊") }
+                putJsonObject("track") { put("title", "Original"); put("artist", "Artist") }
+            }
+        }
+        assertTrue(catalogVariants(params(false)).isEmpty())
+        val variants = catalogVariants(params(true))
+        assertEquals("音乐", variants["alternateTitle"])
+        assertEquals("乐队", variants["alternateArtist"])
+        assertEquals("音樂", variants["originalTitle"])
+        val batch = buildJsonObject {
+            putJsonObject("fields") {}
+            putJsonObject("track") { put("title", "音乐") }
+        }
+        assertEquals("音樂", catalogVariants(batch)["alternateTitle"])
+    }
+
     private val domains = listOf("itunes.apple.com", "api.deezer.com")
     private val apple = "https://itunes.apple.com/search?term=test"
     private val good = """{"results":[{"trackId":12,"trackName":"Test"}]}"""

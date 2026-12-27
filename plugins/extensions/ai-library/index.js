@@ -119,47 +119,59 @@ function lyrics(raw) {
       durationMs:1000*numeric(r.duration),timed:!!r.syncedLyrics}));
 }
 // Keep recording qualifiers for ranking even when a shorter fallback query is used.
-const versionTag=s=>(String(s||"").normalize("NFKC").toLowerCase().match(/(?:\blive\b|现场|現場|演唱会|演唱會|ライブ|remix|混音|伴奏|カラオケ|instrumental|karaoke|翻唱|\bcover\b|remaster(?:ed)?|重制|重製|acoustic)/g)||[])
+const versionTag=s=>[...new Set((String(s||"").normalize("NFKC").toLowerCase().match(/(?:\blive\b|现场|現場|演唱会|演唱會|ライブ|remix|混音|伴奏|カラオケ|instrumental|karaoke|翻唱|\bcover\b|remaster(?:ed)?|重制|重製|acoustic)/g)||[])
   .map(v=>/live|现场|現場|演唱|ライブ/.test(v)?"live":/伴奏|カラオケ|instrumental|karaoke/.test(v)?"instrumental":
-    /remaster|重制|重製/.test(v)?"remaster":/翻唱|cover/.test(v)?"cover":/混音|remix/.test(v)?"remix":v).sort().join(",");
+    /remaster|重制|重製/.test(v)?"remaster":/翻唱|cover/.test(v)?"cover":/混音|remix/.test(v)?"remix":v))].sort().join(",");
 const simpleTitle=s=>clip(s).normalize("NFKC").replace(/\s*[(\[【][^)\]】]*[)\]】]/g," ")
   .replace(/\s+(?:feat\.?|ft\.?|[-–—]\s+(?:live|remix|remastered)).*$/i,"").replace(/^\s*\d{1,3}[.、]\s+/,"").trim();
+const sameArtist=(track,row)=>!!key(row.artist) && [track.artist,track.artistAlias].some(a=>key(a)===key(row.artist));
+const durationConflict=(track,row)=>track.durationMs>0 && row.durationMs>0 &&
+  Math.abs(track.durationMs-row.durationMs)>Math.min(15000,Math.max(4000,track.durationMs*.2));
 function rank(track,row) {
   const names=[track.title,track.alias].filter(Boolean);
   const title=names.some(s=>key(s)===key(row.title))?60:
     names.some(s=>key(simpleTitle(s)) && key(simpleTitle(s))===key(simpleTitle(row.title)))?42:
     names.some(s=>key(s).length>=3 && key(row.title).includes(key(s)))?18:0;
-  const artist=key(track.artist) && key(row.artist)===key(track.artist)?25:0;
+  const artist=sameArtist(track,row)?25:track.artist && row.artist?-30:0;
   const album=key(track.album) && key(row.album)===key(track.album)?15:0;
   const ms=track.durationMs && row.durationMs?Math.abs(track.durationMs-row.durationMs):null;
   const edition=versionTag(track.title)===versionTag(row.title+" "+(row.version||""))?5:-29;
-  return title+artist+album+edition+(ms==null?0:ms<2500?12:ms>15000?-22:0)+
+  return title+artist+album+edition+(ms==null?0:ms<2500?12:durationConflict(track,row)?-28:0)+
     (track.year && track.year===row.year?6:0)+(row.timed?2:0);
 }
 function normalizeTrack(track,features) {
   const t={...tags(track),year:track.year,title:cleanAudio(clip(track.title)),
     artist:/^(?:<?unknown(?: artist)?>?|未知(?:艺术家|艺人)?)$/i.test(clip(track.artist))?"":clip(track.artist)};
+  // Remove track numbers only when a separate performer and song title follow.
+  t.title=t.title.replace(/^\d{1,3}(?:[.、]\s*|\s+[-–—]\s+)(?=.+?\s+[-–—]\s+.+)/,"");
   const pair=t.title.match(/^(.+?)\s+[-–—]\s+(.+)$/);
   if (pair && !t.artist && !versionTag(pair[2])) {t.artist=pair[1];t.title=pair[2];}
   const alias=t.title.match(/[(（【]([^()（）【】]{2,100})[)）】]/)?.[1];
-  t.alias=clip(features?.alternateTitle || (alias && !versionTag(alias)?alias:""));
+  // An alias for a manually edited search must never certify a different original recording.
+  const variant=(!features?.originalTitle || key(features.originalTitle)===key(track.title))?
+    cleanAudio(clip(features?.alternateTitle)):"";
+  t.alias=variant || clip(alias && !versionTag(alias)?alias:"");
+  t.artistAlias=t.artist && key(t.artist)===key(features?.originalArtist)?clip(features?.alternateArtist):"";
   return t;
 }
 function confidence(i,track,item) {
-  const t=normalizeTrack(track), reasons=[], warnings=[];
+  const t=normalizeTrack(track,i.features), reasons=[], warnings=[];
   const comparable=v=>key(simpleTitle(v));
   if ([t.title,t.alias].filter(Boolean).some(v=>comparable(v) && comparable(v)===comparable(item.title)))
     reasons.push(local(i,"歌名相符","Title matches"));
   else warnings.push(local(i,"歌名不同","Title differs"));
   if (t.artist && item.artist) {
-    if (key(t.artist)===key(item.artist)) reasons.push(local(i,"艺人相符","Artist matches"));
+    if (sameArtist(t,item)) reasons.push(local(i,"艺人相符","Artist matches"));
     else warnings.push(local(i,"艺人不同","Different artist"));
+  } else if (!(key(t.album) && key(t.album)===key(item.album)) &&
+      !(t.durationMs && item.durationMs && Math.abs(t.durationMs-item.durationMs)<2500)) {
+    warnings.push(local(i,"缺少艺人或时长佐证","Artist or duration unverified"));
   }
   if (versionTag(t.title)!==versionTag(item.title+" "+(item.version||"")))
     warnings.push(local(i,"录音版本不同","Different recording"));
   if (t.durationMs && item.durationMs) {
     const gap=Math.abs(t.durationMs-item.durationMs);
-    (gap>15000?warnings:reasons).push(local(i,"时长差 ","Time difference ")+(gap/1000).toFixed(1)+" s");
+    (durationConflict(t,item)?warnings:reasons).push(local(i,"时长差 ","Time difference ")+(gap/1000).toFixed(1)+" s");
   }
   const low=!!warnings.length || rank(t,item)<55;
   return {low,detail:[low?local(i,"请手动核对","Review carefully"):
@@ -175,12 +187,14 @@ async function candidates(track,task,features,options={}) {
   const t=normalizeTrack(track,features);
   if (!t.title) return {items:[],issues:[["","empty"]],available:0};
   const found=[...(options.keep||[])],issues=[...(options.issues||[])],available=new Set(found.map(r=>r.source));
+  const requested=new Set();
   async function search(term,alt) {
-    let list=sources(term,task,alt);
+    let list=sources(term,task,alt).filter(([,url])=>!requested.has(url));
     if (options.source) list=list.filter(([name])=>name===options.source);
     if (alt) list=list.filter(([name])=>available.has(name));
     if (!list.length) return;
     const urls=list.map(([,url])=>url);
+    urls.forEach(url=>requested.add(url));
     const progressive=features?.progressive && options.page;
     const responses=progressive?null:await requestAll(urls,features);
     for (let n=0;n<list.length;n++) {
@@ -203,10 +217,10 @@ async function candidates(track,task,features,options={}) {
     }
   }
   await search(t,false);
-  if (!found.some(r=>rank(t,r)>=55) && available.size) {
+  if (!found.some(r=>!confidence({features},track,r).low) && available.size) {
     const simplified=simpleTitle(t.title);
     const title=simplified && simplified!==t.title?simplified:t.alias||t.title;
-    if (title!==t.title || t.artist || task!=="search") await search({...t,title,artist:""},true);
+    if (title!==t.title || t.artist || task!=="search") await search({...t,title,artist:t.artistAlias||""},true);
   }
   // Provider completion order must not reshuffle equal matches or change which source survives deduplication.
   function ranked() {

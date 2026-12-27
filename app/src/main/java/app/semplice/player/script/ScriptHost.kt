@@ -16,6 +16,23 @@ import kotlinx.serialization.json.*
 import okhttp3.*
 import okhttp3.RequestBody.Companion.toRequestBody
 
+/** An empty fields object is normal on a source-only retry. Use the reviewed query in that case. */
+internal fun catalogVariants(input: JsonObject): Map<String, String> = buildMap {
+    val data = input["data"] as? JsonObject
+    val lookup = data?.get("lookup") as? JsonObject
+    val track = (data?.get("track") ?: input["track"]) as? JsonObject
+    val fields = (input["fields"] as? JsonObject)?.takeIf { data?.str("source").isNullOrEmpty() }
+    for ((key, name) in listOf("title" to "Title", "artist" to "Artist")) {
+        val text = ((fields?.get(key) as? JsonPrimitive)?.contentOrNull ?: (lookup?.get(key) as? JsonPrimitive)?.contentOrNull
+            ?: track?.str(key)).orEmpty().take(320).trim()
+        val alt = app.semplice.player.library.otherScript(text) ?: continue
+        if (alt.isNotBlank() && alt != text) {
+            put("alternate$name", alt)
+            put("original$name", text)
+        }
+    }
+}
+
 internal class MissingPluginAccess(val grant: String) : IllegalStateException()
 
 internal fun bufferedMediaExtension(file: File): String {
@@ -160,19 +177,8 @@ internal class ScriptHost(private val app: Context) {
                 put("filterMissing", "library" in p.permissions)
                 put("catalog", p.usesCatalog)
                 put("progressive", progressive)
-                if (p.usesCatalog && (method == "catalog" || method == "process")) {
-                    val data = input["data"] as? JsonObject
-                    val title = ((input["fields"] as? JsonObject)?.str("title")
-                        ?: (data?.get("lookup") as? JsonObject)?.str("title")
-                        ?: ((data?.get("track") ?: input["track"]) as? JsonObject)?.str("title")).orEmpty().take(320)
-                    if (title.any { it in '\u3400'..'\u9fff' }) {
-                        for (variant in listOf("Traditional-Simplified", "Simplified-Traditional")) {
-                            val alt = runCatching {
-                                android.icu.text.Transliterator.getInstance(variant).transliterate(title)
-                            }.getOrNull()
-                            if (!alt.isNullOrBlank() && alt != title) { put("alternateTitle", alt); break }
-                        }
-                    }
+                if (p.usesCatalog && method in setOf("catalog", "process", "compare", "recommend")) {
+                    catalogVariants(input).forEach { (key, value) -> put(key, value) }
                 }
                 put("statsSummary", "statistics" in p.manifest.permissions)
                 put("statsPeriods", "statistics" in p.manifest.permissions)
