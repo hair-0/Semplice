@@ -70,7 +70,7 @@ The original license is included in `app/src/main/assets/licenses/OFL-Dancing-Sc
 
 ## 内置插件
 
-- 从播放器 v1.0.2 起，[内置插件的源码和图标](plugins/README.md)随本仓库维护。v1.0.3 加入本项目开发的曲库健康检查。AI 曲库工具、批量操作台、听歌统计和 AI 统计的初版来自 [SempliceExtension-Public v1.0.0](https://github.com/hair-0/SempliceExtension-Public/tree/ade66b0691c3c0a87088e9473408dfba99044cac)。代码采用 [GPL-3.0-only](LICENSE)。每个 ZIP 均含可读的 JavaScript 源码、清单、图标和发行签名。
+- 从播放器 v1.0.2 起，[内置插件的源码和图标](plugins/README.md)随本仓库维护。曲库健康检查由本项目开发。AI 曲库工具、批量操作台、听歌统计和 AI 统计的初版来自 [SempliceExtension-Public v1.0.0](https://github.com/hair-0/SempliceExtension-Public/tree/ade66b0691c3c0a87088e9473408dfba99044cac)。代码采用 [GPL-3.0-only](LICENSE)。每个 ZIP 均含可读的 JavaScript 源码、清单、图标和发行签名。
 - 外部音乐目录的曲目信息、歌词和封面归相应权利人所有，详见[插件第三方说明](plugins/THIRD_PARTY_NOTICES.md)。
 
 ## v1.0.0 脚本运行环境

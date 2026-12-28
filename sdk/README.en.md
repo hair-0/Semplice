@@ -96,7 +96,7 @@ Send up to 12 `metrics` and four `charts`, each with optional `controls`. A `bar
 
 With statistics permission and `input.features?.statsSummary`, use `semplice.statistics.summary` for today, seven days, 30 days or all time (`days: 0`) in local time. All-time trends are monthly. The calendar always covers the past year. For rankings, increment `offset` by 50 if `more` is true. Shares include the top five and the combined remainder. Costs exclude unpriced calls, counted in `unknown`. See [types](semplice.d.ts) and [Listening statistics](../plugins/extensions/listening-statistics/index.js).
 
-### Optional features in 1.0.3
+### Optional features in 1.0.2
 
 - With `input.features?.editPreviews`, call `semplice.library.get({id, preview: "tags"})` before a lookup. Use `"artwork"` for cover or combined edits, or `"lyrics"` with lyrics permission for lyric changes. Pass the returned `previewId` and song `id` to `library.propose` or `lyrics.propose`. The host retains up to 64 previews in the current plugin page. After saving or on expiry, reload and ask the user to review again. Keep the handle out of saved tasks, settings and network requests.
 

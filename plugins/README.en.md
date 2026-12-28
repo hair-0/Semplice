@@ -9,7 +9,7 @@
 
 [简体中文](README.md) · [Player](../README.en.md) · [Development](docs/development.md) · [Changes](CHANGELOG.md)
 
-Semplice 1.0.3 includes five signed plugins. Each asks for access on first use. Local playback works without granting access.
+Semplice 1.0.2 includes five signed plugins. Each asks for access on first use. Local playback works without granting access.
 
 | Plugin | What you can do | Version |
 | --- | --- | --- |

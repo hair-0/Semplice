@@ -4,7 +4,7 @@
 <p align="center"><img src="docs/images/semplice.svg" alt="Semplice · Local music for Android" width="100%"></p>
 
 <p align="center"><strong>Pick a folder and put on a record. Listen offline, follow the lyrics and build your own collection.</strong></p>
-<p align="center">Android 10+　·　v1.0.3　·　GPL-3.0-only</p>
+<p align="center">Android 10+　·　v1.0.2　·　GPL-3.0-only</p>
 <p align="center">
   <a href="https://github.com/hair-0/Semplice/releases"><b>Download APK</b></a> ·
   <a href="plugins/README.en.md">Built-in plugins</a> ·
@@ -21,9 +21,9 @@
 
 ## Play your first song
 
-**Local releases** are grouped by version under `releases/` at the project root. The universal APK is `releases/v1.0.3/Semplice-1.0.3.apk`. Git checkouts exclude these local archives. See the [release instructions](docs/build.md#发布) to build them.
+**Local releases** are grouped by version under `releases/` at the project root. The universal APK is `releases/v1.0.2/Semplice-1.0.2.apk`. Git checkouts exclude these local archives. See the [release instructions](docs/build.md#发布) to build them.
 
-1. Pick a published APK from [Releases](https://github.com/hair-0/Semplice/releases). Most phones use `arm64-v8a`. If unsure, choose the universal build, such as `Semplice-1.0.3.apk`.
+1. Pick a published APK from [Releases](https://github.com/hair-0/Semplice/releases). Most phones use `arm64-v8a`. If unsure, choose the universal build, such as `Semplice-1.0.2.apk`.
 2. In Songs, tap the local library count and select a file or a music folder. Manage your folders under Settings → Permissions.
 3. Play a track and tap the mini player. Tap the cover to switch between still artwork and vinyl. Open Playback for volume, speed and the sleep timer. Open Lyrics to import LRC files, adjust timing or display lyrics over other apps.
 
@@ -39,7 +39,7 @@
 
 ## Open Explore
 
-Semplice v1.0.3 includes five [signed plugins](plugins/README.en.md). **Library health** 1.0.0 flags missing tags, artwork, lyrics, inaccessible files and potential duplicates. Tap a duplicate to compare file names, folders, lengths and audio quality on the device. The scan never deletes tracks. Open **Music folders** from an empty library or an access warning to add a folder or renew access. The other four plugins ship at 1.0.2. Compare editions by source in **AI library**, resume or undo work in **Batch workspace**, and compare periods or share reports from **Listening statistics** and **AI statistics**.
+Semplice v1.0.2 includes five [signed plugins](plugins/README.en.md). **Library health** 1.0.0 flags missing tags, artwork, lyrics, inaccessible files and potential duplicates. Tap a duplicate to compare file names, folders, lengths and audio quality on the device. The scan never deletes tracks. Open **Music folders** from an empty library or an access warning to add a folder or renew access. The other four plugins ship at 1.0.2. Compare editions by source in **AI library**, resume or undo work in **Batch workspace**, and compare periods or share reports from **Listening statistics** and **AI statistics**.
 
 **Each plugin starts enabled with no access.** Open it to review its signature, domains and permissions. Select the permissions you want and save, or cancel to decide later. Grant AI library access to your library and models before using its batch steps. Each statistics plugin starts recording only after you grant access, subject to your recording preferences.
 
@@ -77,7 +77,7 @@ flowchart LR
     H --> D["Native Explore screens"]
 ```
 
-[Build and test](docs/build.md) · [Contribute](CONTRIBUTING.md) · [v1.0.3 verification](docs/verification-v1.0.3.md) · [Security](SECURITY.md)
+[Build and test](docs/build.md) · [Contribute](CONTRIBUTING.md) · [v1.0.2 verification](docs/verification-v1.0.2.md) · [Security](SECURITY.md)
 
 </details>
 

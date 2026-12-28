@@ -96,7 +96,7 @@ python3 sdk/test_pack.py
 
 已声明并获得统计权限的插件可在 `input.features?.statsSummary` 为真时调用 `semplice.statistics.summary`。按本地日历统计今日、近 7 天、近 30 天或全部时间（`days: 0`）。全部时间的趋势按月汇总。日历始终覆盖过去一年。每页返回最多 50 条排行，`more` 为真时将 `offset` 增加 50。占比按所选指标取前五项及其余合计。费用只加总已知值，`unknown` 是费用未知的次数。详见[类型声明](semplice.d.ts)和[听歌统计示例](../plugins/extensions/listening-statistics/index.js)。
 
-### 1.0.3 的可选能力
+### 1.0.2 的可选能力
 
 - `input.features?.editPreviews` 为真时，可在检索前调用 `semplice.library.get({id, preview: "tags"})`。编辑封面或同时更改封面和标签时选 `"artwork"`，修改歌词时选 `"lyrics"` 并申请歌词权限。把返回的 `previewId` 与歌曲 `id` 一起交给 `library.propose` 或 `lyrics.propose`。标识只在当前插件页面内有效，最多保留 64 次预览。保存后或收到过期提示时请重新读取歌曲并让用户确认。请勿将标识写入偏好、批量任务或上传服务。
 

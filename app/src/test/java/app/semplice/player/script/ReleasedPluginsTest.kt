@@ -13,13 +13,20 @@ import org.junit.rules.TemporaryFolder
 class ReleasedPluginsTest {
     @get:Rule val temporary = TemporaryFolder()
 
-    @Test fun bothSignedUpgradesKeepUserChoicesAndRequireReviewForNewPermissions() = runBlocking {
+    @Test fun signedUpgradesKeepUserChoicesAndRequireReviewForNewPermissions(): Unit = runBlocking {
         val path = System.getenv("SEMPLICE_TEST_RELEASES")
         assumeTrue("Set SEMPLICE_TEST_RELEASES to the local releases directory", !path.isNullOrBlank())
-        val releases = File(requireNotNull(path))
-        for ((player, plugins) in listOf("1.0.1" to "1.0.0", "1.0.2" to "1.0.1")) {
-            val apk = releases.resolve("v$player/Semplice-$player.apk")
-            val root = temporary.newFolder("v$player")
+        val released = File(requireNotNull(path), "v1.0.1/Semplice-1.0.1.apk")
+        verifyUpgrade(released, "1.0.0")
+        // Build 19 was a candidate. Its filename is now used by the five-plugin release.
+        System.getenv("SEMPLICE_TEST_BUILD_19_APK")?.takeIf { it.isNotBlank() }?.let {
+            verifyUpgrade(File(it), "1.0.1")
+        }
+    }
+
+    private suspend fun verifyUpgrade(apk: File, plugins: String) {
+        for (removeStatistics in listOf(false, true)) {
+            val root = temporary.newFolder()
             val ids = setOf("ai-library", "batch-workspace", "ai-statistics", "listening-statistics")
             val old = ZipFile(apk).use { archive ->
                 PackageStore(root, PLUGIN_PUBLIC_KEY,
@@ -32,15 +39,15 @@ class ReleasedPluginsTest {
             for ((id, p) in before) {
                 assertTrue(p.signed)
                 assertEquals(plugins, p.manifest.version)
-                assertTrue("Missing $id upgrade from $player", p.digest in BUNDLED_RELEASES.getValue(id).previous)
+                assertTrue("Missing $id upgrade from plugin $plugins", p.digest in BUNDLED_RELEASES.getValue(id).previous)
                 // The first player with bundled plugins recorded presence with an empty marker.
-                if (player == "1.0.1") root.resolve(".bundled-$id.seen").writeText("")
+                if (plugins == "1.0.0") root.resolve(".bundled-$id.seen").writeText("")
             }
             old.permissions("ai-library", setOf("storage"))
             old.writeValue("ai-library", "mode", "metadata")
             old.pin("ai-library", true)
             old.enable("batch-workspace", false)
-            val retained = if (player == "1.0.1") {
+            val retained = if (removeStatistics) {
                 old.remove("ai-statistics", clearData = false)
                 ids - "ai-statistics"
             } else {

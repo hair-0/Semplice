@@ -2,7 +2,7 @@
 
 # 曲库健康检查
 
-[内置签名包 v1.0.0](../../../app/src/main/assets/plugins/library-health-1.0.0.zip) · Semplice 1.0.3 起 · [安装与更新](../../README.md) · [更新记录](CHANGELOG.md)
+[内置签名包 v1.0.0](../../../app/src/main/assets/plugins/library-health-1.0.0.zip) · Semplice 1.0.2 起 · [安装与更新](../../README.md) · [更新记录](CHANGELOG.md)
 
 打开「探索 → 曲库健康检查」，确认曲库和歌词权限，再点「开始检查」。只读取本机已加入曲库的歌曲。扫描结果留在本机。曲库为空时，点「音乐文件夹」添加目录，返回后即可检查。可暂停后继续，取消检查会清除此次结果。
 

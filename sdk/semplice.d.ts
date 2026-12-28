@@ -26,11 +26,11 @@ declare namespace Semplice {
     features?: {
       /** Available since player 1.0.2. */
       statsSummary?: boolean;
-      /** Date ranges and period comparisons since player 1.0.3. */
+      /** Date ranges and period comparisons since player 1.0.2. */
       statsPeriods?: boolean;
       /** Library permission required. Missing lyrics also requires lyrics permission. */
       filterMissing?: boolean;
-      /** Since 1.0.3. A lyrics preview also requires the lyrics grant. */
+      /** Since 1.0.2. A lyrics preview also requires the lyrics grant. */
       editPreviews?: boolean;
       /** Get the original text and provide one translation per original row. */
       lyricRows?: boolean;

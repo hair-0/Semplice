@@ -21,7 +21,7 @@ python3 tools/check_apk_libraries.py app/build/outputs/apk/debug/app-debug.apk
 python3 tools/check_apk_resources.py --aapt2 "$ANDROID_HOME/build-tools/36.0.0/aapt2" app/build/outputs/apk/debug/app-debug.apk
 ```
 
-本机保留了 v1.0.1 和 v1.0.2 两份正式通用 APK 时，可以额外运行[旧插件升级测试](../app/src/test/java/app/semplice/player/script/ReleasedPluginsTest.kt)。它只读打开两份 APK，在临时目录用实际签名包模拟升级、授权、回退和卸载。没有设置环境变量时会跳过这一项，不影响单独检出的代码。用 `--rerun` 避免复用没有旧包时的测试结果。
+本机保留了 v1.0.1 正式通用 APK 时，可额外运行[旧插件升级测试](../app/src/test/java/app/semplice/player/script/ReleasedPluginsTest.kt)。它只读打开旧 APK，在临时目录分别模拟已授权和已卸载的插件升级、回退与重启。没有设置环境变量时会跳过这一项。用 `--rerun` 避免复用没有旧包时的测试结果。如果另有构建 19 的候选 APK，可将 `SEMPLICE_TEST_BUILD_19_APK` 指向它的绝对路径，额外验证四个 1.0.1 版插件的迁移。请勿指定构建 21 的同名正式包。
 
 ```sh
 SEMPLICE_TEST_RELEASES="$PWD/releases" ./gradlew :app:testDebugUnitTest --rerun
@@ -94,7 +94,6 @@ adb shell rmdir "/sdcard/Documents/Semplice-QA-$nonce"
 
 | 版本 | 通用安装包 | 多数 Android 手机 |
 | --- | --- | --- |
-| v1.0.3 | `releases/v1.0.3/Semplice-1.0.3.apk` | `releases/v1.0.3/Semplice-1.0.3-arm64-v8a.apk` |
 | v1.0.2 | `releases/v1.0.2/Semplice-1.0.2.apk` | `releases/v1.0.2/Semplice-1.0.2-arm64-v8a.apk` |
 | v1.0.1 | `releases/v1.0.1/Semplice-1.0.1.apk` | `releases/v1.0.1/Semplice-1.0.1-arm64-v8a.apk` |
 | v1.0.0 | `releases/v1.0.0/Semplice-1.0.0.apk` | `releases/v1.0.0/Semplice-1.0.0-arm64-v8a.apk` |
@@ -124,8 +123,8 @@ python3 tools/sign_release_apks.py --build \
 仅检查文件传输是否完整时用第一条命令。在保留对应 Git 标签的仓库中用第二条命令完整复验。两种检查均不需要私钥，也不会更改归档。
 
 ```sh
-(cd releases/v1.0.3 && sha256sum --check SHA256SUMS)
-python3 -B tools/sign_release_apks.py --verify releases/v1.0.3 \
+(cd releases/v1.0.2 && sha256sum --check SHA256SUMS)
+python3 -B tools/sign_release_apks.py --verify releases/v1.0.2 \
   --build-tools "$ANDROID_HOME/build-tools/36.0.0"
 ```
 
@@ -133,13 +132,13 @@ python3 -B tools/sign_release_apks.py --verify releases/v1.0.3 \
 
 ### 检查正式版覆盖升级
 
-在无个人数据的专用模拟器上，用上表里的通用包或同架构安装包。每条升级路线都从独立的旧版环境开始。先安装旧包并打开「探索」，完成下表的准备，再用同一签名的 v1.0.3 覆盖安装。保留旧版数据，避免卸载播放器或清除存储。
+在无个人数据的专用模拟器上，用通用包或同架构安装包。每条升级路线都从独立的旧版环境开始。先安装旧包并打开「探索」，完成下表的准备，再用同一签名的 v1.0.2 覆盖安装。保留旧版数据，避免卸载播放器或清除存储。
 
 | 起始版本 | 升级前 | 升级后 |
 | --- | --- | --- |
 | v1.0.0（17） | 保持未安装插件 | 五个入口均启用，首次使用需确认权限 |
 | v1.0.1（18） | 确认有四个 1.0.0 插件，将其中一个卸载 | 剩余三个升级至 1.0.2，已卸载项缺席，新增曲库健康检查 |
-| v1.0.2（19） | 听歌统计只允许读取统计，停用批量操作台，卸载 AI 统计并保留配置 | 旧授权保留，新增的曲库权限未勾选。批量操作台保持停用，AI 统计没有重新安装 |
+| 早期候选包（19，可选） | 听歌统计只允许读取统计，停用批量操作台，卸载 AI 统计并保留配置 | 旧授权保留，新增的曲库权限未勾选。批量操作台保持停用，AI 统计没有重新安装 |
 
 升级前后各记录一次系统安装信息。在连接了多台设备的环境中，将 `$serial` 设为专用测试设备的序列号。
 
@@ -147,7 +146,7 @@ python3 -B tools/sign_release_apks.py --verify releases/v1.0.3 \
 adb -s "$serial" shell dumpsys package app.semplice.player | grep -E 'versionName=|versionCode=|firstInstallTime=|lastUpdateTime='
 ```
 
-确认版本为 1.0.3（20），首次安装时间未变。再打开「插件管理」查看完整安装清单和开关。停用的插件也应出现在管理页。打开「曲库健康检查」，确认权限默认未勾选，取消后再进入仍需确认。
+确认版本为 1.0.2（21），首次安装时间未变。再打开「插件管理」查看完整安装清单和开关。停用的插件也应出现在管理页。打开「曲库健康检查」，确认权限默认未勾选，取消后再进入仍需确认。
 
 ## 代码位置
 
