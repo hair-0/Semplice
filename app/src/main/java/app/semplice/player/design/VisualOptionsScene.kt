@@ -157,6 +157,14 @@ internal fun VisualOptionsScene(model: MainViewModel, settings: AppSettings, bot
                     ChoicePill(stringResource(label), style.seekStyle == index, { model.editVisual { it.copy(seekStyle = index) } })
                 } }
             }
+            item {
+                ValueSlider(stringResource(R.string.seek_thickness), style.seekThickness, 2..12, " dp",
+                    { value -> model.editVisual { it.copy(seekThicknessDp = value) } }, "seek-thickness",
+                    trackPreview = true)
+                if (style.seekThicknessDp != null) SmallAction({
+                    model.editVisual { it.copy(seekThicknessDp = null) }
+                }, Modifier.testTag("seek-thickness-reset")) { Text(stringResource(R.string.seek_thickness_reset)) }
+            }
             item { AppearanceHeading(stringResource(R.string.bubble_tint))
                 FlowRow { listOf(null, 0xff2674e8.toInt(), 0xffab5ac7.toInt(), 0xff169982.toInt()).forEachIndexed { index, value ->
                     val label = listOf(R.string.follow_material, R.string.tint_blue, R.string.tint_purple, R.string.tint_teal)[index]
@@ -253,11 +261,19 @@ private fun CardOptions(card: CardTuning, change: ((CardTuning) -> CardTuning) -
 }
 
 @Composable
-internal fun ValueSlider(label: String, value: Int, range: IntRange, suffix: String, commit: (Int) -> Unit, tag: String) {
+internal fun ValueSlider(label: String, value: Int, range: IntRange, suffix: String, commit: (Int) -> Unit, tag: String,
+                         trackPreview: Boolean = false) {
     var draft by remember(value) { mutableFloatStateOf(value.toFloat()) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
         Text(draft.roundToInt().toString() + suffix, color = LocalDecorativeAccent.current)
+    }
+    if (trackPreview) {
+        val color = LocalDecorativeAccent.current
+        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().padding(horizontal = 8.dp).size(20.dp)) {
+            drawLine(color, androidx.compose.ui.geometry.Offset(0f, center.y), androidx.compose.ui.geometry.Offset(size.width, center.y),
+                draft.roundToInt().coerceIn(range).dp.toPx(), androidx.compose.ui.graphics.StrokeCap.Round)
+        }
     }
     Slider(draft, { draft = it }, Modifier.testTag(tag), valueRange = range.first.toFloat()..range.last.toFloat(),
         onValueChangeFinished = { commit(draft.roundToInt()) },

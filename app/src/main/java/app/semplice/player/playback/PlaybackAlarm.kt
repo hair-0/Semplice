@@ -41,6 +41,17 @@ internal object AlarmPlan {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
+    fun discardRemovedTarget(context: Context) {
+        val preferences = store(context)
+        val values = preferences.all
+        if ("playlist" !in values) return
+        if ((values["playlist"] as? Long ?: -1L) > 0L) {
+            // The receiver rejects a removed target even before the first UI launch.
+            runCatching { manager(context).cancel(intent(context, 0)) }
+            preferences.edit { clear() }
+        } else preferences.edit { remove("playlist") }
+    }
+
     fun scheduled(context: Context) = ScheduledPlayback.read(store(context).all)
 
     // The receiver also consumes one-shot alarms while the player is open.
@@ -73,7 +84,7 @@ internal object AlarmPlan {
             putInt("days", plan.weekdays)
             putString("track", plan.trackId)
             putString("label", plan.label)
-            putLong("playlist", plan.playlistId ?: -1L)
+            remove("playlist")
         }
     }
 }
@@ -107,8 +118,7 @@ class PlaybackAlarmReceiver : BroadcastReceiver() {
     private suspend fun startMusic(context: Context, plan: PlaybackAlarm) {
         val graph = context.sempliceGraph
         val items = withContext(Dispatchers.Default) {
-            val tracks = plan.playlistId?.let { graph.db.library().playlistTracksForQueue(it) }
-                ?: listOfNotNull(plan.trackId?.let { graph.library.track(it) })
+            val tracks = listOfNotNull(graph.library.track(plan.trackId))
             tracks.mapNotNull { track ->
                 if (track.available && !track.id.startsWith("plugin:") && track.uri.startsWith("content://"))
                     track.asMediaItem() else null

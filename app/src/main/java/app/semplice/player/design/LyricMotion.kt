@@ -6,7 +6,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.platform.LocalContext
@@ -27,7 +26,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.Divider
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.IconButton
@@ -130,7 +128,7 @@ internal fun LyricPanel(model: MainViewModel, id: String, title: String, lyrics:
         Column(Modifier.fillMaxSize().testTag("player-lyrics-empty"), verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally) {
             ScriptText(stringResource(R.string.player_no_lyrics), color = secondary, textAlign = TextAlign.Center)
-            SmallAction(onClick = pick) { ScriptText(stringResource(R.string.player_pick_lyrics), color = accent) }
+            androidx.compose.material.TextButton(onClick = pick, modifier = Modifier.heightIn(min = 48.dp)) { ScriptText(stringResource(R.string.player_pick_lyrics), color = accent) }
         }
         return
     }
@@ -327,9 +325,6 @@ internal fun LyricPanel(model: MainViewModel, id: String, title: String, lyrics:
             { lineState.loop = -1 }, Modifier.align(Alignment.TopEnd).padding(top = 102.dp)
                 .testTag("lyric-stop-loop"), tint = accent)
         Box(Modifier.align(Alignment.TopEnd).padding(top = 2.dp).testTag("lyric-zoom")) {
-            // Only the visible pill is narrow. Both controls retain a full 48 dp touch target.
-            Box(Modifier.align(Alignment.Center).size(30.dp, 88.dp)
-                .background(secondary.copy(alpha = .12f), CircleShape))
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 fun resize(delta: Int) = model.editVisual { it.copy(lyricsScale = (it.lyricsScale + delta).coerceIn(70, 180)) }
                 IconButton({ resize(10) }, modifier = Modifier.size(48.dp), enabled = settings.lyricsScale < 180) {

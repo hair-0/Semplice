@@ -70,18 +70,6 @@ class EpsilonAiTest {
         assertArrayEquals(bytes, stream.toByteArray())
     }
 
-    @Test fun playlistsOnlySupplyRelativeNamesForLocalMatching() {
-        val entries = parseM3u("\uFEFF#EXTM3U\r\n#EXTINF:123.5,Artist - A\r\nC:\\Music\\track.m4a\n../B.flac\n")
-        assertEquals(listOf("track.m4a", "B.flac"), entries.map { it.name })
-        assertEquals("A", entries.first().tags.title)
-        assertEquals("Artist", entries.first().tags.artist)
-        assertEquals(123500L, entries.first().duration)
-        val song = Track("a", "content://local", title = "A", artist = "Artist", durationMs = 123000)
-        assertTrue(MatchIndex(listOf(song)).match(entries.first()) { error("No fingerprint") }.certain)
-        assertFalse(MatchIndex(listOf(song.copy(durationMs = 120000))).match(entries.first()) { null }.certain)
-        assertThrows(IllegalArgumentException::class.java) { parseM3u("#EXTM3U\n") }
-    }
-
     @Test fun duplicateNamesOrMismatchingSamplesAlwaysRequireReview() {
         val track = Track("a", "content://local", title = "A", artist = "Artist", durationMs = 123000, size = 123)
         val other = track.copy(id = "b")

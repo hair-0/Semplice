@@ -84,9 +84,10 @@ class PackageDeviceTest {
             controller.fail("uri") // Competing invalid intent cannot interrupt a running preview.
             val review = ready()
             assertEquals(ImportStep.REVIEW, review.step)
-            assertTrue(review.grants.isEmpty())
+            assertEquals(requireNotNull(review.preview).manifest.permissions.toSet(), review.grants)
             assertFalse(store.installed.value.any { it.manifest.id == id })
             val grant = requireNotNull(review.preview).manifest.permissions.first()
+            controller.selectGrants(emptySet())
             controller.toggle(grant)
             controller.confirm()
             assertEquals(ImportStep.COMPLETE, ready().step)
@@ -135,6 +136,7 @@ class PackageDeviceTest {
             assertEquals(ImportStep.BATCH, ready().step)
             controller.inspect(1)
             val grant = requireNotNull(ready().preview).manifest.permissions.first()
+            controller.selectGrants(emptySet())
             controller.toggle(grant)
             // Invalid secondary intents must not discard a pending review or inherit its grants.
             controller.receive(emptyList())
@@ -159,18 +161,19 @@ class PackageDeviceTest {
                 assertEquals(ids[1], ready().preview?.manifest?.id)
                 assertTrue("Switching files must keep the import open", closed.isActive)
             } finally { closed.cancel() }
-            assertTrue(ready().grants.isEmpty())
+            assertEquals(requireNotNull(ready().preview).manifest.permissions.toSet(), ready().grants)
             controller.receive(files)
             controller.resolve(requireNotNull(controller.incoming.value), true)
             assertEquals(ImportStep.BATCH, ready().step)
             controller.inspect(1)
+            controller.selectGrants(emptySet())
             controller.toggle(grant)
             controller.back()
             assertTrue(store.installed.value.isEmpty())
             assertTrue(ready().grants.isEmpty())
             controller.inspect(2)
-            assertTrue(ready().grants.isEmpty())
-            controller.toggle("library")
+            assertEquals(requireNotNull(ready().preview).manifest.permissions.toSet(), ready().grants)
+            controller.selectGrants(setOf("library"))
             // The review keeps the actual bytes, so deleting documents cannot swap the code.
             sources.forEach { it.delete() }
             controller.confirm()

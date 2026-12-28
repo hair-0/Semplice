@@ -111,7 +111,7 @@ class EpsilonAiDeviceTest {
         try {
             library.upsertTracks(listOf(original))
             graph.library.saveMetadata(id, TrackTags("Restored", "Artist", "Album"))
-            archive.export(Uri.fromFile(zip), BackupOptions(config = false, playlists = false, lyrics = false, art = false))
+            archive.export(Uri.fromFile(zip), BackupOptions(config = false, favorites = false, lyrics = false, art = false))
             library.removeOverride(id)
             library.deleteTrack(id)
             check(old.renameTo(File(root, "new.bin")))
@@ -135,34 +135,6 @@ class EpsilonAiDeviceTest {
         } finally {
             listOf(original.id, target.id).forEach { library.removeOverride(it); library.deleteTrack(it) }
             root.deleteRecursively()
-        }
-        Unit
-    }
-
-    @Test fun importPlaylistTwiceRenamesSecondListAndNeverOpensRemoteUrls() = runBlocking(Dispatchers.IO) {
-        val library = graph.db.library()
-        val archive = graph.archive.library
-        val id = "qa-list-" + UUID.randomUUID()
-        val file = File(app.cacheDir, "$id.m3u8")
-        try {
-            library.upsertTracks(listOf(Track(id, Uri.fromFile(file).toString(), title = id, artist = "Artist", durationMs = 33000)))
-            file.writeText("#EXTM3U\n#EXTINF:33,Artist - $id\n./song.mp3\nhttps://example.invalid/missing.mp3\n")
-            repeat(2) { n ->
-                val preview = archive.inspect(Uri.fromFile(file), id)
-                try {
-                    assertEquals(n, preview.conflicts)
-                    assertTrue(preview.matches.first().certain)
-                    assertFalse(preview.matches.last().certain)
-                    archive.restore(preview, emptyMap(), false)
-                } finally { preview.discard() }
-            }
-            val lists = library.playlists().first().filter { it.name.startsWith(id) }
-            assertEquals(setOf(id, "$id (2)"), lists.map { it.name }.toSet())
-            lists.forEach { assertEquals(listOf(id), graph.db.aiRecords().playlistSongs(it.id)) }
-        } finally {
-            library.playlists().first().filter { it.name.startsWith(id) }.forEach { library.deletePlaylist(it.id) }
-            library.deleteTrack(id)
-            file.delete()
         }
         Unit
     }

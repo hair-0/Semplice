@@ -11,7 +11,6 @@
     <string name="metadata_restore">Restore file values</string>
     <string name="metadata_save_local">Save in Semplice</string>
     <string name="metadata_save_file">Write to audio file</string>
-    <string name="metadata_local_only">This change only applies in Semplice.</string>
     <string name="metadata_online">Online metadata is read-only. Download the track to edit it locally.</string>
     <string name="metadata_file_scope">Writing changes the file tags seen by other players.</string>
     <string name="metadata_unwritable">This file cannot be written safely. You can still save the edit in Semplice.</string>
@@ -27,7 +26,7 @@
     <string name="metadata_empty_title">Enter a track title.</string>
     <string name="metadata_wrong_folder">The selected folder does not contain this audio file.</string>
     <string name="metadata_grant_folder">Allow folder access</string>
-    <string name="metadata_grant_hint">Android needs write access. Choose the folder containing this song to use it for future tag and lyric saves.</string>
+    <string name="metadata_grant_hint">Choose the folder containing this track for future tag, artwork and sidecar edits, or allow access to this file alone.</string>
     <string name="metadata_single_file">Choose this file only</string>
     <string name="metadata_keep_current">Keep current file</string>
     <string name="metadata_keep_current_hint">Use this only if the current file is complete. Semplice saves a fresh copy of the original to your backup folder and verifies it before clearing this recovery record. The current file stays unchanged.</string>
@@ -38,4 +37,11 @@
     <string name="panel_collapse">Collapse panel</string>
     <string name="candidate_selected">Selected</string>
     <string name="candidate_sources">Translations</string>
+    <string name="metadata_missing_file">The original file is unavailable. Check its location and access permissions.</string>
+    <string name="metadata_verify_failed">Verification failed. The changes were not kept.</string>
+    <string name="metadata_no_space">More free space is needed to safely update this file.</string>
+    <string name="metadata_picker_failed">Could not open the system picker. Check that a file manager is available.</string>
+    <string name="metadata_write_pending">Finish the current permission request first.</string>
+    <string name="metadata_default_file">By default, edits update the audio file. You can also save this change in Semplice only.</string>
+    <string name="metadata_default_local">By default, edits stay in Semplice. Write to the audio file to share the changes with other players.</string>
 </resources>

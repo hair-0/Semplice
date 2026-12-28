@@ -1,6 +1,5 @@
 package app.semplice.player.design
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,9 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Divider
 import androidx.compose.material.DropdownMenuItem
 import androidx.compose.material.MaterialTheme
@@ -26,12 +23,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -52,10 +46,9 @@ import kotlinx.coroutines.flow.map
 internal fun LibraryScene(
     model: MainViewModel, playingId: String?, bottom: Dp,
     category: LibraryCategory?, onCategory: (LibraryCategory) -> Unit,
-    onGroup: (TrackFilter, String, String) -> Unit, onPlaylist: (Long, String) -> Unit,
+    onGroup: (TrackFilter, String, String) -> Unit,
 ) {
     var editingCategories by rememberSaveable { mutableStateOf(false) }
-    var starredPlaylists by rememberSaveable { mutableStateOf(false) }
     var onlineFavorites by rememberSaveable { mutableStateOf(false) }
     val preferences by model.settings.collectAsStateWithLifecycle()
     val visible = preferences.visibleLibraryCategories
@@ -92,39 +85,22 @@ internal fun LibraryScene(
                     OnlineFavorite::key, OnlineFavorite::title)
                 Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp)
                     .selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
-                    PlaylistTab(stringResource(R.string.local_favorites_tab), !onlineFavorites,
-                        Modifier.weight(1f).testTag("favorite-local-tab")) { onlineFavorites = false }
-                    PlaylistTab(stringResource(R.string.online_favorites_tab), onlineFavorites,
-                        Modifier.weight(1f).testTag("favorite-online-tab")) { onlineFavorites = true }
+                    ChoicePill(stringResource(R.string.local_favorites_tab), !onlineFavorites, { onlineFavorites = false },
+                        Modifier.weight(1f).testTag("favorite-local-tab"))
+                    ChoicePill(stringResource(R.string.online_favorites_tab), onlineFavorites, { onlineFavorites = true },
+                        Modifier.weight(1f).testTag("favorite-online-tab"))
                     ListOrderButton(model, scope, order) {
                         if (onlineFavorites) ordered.entries.map { OrderRow(it.key, it.title) }
                         else model.library.queueTracks(selection).map { OrderRow(it.id, it.title) }
                     }
                 }
                 if (onlineFavorites) OnlineFavoritesList(model, ordered.entries, ranks, scope, bottom, ordered.alphabet)
-                else SongList(model, selection, playingId, bottom, R.string.empty_favorites, R.string.empty_favorites_detail,
-                    allowPlaylistActions = true)
-            }
-            LibraryCategory.PLAYLISTS -> CollectionTabs(model, bottom) {
-                PlaylistsSection(model, bottom, starredPlaylists, { starredPlaylists = it }, onPlaylist)
+                else SongList(model, selection, playingId, bottom, R.string.empty_favorites, R.string.empty_favorites_detail)
             }
             LibraryCategory.DOWNLOADS -> DownloadsScene(model, bottom)
             else -> GroupList(model, current.group, bottom, onGroup)
         } }
     }
-}
-
-@Composable
-internal fun ChoicePill(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(20.dp)
-    val accent = LocalDecorativeAccent.current
-    Box(
-        modifier.heightIn(min = 48.dp).clip(shape)
-            .then(if (selected) Modifier.background(accent) else Modifier.glassMaterial(shape,
-                app.semplice.player.data.SurfaceMaterial.LIQUID, .65f, LocalWallpaperLayers.current))
-            .selectable(selected, role = Role.Tab, onClick = onClick).padding(horizontal = 14.dp, vertical = 7.dp),
-        contentAlignment = Alignment.Center,
-    ) { Text(label, color = if (selected) androidx.compose.ui.graphics.Color(if (accent.luminance() > .4f) 0xff121212 else 0xffffffff) else MaterialTheme.colors.onSurface, style = MaterialTheme.typography.button, maxLines = 1) }
 }
 
 @Composable
@@ -274,16 +250,9 @@ internal fun GroupDetailScene(
     val order = trackListOrder(model, scope) ?: return
     val selection = TrackSelection(group, key, order = order)
     TopLine(groupTitle(group, key, title), onBack) {
-        if (LocalStyleSettings.current.infoEnabled && group in setOf(TrackFilter.ALBUM, TrackFilter.ARTIST) && title.isNotBlank()) {
-            val routes = LocalInfoRoutes.current
-            GlyphButton(Glyph.ArchiveMusic, stringResource(R.string.info_title), {
-                routes.open(InfoRoute(group.name, key, title))
-            }, Modifier.testTag("group-open-info"))
-        }
         ListOrderButton(model, scope, order) { model.library.queueTracks(selection).map { OrderRow(it.id, it.title) } }
     }
-    SongList(model, selection, now, bottom, R.string.empty_library,
-        allowPlaylistActions = true)
+    SongList(model, selection, now, bottom, R.string.empty_library)
 }
 
 internal val LibraryCategory.label: Int get() = when (this) {
@@ -291,7 +260,6 @@ internal val LibraryCategory.label: Int get() = when (this) {
     LibraryCategory.ARTISTS -> R.string.category_artists
     LibraryCategory.FOLDERS -> R.string.category_folders
     LibraryCategory.FAVORITES -> R.string.category_favorites
-    LibraryCategory.PLAYLISTS -> R.string.category_playlists
     LibraryCategory.DOWNLOADS -> R.string.category_downloads
 }
 private val LibraryCategory.group: TrackFilter get() = when (this) {

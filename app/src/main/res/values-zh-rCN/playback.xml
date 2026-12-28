@@ -55,16 +55,13 @@
     <string name="media_eps_play_pause">播放 / 暂停</string>
     <string name="media_eps_resume">两分钟内重新连接耳机时继续播放</string>
     <string name="media_eps_alarm">定时开播</string>
-    <string name="media_eps_alarm_hint">请选择本地歌曲或歌单。未选择重复日期时仅执行一次，若正在播放则跳过。</string>
+    <string name="media_eps_alarm_hint">请选择本地歌曲。未选择重复日期时仅执行一次，若正在播放则跳过。</string>
     <string name="media_eps_alarm_cancel">取消定时开播</string>
     <string name="media_eps_alarm_access">请在系统设置中允许闹钟权限，然后返回保存。</string>
     <string name="media_eps_alarm_grant">前往系统设置</string>
     <string name="media_eps_alarm_failed">保存失败，请检查系统权限。</string>
     <string name="media_eps_alarm_days">重复日期</string>
-    <plurals name="alarm_local_tracks">
-        <item quantity="other">%1$d 首本地歌曲</item>
-    </plurals>
-    <string name="alarm_unavailable">当前选择没有可用的本地音频，请换一首歌或选择其他歌单。</string>
+    <string name="alarm_unavailable">当前选择没有可用的本地音频，请换一首歌。</string>
     <string name="alarm_next_playback">下次开播　%1$s %2$s</string>
     <string name="media_eps_quality">音源与输出</string>
     <string name="media_eps_source">音源</string>
@@ -74,11 +71,12 @@
     <string name="media_eps_pcm_bits">%1$d 位</string>
     <string name="media_eps_channels">%1$d 声道</string>
     <string name="media_eps_no_info">暂无信息</string>
-    <string name="media_eps_choose_playlist">选择歌单</string>
     <string name="media_eps_find_song">搜索本地歌曲</string>
     <string name="media_eps_balance_left">偏左 %1$d%%</string>
     <string name="media_eps_balance_right">偏右 %1$d%%</string>
     <string name="zeta_timers">定时任务</string>
     <string name="zeta_timer_off">未开启</string>
     <string name="zeta_alarm_label">%1$s 开始播放</string>
+    <string name="seek_thickness">播放进度条粗细</string>
+    <string name="seek_thickness_reset">恢复样式默认粗细</string>
 </resources>

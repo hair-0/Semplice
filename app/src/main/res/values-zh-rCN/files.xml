@@ -10,7 +10,7 @@
     <string name="folder_reauthorization_needed">文件夹已不可访问，请重新选择。</string>
     <string name="folder_wrong_selection">请重新选择原文件夹。</string>
     <string name="folder_remove">移除文件夹</string>
-    <string name="folder_remove_hint">不会删除原音频、收藏或歌单。</string>
+    <string name="folder_remove_hint">不会删除原音频和收藏。</string>
     <string name="folder_import_failed">无法扫描所选文件夹。</string>
     <string name="folder_scan_done">这个文件夹没有找到音频。</string>
     <string name="folder_scan_summary">新增 %1$d · 跳过 %2$d · 无法读取 %3$d</string>
@@ -40,8 +40,6 @@
     <string name="files_find_removed">搜索已移除的歌曲、艺人或文件夹</string>
     <string name="files_none_removed">暂无已移除的歌曲</string>
     <string name="files_no_match">未找到匹配的歌曲</string>
-    <string name="files_all">全选搜索结果</string>
-    <string name="files_none">取消全选</string>
     <string name="files_restore_selected">恢复选中项（%1$d）</string>
     <string name="files_restore_summary">已恢复 %1$d 首 · 仍无法访问 %2$d 首</string>
     <string name="files_restore_busy">正在检查访问权限并恢复歌曲…</string>

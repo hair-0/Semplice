@@ -54,12 +54,18 @@ declare namespace Semplice {
   interface Row {
     title: string; subtitle?: string; image?: string; method?: string; data?: Data;
     bar?: number; actions?: Action[]; selectable?: string;
+    /** Plugin-managed tri-state row. Use with method, without selectable. */
+    checkState?: "none" | "some" | "all";
   }
   interface Field {key: string; label: string; value: string; secret?: boolean}
   interface Page {
     title?: string; query?: string; rows?: Row[]; fields?: Field[]; actions?: Action[]; message?: string;
     toolbar?: Action[]; hint?: string; metrics?: Metric[]; charts?: Chart[];
     searchData?: Data; queryValue?: string;
+    /** Change the scope when a new search should start a different selection. */
+    selectionScope?: string;
+    /** Consecutive pages in the same nonempty group replace the previous page. */
+    selectionGroup?: string;
     track?: {id: string; title: string; subtitle?: string; action?: Action};
     /** Consecutive replace pages preserve scroll without pushing history. */
     replace?: boolean;
@@ -118,7 +124,6 @@ declare namespace Semplice {
       filterMissing(input: {missing: "metadata" | "lyrics"; query?: string; limit?: number; offset?: number}):
         Promise<{items: Track[]; offset: number; total: number}>;
       get(input: {id: string; preview?: "tags" | "artwork" | "lyrics"}): Promise<Track>;
-      playlist(input: {name: string; ids: string[]}): Promise<boolean>;
       propose(input: Metadata): Promise<boolean>;
       portrait(input: {artist: string; artwork: string; credit?: string}): Promise<boolean>;
     };

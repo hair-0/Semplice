@@ -68,10 +68,40 @@ internal class ScriptCallbacks(
         check(id == "batch-workspace" && p.signed)
         valid("events"); valid("library"); valid("storage")
     }
+    fun forInvocation(method: String, input: JsonObject): ScriptCallback {
+        if (id != "batch-workspace" || !p.signed || method != "start") return ::call
+        var created = false
+        return { name, args ->
+            if (name == "events.task" && args.str("op") == "create") {
+                check(!created)
+                created = true
+                requireBatch()
+                val job = args.getValue("job").jsonObject
+                val ids = reviewedBatch(input, job)
+                val steps = job.array("tasks").map { it.jsonPrimitive.content }
+                if (job["writeBack"] == JsonPrimitive(true) && steps.any { it == "metadata" || it == "cover" }) {
+                    model.requestBatchAccess(ids, "metadata" !in steps, authorize) { count ->
+                        ask(t("批量申请写入权限", "Request file access"),
+                            t("将为本批选中的 $count 个音频文件申请写入权限。每次修改前仍会逐项确认。",
+                                "Request write access to $count selected files. You will still review each edit."))
+                    }
+                    requireBatch()
+                }
+            }
+            call(name, args)
+        }
+    }
+
     suspend fun call(name: String, a: JsonObject): JsonElement {
         if (name in setOf("library.propose", "lyrics.propose") && a.str("batch").isNotBlank()) {
             requireBatch()
-            return tasks.write(a) { dispatch(name, a) }
+            return try {
+                tasks.write(a, name) { dispatch(name, a) }
+            } catch (failure: MetadataWriteFailure) {
+                // A batch script can catch host errors to keep the job resumable.
+                model.showMessage(failure.reason)
+                throw failure
+            }
         }
         return dispatch(name, a)
     }
@@ -193,15 +223,6 @@ internal class ScriptCallbacks(
                 val now=model.playback.now.value
                 now.song?.let { buildJsonObject { put("id",it.id);put("title",it.title);put("artist",it.artist);put("album",it.album);put("durationMs",now.durationMs) } } ?: JsonNull
             }
-            "library.playlist" -> {
-                val ids=a.array("ids").map { it.jsonPrimitive.content }.distinct()
-                require(ids.size in 1..500)
-                val rows=model.library.availableByIds(ids)
-                val list=ids.map { rows.getValue(it) }
-                ask(t("创建歌单","Create playlist"),a.str("name")+"\n\n"+list.joinToString("\n"){it.title+" · "+it.artist})
-                model.createReviewedPlaylist(a.str("name"),list)
-                JsonPrimitive(true)
-            }
             "library.portrait" -> {
                 val artist=a.str("artist")
                 val groups=model.library.groups(TrackFilter.ARTIST).first()
@@ -302,7 +323,7 @@ internal class ScriptCallbacks(
                                 t(" · 完成步骤 ", " · Completed steps ") + completed +
                                 t(" · 文件修改 ", " · File edits ") + files +
                                 t("\n已过期或冲突的记录将跳过。", "\nExpired or conflicting changes will be skipped."))
-                        if (files > 0) ask(t("还原文件内容", "Restore file contents"), record.title, backup=true)
+                        if (files > 0) ask(t("还原文件内容", "Restore file contents"), record.title, backup = changes.any { it.file && it.kind == "LYRICS" })
                     }
                     val conflicts = model.changeJournal.undo(changes) { withContext(Dispatchers.Main) { authorize(it) } }
                     if (changes.isNotEmpty() && conflicts == 0)
@@ -392,7 +413,7 @@ internal class ScriptCallbacks(
                 val preview=model.changeJournal.preview(row)
                 check(preview.second)
                 ask(t("撤销此次更改","Undo this change"),row.title+"\n"+preview.first)
-                if(row.file) ask(t("还原原始文件","Restore original file"),row.title,backup=true)
+                if(row.file) ask(t("还原原始文件","Restore original file"),row.title, backup = row.kind == "LYRICS")
                 JsonPrimitive(model.changeJournal.undo(listOf(row)) { withContext(Dispatchers.Main){authorize(it)} } == 0)
             }
             "network.preview" -> {
@@ -434,23 +455,22 @@ internal class ScriptCallbacks(
             if (number != null) show(t("曲序", "Track number"), preview.details?.trackNumber?.toString(), number.toString())
         }
         val hasMetadata = diff.isNotEmpty()
-        if (write && hasMetadata && (!model.aiEnabled.value || !model.settings.value.writeFileTags)) {
+        if (write && hasMetadata && !model.aiEnabled.value) {
             withContext(Dispatchers.Main) { progress(t(
-                "写入标签需要启用 AI 曲库工具并开启「写入音频文件」。也可选择仅在应用中保存。",
-                "Enable AI Library and writing metadata to audio files, or choose to save in the app."
+                "写入标签需要启用 AI 曲库工具。也可选择仅在应用中保存。",
+                "Enable AI Library to write tags, or choose to save in the app."
             )) }
             throw CancellationException("File tags disabled")
         }
         ask(t("核对修改","Review changes"), (listOf(old.title) + diff).joinToString("\n"), bytes)
-        if(write) ask(t("写入原始音频文件","Write to original audio"),old.title,backup=true)
+        if(write) ask(t("写入原始音频文件","Write to original audio"),old.title)
         validate(preview)
         if (target != null && model.coverTarget(key) != target) changedPreview()
         val grant:WorkflowAuthorization={ withContext(Dispatchers.Main){ authorize(it) } }
         if (hasMetadata) {
             if (model.aiEnabled.value) {
                 val choice=MusicCandidate(tags, old.durationMs,p.manifest.name,AiChange.Metadata(tags,year,number))
-                val result = model.applyAiChange(old, choice, write, grant, textFields = fields, validate = { validate(preview) })
-                if (write && result != AiApplied.FILE) model.showMessage(R.string.metadata_local_only)
+                model.applyAiChange(old, choice, write, grant, textFields = fields, validate = { validate(preview) })
             } else {
                 check(!write)
                 model.changeJournal.record(key,old.title,"METADATA",id) {
@@ -468,10 +488,9 @@ internal class ScriptCallbacks(
                     if (it.revision != target.revision || it.uri != target.uri) changedPreview()
                 }
             } else target
-            val result = model.changeJournal.record(key,old.title,"COVER",id) {
+            model.changeJournal.record(key,old.title,"COVER",id) {
                 model.savePickedCover(current,bytes,write,grant,automatic=p.signed && id=="batch-workspace") {valid("library")}
             }
-            if (write && result != AiApplied.FILE) model.showMessage(R.string.metadata_local_only)
         }
         previews.committed(key)
         return JsonPrimitive(true)

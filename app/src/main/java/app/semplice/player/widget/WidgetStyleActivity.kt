@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import app.semplice.player.R
+import app.semplice.player.design.PillAction
 import kotlinx.coroutines.launch
 
 class WidgetStyleActivity : ComponentActivity() {
@@ -75,7 +76,7 @@ class WidgetStyleActivity : ComponentActivity() {
                         Slider(radius, { radius = it }, Modifier.semantics { contentDescription = corners }, valueRange = 0f..48f)
                         Text("$opacity  ${alpha.toInt()}%")
                         Slider(alpha, { alpha = it }, Modifier.semantics { contentDescription = opacity }, valueRange = 20f..100f)
-                        Button({
+                        PillAction({
                             prefs.edit().putInt("layout",layout).putInt("radius",radius.toInt()).putInt("alpha",alpha.toInt())
                                 .putBoolean("art",art).putInt("tint",tint).apply()
                             WidgetPlayback.layoutChanged()
@@ -85,7 +86,7 @@ class WidgetStyleActivity : ComponentActivity() {
                                 catch (_: Exception) { /* The launcher may already have removed this widget. */ }
                                 finally { finish() }
                             }
-                        },Modifier.fillMaxWidth(),shape=CircleShape) { Text(stringResource(R.string.save)) }
+                        }, Modifier.fillMaxWidth(), primary = true) { Text(stringResource(R.string.save)) }
                     }
                 }
             }

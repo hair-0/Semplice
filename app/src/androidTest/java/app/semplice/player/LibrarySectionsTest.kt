@@ -95,7 +95,7 @@ class LibrarySectionsTest {
         } finally { db.close() }
     }
 
-    @Test fun playlistSearchSectionsAndSelectionStayInSync() = runBlocking(Dispatchers.IO) {
+    @Test fun favoritesSearchSectionsAndSelectionStayInSync() = runBlocking(Dispatchers.IO) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val db = Room.inMemoryDatabaseBuilder(context, SempliceDatabase::class.java).build()
         try {
@@ -103,14 +103,13 @@ class LibrarySectionsTest {
             val names = listOf("Alpha", "Another", "Beta", "Zebra", "小夜曲")
             val tracks = names.mapIndexed { i, name -> Track("item-$i", "content://test/$i", title = name, artist = "QA") }
             db.library().upsertTracks(tracks)
-            val id = repo.createPlaylist("QA")
-            tracks.forEach { repo.addToPlaylist(id, it.id) }
-            val selection = TrackSelection(TrackFilter.PLAYLIST, id.toString(), order = TrackOrder.TITLE)
+            tracks.forEach { db.library().addFavorite(app.semplice.player.library.Favorite(it.id)) }
+            val selection = TrackSelection(TrackFilter.FAVORITES, order = TrackOrder.TITLE)
             repo.togglePin(selection.scope, "item-3")
             assertEquals(mapOf("A" to 1, "B" to 3, "X" to 4), repo.collectionAlphabet(selection).first())
             assertEquals(listOf("Beta"), repo.queueTracks(selection.copy(query = "beta")).map(Track::title))
             assertEquals(emptyList<String>(), repo.queueTracks(selection.copy(query = "%")).map(Track::title))
-            repo.removePlaylistMembers(id, setOf("item-0", "item-1"))
+            tracks.take(2).forEach { db.library().deleteFavorite(app.semplice.player.library.Favorite(it.id)) }
             assertEquals(mapOf("B" to 1, "X" to 2), repo.collectionAlphabet(selection).first())
             val ids = repo.queueTracks(selection).map(Track::id)
             assertEquals(3, ids.size)

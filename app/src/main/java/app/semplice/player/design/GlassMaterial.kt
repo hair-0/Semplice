@@ -10,6 +10,7 @@ import androidx.compose.material.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
@@ -25,17 +26,16 @@ import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.BackdropEffectScope
 import com.kyant.backdrop.effects.runtimeShaderEffect
 import com.kyant.backdrop.effects.vibrancy
-import dev.chrisbanes.haze.*
 
-internal data class GlassLayers(val liquid: LayerBackdrop?, val frost: HazeState?,
-    val android12Blur: LayerBackdrop? = null, val uniformWallpaper: Boolean = false) {
-    val hasFrost get() = frost != null || android12Blur != null
+internal data class GlassLayers(
+    val liquid: LayerBackdrop?, val frost: LayerBackdrop?, val uniformWallpaper: Boolean = false,
+) {
+    val hasFrost get() = frost != null
 }
 
 internal fun Modifier.glassSource(layers: GlassLayers): Modifier {
-    val backdrop = layers.liquid ?: layers.android12Blur
-    val base = if (backdrop == null) this else layerBackdrop(backdrop)
-    return if (layers.frost == null) base else base.hazeSource(layers.frost)
+    val source = layers.liquid ?: layers.frost ?: return this
+    return layerBackdrop(source)
 }
 
 internal val LocalWallpaperLayers = staticCompositionLocalOf { GlassLayers(null, null) }
@@ -45,13 +45,12 @@ internal val LocalEditTrack = staticCompositionLocalOf<(String) -> Unit> { {} }
 @Composable
 internal fun rememberGlassLayers(modes: Set<SurfaceMaterial>): GlassLayers {
     if (LocalRenderPolicy.current.efficient) return GlassLayers(null, null)
-    val useLiquid = SurfaceMaterial.LIQUID in modes && Build.VERSION.SDK_INT >= 33
-    val useFrost = SurfaceMaterial.FROSTED in modes || SurfaceMaterial.LIQUID in modes && !useLiquid
-    // Haze invalidates on every source pre-draw on API 31. Use Android's RenderEffect
-    // directly on the recorded layer there so an idle player can stop producing frames.
-    return GlassLayers(if (useLiquid) rememberLayerBackdrop() else null,
-        if (useFrost && Build.VERSION.SDK_INT >= 32) rememberHazeState(true) else null,
-        if (useFrost && Build.VERSION.SDK_INT == 31) rememberLayerBackdrop() else null)
+    val liquid = SurfaceMaterial.LIQUID in modes
+    val frost = SurfaceMaterial.FROSTED in modes || liquid && Build.VERSION.SDK_INT < 33
+    if (Build.VERSION.SDK_INT < 31 || !liquid && !frost) return GlassLayers(null, null)
+    // Frost and refraction use different effects on the same recorded pixels.
+    val layer = rememberLayerBackdrop()
+    return GlassLayers(layer.takeIf { liquid && Build.VERSION.SDK_INT >= 33 }, layer.takeIf { frost })
 }
 
 @Composable
@@ -81,11 +80,21 @@ internal fun BackdropEffectScope.sceneBloom(strength: Float = .4f) {
     }
 }
 
+// Only the rim catches light. Keep the glass interior untinted, including on devices
+// where Android cannot render refraction. The thin neutral seam is visible on white.
+internal fun Modifier.liquidRim(shape: Shape, strong: Boolean = false, amount: Float = 1f): Modifier {
+    val strength = amount.coerceIn(0f, 1f) * (if (strong) 1f else .78f)
+    val shine = Color.White.copy(alpha = strength)
+    val seam = Color(0xFF394961).copy(alpha = .30f * strength)
+    return border(if (strong) 1.5.dp else 1.dp, Brush.linearGradient(
+        0f to shine, .36f to seam, .67f to shine.copy(alpha = .45f * strength), 1f to seam
+    ), shape)
+}
+
 @Composable
-internal fun Modifier.glassMaterial(shape: Shape, mode: SurfaceMaterial, opacity: Float, layers: GlassLayers): Modifier {
+internal fun Modifier.glassMaterial(shape: Shape, mode: SurfaceMaterial, opacity: Float, layers: GlassLayers, strong: Boolean = false): Modifier {
     val colors = MaterialTheme.colors
     val surface = colors.surface
-    val luminous = if (colors.isLight) .35f else .44f
     val amount = opacity.coerceIn(0f, 1f)
     val style = LocalStyleSettings.current.visual
     val quality = LocalRenderPolicy.current
@@ -99,23 +108,23 @@ internal fun Modifier.glassMaterial(shape: Shape, mode: SurfaceMaterial, opacity
                 blur(if (quality.detailed) 10.dp.toPx() else 6.dp.toPx())
                 lens(14.dp.toPx(), 18.dp.toPx(), chromaticAberration = quality.detailed && style.dispersion > 0)
             },
-            onDrawSurface = { drawRect(surface.copy(alpha = luminous * amount)) })
-        layers.android12Blur != null -> Modifier.drawBackdrop(layers.android12Blur, { shape },
+            shadow = null, onDrawSurface = {})
+        layers.frost != null -> Modifier.drawBackdrop(layers.frost, { shape },
             effects = { padding = 20.dp.toPx(); blur(20.dp.toPx()) }, highlight = null, shadow = null,
-            onDrawSurface = { drawRect(surface.copy(alpha = .6f * amount)) })
-        layers.frost != null -> Modifier.clip(shape).hazeEffect(layers.frost,
-            HazeStyle(backgroundColor = colors.background, tint = HazeTint(surface.copy(alpha = .6f * amount)),
-                blurRadius = 20.dp, noiseFactor = .025f, fallbackTint = HazeTint(surface.copy(alpha = .84f * amount))))
+            onDrawSurface = {
+                if (mode == SurfaceMaterial.FROSTED) drawRect(surface.copy(alpha = .6f * amount))
+            })
+        mode == SurfaceMaterial.LIQUID -> Modifier
         else -> {
-            val tint = when {
-                quality.efficient || !layers.uniformWallpaper || Build.VERSION.SDK_INT < 31 -> .85f
-                mode == SurfaceMaterial.LIQUID && Build.VERSION.SDK_INT >= 33 -> luminous
-                else -> .6f
-            }
+            val tint = if (quality.efficient || !layers.uniformWallpaper || Build.VERSION.SDK_INT < 31) .85f else .6f
             Modifier.background(surface.copy(alpha = tint * amount), shape)
         }
     }
-    return then(paint).then(if (mode == SurfaceMaterial.SOLID) Modifier else Modifier.border(1.dp, edge, shape)).clip(shape)
+    return when (mode) {
+        SurfaceMaterial.LIQUID -> then(paint).liquidRim(shape, strong, amount)
+        SurfaceMaterial.SOLID -> then(paint)
+        SurfaceMaterial.FROSTED -> then(paint).border(1.dp, edge, shape)
+    }.clip(shape)
 }
 
 @Composable
@@ -142,10 +151,9 @@ internal fun PageColumn(secondary: Boolean, modifier: Modifier,
     // The wallpaper is recorded by a sibling. Sample it once for the entire
     // page instead of blurring a separate off-screen layer for every row.
     val sheet = if (secondary && LocalGlassEnabled.current) {
-        val shape = RoundedCornerShape(topStart = LocalCornerRadius.current, topEnd = LocalCornerRadius.current)
+        val shape = RoundedCornerShape(LocalCornerRadius.current)
         Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
             .glassMaterial(shape, LocalStyleSettings.current.material, LocalCardOpacity.current, LocalWallpaperLayers.current)
-            .background(MaterialTheme.colors.surface.copy(alpha = .16f * LocalCardOpacity.current))
     } else Modifier
     androidx.compose.foundation.layout.Column(
         modifier.then(sheet), content = content)

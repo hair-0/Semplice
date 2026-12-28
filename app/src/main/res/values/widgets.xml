@@ -24,7 +24,6 @@
     <string name="eps_widget_radius">Corner radius</string>
     <string name="eps_widget_opacity">Opacity</string>
     <string name="eps_widget_pick">Play a song to get started</string>
-    <string name="eps_widget_favorites">★  Starred playlists</string>
     <string name="eps_widget_recent">↻  Recently played</string>
     <string-array name="widget_colors">
         <item>Violet</item>

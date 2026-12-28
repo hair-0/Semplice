@@ -27,8 +27,6 @@
     <string name="cover_review_title">补全下载源封面</string>
     <string name="cover_review_empty">可访问的下载中未发现缺失封面。请确认相应的音源插件已开启。</string>
     <string name="cover_review_note">仅为选中且仍缺少封面的音频补图。优先嵌入文件，格式不支持时保存在本机。保留现有封面和其他标签。</string>
-    <string name="cover_mark_all">全选</string>
-    <string name="cover_unmark_all">取消全选</string>
     <string name="cover_restore_selected">补全 %1$d 首</string>
     <string name="cover_waiting_total">待补 %1$d · 失败 %2$d</string>
     <string name="cover_pending">封面待补</string>

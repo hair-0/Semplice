@@ -27,26 +27,28 @@ import okio.buffer
 import okio.source
 
 @Serializable internal data class BackupOptions(
-    val config: Boolean = true, val playlists: Boolean = true, val metadata: Boolean = true,
+    val config: Boolean = true, @SerialName("playlists") val favorites: Boolean = true, val metadata: Boolean = true,
     val lyrics: Boolean = true, val art: Boolean = true, val history: Boolean = false, val ai: Boolean = false,
-    val collections: Boolean = false,
+    @SerialName("collections") val legacyCollections: Boolean = false,
 )
 @Serializable internal data class SongIdentity(val id: String, val tags: TrackTags, val duration: Long,
     val fingerprint: String?, val name: String = "", val original: TrackTags? = null)
-@Serializable internal data class BackupList(val id: Long, val name: String, val starred: Boolean, val members: List<String>)
-@Serializable private data class LibraryIndex(val version: Int, val options: BackupOptions, val lists: List<BackupList>,
+// Archive v1 and v2 used "playlists" for favorites, online favorites and ordering too.
+// Decode only the legacy list ids so a preview can explain what will be skipped.
+@Serializable private data class LegacyListRef(val id: Long)
+@Serializable private data class LibraryIndex(val version: Int, val options: BackupOptions, val lists: List<LegacyListRef>,
     val favorites: List<String>, val online: List<OnlineFavorite>, val ranks: List<ListRank>, val modes: List<ListMode>,
     val profiles: InfoBackup?, val artists: List<String>, val history: List<RecentSong>, @SerialName("study") val layers: Map<String, String>,
-    val rules: List<SmartRule> = emptyList(), val queues: List<QueueSet> = emptyList())
+)
 @Serializable private data class RecentSong(val id: String, val played: Long, val title: String, val artist: String, val source: String?, val part: String?)
 @Serializable private data class SongData(val lyrics: String? = null, val languages: SavedLanguages? = null,
     @SerialName("study") val extras: Map<Int, LyricExtra> = emptyMap(), val edited: Boolean = false, val details: RecordingDetails? = null)
 @Serializable private data class AssetUndo(val id: String, val title: String, val song: SongData? = null,
     val picture: String? = null, val credit: String? = null, val source: Boolean = false)
-internal data class SongMatch(val original: SongIdentity, val candidates: List<Track>, val certain: Boolean)
-internal data class RestorePreview(val source: File, val matches: List<SongMatch>, val lists: List<BackupList>,
-    val options: BackupOptions, val playlistOnly: Boolean, val conflicts: Int = 0,
-    val smartCount: Int = 0, val queueCount: Int = 0) {
+internal data class SongMatch(val original: SongIdentity, val candidates: List<Track>, val certain: Boolean,
+    val archiveIndex: Int? = null)
+internal data class RestorePreview(val source: File, val matches: List<SongMatch>,
+    val options: BackupOptions, val skippedCollections: Boolean = false) {
     fun discard() { source.delete() }
 }
 
@@ -78,13 +80,11 @@ private fun ZipFile.read(name: String, limit: Long = 12 * MIB): ByteArray? {
 private inline fun <reified T> ZipFile.data(name: String, limit: Long = 12 * MIB) =
     read(name, limit)?.let { Json.decodeFromString<T>(it.decodeToString()) }
 
-private fun ZipFile.index() = requireNotNull(data<LibraryIndex>("library.json", 32 * MIB)).also {
+private val indexJson = Json { ignoreUnknownKeys = true }
+private fun ZipFile.index() = indexJson.decodeFromString<LibraryIndex>(
+    requireNotNull(read("library.json", 32 * MIB)).decodeToString()
+).also {
     require(it.version in 1..2 && it.lists.size <= 10000 && it.artists.size <= 100000)
-    require(it.version == 2 || !it.options.collections)
-    require(it.options.collections || it.rules.isEmpty() && it.queues.isEmpty())
-    validateCollections(it.rules, it.queues)
-    require(it.lists.all { list -> list.name.isNotBlank() && list.name.length <= 80 && list.members.size <= 100000 })
-    require(it.lists.distinctBy { list -> list.id }.size == it.lists.size)
     it.profiles?.validate()
 }
 
@@ -190,26 +190,18 @@ internal class LibraryArchive(private val context: Context, private val config: 
     }
 
     private suspend fun buildArchive(zip: LibraryZip, choose: BackupOptions) {
-        val lists = if (choose.playlists) library.playlists().first().map { item ->
-            BackupList(item.id, item.name, item.starred, dao.playlistSongs(item.id))
-        } else emptyList()
-        val favorites = if (choose.playlists) library.favoriteIds().first() else emptyList()
+        val favorites = if (choose.favorites) library.favoriteIds().first() else emptyList()
         val artists = if (choose.art) graph.library.groups(TrackFilter.ARTIST).first()
             .map { it.id }.filter { graph.covers.hasOverride("artist-cover:$it") } else emptyList()
-        val features = db.features()
-        val rules = if (choose.collections) features.smartRules().first() else emptyList()
-        val queues = if (choose.collections) features.queues().first() else emptyList()
-        validateCollections(rules, queues)
-        val index = LibraryIndex(2, choose, lists, favorites,
-            if (choose.playlists) management.onlineFavorites().first() else emptyList(),
-            if (choose.playlists) dao.ranks() else emptyList(), if (choose.playlists) dao.modes() else emptyList(),
+        val index = LibraryIndex(2, choose.copy(legacyCollections = false), emptyList(), favorites,
+            if (choose.favorites) management.onlineFavorites().first() else emptyList(),
+            if (choose.favorites) dao.ranks() else emptyList(), if (choose.favorites) dao.modes() else emptyList(),
             if (choose.metadata) graph.musicInfo.backup() else null, artists,
             if (choose.history) db.history().recent().first().map { RecentSong(it.mediaId,it.playedAt,it.title,it.artist,it.videoId,it.cid) }
             else emptyList(),
             if (choose.lyrics) layers.all.filterKeys { it in lyricLayerKeys }.mapValues { it.value.toString() } else emptyMap(),
-            rules, queues)
+        )
         zip.json("library.json", index)
-        zip.writeQueues(queues, features)
         if (choose.config) {
             val file = File.createTempFile("settings-", ".zip", context.cacheDir)
             try {
@@ -222,9 +214,6 @@ internal class LibraryArchive(private val context: Context, private val config: 
                 val cover = "artist-cover:$artist"
                 graph.covers.coverBytes(cover)?.let { bytes -> zip.entry("artist-$i.png") { it.write(bytes) } }
                 credits.getString(cover, null)?.let { raw -> zip.entry("credit-$i.json") { it.write(raw.toByteArray()) } }
-            }
-            lists.forEachIndexed { i, list ->
-                graph.covers.coverBytes("playlist-cover:${list.id}")?.let { bytes -> zip.entry("playlist-$i.png") { it.write(bytes) } }
             }
         }
         val overrides = library.overrides().associateBy { it.trackId }
@@ -269,11 +258,6 @@ internal class LibraryArchive(private val context: Context, private val config: 
                         report(ArchivePhase.EXPORT, offset, total)
                     }
                 }
-                dao.remoteTracks().filter { onlineMediaId(it.id) != null }.forEach {
-                    currentCoroutineContext().ensureActive()
-                    append(SongIdentity(it.id, it.tags(), it.durationMs, null))
-                    offset++
-                }
             }
             zip.entry("songs.jsonl") { stream -> songs.inputStream().use { it.copyTo(stream) } }
         } finally { songs.delete() }
@@ -317,6 +301,7 @@ internal class LibraryArchive(private val context: Context, private val config: 
         if (marker.exists() && dao.completed() != marker.readText()) {
             stage.listFiles().orEmpty().filter { it.extension == "undo" }.sortedByDescending { it.name }.forEach { file ->
                 val undo = Json.decodeFromString<AssetUndo>(AtomicFile(file).openRead().bufferedReader().use { it.readText() })
+                if (undo.id.startsWith("playlist-cover:")) return@forEach
                 if (undo.song != null) restoreLocal(undo.id, undo.title, undo.song)
                 else if (undo.source) graph.covers.updateSource(undo.id, undo.picture?.bytes64())
                 else {
@@ -328,24 +313,7 @@ internal class LibraryArchive(private val context: Context, private val config: 
         }
         if (stage.exists()) stage.deleteRecursively()
     }
-    suspend fun exportPlaylist(uri: Uri, playlist: Long) = withContext(Dispatchers.IO) {
-        val songs = library.playlistTracksForQueue(playlist)
-        fun String.safe() = replace('\n', ' ').replace('\r', ' ')
-        requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).bufferedWriter().use { out ->
-            out.appendLine("#EXTM3U")
-            for (song in songs) {
-                ensureActive()
-                if (!song.available || song.id.startsWith("plugin:")) continue
-                val name = graph.fileTags.info(song).name.safe()
-                val label = if (song.artist.isBlank()) song.title else song.artist + " - " + song.title
-                out.appendLine("#EXTINF:${song.durationMs / 1000},${label.safe()}")
-                // Export a portable relative name. Never expose private content URIs.
-                out.appendLine("./" + name.substringAfterLast('/'))
-            }
-        }
-    }
-
-    suspend fun inspect(uri: Uri, listName: String? = null): RestorePreview = withContext(Dispatchers.IO) {
+    suspend fun inspect(uri: Uri): RestorePreview = withContext(Dispatchers.IO) {
         process(ArchivePhase.CHECK) {
             context.cacheDir.requireArchiveSpace()
             val source = File.createTempFile("lib-", ".preview", context.cacheDir)
@@ -353,56 +321,41 @@ internal class LibraryArchive(private val context: Context, private val config: 
             try {
                 requireNotNull(context.contentResolver.openInputStream(uri)).use { input ->
                     source.outputStream().use {
-                        input.copyChecked(it, if (listName == null) LIBRARY_LIMIT else 8 * MIB,
+                        input.copyChecked(it, LIBRARY_LIMIT,
                             currentCoroutineContext(), context.cacheDir)
                     }
                 }
                 val songs = mutableListOf<SongIdentity>()
-                val lists: List<BackupList>
-                val settings: BackupOptions
-                var smartCount = 0
-                var queueCount = 0
-                if (listName == null) {
-                    ZipFile(source).use { zip ->
-                        zip.validate()
-                        val archive = zip.index()
-                        lists = archive.lists
-                        settings = archive.options
-                        smartCount = archive.rules.size
-                        queueCount = archive.queues.size
-                        archive.queues.forEachIndexed { index, queue -> zip.queueMembers(index, queue) }
-                        val ids = mutableSetOf<String>()
-                        zip.rows("songs.jsonl") { line ->
-                            require(line.length < 20000 && songs.size < SONG_LIMIT)
-                            val row = Json.decodeFromString<SongIdentity>(line)
-                            require(row.id.isNotBlank() && ids.add(row.id) && row.duration >= 0 && row.tags.title.length < 4096)
-                            songs.add(row)
-                        }
+                val archive = ZipFile(source).use { zip ->
+                    zip.validate()
+                    val index = zip.index()
+                    val ids = mutableSetOf<String>()
+                    zip.rows("songs.jsonl") { line ->
+                        require(line.length < 20000 && songs.size < SONG_LIMIT)
+                        val row = Json.decodeFromString<SongIdentity>(line)
+                        require(row.id.isNotBlank() && ids.add(row.id) && row.duration >= 0 && row.tags.title.length < 4096)
+                        songs.add(row)
                     }
-                } else {
-                    songs.addAll(parseM3u(source.readText()))
-                    lists = listOf(BackupList(0, listName.trim().ifBlank { "M3U" }.take(80), false, songs.map { it.id }))
-                    settings = BackupOptions(false, true, false, false, false)
+                    index
                 }
                 val current = if (songs.isEmpty()) emptyList() else graph.library.queueTracks(TrackSelection())
                     .filterNot { it.id.startsWith("plugin:") }
-                val names = if (listName != null) current.associate { it.id to graph.fileTags.info(it).name } else emptyMap()
-                val lookup = MatchIndex(current, names)
+                val lookup = MatchIndex(current)
                 val caller = currentCoroutineContext()
-                val matches = songs.mapIndexed { index, row ->
+                val matches = songs.mapIndexedNotNull { index, row ->
                     caller.ensureActive()
                     report(ArchivePhase.MATCH, index + 1, songs.size)
-                    if (onlineMediaId(row.id) != null) SongMatch(row, emptyList(), true)
-                    else lookup.match(row) { track -> caller.ensureActive(); context.fingerprint(track) }
+                    // Older exports appended online placeholders for playlist entries.
+                    if (row.id.startsWith("plugin:")) return@mapIndexedNotNull null
+                    lookup.match(row) { track -> caller.ensureActive(); context.fingerprint(track) }.copy(archiveIndex = index)
                 }
-                val old = library.playlists().first().mapTo(hashSetOf()) { it.name }
-                val clashes = lists.count { it.name in old }
                 val claimed = matches.mapNotNull { if (it.certain) it.candidates.singleOrNull()?.id else null }.groupingBy { it }.eachCount()
                 val unique = matches.map {
                     if ((claimed[it.candidates.singleOrNull()?.id] ?: 0) > 1) it.copy(certain = false) else it
                 }
                 retained = true
-                RestorePreview(source, unique, lists, settings, listName != null, clashes, smartCount, queueCount)
+                RestorePreview(source, unique, archive.options,
+                    archive.lists.isNotEmpty() || archive.options.legacyCollections)
             } finally { if (!retained) source.delete() }
         }
     }
@@ -417,42 +370,21 @@ internal class LibraryArchive(private val context: Context, private val config: 
         } catch (failure: Exception) { file.failWrite(out); throw failure }
     }
 
-    private suspend fun addLists(lists: List<BackupList>, ids: Map<String, String>): Map<Long, Long> {
-        val old = library.playlists().first().mapTo(hashSetOf()) { it.name }
-        val remap = mutableMapOf<Long, Long>()
-        for (list in lists) {
-            val members = list.members.mapNotNull(ids::get).distinct()
-            if (members.isEmpty() && list.members.isNotEmpty()) continue
-            val name = uniqueArchiveName(list.name, old, 80)
-            val id = library.createPlaylist(Playlist(name = name))
-            remap[list.id] = id
-            if (list.starred) library.starPlaylist(StarredPlaylist(id))
-            members.mapIndexed { position, song -> PlaylistEntry(id, song, position) }.chunked(500).forEach {
-                library.addPlaylistEntries(it)
-            }
-        }
-        return remap
-    }
-
-    private suspend fun importTables(zip: ZipFile, index: LibraryIndex, ids: Map<String,String>, lists: Map<Long,Long>) {
+    private suspend fun importTables(zip: ZipFile, index: LibraryIndex, ids: Map<String,String>) {
         fun track(key: String) = ids[key] ?: key.takeIf { onlineMediaId(it) != null }
-        fun scope(value: String): String? = if (value.startsWith("track:PLAYLIST:")) {
-            lists[value.substringAfterLast(':').toLongOrNull()]?.let { "track:PLAYLIST:$it" }
-        } else value
-        if (index.options.playlists) {
+        if (index.options.favorites) {
             val favorites = index.favorites.mapNotNull { ids[it]?.let(::Favorite) }
             favorites.chunked(500).forEach { library.addFavorites(it) }
             val rows = index.online.filter { sourceTrackId(it.provider, it.video, it.part) != null }
                 .map { it.copy(artwork = null) }
             management.saveOnlineFavorites(rows)
             management.saveRanks(index.ranks.mapNotNull { row ->
-                val key = if (row.scope.startsWith("playlists:")) lists[row.itemId.toLongOrNull()]?.toString()
-                    else if (row.scope.startsWith("track:")) ids[row.itemId] else row.itemId
-                if (key == null) null else row.copy(scope = scope(row.scope) ?: return@mapNotNull null, itemId = key)
+                if (retiredScope(row.scope)) return@mapNotNull null
+                val key = if (row.scope.startsWith("track:")) ids[row.itemId] else row.itemId
+                key?.let { row.copy(itemId = it) }
             })
-            index.modes.forEach { mode -> scope(mode.scope)?.let { management.saveMode(mode.copy(scope = it)) } }
+            index.modes.filterNot { retiredScope(it.scope) }.forEach { management.saveMode(it) }
         }
-        if (index.options.collections) db.features().restoreCollections(zip, index.rules, index.queues, ids)
         if (index.options.history) {
             index.history.forEach { row ->
                 track(row.id)?.let { db.history().save(HistoryEntry(it,row.played,row.title,row.artist,row.source,row.part)) }
@@ -475,6 +407,7 @@ internal class LibraryArchive(private val context: Context, private val config: 
             }
             val previous = dao.allChanges().mapTo(mutableSetOf()) { it.at to it.afterHash }
             zip.data<List<AiHistory>>("changes.json").orEmpty().forEach { row ->
+                if (row.kind == "ASSIST" || row.kind == "ARCHIVED" && row.source.endsWith("ASSIST · Playlist")) return@forEach
                 if (previous.add(row.at to row.afterHash)) {
                     require(row.title.length <= 300 && row.model.length <= 200 && row.source.length <= 250)
                     dao.record(row.copy(seq = 0, batch = "", track = ids[row.track].orEmpty(), kind = "ARCHIVED",
@@ -502,7 +435,6 @@ internal class LibraryArchive(private val context: Context, private val config: 
             val original = mutableMapOf<String, Track>()
             for (match in matches) {
                 val id = match.original.id
-                if (onlineMediaId(id) != null) { remap[id] = id; continue }
                 val song = if (match.certain) match.candidates.single() else {
                     val selected = choices[id] ?: continue
                     match.candidates.find { it.id == selected } ?: requireNotNull(manual[id]?.takeIf { it.id == selected })
@@ -512,14 +444,6 @@ internal class LibraryArchive(private val context: Context, private val config: 
                 original[song.id] = song
             }
             require(remap.values.toSet().size == remap.size)
-            if (preview.playlistOnly) {
-                require(remap.isNotEmpty())
-                db.withTransaction {
-                    original.values.forEach { check(it.sameContentAs(library.track(it.id))) { "stale" } }
-                    addLists(preview.lists, remap)
-                }
-                return@process
-            }
             ZipFile(preview.source).use { zip ->
                 zip.validate()
                 val index = zip.index()
@@ -549,21 +473,13 @@ internal class LibraryArchive(private val context: Context, private val config: 
                     graph.covers.setOverride(key, bytes)
                 }
                 val changes = mutableListOf<Pair<Track,RecordingDetails?>>()
-                val remote = mutableListOf<Track>()
                 try {
-                    for ((i, match) in matches.withIndex()) {
+                    for ((position, match) in matches.withIndex()) {
                         ensureActive()
-                        report(ArchivePhase.RESTORE, i + 1, matches.size)
+                        val i = match.archiveIndex ?: position
+                        report(ArchivePhase.RESTORE, position + 1, matches.size)
                         val old = match.original
                         val id = remap[old.id] ?: continue
-                        val online = onlineMediaId(id)
-                        if (online != null) {
-                            val uri = Uri.Builder().scheme("semplice-plugin").authority(online.providerId)
-                                .appendPath(online.sourceId).appendPath(online.trackId).build()
-                            remote.add(Track(id = id, uri = uri.toString(), title = old.tags.title, artist = old.tags.artist,
-                                album = old.tags.album, durationMs = old.duration, available = false))
-                            continue
-                        }
                         val song = requireNotNull(original[id])
                         check(song.sameContentAs(library.track(id))) { "stale" }
                         if (match.certain && old.fingerprint != null) check(context.fingerprint(song) == old.fingerprint) { "stale" }
@@ -603,7 +519,6 @@ internal class LibraryArchive(private val context: Context, private val config: 
                     phase.value = ArchiveProgress(ArchivePhase.FINISH)
                     withContext(NonCancellable) {
                         db.withTransaction {
-                            remote.chunked(250).forEach { library.upsertTracks(it) }
                             for ((song, details) in changes) {
                                 val raw = requireNotNull(original[song.id])
                                 check(raw.sameContentAs(library.track(song.id))) { "stale" }
@@ -615,11 +530,7 @@ internal class LibraryArchive(private val context: Context, private val config: 
                                 }
                                 if (details != null && (replace || management.recordingDetailsNow(song.id) == null)) management.saveRecordingDetails(details)
                             }
-                            val playlists = if (index.options.playlists) addLists(index.lists, remap) else emptyMap()
-                            if (index.options.art) index.lists.forEachIndexed { i, list ->
-                                playlists[list.id]?.let { cover("playlist-cover:$it", "playlist-$i.png") }
-                            }
-                            importTables(zip, index, remap, playlists)
+                            importTables(zip, index, remap)
                             dao.mark(RestoreMarker(token = token))
                             if (preferences != null) config.restoreLocked(Uri.fromFile(preferences))
                         }

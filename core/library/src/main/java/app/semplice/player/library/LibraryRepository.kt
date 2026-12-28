@@ -40,8 +40,6 @@ internal data class FolderScanReport(
     val phase: FolderScanPhase, val added: Int = 0, val skipped: Int = 0, val failed: Int = 0,
 )
 
-internal class PlaylistSelectionChanged : IllegalStateException()
-
 class LibraryRepository(
     private val context: Context,
     private val db: SempliceDatabase,
@@ -56,9 +54,7 @@ class LibraryRepository(
     val audioPermission: String get() = MediaIndex.audioPermission
     val count = dao.count()
     val favorites = dao.favoriteIds().map(List<String>::toSet)
-    val playlists = dao.playlists()
-    internal val alarmPlaylists = dao.alarmPlaylists()
-    internal fun alarmAvailable(track: String?, playlist: Long?) = dao.alarmAvailable(track, playlist)
+    internal fun alarmAvailable(track: String) = dao.alarmAvailable(track)
     val folders = dao.musicFolders()
     internal val folderCounts = dao.folderCounts().map { rows -> rows.associate { it.folderUri to it.count } }
     internal val removedCount = dao.hiddenCount()
@@ -75,7 +71,6 @@ class LibraryRepository(
     internal val folderReports = mutableFolderReports.asStateFlow()
     private val mutableMetadataChanges = MutableSharedFlow<Track>(extraBufferCapacity = 8)
     internal val metadataChanges = mutableMetadataChanges.asSharedFlow()
-    fun playlistMembers(playlist: Long) = dao.playlistMemberIds(playlist).map(List<String>::toSet)
 
     private val organization = db.organizing()
     internal val exclusions = organization.exclusions().map(::effectiveExclusions)
@@ -154,7 +149,6 @@ class LibraryRepository(
     internal fun selectionCount(selection: TrackSelection) = with(selection) {
         matching(query) { pattern ->
             when {
-                filter == TrackFilter.PLAYLIST -> dao.playlistMatches(key.toLong(), pattern, scope)
                 byLanguage -> dao.languageCount(filter.name, key, pattern, scope, titles, mains, subs)
                 pattern.isEmpty() && filter == TrackFilter.ALL -> count
                 else -> dao.matches(filter.name, key, pattern, scope)
@@ -167,7 +161,7 @@ class LibraryRepository(
 
     private fun trackPages(selection: TrackSelection, initialOffset: Int?, pattern: String): Flow<PagingData<Track>> {
         val indexable = selection.indexed
-        // Room can seek to an absolute row in filtered results and playlists too. A
+        // Room can seek to an absolute row in filtered results. A
         // rail/locate jump needs placeholders or an offset past the first page is lost.
         val seekable = indexable || initialOffset != null
         return Pager(if (seekable) indexedConfig else pagingConfig, initialKey = initialOffset) {
@@ -175,8 +169,6 @@ class LibraryRepository(
                 indexable && selection.order == TrackOrder.TITLE -> dao.indexedTitle()
                 indexable && selection.order == TrackOrder.RECENT -> dao.indexedRecent()
                 indexable -> dao.indexedArtist()
-                selection.filter == TrackFilter.PLAYLIST -> dao.playlistTracks(selection.key.toLong(), selection.order.name,
-                    selection.scope, pattern)
                 selection.byLanguage -> with(selection) { dao.languageTracks(filter.name, key, pattern,
                     order.name, scope, titles, mains, subs) }
                 else -> dao.tracks(selection.filter.name, selection.key, pattern, selection.order.name, selection.scope)
@@ -189,9 +181,7 @@ class LibraryRepository(
 
     internal fun collectionAlphabet(selection: TrackSelection): Flow<Map<String, Int>> =
         matching(selection.query) { pattern ->
-            val buckets = if (selection.filter == TrackFilter.PLAYLIST)
-                dao.playlistSections(selection.key.toLong(), pattern, selection.scope)
-            else dao.trackSections(selection.filter.name, selection.key, pattern, selection.scope)
+            val buckets = dao.trackSections(selection.filter.name, selection.key, pattern, selection.scope)
             buckets.map { alphabetPositions(it) - "-" }
         }
 
@@ -202,7 +192,6 @@ class LibraryRepository(
             indexed && order == TrackOrder.TITLE -> dao.titleQueue()
             indexed && order == TrackOrder.RECENT -> dao.recentQueue()
             indexed -> dao.artistQueue()
-            filter == TrackFilter.PLAYLIST -> dao.playlistTracksForQueue(key.toLong(), order.name, scope, patternFor(query))
             byLanguage -> dao.languageQueue(filter.name, key, patternFor(query), order.name, scope, titles, mains, subs)
             else -> dao.tracksForQueue(filter.name, key, patternFor(query), order.name, scope)
         }
@@ -216,7 +205,6 @@ class LibraryRepository(
             indexed && order == TrackOrder.TITLE -> dao.titleIds(limit, offset)
             indexed && order == TrackOrder.RECENT -> dao.recentIds(limit, offset)
             indexed -> dao.artistIds(limit, offset)
-            filter == TrackFilter.PLAYLIST -> dao.playlistOrder(key.toLong(), order.name, scope, patternFor(query), limit, offset)
             byLanguage -> dao.languageOrder(filter.name, key, patternFor(query), order.name, scope, titles, mains, subs, limit, offset)
             else -> dao.orderedIds(filter.name, key, patternFor(query), order.name, scope, limit, offset)
         }
@@ -249,10 +237,12 @@ class LibraryRepository(
             if (key != null) for (grant in granted) {
                 if (grant.uri.authority != doc.authority) continue
                 val root = DocumentsContract.getTreeDocumentId(grant.uri)
+                if (doc.authority == EXTERNAL_STORAGE_DOCUMENTS) {
+                    val childId = externalTreeChildId(root, key) ?: continue
+                    return@withContext DocumentsContract.buildDocumentUriUsingTree(grant.uri, childId)
+                }
                 val child = DocumentsContract.buildDocumentUriUsingTree(grant.uri, key)
-                val inside = if (doc.authority == "com.android.externalstorage.documents") {
-                    key.startsWith(if (root.endsWith(':')) root else "$root/")
-                } else runCatching { DocumentsContract.isChildDocument(context.contentResolver,
+                val inside = runCatching { DocumentsContract.isChildDocument(context.contentResolver,
                     DocumentsContract.buildDocumentUriUsingTree(grant.uri, root), child) }.getOrDefault(false)
                 if (inside) return@withContext child
             }
@@ -622,7 +612,6 @@ class LibraryRepository(
             db.withTransaction {
                 dao.markUnavailable(track.id)
                 dao.clearDocumentRefs(track.id)
-                dao.clearPlaylistRefs(track.id)
                 dao.clearPublication(track.id)
                 db.downloads().fileRemoved(track.id)
                 dao.deleteFavorite(Favorite(track.id))
@@ -701,67 +690,6 @@ class LibraryRepository(
         }
     }
 
-    suspend fun createPlaylist(name: String) = dao.createPlaylist(Playlist(name = playlistName(name)))
-    /** Save exactly the displayed order. Reject the entire snapshot if a member disappeared. */
-    internal suspend fun createSelectionPlaylist(name: String, ids: List<String>): Long = db.withTransaction {
-        require(ids.isNotEmpty())
-        val target = createPlaylist(name)
-        for (start in ids.indices step 500) {
-            currentCoroutineContext().ensureActive()
-            val page = ids.subList(start, minOf(start + 500, ids.size))
-            if (dao.countAvailable(page) != page.size) throw PlaylistSelectionChanged()
-            val inserted = dao.addPlaylistEntries(page.mapIndexed { offset, id ->
-                PlaylistEntry(target, id, start + offset)
-            })
-            // A duplicate across pages is rejected by the compound primary key.
-            if (inserted.any { it == -1L }) throw PlaylistSelectionChanged()
-        }
-        target
-    }
-
-    internal suspend fun setPlaylistStar(id: Long, star: Boolean) {
-        if (star) db.withTransaction { if (dao.playlistExists(id)) dao.starPlaylist(StarredPlaylist(id)) }
-        else dao.unstarPlaylists(listOf(id))
-    }
-    internal suspend fun managePlaylists(ids: Set<Long>, removeStarsOnly: Boolean) = db.withTransaction {
-        ids.toList().chunked(300).forEach {
-            if (removeStarsOnly) dao.unstarPlaylists(it) else dao.deletePlaylists(it)
-        }
-    }
-    suspend fun renamePlaylist(id: Long, name: String) = dao.renamePlaylist(id, playlistName(name))
-    suspend fun deletePlaylist(id: Long) = dao.deletePlaylist(id)
-    suspend fun removeFromPlaylist(id: Long, trackId: String) = dao.removeFromPlaylist(id, trackId)
-
-    internal suspend fun removePlaylistMembers(id: Long, tracks: Set<String>) = db.withTransaction {
-        tracks.chunked(500).forEach { dao.removePlaylistMembers(id, it) }
-    }
-    internal suspend fun savePlayingToPlaylist(song: app.semplice.player.playback.QueueSong, playlist: Long?, name: String?) = db.withTransaction {
-        val id = playlist ?: dao.createPlaylist(Playlist(name = playlistName(requireNotNull(name))))
-        require(dao.playlistExists(id))
-        val online = app.semplice.player.plugins.onlineMediaId(song.id)
-        if (online != null) {
-            val uri = Uri.Builder().scheme("semplice-plugin").authority(online.providerId).appendPath(online.sourceId).appendPath(online.trackId).build()
-            dao.upsertTracks(listOf(Track(id = song.id, uri = uri.toString(), title = song.title, artist = song.artist, album = song.album, available = false)))
-        } else require(dao.track(song.id) != null)
-        dao.addToPlaylist(PlaylistEntry(id, song.id, dao.nextPosition(id)))
-    }
-    suspend fun addToPlaylist(id: Long, trackId: String) {
-        db.withTransaction {
-            if (dao.playlistExists(id)) dao.addToPlaylist(PlaylistEntry(id, trackId, dao.nextPosition(id)))
-        }
-    }
-
-    internal suspend fun addBatchToPlaylist(id: Long?, name: String?, selection: TrackSelection,
-        selected: Set<String>): Pair<Int, Int> = db.withTransaction {
-        val playlistId = id ?: dao.createPlaylist(Playlist(name = playlistName(requireNotNull(name))))
-        require(dao.playlistExists(playlistId))
-        val start = dao.nextPosition(playlistId)
-        val rows = queueTracks(selection).filter { it.id in selected }
-        val result = dao.addPlaylistEntries(rows.mapIndexed { index, track -> PlaylistEntry(playlistId, track.id, start + index) })
-        val added = result.count { it >= 0 }
-        added to (rows.size - added)
-    }
-
     internal fun ranks(scope: String) = organization.ranks(scope)
     internal fun mode(scope: String) = organization.mode(scope)
     internal suspend fun setOrder(scope: String, order: TrackOrder) = organization.saveMode(ListMode(scope, order.name))
@@ -787,8 +715,6 @@ class LibraryRepository(
     }
     internal suspend fun removeOnlineFavorite(item: OnlineFavorite) =
         organization.deleteOnlineFavorite(item.provider, item.video, item.part)
-
-    private fun playlistName(input: String) = input.trim().also { require(it.isNotEmpty() && it.length <= 80) }
 
     companion object {
         private val pagingConfig = PagingConfig(pageSize = 48, prefetchDistance = 12, maxSize = 240, enablePlaceholders = false)

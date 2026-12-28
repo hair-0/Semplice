@@ -43,6 +43,7 @@ internal class Labels(val zh: Boolean) {
     }
 
     private fun issue(code: String?): String = when (code) {
+        "REMOVED_FEATURE" -> invoke("播放器已移除此功能，请更新插件。", "This feature has been removed. Update the plugin.")
         "NO_MATCH" -> invoke("没有可靠的匹配版本，请调整歌名或艺人后重试。", "No reliable edition found. Check the title and artist.")
         "DURATION_MISMATCH" -> invoke("候选版本的时长差异较大，请手动核对。", "The duration differs significantly. Review the edition manually.")
         "TIMING_MISMATCH" -> invoke("时间轴不完整或顺序异常，未应用校时。", "Incomplete or unordered timestamps. Timings were left unchanged.")

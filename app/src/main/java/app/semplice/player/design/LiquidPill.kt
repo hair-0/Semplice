@@ -114,12 +114,12 @@ internal class DampedNavPill(
         // Position tracks the pointer without a tween. Only material deformation lags.
         contact = point
         previewPosition = value
-        if (!animate) return
         val previous = velocity
         velocity = pillVelocity(previous, movement, time - lastMove)
+        lastMove = time
+        if (!animate) return
         brake = maxOf(brake, (if (previous * velocity < 0) abs(previous)
             else abs(previous) - abs(velocity)).coerceIn(0f, 1f))
-        lastMove = time
         band = dragFraction.coerceIn(-1f, 1f)
         if (velocityJob?.isActive != true) velocityJob = scope.launch {
             var last = withFrameNanos { it }
@@ -172,8 +172,13 @@ internal fun pillScaleY(height: Float, barWidth: Float, dp: Float, press: Float,
         height <= 0f || barWidth <= 0f || dp <= 0f) return 1f
     val down = press.coerceIn(0f, 1f)
     val barGrowth = (height + 8f * dp) * (12f * dp / barWidth)
-    val lift = (3.3f + 1.7f * force + .7f * brake - 1.65f * abs(speed)).coerceIn(2f, 5f)
-    val delta = (barGrowth + (8f + 2f * lift) * dp).coerceAtMost(22f * dp)
+    // Keep 2dp of lift on each edge at full speed. Modulate only the space
+    // remaining below the mini-player so high pressure never clips the response.
+    val minimum = barGrowth + 12f * dp
+    val range = (22f * dp - minimum).coerceIn(0f, 9f * dp)
+    val motion = .58f * (1f - abs(speed).coerceAtMost(1f)) +
+        .33f * force.coerceIn(0f, 1f) + .09f * brake.coerceIn(0f, 1f)
+    val delta = (minimum + range * motion).coerceAtMost(22f * dp)
     return 1f + down * delta / height
 }
 
@@ -209,7 +214,7 @@ internal fun Modifier.dragLiquidPill(
     pill: DampedNavPill,
     direction: LayoutDirection,
     onTab: State<(Tab) -> Unit>,
-    haptic: State<() -> Unit>,
+    haptic: State<(Float) -> Unit>,
 ): Modifier = pointerInput(pill, direction) {
     awaitEachGesture {
         val down = awaitFirstDown(pass = PointerEventPass.Initial)
@@ -241,33 +246,30 @@ internal fun Modifier.dragLiquidPill(
                     event.changes.forEach { it.consume() }
                     break
                 }
-                if (!change.pressed) {
-                    if (dragging) {
-                        change.consume()
-                        committed = Tab.entries[pillDestination(at(change.position.x), count)]
-                        // A tap animation may still be heading for another tab. The drag wins.
-                        onTab.value(committed)
-                    }
-                    break
-                }
-                pill.sample(change.pressure)
+                if (change.pressed) pill.sample(change.pressure)
                 val horizontal = abs(delta.x)
                 if (dragging || horizontal > viewConfiguration.touchSlop) {
                     dragging = true
                     change.consume()
                     val position = at(change.position.x)
-                    val next = pillHapticIndex(position, lastTick, count)
+                    pill.preview(position, position - lastPreview, delta.x / size.width,
+                        Offset(change.position.x / size.width, change.position.y / size.height), change.uptimeMillis)
+                    lastPreview = position
+                    val next = if (change.pressed) pillHapticIndex(position, lastTick, count)
+                        else pillDestination(position, count)
                     if (next != lastTick) {
                         if (change.uptimeMillis - lastEvent >= 45L) {
-                            haptic.value()
+                            haptic.value(pill.impulse)
                             lastEvent = change.uptimeMillis
                         }
                         lastTick = next
                     }
-                    pill.preview(position, position - lastPreview, delta.x / size.width,
-                        Offset(change.position.x / size.width, change.position.y / size.height), change.uptimeMillis)
-                    lastPreview = position
+                    if (!change.pressed) {
+                        committed = Tab.entries[next]
+                        onTab.value(committed)
+                    }
                 }
+                if (!change.pressed) break
                 val afterTab = awaitPointerEvent(PointerEventPass.Final)
                 if (!dragging && afterTab.changes.any { it.id == down.id && it.isConsumed }) break
             }

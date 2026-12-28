@@ -25,4 +25,5 @@
     <string name="zeta_local_hint">导入脚本或插件包，为曲库添加新工具。</string>
     <string name="zeta_hidden">全部模块已隐藏，可从右上角的编辑入口恢复。</string>
     <string name="zeta_off">已停用 · 点按管理</string>
+    <string name="batch_workspace_disabled">处理多首歌曲前，请在探索里恢复或启用批量操作台。</string>
 </resources>

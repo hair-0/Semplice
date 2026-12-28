@@ -30,7 +30,6 @@ internal open class CarLibrary(private val context: Context, private val scope: 
     private val root = folder("root", context.getString(R.string.app_name))
     private val sections = listOf(
         folder("songs", context.getString(R.string.category_songs)),
-        folder("playlists", context.getString(R.string.category_playlists)),
         folder("favorites", context.getString(R.string.category_favorites)),
         folder("recent", context.getString(R.string.history_title)),
     )
@@ -64,7 +63,6 @@ internal open class CarLibrary(private val context: Context, private val scope: 
         val entry = when {
             mediaId == root.mediaId -> root
             mediaId.startsWith("track/") -> library.track(mediaId.removePrefix("track/"))?.takeIf(Track::available)?.let(::trackItem)
-            mediaId.startsWith("list/") -> library.playlists.first().firstOrNull { "list/" + it.id == mediaId }?.let { folder(mediaId, it.name) }
             else -> sections.firstOrNull { it.mediaId == mediaId }
         }
         if (entry == null) LibraryResult.ofError(SessionError.ERROR_BAD_VALUE) else LibraryResult.ofItem(entry, null)
@@ -77,26 +75,14 @@ internal open class CarLibrary(private val context: Context, private val scope: 
 
     private suspend fun items(parent: String, offset: Int, size: Int): List<MediaItem> {
         if (parent == root.mediaId) return sections.drop(offset).take(size)
-        val hasNext: Boolean
-        val page = if (parent == "playlists") {
-            val playlists = library.playlists.first()
-            hasNext = offset + size < playlists.size
-            playlists.drop(offset).take(size).map { folder("list/" + it.id, it.name) }
-        } else {
-            val ids = when {
-                parent == "songs" -> library.selectionIds(TrackSelection(), size + 1, offset)
-                parent == "favorites" -> library.selectionIds(TrackSelection(TrackFilter.FAVORITES), size + 1, offset)
-                parent == "recent" -> context.sempliceGraph.db.history().recent().first().drop(offset).take(size + 1).map { it.mediaId }
-                parent.startsWith("list/") -> {
-                    val number = parent.removePrefix("list/").toLongOrNull() ?: return emptyList()
-                    library.selectionIds(TrackSelection(TrackFilter.PLAYLIST, number.toString()), size + 1, offset)
-                }
-                else -> return emptyList()
-            }
-            hasNext = ids.size > size
-            byIds(ids.take(size))
+        val ids = when (parent) {
+            "songs" -> library.selectionIds(TrackSelection(), size + 1, offset)
+            "favorites" -> library.selectionIds(TrackSelection(TrackFilter.FAVORITES), size + 1, offset)
+            "recent" -> context.sempliceGraph.db.history().recent().first().drop(offset).take(size + 1).map { it.mediaId }
+            else -> return emptyList()
         }
-        return if (hasNext && size == 80)
+        val page = byIds(ids.take(size))
+        return if (ids.size > size && size == 80)
             page + folder("more/${offset + size}/$parent", context.getString(R.string.bili_more))
         else page
     }

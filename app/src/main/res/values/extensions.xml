@@ -25,4 +25,5 @@
     <string name="zeta_local_hint">Import a script or a plugin package to add tools to your library.</string>
     <string name="zeta_hidden">All tools are hidden. Use Edit to show them.</string>
     <string name="zeta_off">Disabled · Manage in settings</string>
+    <string name="batch_workspace_disabled">Restore or enable Batch workspace in Explore to process multiple tracks.</string>
 </resources>

@@ -78,10 +78,6 @@ async function dashboard(i) {
   if (mode==="title") actions.push(action(covers?local(i,"隐藏封面","Hide covers"):local(i,"显示封面","Show covers"),{toggleCovers:true,offset}));
   if (offset>0) actions.push(action(local(i,"上一页","Previous"),{offset:offset-50}));
   if (data.more) actions.push(action(local(i,"下一页","Next"),{offset:offset+50}));
-  const available=data.rows.map(r=>r.id).filter(id=>id && !id.startsWith("plugin:"));
-  if (i.features?.reportPlaylist && mode==="title" && available.length)
-    actions.push({title:local(i,"本页生成歌单","Save this page as playlist"),method:"playlist",
-      data:{ids:available,name:local(i,"收听榜 · ","Top tracks · ")+data.from+" – "+data.to}});
   if (reports) {
     actions.push({title:data.hourly?local(i,"关闭分时统计","Disable hourly totals"):local(i,"开启分时统计","Enable hourly totals"),
       method:"hours",data:{...params,action:data.hourly?"disable":"enable"}});
@@ -163,9 +159,5 @@ definePlugin({home,
   async hours(i) {
     await semplice.statistics.hours({action:i.data.action});
     return home(i);
-  },
-  async playlist(i) {
-    await semplice.library.playlist(i.data);
-    return {message:local(i,"歌单已创建","Playlist created")};
   },
   async play(i){await semplice.player.play(i.data);return {message:local(i,"开始播放","Playing")};}});

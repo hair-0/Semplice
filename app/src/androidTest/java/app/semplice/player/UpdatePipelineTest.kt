@@ -1,6 +1,8 @@
 package app.semplice.player
 
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semplice.player.updates.AppUpdateCoordinator
@@ -15,6 +17,7 @@ import app.semplice.player.updates.UpdateState
 import app.semplice.player.updates.ReleaseCheck
 import app.semplice.player.updates.UpdateSource
 import app.semplice.player.updates.sha256
+import app.semplice.player.updates.signedArchive
 import java.io.File
 import java.net.InetAddress
 import java.util.UUID
@@ -250,6 +253,11 @@ class UpdatePipelineTest {
         }
     }
 
+    @Test fun archiveContainsVerifiedCurrentSignersOnEverySupportedAndroidVersion() {
+        val file = File(context.applicationInfo.sourceDir)
+        checkInstallFixture(file, BuildConfig.VERSION_NAME, 0)
+    }
+
     @Test fun refusesToReinstallTheSameSignedApkEvenWhenItsHashMatches() {
         val installed = File(context.applicationInfo.sourceDir)
         val error = assertThrows(UpdateFailure::class.java) {
@@ -266,6 +274,7 @@ class UpdatePipelineTest {
         assumeTrue(InstrumentationRegistry.getArguments().getString("prepareInstallFixture") == "true")
         val fixture = File(context.filesDir, "qa-update-fixture.apk")
         assertTrue("A higher-version APK signed by the same debug key is required", fixture.isFile)
+        checkInstallFixture(fixture, next, 1)
         val stage = File(context.filesDir, "app-updates")
         val digest = fixture.sha256()
         testUpdate(stage, keep = true) { mock, updates, directory ->
@@ -290,6 +299,22 @@ class UpdatePipelineTest {
             assertEquals(digest, UpdateFiles(directory).apk.sha256())
             assertEquals(3, mock.requestCount)
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun checkInstallFixture(fixture: File, expected: String, codeDelta: Long) {
+        val flags = PackageManager.GET_SIGNING_CERTIFICATES
+        val pm = context.packageManager
+        val installed = pm.getPackageInfo(context.packageName, flags)
+        val app = requireNotNull(pm.signedArchive(fixture))
+        assertEquals(installed.packageName, app.packageName)
+        assertEquals(expected, app.versionName)
+        assertEquals(installed.longVersionCode + codeDelta, app.longVersionCode)
+        val minSdk = requireNotNull(app.applicationInfo).minSdkVersion
+        assertTrue("Fixture needs API $minSdk", minSdk <= Build.VERSION.SDK_INT)
+        val signers = requireNotNull(installed.signingInfo).apkContentsSigners
+        assertTrue(signers.isNotEmpty())
+        assertEquals(signers.toSet(), requireNotNull(app.signingInfo).apkContentsSigners.toSet())
     }
 
     private fun manifest(mock: MockWebServer, size: Long, sha256: String): MockResponse =

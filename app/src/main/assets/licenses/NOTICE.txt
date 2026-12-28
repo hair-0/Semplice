@@ -2,10 +2,10 @@ Semplice
 
 Original application code is licensed under GPL-3.0-only.
 See GPL-3.0-only.txt for the license and https://github.com/hair-0/Semplice for source.
-The four bundled plugins include their JavaScript source and icons from
-SempliceExtension-Public v1.0.0 (GPL-3.0-only). AI library, Batch workspace,
-Listening statistics and AI statistics are distributed as signed ZIPs.
-https://github.com/hair-0/SempliceExtension-Public/tree/v1.0.0
+Five signed plugins include source and icons from Semplice (GPL-3.0-only).
+AI library, Batch workspace, Listening statistics and AI statistics originated
+in SempliceExtension-Public. Library health was developed in Semplice.
+https://github.com/hair-0/Semplice/tree/main/plugins
 The four built-in animated backgrounds are rendered from gradients and shapes in the app.
 LXGW WenKai Regular is distributed under the SIL Open Font License 1.1 (OFL-LXGW.txt).
 Optional weather data is provided by MET Norway under CC BY 4.0.
@@ -13,9 +13,6 @@ https://api.met.no/  https://creativecommons.org/licenses/by/4.0/
 The dictionary importer accepts user-provided TSV and EDICT2 files. No dictionary data is included.
 
 Semplice third-party notices
-
-Miuix — Copyright 2025, compose-miuix-ui contributors
-https://github.com/compose-miuix-ui/miuix
 
 Backdrop — Copyright 2025, Kyant
 https://github.com/Kyant0/AndroidLiquidGlass
@@ -52,8 +49,6 @@ The optional example catalog links to Emotional Piano by triangelx (CC0).
 https://commons.wikimedia.org/wiki/File:Emotional_piano.wav
 The example audio is not bundled in this APK.
 
-Haze 1.6.10 by Chris Banes, Apache License 2.0
-https://github.com/chrisbanes/haze
 Lucide 0.468.0 icons, ISC and MIT. See Lucide.txt.
 Noto Sans SC, Noto Serif SC, Inter and Crimson Text, SIL Open Font License 1.1.
 

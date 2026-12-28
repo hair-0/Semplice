@@ -8,7 +8,7 @@ plugins {
 
 val packageSeparateAbis = providers.gradleProperty("sempliceAbiApks").map { it.toBoolean() }.orElse(false)
 
-val playerVersion = "1.0.2"
+val playerVersion = "1.0.2-alpha"
 
 android {
     namespace = "app.semplice.player"
@@ -19,7 +19,7 @@ android {
         minSdk = 29
         targetSdk = 36
         // Keep Android's install counter increasing independently of the displayed version.
-        versionCode = 21
+        versionCode = 22
         versionName = playerVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -35,7 +35,13 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
-    androidResources { noCompress += "xz" }
+    androidResources {
+        noCompress += "xz"
+        // Match locales_config.xml. This filters dependency UI strings, not fonts or song languages.
+        localeFilters += listOf("en", "zh-rCN")
+    }
+    // Compress bytecode for direct APK downloads. Keep native code page-aligned and directly mappable.
+    packaging.dex.useLegacyPackaging = true
     buildFeatures {
         compose = true
         buildConfig = true
@@ -86,8 +92,6 @@ dependencies {
     implementation("androidx.media3:media3-datasource-okhttp:1.11.1")
     implementation("androidx.media3:media3-session:1.11.1")
     implementation("androidx.work:work-runtime-ktx:2.12.0")
-    implementation("top.yukonga.miuix.kmp:miuix-ui:0.9.4")
-    implementation("dev.chrisbanes.haze:haze:1.6.10")
     implementation("io.github.kyant0:backdrop:2.0.1")
     implementation("io.github.kyant0:taglib:1.0.6")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")

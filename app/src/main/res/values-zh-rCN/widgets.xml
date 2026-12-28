@@ -24,7 +24,6 @@
     <string name="eps_widget_radius">圆角半径</string>
     <string name="eps_widget_opacity">不透明度</string>
     <string name="eps_widget_pick">从曲库播放一首歌</string>
-    <string name="eps_widget_favorites">★  收藏歌单</string>
     <string name="eps_widget_recent">↻  最近播放</string>
     <string-array name="widget_colors">
         <item>紫罗兰</item>

@@ -3,12 +3,12 @@
 Semplice 主体独立实现。0.2.0 的 `design/BottomChrome.kt` 和 `design/LiquidPill.kt` 改编自 Melox 中单独标注 Apache-2.0 的 `LiquidGlassNavigationBar.kt`、`InteractiveHighlight.kt` 和 `DampedDragAnimation.kt`。保留了 compose-miuix-ui 贡献者的版权声明及 Kyant0/AndroidLiquidGlass 的来源说明。改编更换为公开 Backdrop API，调整了手势仲裁、四栏导航、文字对比度和实体回退。未引入 Melox 的 GPL 文件、私有依赖或构建补丁。MusicFree 和 PixelPlayer 只作为设置分组与本地播放行为的参考。 [Melox](https://github.com/Inefy-03/Melox)、[MusicFree](https://github.com/maotoumao/MusicFree)、[PixelPlayer](https://github.com/PixelPlayerHQ/PixelPlayer)
 
 - 无封面播放页使用 v0.1.3 的 Aria 高音符号和波浪线矢量图。安装包和桌面使用橘红色留声机。自定义快捷方式的图片由用户提供。
-- 底部组件使用 Miuix，折射用 Kyant 的 Backdrop，均使用公开的 Apache-2.0 发行版。 [Miuix](https://github.com/compose-miuix-ui/miuix)、[Backdrop](https://github.com/Kyant0/AndroidLiquidGlass)
+- 早期底栏使用 Miuix。v1.0.2-alpha 改用 Compose Material，折射与磨砂共用 Kyant 的 Backdrop。上述项目均采用 Apache-2.0 许可。 [Miuix](https://github.com/compose-miuix-ui/miuix)、[Backdrop](https://github.com/Kyant0/AndroidLiquidGlass)
 - 元数据写回使用 Kyant0 的 Android TagLib 1.0.6（Apache-2.0 封装）。原生 TagLib 源码有 LGPL 2.1 或 MPL 1.1 两种许可可选。 [Android TagLib](https://github.com/Kyant0/taglib)、[TagLib](https://github.com/taglib/taglib)
 - 播放详情、主题背景、首页入口和歌单布局参考 MusicFree v1.0.0，B 站插件参考 MusicFreePlugins 的搜索与解析分工。均用 Semplice 的原生 Kotlin 和 Compose 独立实现，未使用参考项目的源码、插图或图标。 [MusicFree v1.0.0](https://github.com/maotoumao/MusicFree/releases/tag/v1.0.0)、[B 站插件参考](https://github.com/maotoumao/MusicFreePlugins/tree/master/plugins/bilibili)
 - 模型厂商的选择参考 OpenCode。 [厂商配置](https://opencode.ai/docs/providers/)
 - v0.1.4 的底栏分层与选中胶囊参考 FlClash，二级页面和项目菜单参考 Glasmio，使用原生 Compose 和 Backdrop 实现。 [FlClash](https://github.com/chen08209/FlClash) · [Glasmio](https://github.com/NEORUAA/Glasmio)
-- 磨砂效果使用 Haze 1.6.10（Apache-2.0），界面图标由 Lucide 0.468.0 的 SVG 转为 Android 向量资源，完整许可随 APK 分发。 [Haze](https://github.com/chrisbanes/haze) · [Lucide](https://lucide.dev/license)
+- 历史版本的磨砂效果使用 Haze 1.6.10（Apache-2.0），界面图标由 Lucide 0.468.0 的 SVG 转为 Android 向量资源，完整许可随 APK 分发。 [Haze](https://github.com/chrisbanes/haze) · [Lucide](https://lucide.dev/license)
 - 霞鹜文楷 Regular、Inter 和 Crimson Text 依 SIL Open Font License 1.1 分发。字体许可可在应用内的开源许可页查看。 [Noto CJK](https://github.com/notofonts/noto-cjk) · [Google Fonts](https://github.com/google/fonts)
 - 应用依赖 AndroidX、Kotlinx Serialization 和 OkHttp。固定版本见 app/build.gradle.kts。 [AndroidX](https://developer.android.com/jetpack/androidx)、[Kotlinx Serialization](https://github.com/Kotlin/kotlinx.serialization)、[OkHttp](https://github.com/square/okhttp)
 - 示例清单链接的 Emotional Piano 为 triangelx 的 CC0 作品。原件用于设备测试 APK 的 HTTPS 下载验证和 README 演示，不打包进应用 APK。四段格式兼容性正弦波样本另外由测试脚本生成。 [CC0 音频](https://commons.wikimedia.org/wiki/File:Emotional_piano.wav)、[测试样本生成脚本](tools/audio_fixtures.sh)
@@ -27,6 +27,11 @@ The original license is included in `app/src/main/assets/licenses/OFL-Dancing-Sc
 
 - 旧版 YouTube SABR 音轨读取曾使用 googlevideo 5.2.0（MIT）和 Protobuf-ES 2.17.0（Apache-2.0，含 BSD 声明）。v1.0.0 播放器不再内置该音源。[googlevideo](https://github.com/LuanRT/googlevideo) · [Protobuf-ES](https://github.com/bufbuild/protobuf-es)
 - 中文字体保留完整 OpenType 字形，使用 XZ for Java 1.10（0BSD）读取压缩资产。[XZ for Java](https://github.com/tukaani-project/xz-java)
+
+## v1.0.2-alpha 交互与实现参考
+
+- 底栏受力形变、手势与弹簧过渡参考 [FlClash](https://github.com/concord-net/FlClash/blob/main/.agents/liquid-glass.md)、[AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass/blob/kmp/app/src/commonMain/kotlin/com/kyant/backdrop/catalog/components/LiquidBottomTabs.kt)、[Compose 动画](https://developer.android.com/develop/ui/compose/animation/customize)和 [Android 触觉反馈](https://developer.android.com/develop/ui/views/haptics/haptics-apis)。
+- 跨尺寸列表布局参考 [Now in Android](https://github.com/android/nowinandroid)。开屏、媒体文件授权和打包选项分别参考 Android 的[开屏接口](https://developer.android.com/develop/ui/views/launch/splash-screen)、[共享媒体](https://developer.android.com/training/data-storage/shared/media)和[缩减 APK](https://developer.android.com/topic/performance/reduce-apk-size)说明。
 
 ## v0.1.7-beta 设计及协议参考
 

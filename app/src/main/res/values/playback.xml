@@ -55,17 +55,13 @@
     <string name="media_eps_play_pause">Play / pause</string>
     <string name="media_eps_resume">Resume on reconnect within 2 min</string>
     <string name="media_eps_alarm">Schedule playback</string>
-    <string name="media_eps_alarm_hint">Pick a local song or playlist. Without repeat days the alarm runs once. Existing playback will continue uninterrupted.</string>
+    <string name="media_eps_alarm_hint">Pick a local song. Without repeat days the alarm runs once. Existing playback will continue uninterrupted.</string>
     <string name="media_eps_alarm_cancel">Cancel scheduled playback</string>
     <string name="media_eps_alarm_access">Allow alarms in system settings, then save again.</string>
     <string name="media_eps_alarm_grant">Open system settings</string>
     <string name="media_eps_alarm_failed">Could not save the alarm. Check system permissions.</string>
     <string name="media_eps_alarm_days">Repeat</string>
-    <plurals name="alarm_local_tracks">
-        <item quantity="one">%1$d local song</item>
-        <item quantity="other">%1$d local songs</item>
-    </plurals>
-    <string name="alarm_unavailable">No local audio is available for this selection. Choose another song or playlist.</string>
+    <string name="alarm_unavailable">No local audio is available for this selection. Choose another song.</string>
     <string name="alarm_next_playback">Next playback on %1$s at %2$s</string>
     <string name="media_eps_quality">Source and output</string>
     <string name="media_eps_source">Source</string>
@@ -75,11 +71,12 @@
     <string name="media_eps_pcm_bits">%1$d-bit</string>
     <string name="media_eps_channels">%1$d ch</string>
     <string name="media_eps_no_info">Unavailable</string>
-    <string name="media_eps_choose_playlist">Choose a playlist</string>
     <string name="media_eps_find_song">Find a local song</string>
     <string name="media_eps_balance_left">Left %1$d%%</string>
     <string name="media_eps_balance_right">Right %1$d%%</string>
     <string name="zeta_timers">Timers</string>
     <string name="zeta_timer_off">Off</string>
     <string name="zeta_alarm_label">Start at %1$s</string>
+    <string name="seek_thickness">Playback progress thickness</string>
+    <string name="seek_thickness_reset">Use style default</string>
 </resources>

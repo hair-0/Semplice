@@ -25,6 +25,12 @@ class ChromeDeltaTest {
             assertTrue(height(.9f, 0f) > height(.9f, 1f))
             assertTrue(height(.5f, -.5f, .9f) > height(.5f, .5f))
             assertTrue(height(1f, 0f, 1f) <= 78.01f * dp)
+            for (i in 1..20) {
+                val slow = (i - 1) / 20f
+                val fast = i / 20f
+                assertTrue(height(1f, fast, 1f) < height(1f, slow, 1f))
+                assertTrue(height(fast, 0f, 1f) > height(slow, 0f, 1f))
+            }
             assertTrue(pillScaleY(h, w, dp, 0f, 1f, 1f, 1f) == 1f)
         }
     }

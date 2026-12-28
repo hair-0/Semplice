@@ -12,9 +12,6 @@ import app.semplice.player.library.LibraryDao
 import app.semplice.player.library.FolderAudio
 import app.semplice.player.library.MetadataOverride
 import app.semplice.player.library.MusicFolder
-import app.semplice.player.library.Playlist
-import app.semplice.player.library.PlaylistEntry
-import app.semplice.player.library.StarredPlaylist
 import app.semplice.player.library.Track
 import app.semplice.player.library.alphabetSortKey
 import app.semplice.player.playback.ResumeDao
@@ -30,15 +27,14 @@ import app.semplice.player.sources.MusicSource
         AiUsage::class, AiHistory::class, ChangePart::class, RestoreMarker::class,
         app.semplice.player.library.TrackLanguages::class,
         InfoEntity::class, InfoLink::class, InfoScan::class, InfoCache::class,
-        HealthRow::class, ScanState::class, LibraryTaskRecord::class, TaskStep::class, SmartRule::class,
-        QueueSet::class, QueueMember::class, ListeningHour::class,
-        Track::class, Favorite::class, Playlist::class, PlaylistEntry::class, ResumeRow::class,
+        HealthRow::class, ScanState::class, LibraryTaskRecord::class, TaskStep::class, ListeningHour::class,
+        Track::class, Favorite::class, ResumeRow::class,
         MusicSource::class, CatalogTrack::class, DownloadTask::class, MusicFolder::class, FolderAudio::class,
-        MetadataOverride::class, StarredPlaylist::class, HistoryEntry::class,
+        MetadataOverride::class, HistoryEntry::class,
         ScanExclusion::class, ListRank::class, ListMode::class, OnlineFavorite::class, SearchRecord::class,
         PublishedDownload::class, RecordingDetails::class, WorkflowBatch::class, WorkflowItem::class, WorkflowPart::class, app.semplice.player.library.HiddenSong::class, ListeningDay::class,
     ],
-    version = 11,
+    version = 12,
 )
 abstract class SempliceDatabase : RoomDatabase() {
     internal abstract fun features(): FeatureDao

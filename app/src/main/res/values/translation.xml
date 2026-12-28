@@ -25,8 +25,6 @@
     <string name="language_same">Choose different primary and secondary languages.</string>
     <string name="language_confirm_named">%1$s · %2$s</string>
     <string name="language_detect_hint">Originals are estimated from the writing system. Within each field, any selected language matches.</string>
-    <string name="language_select_all">Select all</string>
-    <string name="language_deselect_all">Clear</string>
     <string name="lookup_translation">Find online translations</string>
     <string name="undo_translation">Undo last translation change</string>
     <string name="translation_reverted">Previous translation restored.</string>

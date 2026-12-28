@@ -11,11 +11,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import app.semplice.player.downloads.DownloadTask
 import app.semplice.player.library.TrackOrder
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.Divider
 import androidx.compose.material.LinearProgressIndicator
 import androidx.compose.material.MaterialTheme
@@ -46,9 +44,9 @@ internal fun DownloadsScene(model: MainViewModel, bottom: Dp) {
     val scope = "downloads:history"
     val order = listOrder(model, scope, TrackOrder.RECENT)
     val ranks = listRanks(model, scope)
-    var editing by rememberSaveable { mutableStateOf(false) }
-    var selected by rememberSaveable { mutableStateOf(emptyList<String>()) }
-    var confirm by rememberSaveable { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf(emptySet<String>()) }
+    var confirm by remember { mutableStateOf(false) }
     var clearAll by rememberSaveable { mutableStateOf(false) }
     var checkCopy by remember { mutableStateOf<DownloadTask?>(null) }
     checkCopy?.let { task ->
@@ -67,21 +65,26 @@ internal fun DownloadsScene(model: MainViewModel, bottom: Dp) {
     }
     val (active, finished) = remember(tasks) { tasks.partition { it.state in activeStages } }
     val history = rememberCollectionOrder(finished, ranks, order, DownloadTask::trackId, DownloadTask::title).entries
-    val forDelete = tasks.filter { it.token in selected }
+    val eligible = remember(tasks) { tasks.mapTo(linkedSetOf()) { it.token } }
+    val forDelete = remember(tasks, selected) { tasks.filter { it.token in selected } }
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(if (editing) R.string.download_select_records else R.string.download_records), Modifier.weight(1f),
             color = supportingColor())
         if (editing) {
             GlyphButton(Glyph.Trash, stringResource(R.string.delete_records), { confirm = true }, enabled = forDelete.isNotEmpty(),
                 modifier = Modifier.testTag("download-delete-selected"))
-            SmallAction({ editing = false; selected = emptyList() }) { Text(stringResource(R.string.done)) }
+            SmallAction({ editing = false; selected = emptySet() }) { Text(stringResource(R.string.done)) }
         } else {
             GlyphButton(Glyph.Trash, stringResource(R.string.clear_history), { clearAll = true }, enabled = historyCount > 0,
                 modifier = Modifier.testTag("downloads-clear-history"))
             ListOrderButton(model, scope, order, recentOption = true) { history.map { OrderRow(it.trackId, it.title) } }
-            GlyphButton(Glyph.Edit, stringResource(R.string.download_select_records), { editing = true },
+            GlyphButton(Glyph.Edit, stringResource(R.string.download_select_records), { editing = true; selected = eligible },
                 Modifier.testTag("download-edit-records"), enabled = tasks.isNotEmpty())
         }
+    }
+    if (editing) SelectAll(forDelete.size, eligible.size,
+        Modifier.fillMaxWidth().padding(horizontal = 18.dp).testTag("download-select-all")) {
+        selected = if (it) eligible else emptySet()
     }
     if (!editing && publications.isNotEmpty()) DownloadPictureChecks(model, publications)
     LibraryItems(active + history, bottom, { it.sourceId + "/" + it.trackId }, Modifier.fillMaxWidth().testTag("plugin-downloads"),
@@ -169,7 +172,7 @@ internal fun DownloadsScene(model: MainViewModel, bottom: Dp) {
             else R.string.download_delete_hint),
         onClose = { confirm = false }, confirm = {
             model.deleteDownloadRecords(forDelete)
-            confirm = false; selected = emptyList(); editing = false
+            confirm = false; selected = emptySet(); editing = false
         })
 }
 private val activeStages = setOf(DownloadStage.QUEUED, DownloadStage.DOWNLOADING, DownloadStage.FINISHING)

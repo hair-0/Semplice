@@ -26,7 +26,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import app.semplice.player.MainViewModel
 import app.semplice.player.R
 import app.semplice.player.ai.AiFailure
 import java.io.ByteArrayOutputStream
@@ -113,12 +112,13 @@ internal fun CropDialog(model: app.semplice.player.ExtensionHost, target: app.se
     var failed by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     val defaults = LocalStyleSettings.current
-    var toFile by rememberSaveable { mutableStateOf(false) }
+    var toFile by rememberSaveable(target.id) { mutableStateOf(target.uri != null && defaults.writeFileTags) }
+    var problem by remember(target.id, uri) { mutableIntStateOf(0) }
     var circle by rememberSaveable { mutableStateOf(defaults.visual.roundCover || target.id.startsWith("artist-cover:")) }
     val saver = remember { androidx.compose.runtime.saveable.Saver<CropFrame, String>(
         save = { Json.encodeToString(it) }, restore = { Json.decodeFromString<CropFrame>(it) }) }
     var frame by rememberSaveable(stateSaver = saver) { mutableStateOf(CropFrame()) }
-    val authorize = rememberAiWriteAuthorization()
+    val authorize = rememberWriteAuthorization(model)
     val scope = rememberCoroutineScope()
     LaunchedEffect(uri) {
         image = try {
@@ -166,7 +166,7 @@ internal fun CropDialog(model: app.semplice.player.ExtensionHost, target: app.se
                         }
                     }
                     if (target.uri != null) CoverDestination(toFile) { if (!saving) toFile = it }
-                    if (toFile) OriginalBackupFolder(!saving)
+                    if (problem != 0) ScriptText(stringResource(problem), color = androidx.compose.material.MaterialTheme.colors.error)
                     if (saving) LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
             }
@@ -174,6 +174,7 @@ internal fun CropDialog(model: app.semplice.player.ExtensionHost, target: app.se
         confirmButton = { PillAction({
             if (bitmap != null && !saving) {
                 saving = true
+                problem = 0
                 scope.launch {
                     try {
                         val bytes = withContext(Dispatchers.Default) { frame.export(bitmap) }
@@ -190,15 +191,15 @@ internal fun CropDialog(model: app.semplice.player.ExtensionHost, target: app.se
                         model.showMessage(when (result) {
                             app.semplice.player.AiApplied.FILE -> R.string.cover_ok
                             app.semplice.player.AiApplied.LOCAL -> R.string.cover_custom_saved
-                            app.semplice.player.AiApplied.LOCAL_ONLY -> R.string.cover_saved
                         })
                         close()
                     } catch (e: CancellationException) { throw e }
+                    catch (failure: app.semplice.player.MetadataWriteFailure) { problem = failure.reason }
                     catch (_: AiFailure) { model.showMessage(R.string.ai_changed); close() }
-                    catch (_: Exception) { model.showMessage(R.string.cover_failed) }
+                    catch (_: Exception) { problem = R.string.cover_failed }
                     finally { saving = false }
                 }
             }
-        }, enabled = bitmap != null && !saving) { ScriptText(stringResource(if (toFile) R.string.original_backup_confirm else R.string.save)) } },
+        }, enabled = bitmap != null && !saving) { ScriptText(stringResource(if (toFile) R.string.metadata_save_file else R.string.save)) } },
         dismissButton = { SmallAction(close, enabled = !saving) { ScriptText(stringResource(R.string.cancel)) } })
 }

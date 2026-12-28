@@ -6,7 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -16,11 +15,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Surface
 import androidx.compose.material.Checkbox
-import androidx.compose.material.TextButton
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,6 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,13 +44,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.semplice.player.R
 import app.semplice.player.MainViewModel
 import app.semplice.player.playback.NowPlaying
-import app.semplice.player.playback.PlaybackClient
 import app.semplice.player.playback.QueueSong
 import java.util.Locale
 
 @Composable
-internal fun QueueSheet(model: MainViewModel, now: NowPlaying, close: () -> Unit) {
-    val blur = isGlassBlurAvailable()
+internal fun QueueSheet(model: MainViewModel, now: NowPlaying, modeNotice: app.semplice.player.playback.PlaybackMode?, close: () -> Unit) {
+    val blur = isGlassBlurAvailable(includeLiquid = true)
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         ApplyWindowFrost(blur)
         val corners = LocalCornerRadius.current
@@ -77,6 +74,7 @@ internal fun QueueSheet(model: MainViewModel, now: NowPlaying, close: () -> Unit
                     }
                 }
             }
+            if (modeNotice != null) ModeNotice(modeNotice, Modifier.align(Alignment.BottomCenter))
         }
     }
 }
@@ -91,27 +89,22 @@ private fun QueueScene(model: MainViewModel, now: NowPlaying, onBack: () -> Unit
     val centering = rememberCenterRow(list)
     val scroll = androidx.compose.runtime.rememberCoroutineScope()
     val keys = remember(queue) { queue.map { it.entryId } }
-    var editing by rememberSaveable { mutableStateOf(false) }
-    var saved by rememberSaveable { mutableStateOf(false) }
-    val t = labels()
-    if (saved) {
-        androidx.activity.compose.BackHandler { saved = false }
-        TopLine(t("保存的队列", "Saved queues"), { saved = false })
-        SavedQueueList(model, 12.dp) { saved = false }
-        return
-    }
-    var selected by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    // Do not send large, volatile queue identifiers through Android saved state.
+    var editing by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf(emptySet<String>()) }
     var confirm by remember { mutableStateOf(emptySet<String>()) }
-    val chosen = remember(selected) { selected.toSet() }
-    LaunchedEffect(keys) { selected = selected.filter { it in keys } }
+    val queueIds = remember(keys) { keys.toSet() }
+    val chosen = remember(selected, queueIds) { selected.intersect(queueIds) }
+    LaunchedEffect(queueIds) { selected = selected.intersect(queueIds) }
     fun remove(entries: Set<String>) {
-        if (!playback.removeEntries(entries)) confirm = entries
+        if (now.song?.entryId in entries || entries == queueIds) confirm = entries
+        else if (!playback.removeEntries(keys, entries)) model.showMessage(R.string.queue_changed)
     }
     fun move(song: QueueSong, by: Int, select: Set<String>) {
         if (!playback.moveEntries(keys, select, song.entryId, by)) model.showMessage(R.string.queue_changed)
     }
     TopLine(stringResource(if (editing) R.string.queue_edit else R.string.queue), onBack) {
-        if (editing) PillAction(onClick = { editing = false; selected = emptyList() }, modifier = Modifier.testTag("queue-edit-done")) {
+        if (editing) PillAction(onClick = { editing = false; selected = emptySet() }, modifier = Modifier.testTag("queue-edit-done")) {
             Text(stringResource(R.string.done))
         }
         else {
@@ -122,19 +115,18 @@ private fun QueueScene(model: MainViewModel, now: NowPlaying, onBack: () -> Unit
                 if (index >= 0) scroll.launch { centering.center(index, queue[index].entryId) }
             }, Modifier.testTag("queue-locate"), enabled = now.song != null)
             ModeButton(playback, now, supportingColor(), LocalDecorativeAccent.current, "queue-mode")
-            GlyphButton(Glyph.Edit, stringResource(R.string.queue_edit), { editing = true },
+            GlyphButton(Glyph.Edit, stringResource(R.string.queue_edit), { editing = true; selected = queueIds },
                 Modifier.testTag("queue-edit"), enabled = queue.isNotEmpty())
         }
     }
-    if (!editing) SmallAction({ saved = true }, Modifier.padding(horizontal = 12.dp).testTag("queue-snapshots")) {
-        Text(t("保存与恢复队列", "Save or restore queue"))
-    }
     if (editing) Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(R.string.selected_count, selected.size), Modifier.weight(1f))
+        SelectAll(chosen.size, keys.size, Modifier.weight(1f).testTag("queue-select-all")) {
+            selected = if (it) queueIds else emptySet()
+        }
         GlyphButton(Glyph.Heart, stringResource(R.string.favorite_add), {
             model.favoriteQueue(queue.filter { it.entryId in chosen })
         }, Modifier.testTag("queue-favorite-batch"), enabled = chosen.isNotEmpty())
-        GlyphButton(Glyph.Trash, stringResource(R.string.remove_from_queue), { remove(chosen) },
+        GlyphButton(Glyph.Trash, stringResource(R.string.remove_from_queue), { confirm = chosen },
             Modifier.testTag("queue-remove-batch"), enabled = chosen.isNotEmpty())
     }
     TrackedColumn(Modifier.fillMaxWidth().navigationBarsPadding().testTag("queue-list"), state = list,
@@ -154,8 +146,22 @@ private fun QueueScene(model: MainViewModel, now: NowPlaying, onBack: () -> Unit
                 remove = { remove(setOf(id)) })
         }
     }
-    if (confirm.isNotEmpty()) ConfirmDialog(stringResource(R.string.remove_from_queue), stringResource(R.string.queue_remove_current),
-        onClose = { confirm = emptySet() }, confirm = { playback.removeEntries(confirm, true); confirm = emptySet() })
+    if (confirm.isNotEmpty()) {
+        val includesCurrent = now.song?.entryId in confirm
+        val clearQueue = confirm == queueIds
+        val message = when {
+            clearQueue -> stringResource(R.string.queue_clear_confirm)
+            includesCurrent -> stringResource(R.string.queue_remove_current)
+            else -> pluralStringResource(R.plurals.queue_remove_selected, confirm.size, confirm.size)
+        }
+        ConfirmDialog(stringResource(R.string.remove_from_queue), message,
+            onClose = { confirm = emptySet() }, confirm = {
+                if (!playback.removeEntries(keys, confirm, includesCurrent || clearQueue)) {
+                    model.showMessage(R.string.queue_changed)
+                }
+                confirm = emptySet()
+            })
+    }
 }
 
 @Composable

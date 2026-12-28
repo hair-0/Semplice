@@ -5,6 +5,7 @@ import android.content.Context
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.MediaStore
@@ -61,7 +62,7 @@ internal class TagAudit : kotlin.coroutines.AbstractCoroutineContextElement(Key)
 }
 
 internal data class FileTagInfo(val name: String, val format: String, val size: Long, val canWriteFormat: Boolean, val recovery: Boolean)
-internal enum class TagWriteFailure { UNSUPPORTED, WRONG_FILE, FILE_CHANGED, WRITE_FAILED, RECOVERY }
+internal enum class TagWriteFailure { UNSUPPORTED, WRONG_FILE, FILE_CHANGED, WRITE_FAILED, RECOVERY, SPACE, VERIFY }
 internal class TagWriteException(val failure: TagWriteFailure, cause: Throwable? = null) : IOException(failure.name, cause)
 
 /** A change to the actual picture set invalidates an open replacement preview. */
@@ -122,41 +123,73 @@ internal class FileTags(
         val uri = track.uri.toUri()
         val details = runCatching {
             resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
-                ?.use { if (it.moveToFirst()) it.getString(0).orEmpty() to it.getLong(1) else null }
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val label = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        val bytes = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        (if (label >= 0) cursor.getString(label).orEmpty() else "") to
+                            (if (bytes >= 0 && !cursor.isNull(bytes)) cursor.getLong(bytes) else track.size)
+                    } else null
+                }
         }.getOrNull()
-        val name = details?.first?.takeIf(String::isNotBlank) ?: track.uri.substringAfterLast('/')
+        val name = details?.first?.takeIf(String::isNotBlank) ?: uri.lastPathSegment?.substringAfterLast('/') ?: track.id
         val type = runCatching { resolver.getType(uri) }.getOrNull().orEmpty()
         val extension = audioExtension(name, type)
         FileTagInfo(name, extension?.uppercase(Locale.ROOT) ?: type, details?.second ?: track.size,
             extension != null, journal(track).baseFile.isFile)
     }
 
+    private fun mediaDocument(uri: Uri): Uri? =
+        if (uri.authority == MediaStore.AUTHORITY) runCatching { MediaStore.getDocumentUri(context, uri) }.getOrNull()
+        else null
+
+    private fun writeIdentity(uri: Uri): Pair<String, String>? {
+        val authority = uri.authority ?: return null
+        val raw = documentId(uri) ?: return null
+        val id = if (authority == EXTERNAL_STORAGE_DOCUMENTS) externalStorageId(raw) ?: return null else raw
+        return authority to id
+    }
+
     fun sameFile(track: Track, uri: Uri): Boolean {
         if (uri.scheme != ContentResolver.SCHEME_CONTENT) return false
         val original = track.uri.toUri()
-        if (uri == original || uri.toString() == track.documentUri) return true
-        val key = documentKey(uri)
-        if (key != null && (key == documentKey(original) || key == track.documentUri?.let { documentKey(it.toUri()) })) return true
-        fun canonical(value: Uri): Pair<String, String>? {
-            val media = if (value.authority == MediaStore.AUTHORITY) value
-                else runCatching { MediaStore.getMediaUri(context, value) }.getOrNull()
-            val parts = media?.pathSegments ?: return null
-            return if (parts.size >= 3 && parts.last().toLongOrNull() != null) parts.first() to parts.last() else null
-        }
-        val source = canonical(original)
-        return source != null && source == canonical(uri)
+        if (uri == original) return true
+        val index = MediaIndex(context)
+        val source = index.mediaIdentity(original)
+        val target = index.mediaIdentity(uri)
+        if (source != null && target != null) return source == target
+        val key = writeIdentity(uri) ?: mediaDocument(uri)?.let(::writeIdentity) ?: return false
+        // On Android 10 the conversion of an external-storage document back to a MediaStore
+        // URI may fail. Compare document IDs in the opposite direction, never file names.
+        val actual = writeIdentity(original) ?: mediaDocument(original)?.let(::writeIdentity)
+        if (actual != null) return key == actual
+        return key == track.documentUri?.let { writeIdentity(it.toUri()) }
     }
 
-    suspend fun writeTarget(track: Track, tree: Uri?): Uri = withContext(Dispatchers.IO) {
+    internal data class Access(val uri: Uri, val writable: Boolean)
+
+    suspend fun writeAccess(track: Track, tree: Uri?): Access = withContext(Dispatchers.IO) {
         val original = track.uri.toUri()
         val documents = listOfNotNull(tree, track.documentUri?.let(Uri::parse), original).distinct()
-        val media = documents.firstNotNullOfOrNull { uri ->
-            if (uri.authority == MediaStore.AUTHORITY) uri
-            else runCatching { MediaStore.getMediaUri(context, uri) }.getOrNull()
+        val media = documents.firstOrNull { it.authority == MediaStore.AUTHORITY && sameFile(track, it) }
+            ?: documents.firstNotNullOfOrNull { uri ->
+                runCatching { MediaStore.getMediaUri(context, uri) }.getOrNull()?.takeIf { sameFile(track, it) }
+            }
+        fun writable(uri: Uri) = sameFile(track, uri) && runCatching { probe(uri) }.isSuccess
+        // Only probe grants belonging to this track. Prefer a writable folder or document grant.
+        (documents + listOfNotNull(media)).distinct().firstOrNull(::writable)?.let {
+            return@withContext Access(it, true)
         }
-        (documents + listOfNotNull(media)).distinct().firstOrNull { uri ->
-            sameFile(track, uri) && runCatching { probe(uri) }.isSuccess
-        } ?: media ?: original
+        // A grant from ACTION_OPEN_DOCUMENT can outlive the activity, even if the library
+        // was indexed via MediaStore and the track has never had a document URI.
+        val keys = (documents + listOfNotNull(media?.let(::mediaDocument))).mapNotNull(::writeIdentity).toSet()
+        if (keys.isNotEmpty()) {
+            val previous = resolver.persistedUriPermissions.firstOrNull { grant ->
+                grant.isReadPermission && grant.isWritePermission && writeIdentity(grant.uri) in keys && writable(grant.uri)
+            }
+            if (previous != null) return@withContext Access(previous.uri, true)
+        }
+        Access(media ?: original, false)
     }
 
     suspend fun write(track: Track, target: Uri, tags: TrackTags, year: Int? = null, trackNumber: Int? = null, cover: ByteArray? = null,
@@ -174,8 +207,9 @@ internal class FileTags(
                 probe(target)
                 if (!path.isDirectory && !path.mkdirs()) throw IOException("Unable to create tag workspace")
                 val size = resolver.openFileDescriptor(target, "r")?.use { it.statSize }?.takeIf { it > 0 } ?: info.size
-                if (size <= 0 || size > (path.usableSpace - 4L * 1024 * 1024 - (cover?.size ?: 0)) / 2)
-                    throw IOException("Insufficient space for verified tag write")
+                if (size <= 0) throw TagWriteException(TagWriteFailure.UNSUPPORTED)
+                if (size > (path.usableSpace - 4L * 1024 * 1024 - (cover?.size ?: 0)) / 2)
+                    throw TagWriteException(TagWriteFailure.SPACE)
                 val original = File(path, "original.$ext")
                 val candidate = File(path, "edited.$ext")
                 try {
@@ -189,7 +223,6 @@ internal class FileTags(
                         (textFields ?: setOf("TITLE", "ARTIST", "ALBUM")) +
                             listOfNotNull(year?.let { "DATE" }, trackNumber?.let { "TRACKNUMBER" }),
                         cover != null, originalHash, candidateHash)
-                    backup(target, original, originalHash)
                     currentCoroutineContext().ensureActive()
                     withContext(NonCancellable) {
                         holdPlayback()
@@ -203,7 +236,7 @@ internal class FileTags(
                             replace(target, candidate, originalHash) { touched = true }
                             completed = true
                             afterWrite()
-                            if (digest(target) != candidateHash) throw IOException("Written bytes did not verify")
+                            if (digest(target) != candidateHash) throw TagWriteException(TagWriteFailure.VERIFY)
                         } catch (failure: Exception) {
                             if (!touched) {
                                 journal.delete()
@@ -218,9 +251,15 @@ internal class FileTags(
                                     TagWriteFailure.FILE_CHANGED else TagWriteFailure.RECOVERY
                                 throw TagWriteException(problem, failure).also { it.addSuppressed(recovery) }
                             }
+                            if (failure is TagWriteException) throw failure
                             throw TagWriteException(TagWriteFailure.WRITE_FAILED, failure)
                         }
-                        onCommitted?.invoke(track.id, tags, textFields)
+                        try {
+                            onCommitted?.invoke(track.id, tags, textFields)
+                        } catch (failure: Exception) {
+                            // The file is already committed. Leave the journal for reconciliation on startup.
+                            throw TagWriteException(TagWriteFailure.RECOVERY, failure)
+                        }
                         journal.delete()
                     }
                 } finally {
@@ -293,9 +332,18 @@ internal class FileTags(
         if (digest(target) != pending.originalHash) throw TagWriteException(TagWriteFailure.RECOVERY)
     }
 
+    private fun checkWritable(parcel: ParcelFileDescriptor) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val flags = Os.fcntlInt(parcel.fileDescriptor, OsConstants.F_GETFL, 0)
+            if ((flags and OsConstants.O_ACCMODE) != OsConstants.O_RDWR || flags and OsConstants.O_APPEND != 0)
+                throw SecurityException("Provider did not grant in-place editing")
+        }
+    }
+
     private fun probe(uri: Uri) {
         if (DocumentsContract.isTreeUri(uri)) FolderGrants(context).ensureMusicWrite(uri)
         resolver.openFileDescriptor(uri, "rw")?.use { parcel ->
+            checkWritable(parcel)
             try {
                 Os.lseek(parcel.fileDescriptor, 0, OsConstants.SEEK_CUR)
             } catch (failure: Exception) {
@@ -353,7 +401,7 @@ internal class FileTags(
                 val rw = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_WRITE)
                 if (!TagLib.savePictures(rw.detachFd(), restored)) throw TagWriteException(TagWriteFailure.WRITE_FAILED)
                 val observed = TagLib.getPictures(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).detachFd()).orEmpty()
-                if (artworkStamp(observed) != artworkStamp(restored)) throw TagWriteException(TagWriteFailure.WRITE_FAILED)
+                if (artworkStamp(observed) != artworkStamp(restored)) throw TagWriteException(TagWriteFailure.VERIFY)
             }
         }
         if (expected.isNotEmpty() || revert?.values?.isNotEmpty() == true) {
@@ -373,11 +421,11 @@ internal class FileTags(
             val verified = pictures()
             val primary = verified.firstOrNull { it.pictureType.equals("Front Cover", true) } ?: verified.firstOrNull()
             if (verified.size != next.size || primary?.data?.contentEquals(cover) != true)
-                throw TagWriteException(TagWriteFailure.WRITE_FAILED)
+                throw TagWriteException(TagWriteFailure.VERIFY)
             val remaining = verified.toMutableList()
             next.forEach { picture ->
                 val match = remaining.indexOfFirst { it.data.contentEquals(picture.data) }
-                if (match < 0) throw TagWriteException(TagWriteFailure.WRITE_FAILED)
+                if (match < 0) throw TagWriteException(TagWriteFailure.VERIFY)
                 remaining.removeAt(match)
             }
         }
@@ -387,7 +435,7 @@ internal class FileTags(
             expected.any { (key, text) -> text.isEmpty() && !after[key].isNullOrEmpty() } ||
             revert?.values?.any { (key, values) -> after[key].orEmpty().toList() != values } == true ||
             existingArt != null && artworkStamp(pictures()) != existingArt) {
-            throw TagWriteException(TagWriteFailure.WRITE_FAILED)
+            throw TagWriteException(TagWriteFailure.VERIFY)
         }
         val extractor = MediaExtractor()
         try {
@@ -405,6 +453,7 @@ internal class FileTags(
 
     private fun replace(uri: Uri, file: File, expected: String, starting: () -> Unit = {}) {
         resolver.openFileDescriptor(uri, "rw")?.use { parcel ->
+            checkWritable(parcel)
             // Compare the same open file we will write. Reopening the URI could select a different file.
             Os.lseek(parcel.fileDescriptor, 0, OsConstants.SEEK_SET)
             val live = ParcelFileDescriptor.AutoCloseInputStream(parcel.dup()).use { it.sha256() }
@@ -458,12 +507,15 @@ internal class FileTags(
     }
 
     private companion object {
-        val supported = setOf("mp3", "flac", "m4a", "ogg", "opus")
+        val supported = setOf("mp3", "flac", "m4a", "ogg", "opus", "wav")
         fun audioExtension(name: String, type: String): String? =
-            name.substringAfterLast('.', "").lowercase(Locale.ROOT).takeIf { it in supported } ?: when (type.lowercase(Locale.ROOT)) {
+            name.substringAfterLast('.', "").lowercase(Locale.ROOT).takeIf { it in supported } ?: when (type.substringBefore(';').trim().lowercase(Locale.ROOT)) {
                 "audio/mpeg", "mp3" -> "mp3"
                 "audio/flac", "audio/x-flac", "flac" -> "flac"
                 "audio/mp4", "audio/m4a", "audio/x-m4a", "m4a" -> "m4a"
+                "audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave", "wav" -> "wav"
+                "application/ogg", "audio/x-ogg", "audio/ogg", "audio/vorbis", "ogg" -> "ogg"
+                "audio/opus", "opus" -> "opus"
                 else -> null
             }
     }

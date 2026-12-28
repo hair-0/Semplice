@@ -4,8 +4,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.*
@@ -20,7 +18,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -80,19 +77,8 @@ internal fun AudioEffectsDialog(effects: SessionAudioEffects, onClose: () -> Uni
                             }
                         }
                     }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        state.bands.forEachIndexed { index, band ->
-                            val active = index == selected
-                            val shape = CircleShape
-                            val color = if (active) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface
-                            Box(Modifier.heightIn(min = 48.dp).testTag("eq-band-$index").selectable(selected = active, role = Role.Tab,
-                                onClick = { selection = index }).padding(vertical = 6.dp)
-                                .background(color.copy(alpha = if (active) .17f else .055f), shape)
-                                .padding(horizontal = 10.dp, vertical = 5.dp), contentAlignment = Alignment.Center) {
-                                Text(formatBand(band.frequency), color = color, style = MaterialTheme.typography.caption)
-                            }
-                        }
-                    }
+                    BubbleTabs(state.bands.map { formatBand(it.frequency) }, selected,
+                        itemTag = { "eq-band-$it" }) { selection = it }
                     val band = state.bands[selected]
                     var level by remember(state.session, selected, state.enabled) { mutableStateOf<Float?>(null) }
                     val actual = level ?: band.level.toFloat()

@@ -38,7 +38,7 @@ internal data class PluginManifest(
 )
 
 private val officialIds = setOf(
-    "bilibili", "youtube", "online-lyrics", "music-database", "ai-library",
+    "bilibili", "youtube", "online-lyrics", RETIRED_PLUGIN_ID, "ai-library",
     "batch-workspace", "listening-statistics", "ai-statistics", "library-health",
 )
 private val knownPermissions = setOf(

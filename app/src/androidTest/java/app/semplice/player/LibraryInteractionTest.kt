@@ -1,5 +1,6 @@
 package app.semplice.player
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.layout.*
@@ -12,12 +13,19 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.paging.LoadState
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.semplice.player.data.AppSettings
+import app.semplice.player.data.ThemeMode
+import app.semplice.player.design.SempliceTheme
+import app.semplice.player.design.AlphabetRail
 import app.semplice.player.design.CenterRow
 import app.semplice.player.design.GlassAlert
 import app.semplice.player.design.SongZoom
@@ -41,6 +49,32 @@ import kotlin.math.abs
 @RunWith(AndroidJUnit4::class)
 class LibraryInteractionTest {
     @get:Rule val ui = createComposeRule()
+
+    @Test fun compactAlphabetRailUsesOneHitTargetForEachDisplayedLetter() {
+        var current by mutableStateOf("A")
+        val labels = listOf("0") + ('A'..'Z').map(Char::toString) + "#"
+        val positions = labels.withIndex().associate { it.value to it.index }
+        val jumps = mutableListOf<Int>()
+        ui.setContent {
+            Box(Modifier.size(100.dp, 312.dp)) {
+                AlphabetRail(positions, { current = labels[it]; jumps += it }, current = current)
+            }
+        }
+        for (letter in listOf("A", "0", "Z", "#")) {
+            ui.onNodeWithTag("alphabet-letter-$letter").performTouchInput { click(center) }
+            ui.runOnIdle { assertEquals(letter, labels[jumps.last()]) }
+        }
+        ui.onNodeWithTag("alphabet-index").performTouchInput {
+            down(Offset(centerX, height - 1f))
+            moveTo(center)
+            moveTo(Offset(centerX, 1f))
+            up()
+        }
+        ui.runOnIdle {
+            assertEquals(0, jumps.last())
+            assertTrue(jumps.any { it in 9..16 })
+        }
+    }
 
     @Test fun gridPinchChangesColumnsWithoutTappingOrZoomingHeaders() {
         var saved = 65
@@ -218,6 +252,31 @@ class LibraryInteractionTest {
             val bounds = ui.onNodeWithTag("queue").fetchSemanticsNode().boundsInRoot
             val item = ui.onNodeWithTag("row-$i").fetchSemanticsNode().boundsInRoot
             assertTrue(abs(item.center.y - bounds.top - .40f * bounds.height) <= bounds.height * 2f / 300f)
+        }
+    }
+
+    @Test fun liquidDialogKeepsTextReadableOverAnOppositeColorInBothThemes() {
+        var dark by mutableStateOf(false)
+        ui.setContent {
+            SempliceTheme(AppSettings(theme = if (dark) ThemeMode.DARK else ThemeMode.LIGHT), false) {
+                Box(Modifier.fillMaxSize().background(if (dark) Color.White else Color.Black))
+                GlassAlert({}, confirmButton = { Text("Confirm") }, text = {
+                    Box(Modifier.fillMaxWidth().height(72.dp).testTag("reading-area"))
+                })
+            }
+        }
+        for (night in listOf(false, true)) {
+            ui.runOnIdle { dark = night }
+            val samples = ui.onNodeWithTag("reading-area").captureToImage().toPixelMap()
+            for (y in listOf(samples.height / 4, samples.height / 2, 3 * samples.height / 4)) {
+                val pixel = samples[samples.width / 2, y]
+                // PixelCopy reads only the dialog. Zero alpha could expose the song
+                // title underneath even if the system claims to support window blur.
+                assertTrue(pixel.alpha >= .99f)
+                val luminance = pixel.luminance()
+                val contrast = if (night) 1.05f / (luminance + .05f) else (luminance + .05f) / .05f
+                assertTrue("Dialog contrast $contrast", contrast >= 4.5f)
+            }
         }
     }
 

@@ -18,16 +18,12 @@
     <string name="empty_library">这里还没有音乐</string>
     <string name="empty_favorites">还没有收藏</string>
     <string name="empty_favorites_detail">收藏喜欢的歌曲，就能在这里找到。</string>
-    <string name="empty_playlist">这个歌单是空的</string>
-    <string name="empty_playlists">还没有歌单</string>
-    <string name="empty_playlists_detail">创建歌单后，从曲库添加歌曲。</string>
     <string name="no_results">没有匹配的曲目</string>
     <string name="more">更多操作</string>
     <string name="play">播放</string>
     <string name="pause">暂停</string>
     <string name="previous">上一首</string>
     <string name="next">下一首</string>
-    <string name="shuffle">随机播放</string>
     <string name="now_playing">正在播放</string>
     <string name="open_player">打开全屏播放器</string>
     <string name="close_player">收起播放器</string>
@@ -43,12 +39,6 @@
     <string name="add_to_queue">加入播放队列</string>
     <string name="favorite_add">收藏</string>
     <string name="favorite_remove">取消收藏</string>
-    <string name="add_to_playlist">添加到歌单</string>
-    <string name="remove_from_playlist">从歌单移除</string>
-    <string name="new_playlist">新建歌单</string>
-    <string name="rename_playlist">重命名歌单</string>
-    <string name="delete_playlist">删除歌单</string>
-    <string name="delete_playlist_body">只会移除歌单，不会删除设备上的音频。</string>
     <string name="retry">重试</string>
     <string name="appearance">外观与主题</string>
     <string name="glass">液态玻璃</string>
@@ -61,7 +51,7 @@
     <string name="failed_audio_import">无法添加此音频文件。</string>
     <string name="empty_songs_detail">在设置中添加音乐文件或选择音乐文件夹，曲目才会出现在这里。</string>
     <string name="settings_basic">基本设置</string>
-    <string name="settings_basic_summary">语言、导入音乐、播放历史和本机推荐</string>
+    <string name="settings_basic_summary">语言、导入音乐、播放历史和收听隐私</string>
     <string name="settings_theme_summary">浅色或深色模式、液态玻璃和强调色</string>
     <string name="settings_plugins_summary">导入、更新及权限管理</string>
     <string name="settings_language">应用语言</string>
@@ -79,16 +69,10 @@
     <string name="launcher_icon_title">桌面图标</string>
     <string name="launcher_icon_failed">无法切换桌面图标。</string>
     <string name="local_library">本机曲库</string>
-    <string name="write_file_tags">将元数据写回音频文件</string>
-    <string name="write_file_tags_hint">将之后主动保存的修改写入受支持的 MP3、FLAC 和 M4A。</string>
+    <string name="write_file_tags">默认将标签和封面写回音频文件</string>
+    <string name="write_file_tags_hint">保存时可单独更改。修改原文件前会确认，必要时向系统申请权限。</string>
     <string name="songs_home_shortcuts">歌曲首页入口</string>
     <string name="edit_library_tabs">编辑音乐库标签</string>
-    <string name="local_playlists">本地歌单</string>
-    <string name="starred_playlists">收藏歌单</string>
-    <string name="empty_starred_playlists">暂无收藏歌单</string>
-    <string name="empty_starred_playlists_hint">收藏本地歌单后会显示在这里。</string>
-    <string name="star_playlist">收藏歌单</string>
-    <string name="unstar_playlist">取消收藏歌单</string>
     <string name="manual_add_files">添加音乐文件</string>
     <string name="manual_import_report">已导入 %1$d 首 · 已跳过或无法读取 %2$d 首</string>
     <string name="scan_exclusion_add">添加排除目录</string>
@@ -97,7 +81,6 @@
     <string name="unpin_item">取消置顶</string>
     <string name="select_songs">多选歌曲</string>
     <string name="selected_count">已选 %1$d 项</string>
-    <string name="batch_playlist_result">已添加 %1$d 首 · 重复 %2$d 首</string>
     <string name="local_favorites_tab">本地</string>
     <string name="online_favorites_tab">在线</string>
     <string name="clear_search">清空当前搜索</string>
@@ -107,7 +90,7 @@
     <string name="clear_history">清空历史</string>
     <string name="online_lyrics">在线歌词</string>
     <string name="row_long_press">长按项目菜单</string>
-    <string name="row_long_press_hint">长按歌曲、歌单或队列项目可编辑该项目。</string>
+    <string name="row_long_press_hint">长按歌曲或队列项目可编辑该项目。</string>
     <string name="english_font">英文字体</string>
     <string name="chinese_font">中文字体</string>
     <string name="number_font">曲目序号字体</string>
@@ -182,4 +165,8 @@
     <string name="delete_denied">文件已保留。请检查所在文件夹的写入权限。</string>
     <string name="clean_cache">清理未使用的缓存</string>
     <string name="stop_prefetch">停止预下载</string>
+    <plurals name="queue_remove_selected">
+        <item quantity="other">从当前播放队列移除 %1$d 项？音频文件会保留。</item>
+    </plurals>
+    <string name="queue_clear_confirm">清空当前播放队列并停止播放？音频文件会保留。</string>
 </resources>

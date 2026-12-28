@@ -2,10 +2,6 @@ package app.semplice.player.design
 
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.Box
-import androidx.compose.ui.Alignment
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.runtime.remember
 import androidx.compose.material.Icon
 import androidx.compose.material.IconButton
 import androidx.compose.material.LocalContentColor
@@ -107,9 +103,6 @@ internal enum class Glyph(@DrawableRes val image: Int) {
     Preferences(R.drawable.smp_preferences),
     MediaAccess(R.drawable.smp_media_access),
     Cards(R.drawable.smp_cards),
-    PlaylistAdd(R.drawable.smp_playlist_add),
-    PlaylistRemove(R.drawable.smp_playlist_remove),
-    Playlist(R.drawable.smp_playlist),
     Artist(R.drawable.smp_artist),
     ExportConfig(R.drawable.smp_export_config),
     SongLanguage(R.drawable.smp_song_language),
@@ -133,14 +126,7 @@ internal fun GlyphButton(
     tint: Color = LocalContentColor.current,
     enabled: Boolean = true,
 ) {
-    val source = remember { MutableInteractionSource() }
-    val plain = glyph == Glyph.Play || glyph == Glyph.Pause || glyph == Glyph.Previous ||
-        glyph == Glyph.Next || glyph == Glyph.Queue || glyph == Glyph.Shuffle || glyph == Glyph.Repeat ||
-        glyph == Glyph.RepeatOne || glyph == Glyph.Heart || glyph == Glyph.HeartOn
-    val bubble = if (plain) Modifier else Modifier.controlBubble(source, enabled, lightweight = glyph == Glyph.More)
-    IconButton(onClick, modifier = modifier, enabled = enabled, interactionSource = source) {
-        Box(Modifier.size(38.dp).then(bubble), contentAlignment = Alignment.Center) {
-            GlyphIcon(glyph, description, if (enabled) controlInk(tint) else tint.copy(alpha = .37f))
-        }
+    IconButton(onClick, modifier = modifier, enabled = enabled) {
+        GlyphIcon(glyph, description, if (enabled) controlInk(tint) else tint.copy(alpha = .37f))
     }
 }

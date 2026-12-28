@@ -52,7 +52,7 @@ data class PlaybackSnapshot(
 
 data class RestorePlan(val ids: List<String>, val index: Int, val positionMs: Long)
 
-/** Keep the exact occurrence of the current ID when playlists contain repeated queue items. */
+/** Keep the exact occurrence of the current ID when the queue contains repeated items. */
 internal fun restoreQueue(snapshot: PlaybackSnapshot, available: Set<String>): RestorePlan? {
     val indexed = snapshot.ids.withIndex().filter { it.value in available }
     if (indexed.isEmpty()) return null

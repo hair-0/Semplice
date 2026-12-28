@@ -5,7 +5,6 @@ import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.Divider
 import androidx.compose.material.LinearProgressIndicator
 import androidx.compose.material.OutlinedTextField
 import androidx.compose.material.MaterialTheme
@@ -14,7 +13,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -29,34 +27,23 @@ import kotlinx.coroutines.*
 
 private val sections = listOf(R.string.epsilon_archive_config, R.string.epsilon_archive_lists,
     R.string.epsilon_archive_meta, R.string.epsilon_archive_lyrics, R.string.epsilon_archive_art,
-    R.string.epsilon_archive_history, R.string.epsilon_archive_ai, R.string.archive_collections)
-private fun BackupOptions.flags() = booleanArrayOf(config, playlists, metadata, lyrics, art, history, ai, collections)
+    R.string.epsilon_archive_history, R.string.epsilon_archive_ai)
+private fun BackupOptions.flags() = booleanArrayOf(config, favorites, metadata, lyrics, art, history, ai)
 
 @Composable internal fun LibraryBackupControls(model: MainViewModel) {
     val transfer = model.libraryTransfer
     val state by transfer.state.collectAsStateWithLifecycle()
     val busy = state.busy
     val progress by transfer.progress.collectAsStateWithLifecycle()
-    var stored by rememberSaveable { mutableStateOf(BackupOptions().flags()) }
+    var stored by rememberSaveable { mutableStateOf(BooleanArray(sections.size) { true }) }
     val flags = if (stored.size == sections.size) stored else stored.copyOf(sections.size)
     var section by rememberSaveable { mutableIntStateOf(0) }
-    var selectedId by rememberSaveable { mutableStateOf<Long?>(null) }
-    val entries by model.playlists.collectAsStateWithLifecycle()
-    val playlists = remember(entries) { entries.distinctBy { it.id } }
-    val selected = playlists.find { it.id == selectedId }
     val save = rememberLauncherForActivityResult(CreateDocument("application/zip")) { uri ->
         if (uri != null) transfer.export(uri,
-            BackupOptions(flags[0], flags[1], flags[2], flags[3], flags[4], flags[5], flags[6], flags[7]))
+            BackupOptions(flags[0], flags[1], flags[2], flags[3], flags[4], flags[5], flags[6]))
     }
     val open = rememberLauncherForActivityResult(OpenDocument()) { uri ->
         if (uri != null) transfer.inspect(uri)
-    }
-    val playlist = rememberLauncherForActivityResult(OpenDocument()) { uri ->
-        if (uri != null) transfer.inspect(uri, playlist = true)
-    }
-    val saveList = rememberLauncherForActivityResult(CreateDocument("audio/x-mpegurl")) { uri ->
-        val id = selectedId
-        if (uri != null && id != null) transfer.playlist(uri, id)
     }
     Column(Modifier.padding(vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (busy && state.preview == null) TransferProgress(progress, transfer::cancel)
@@ -64,6 +51,9 @@ private fun BackupOptions.flags() = booleanArrayOf(config, playlists, metadata, 
             { if (!busy) section = if (section == 1) 0 else 1 }, Modifier.fillMaxWidth())
         if (section == 1) {
             ScriptText(stringResource(R.string.epsilon_library_transfer), style = MaterialTheme.typography.body2)
+            SelectAll(flags.count { it }, flags.size, Modifier.fillMaxWidth().testTag("backup-select-all"), !busy) { all ->
+                stored = BooleanArray(flags.size) { all }
+            }
             sections.forEachIndexed { i, title ->
                 SwitchRow(stringResource(title), null, flags[i], !busy, "backup-option-$i") { value ->
                     stored = flags.copyOf().also { it[i] = value }
@@ -73,33 +63,6 @@ private fun BackupOptions.flags() = booleanArrayOf(config, playlists, metadata, 
                 Modifier.fillMaxWidth(), busy = busy) { save.launch("Semplice-Library-${LocalDate.now()}.zip") }
             PillAction({ open.launch(arrayOf("application/zip", "application/octet-stream")) },
                 Modifier.fillMaxWidth(), !busy) { ScriptText(stringResource(R.string.epsilon_archive_restore)) }
-        }
-        FoldPill(stringResource(R.string.epsilon_archive_m3u), section == 2,
-            { if (!busy) section = if (section == 2) 0 else 2 }, Modifier.fillMaxWidth())
-        if (section == 2) {
-            ScriptText(stringResource(R.string.epsilon_archive_list_hint), style = MaterialTheme.typography.body2)
-            PrimaryAction(stringResource(R.string.epsilon_archive_playlist), !busy, Modifier.fillMaxWidth(), busy) {
-                playlist.launch(arrayOf("*/*"))
-            }
-            var choose by remember { mutableStateOf(false) }
-            if (playlists.isNotEmpty()) FoldPill(selected?.name ?: stringResource(R.string.epsilon_archive_select),
-                choose, { if (!busy) choose = true }, Modifier.fillMaxWidth())
-            if (choose) DetailPanel(stringResource(R.string.epsilon_archive_select), { choose = false }) {
-                CandidateList(playlists, key = { it.id.toString() }) { index, entry ->
-                    CandidateRow(index, playlists.size, entry.name, selected = entry.id == selectedId,
-                        subtitle = pluralStringResource(R.plurals.track_count, entry.count, entry.count),
-                        enabled = !busy && entry.count > 0) {
-                        selectedId = entry.id
-                        choose = false
-                    }
-                }
-            }
-            if (selected != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                listOf("m3u", "m3u8").forEach { ext ->
-                    PillAction({ saveList.launch(selected.name.replace('/', '_') + "." + ext) },
-                        Modifier.weight(1f), !busy && selected.count > 0) { ScriptText(ext.uppercase()) }
-                }
-            }
         }
     }
     state.preview?.let { data ->
@@ -146,7 +109,6 @@ private fun LibraryImportPreview(data: RestorePreview, state: TransferState, tra
         data.matches.asSequence().filter { it.certain }.mapNotNullTo(hashSetOf()) { it.candidates.singleOrNull()?.id }
     }
     var replace by remember(data) { mutableStateOf(false) }
-    var showPlaylists by remember(data) { mutableStateOf(false) }
     var showSkipped by remember(data) { mutableStateOf(false) }
     var active by remember(data) { mutableStateOf<SongMatch?>(null) }
     val scroll = rememberLazyListState()
@@ -165,13 +127,13 @@ private fun LibraryImportPreview(data: RestorePreview, state: TransferState, tra
     DetailPanel(stringResource(R.string.epsilon_archive_preview), { if (!busy) transfer.discard() },
         modifier = Modifier.testTag("restore-preview"), footer = {
             if (busy) TransferProgress(progress, transfer::cancel)
-            else PrimaryAction(stringResource(R.string.epsilon_archive_import), count > 0 || !data.playlistOnly) {
+            else PrimaryAction(stringResource(R.string.epsilon_archive_import), flags.any { it }) {
                 transfer.confirm(replace)
             }
         }) {
         TrackedColumn(Modifier.fillMaxWidth(), state = scroll) {
             item("summary") {
-                SectionHeader(stringResource(R.string.epsilon_archive_summary, count, data.matches.size, data.lists.size, data.conflicts))
+                SectionHeader(stringResource(R.string.epsilon_archive_summary, count, data.matches.size))
                 ScriptText(stringResource(R.string.epsilon_archive_notice), style = MaterialTheme.typography.body2,
                     color = supportingColor())
                 if (count < data.matches.size) {
@@ -179,32 +141,20 @@ private fun LibraryImportPreview(data: RestorePreview, state: TransferState, tra
                         ScriptText(t("导出未匹配清单","Export unmatched tracks"))
                     }
                 }
-                if (data.options.collections) ScriptText(
-                    t("智能歌单 ${data.smartCount} 个，保存的队列 ${data.queueCount} 个。队列中未匹配的歌曲会跳过。",
-                        "${data.smartCount} smart playlists and ${data.queueCount} queues. Unmatched queue entries will be skipped."),
+                if (data.skippedCollections) ScriptText(
+                    t("旧备份中的歌单和已保存队列将跳过，单曲收藏和排序仍可恢复。",
+                        "Old playlists and saved queues will be skipped. Track favorites and ordering can still be restored."),
                     style = MaterialTheme.typography.body2)
-                if (!data.playlistOnly) {
-                    SectionHeader(stringResource(R.string.backup_contents))
-                    sections.forEachIndexed { i, label ->
-                        if (flags[i]) ScriptText("• " + stringResource(label), Modifier.padding(vertical = 3.dp),
-                            style = MaterialTheme.typography.body2)
-                    }
-                    if (data.options.config) ScriptText(stringResource(R.string.epsilon_archive_warning),
-                        Modifier.padding(top = 8.dp), color = MaterialTheme.colors.error, style = MaterialTheme.typography.body2)
-                    if (data.options.art || data.options.metadata || data.options.lyrics)
-                        SwitchRow(stringResource(R.string.epsilon_archive_replace), null, replace, !busy,
-                            "restore-replace") { replace = it }
+                SectionHeader(stringResource(R.string.backup_contents))
+                sections.forEachIndexed { i, label ->
+                    if (flags[i]) ScriptText("• " + stringResource(label), Modifier.padding(vertical = 3.dp),
+                        style = MaterialTheme.typography.body2)
                 }
-            }
-            if (data.lists.isNotEmpty()) {
-                item("playlists") {
-                    FoldPill(stringResource(R.string.backup_playlists, data.lists.size), showPlaylists,
-                        { showPlaylists = !showPlaylists }, Modifier.fillMaxWidth().padding(top = 12.dp))
-                }
-                if (showPlaylists) itemsIndexed(data.lists, key = { index, list -> "playlist-$index-${list.id}" }) { i, list ->
-                    ArchiveItem(i, data.lists.size, list.name,
-                        pluralStringResource(R.plurals.track_count, list.members.size, list.members.size))
-                }
+                if (data.options.config) ScriptText(stringResource(R.string.epsilon_archive_warning),
+                    Modifier.padding(top = 8.dp), color = MaterialTheme.colors.error, style = MaterialTheme.typography.body2)
+                if (data.options.art || data.options.metadata || data.options.lyrics)
+                    SwitchRow(stringResource(R.string.epsilon_archive_replace), null, replace, !busy,
+                        "restore-replace") { replace = it }
             }
             if (skipped.isNotEmpty()) {
                 item("skipped") {
@@ -292,19 +242,6 @@ private fun MatchSelection(match: SongMatch, initial: Track?, reserved: (String)
                 selected = draft?.id == track.id, enabled = !taken) { draft = track }
         }
     }
-}
-
-@Composable
-private fun ArchiveItem(index: Int, count: Int, title: String, detail: String) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp, horizontal = 6.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        CandidateNumber(index, count)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            ScriptText(title, style = MaterialTheme.typography.subtitle1)
-            if (detail.isNotBlank()) ScriptText(detail, style = MaterialTheme.typography.body2, color = supportingColor())
-        }
-    }
-    Divider(color = MaterialTheme.colors.onSurface.copy(.10f))
 }
 
 @Composable

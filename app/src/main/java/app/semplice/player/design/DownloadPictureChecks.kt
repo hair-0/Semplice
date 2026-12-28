@@ -57,7 +57,11 @@ private fun CoverReview(model: MainViewModel, snapshot: List<PublishedDownload>,
     var candidates by remember { mutableStateOf<List<CoverCandidate>?>(null) }
     var failed by remember { mutableStateOf(false) }
     LaunchedEffect(snapshot) {
-        try { candidates = model.downloadCovers.preview(snapshot) { checked = it } }
+        try {
+            val results = model.downloadCovers.preview(snapshot) { checked = it }
+            selected = results.mapTo(hashSetOf()) { it.row.trackKey }
+            candidates = results
+        }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { failed = true }
     }
@@ -73,10 +77,8 @@ private fun CoverReview(model: MainViewModel, snapshot: List<PublishedDownload>,
                 items.isEmpty() -> ScriptText(stringResource(R.string.cover_review_empty))
                 else -> {
                     ScriptText(stringResource(R.string.cover_review_note), style = MaterialTheme.typography.body2)
-                    val all = selected.size == items.size
-                    SmallAction({ selected = if (all) emptySet() else items.mapTo(hashSetOf()) { it.row.trackKey } },
-                        Modifier.testTag("cover-select-all")) {
-                        ScriptText(stringResource(if (all) R.string.cover_unmark_all else R.string.cover_mark_all))
+                    SelectAll(selected.size, items.size, Modifier.fillMaxWidth().testTag("cover-select-all")) { all ->
+                        selected = if (all) items.mapTo(hashSetOf()) { it.row.trackKey } else emptySet()
                     }
                     TrackedColumn(Modifier.fillMaxWidth().heightIn(max = 300.dp)) {
                         items(items, key = { it.row.trackKey }) { item ->

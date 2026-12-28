@@ -1,10 +1,6 @@
 package app.semplice.player.design
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -14,12 +10,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
@@ -34,7 +26,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 import app.semplice.player.playback.PlaybackProblem
-import androidx.compose.foundation.horizontalScroll
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -56,7 +47,7 @@ import kotlin.math.roundToInt
     fun failed() = android.widget.Toast.makeText(context, R.string.action_failed, android.widget.Toast.LENGTH_SHORT).show()
     Column {
         Text(message, color = MaterialTheme.colors.error, style = MaterialTheme.typography.caption)
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
+        FlowRow(Modifier.fillMaxWidth()) {
             SmallAction(retry, Modifier.testTag("playback-retry")) { ScriptText(stringResource(R.string.retry)) }
             if (problem == PlaybackProblem.ACCESS) SmallAction({
                 runCatching {
@@ -340,42 +331,12 @@ internal fun PlaybackPanel(model: MainViewModel, now: NowPlaying, timer: String?
         { "playback-speed-$it" }, { rate.finish(it) })
 }
 
-/** A single quiet segmented control. At large font scales, give each choice a second row if needed. */
+/** Keep the same tap targets and line wrapping for player presets and page tabs. */
 @Composable
 internal fun <T> PlayerChoices(values: List<T>, selected: T?, label: @Composable (T) -> String, tag: (T) -> String,
-    choose: (T) -> Unit) {
-    val color = MaterialTheme.colors.primary
-    val text = MaterialTheme.colors.onSurface
-    val style = MaterialTheme.typography.body2
-    val measure = androidx.compose.ui.text.rememberTextMeasurer()
-    val labels = values.map { label(it) }
-    val minimumOptionWidth = with(LocalDensity.current) {
-        labels.maxOf { measure.measure(it, style).size.width }.toDp() + 16.dp
-    }.coerceAtLeast(48.dp)
-    BoxWithConstraints(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-        .background(text.copy(alpha = .055f)).padding(3.dp)) {
-        val columns = (minOf(values.size, 4) downTo 2).firstOrNull {
-            values.size % it == 0 && minimumOptionWidth * it <= maxWidth
-        } ?: 1
-        Column(Modifier.selectableGroup()) {
-            values.indices.chunked(columns).forEach { row ->
-                Row(Modifier.fillMaxWidth()) {
-                    row.forEach { index ->
-                        val option = values[index]
-                        val active = option == selected
-                        Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(13.dp))
-                            .then(if (active) Modifier.background(color.copy(alpha = .16f)) else Modifier)
-                            .selectable(active, role = Role.RadioButton, onClick = { choose(option) })
-                            .testTag(tag(option)).padding(horizontal = 4.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.Center) {
-                            ScriptText(labels[index], color = if (active) color else text, style = style,
-                                textAlign = TextAlign.Center, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
-                        }
-                    }
-                }
-            }
-        }
-    }
+                              choose: (T) -> Unit) {
+    BubbleTabs(values.map { label(it) }, values.indexOfFirst { it == selected },
+        itemTag = { tag(values[it]) }) { choose(values[it]) }
 }
 
 @Composable

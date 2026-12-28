@@ -12,14 +12,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -37,12 +35,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.Button
-import androidx.compose.material.ButtonDefaults
 import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Slider
@@ -78,12 +73,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -111,7 +104,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal data class PlayerPalette(val ink: Color, val secondary: Color, val accent: Color, val playFill: Color)
+internal data class PlayerPalette(val ink: Color, val secondary: Color, val accent: Color)
 
 @Composable
 internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Unit,
@@ -145,7 +138,7 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
     val baseInk = MaterialTheme.colors.onBackground
     val ink = if (artBackdrop) Color(0xFFF7F5F2) else baseInk
     val sampled = artworkAccent(cover, light && !artBackdrop)
-    val palette = PlayerPalette(ink, ink.copy(alpha = .74f), sampled, sampled)
+    val palette = PlayerPalette(ink, ink.copy(alpha = .74f), sampled)
     val media = remember(song.id, song.sourcePart, settings) { settings.playerSource(song) }
     val source = stringResource(media?.entry?.id?.label ?:
         if (song.id.startsWith("plugin:")) R.string.zeta_stream else R.string.player_local_source)
@@ -222,16 +215,6 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
     var choosingLanguage by rememberSaveable(song.id) { mutableStateOf(false) }
     if (choosingLanguage) SongLanguageDialog(model, song.id, song.title) { choosingLanguage = false }
     var editor by remember(song.entryId) { mutableStateOf<LyricAction?>(null) }
-    var addPlaylist by rememberSaveable(song.entryId) { mutableStateOf(false) }
-    var createPlaylist by rememberSaveable(song.entryId) { mutableStateOf(false) }
-    if (addPlaylist) {
-        val lists by model.playlists.collectAsStateWithLifecycle()
-        PlaylistPicker(lists, { addPlaylist = false }, { addPlaylist = false; createPlaylist = true }) { id ->
-            model.savePlayingToPlaylist(song, id, null); addPlaylist = false
-        }
-    }
-    if (createPlaylist) InputDialog(stringResource(R.string.new_playlist), stringResource(R.string.playlist_name),
-        stringResource(R.string.save), onClose = { createPlaylist = false }, onSubmit = { model.savePlayingToPlaylist(song, null, it); createPlaylist = false })
     val locateSong = LocalLocateSong.current
     val ai by model.aiEnabled.collectAsStateWithLifecycle()
     val aiEnabled = settings.supports(DiscoverModule.AI, Capability.MODEL, ai)
@@ -259,7 +242,7 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
         PlayerTools(model, now, song, palette, local = track != null, online = media?.download == true,
             starred = song.id in favoriteIds, imported = lyrics.imported,
             aiEnabled = aiEnabled, lyricReady = loadedLyrics != null, hasLyrics = lyrics.lines.isNotEmpty(),
-            addPlaylist = { addPlaylist = true }, locate = { locateSong(song.id) },
+            locate = { locateSong(song.id) },
             language = { choosingLanguage = true }, showInfo = { onMetadata(song) },
             pick = chooseLyrics,
             effects = { showEffects = true }, comments = if (media?.comments != null) ({ openComments = true }) else null,
@@ -289,7 +272,7 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
                             if (shortLandscape) PlayerIdentity(song, source, palette, true, movement, playing && now.volume > 0f)
                         },
                         switchPage = { page -> scope.launch {
-                            if (animatePages) pager.animateScrollToPage(page, animationSpec = androidx.compose.animation.core.tween(150))
+                            if (animatePages) pager.animateScrollToPage(page, animationSpec = pagerSpring())
                             else pager.scrollToPage(page)
                         } })
                     if (wide) {
@@ -428,18 +411,11 @@ private fun PlayerIdentity(song: QueueSong, source: String, colors: PlayerPalett
                 fontWeight = FontWeight.Bold, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
             Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = if (minimal) Arrangement.Center else Arrangement.Start) {
-                val routes = LocalInfoRoutes.current
-                val info = LocalStyleSettings.current.supports(DiscoverModule.INFO, Capability.DIRECTORY)
-                Text(song.artist.ifBlank { stringResource(R.string.unknown_artist) }, Modifier.weight(1f, fill = false)
-                    .then(if (!info || song.artist.isBlank()) Modifier else Modifier.testTag("player-artist-info")
-                        .clickable { routes.open(InfoRoute("ARTIST", song.artist, song.artist, trackId = song.id)) }),
+                Text(song.artist.ifBlank { stringResource(R.string.unknown_artist) }, Modifier.weight(1f, fill = false),
                     style = MaterialTheme.typography.body2, color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (song.album.isNotBlank()) {
                     Text(" · ", color = colors.secondary)
-                    Text(song.album, Modifier.weight(1f, fill = false).then(if (!info) Modifier else Modifier.testTag("player-album-info").clickable {
-                        routes.open(InfoRoute("ALBUM", app.semplice.player.library.albumKey(song.album, song.artist),
-                            song.album, song.artist, song.id))
-                    }), style = MaterialTheme.typography.body2, color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(song.album, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.body2, color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (!minimal) Text(source, Modifier.padding(start = 6.dp).clip(RoundedCornerShape(6.dp))
                     .background(colors.ink.copy(alpha = .12f)).padding(horizontal = 6.dp, vertical = 1.dp),
@@ -466,7 +442,7 @@ private fun PlayerNav(colors: PlayerPalette, pager: PagerState?, compact: Boolea
                         labels.forEachIndexed { index, label ->
                             if (index > 0) Box(Modifier.width(1.dp).height(12.dp).background(colors.secondary.copy(alpha = .4f)))
                             val selected = pager.currentPage == index
-                            Box(Modifier.weight(1f).fillMaxHeight().selectable(selected, role = Role.Tab, onClick = { switchPage(index) })
+                            Box(Modifier.weight(1f).fillMaxHeight().glassTab(selected) { switchPage(index) }
                                 .testTag(if (index == 0) "player-tab-cover" else "player-tab-lyrics"), contentAlignment = Alignment.Center) {
                                 Text(stringResource(label), color = if (selected) colors.ink else colors.secondary,
                                     style = MaterialTheme.typography.body2, fontWeight = FontWeight.Medium,
@@ -543,7 +519,8 @@ private fun PlayerSeek(playback: PlaybackClient, id: String, duration: Long, clo
     }
     val position = if (dragging) target.toLong() else localPosition.takeIf { it >= 0 } ?: clock.value
     val displayed = if (duration > 0) position.coerceIn(0, duration) else position.coerceAtLeast(0)
-    val seekStyle = LocalStyleSettings.current.visual.seekStyle
+    val style = LocalStyleSettings.current.visual
+    val seekStyle = style.seekStyle
     val label = stringResource(R.string.seek)
     Box(Modifier.fillMaxWidth()) {
         Canvas(Modifier.matchParentSize()) {
@@ -553,7 +530,7 @@ private fun PlayerSeek(playback: PlaybackClient, id: String, duration: Long, clo
             val start = Offset(cap, y)
             val end = Offset((size.width - cap).coerceAtLeast(cap), y)
             val cursor = Offset(start.x + (end.x - start.x) * fraction, y)
-            val stroke = if (seekStyle == 1) 9.dp.toPx() else 3.dp.toPx()
+            val stroke = style.seekThickness.dp.toPx()
             if (cursor.x < end.x) {
                 drawLine(colors.ink.copy(alpha = .34f), cursor, end, strokeWidth = stroke, cap = StrokeCap.Round)
             }
@@ -574,7 +551,7 @@ private fun PlayerSeek(playback: PlaybackClient, id: String, duration: Long, clo
                 val marker = androidx.compose.ui.graphics.lerp(colors.accent, Color.White, .50f)
                 drawLine(marker, Offset(x, y - 8.dp.toPx()), Offset(x, y + 8.dp.toPx()), 3.dp.toPx(), StrokeCap.Round)
             }
-            if (duration > 0) drawCircle(colors.ink, radius = 6.dp.toPx(),
+            if (duration > 0) drawCircle(colors.ink, radius = maxOf(6.dp.toPx(), stroke * .5f + 1.dp.toPx()),
                 center = cursor)
         }
         Slider(displayed.toFloat().coerceIn(0f, duration.coerceAtLeast(1L).toFloat()),
@@ -598,7 +575,6 @@ private fun PlayerSeek(playback: PlaybackClient, id: String, duration: Long, clo
                     IntOffset(left, -24.dp.roundToPx())
                 }.onSizeChanged { bubble = it.width }.testTag("seek-bubble")
                     .glassMaterial(CircleShape, LocalStyleSettings.current.material, .90f, LocalWallpaperLayers.current)
-                    .background(MaterialTheme.colors.surface.copy(alpha = .65f), CircleShape)
                     .padding(horizontal = 14.dp, vertical = 5.dp), color = MaterialTheme.colors.onSurface,
                     style = MaterialTheme.typography.subtitle2)
             }
@@ -617,14 +593,13 @@ private fun PlayerTransport(playback: PlaybackClient, now: NowPlaying, colors: P
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         if (!hideMode) ModeButton(playback, now, colors.secondary, colors.accent)
         GlyphButton(Glyph.Previous, stringResource(R.string.previous), playback::previous, tint = colors.ink)
-        val foreground = if (colors.playFill.luminance() > .43f) Color(0xFF211712) else Color.White
-        Button(onClick = playback::toggle, modifier = Modifier.size(size).testTag("play-toggle"), shape = CircleShape,
-            colors = ButtonDefaults.buttonColors(backgroundColor = colors.playFill, contentColor = foreground),
-            contentPadding = PaddingValues(0.dp), elevation = ButtonDefaults.elevation(defaultElevation = 4.dp)) {
+        androidx.compose.material.IconButton(playback::toggle,
+            Modifier.size(size.coerceAtLeast(48.dp)).testTag("play-toggle")) {
+            val foreground = colors.ink
             val label = stringResource(if (now.showPause) R.string.pause else R.string.play)
             if (now.buffering) CircularProgressIndicator(Modifier.size(20.dp).semantics { contentDescription = label },
                 color = foreground, strokeWidth = 2.dp)
-            else GlyphIcon(if (now.showPause) Glyph.Pause else Glyph.Play, label, tint = foreground, size = 28.dp)
+            else GlyphIcon(if (now.showPause) Glyph.Pause else Glyph.Play, label, tint = foreground, size = 38.dp)
         }
         GlyphButton(Glyph.Next, stringResource(R.string.next), playback::next, tint = colors.ink, enabled = now.hasNext)
         GlyphButton(Glyph.Queue, stringResource(R.string.queue), queue, Modifier.testTag("show-queue"), tint = colors.secondary)
@@ -639,12 +614,7 @@ internal fun ModeButton(playback: PlaybackClient, now: NowPlaying, normal: Color
         now.repeat == Player.REPEAT_MODE_ALL -> Glyph.Repeat
         else -> Glyph.Sequential
     }
-    val label = when {
-        now.shuffle -> R.string.player_shuffle_mode
-        now.repeat == Player.REPEAT_MODE_ONE -> R.string.repeat_one
-        now.repeat == Player.REPEAT_MODE_ALL -> R.string.repeat_all
-        else -> R.string.player_queue_mode
-    }
+    val label = app.semplice.player.playback.playbackMode(now.shuffle, now.repeat).label
     androidx.compose.material.IconButton(playback::switchMode, Modifier.testTag(tag)) {
         val active = now.repeat != Player.REPEAT_MODE_OFF || now.shuffle
         GlyphIcon(glyph, stringResource(label), if (active) accent else normal)

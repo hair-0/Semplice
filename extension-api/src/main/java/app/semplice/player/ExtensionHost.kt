@@ -5,15 +5,14 @@ import android.net.Uri
 import app.semplice.player.ai.*
 import app.semplice.player.data.*
 import app.semplice.player.downloads.DownloadTask
-import app.semplice.player.info.MusicInfoRepository
 import app.semplice.player.library.*
 import app.semplice.player.playback.*
 import app.semplice.player.plugins.*
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 
-internal data class WriteGrant(val uri: Uri? = null)
-internal enum class AiApplied { LOCAL, FILE, LOCAL_ONLY }
+internal data class WriteGrant(val uri: Uri)
+internal enum class AiApplied { LOCAL, FILE }
 @kotlinx.serialization.Serializable
 internal data class CoverTarget(val id: String, val uri: String?, val revision: Long, val artwork: String?)
 
@@ -25,7 +24,6 @@ internal interface ExtensionHost {
     val covers: CoverCache
     val biliArtwork: BiliArtwork
     val lyrics: LyricsStore
-    val musicInfo: MusicInfoRepository
     val aiTools: AiLibraryTools
     val changeJournal: ChangeJournal
     val aiEnabled: StateFlow<Boolean>
@@ -40,16 +38,13 @@ internal interface ExtensionHost {
     val languages: SongLanguages
     val lyricLookup: DirectLyrics
 
-    fun setInfoEnabled(value: Boolean): Job
-    fun allowInfoNetwork(value: Boolean): Job
-    fun clearInfoCache(): Job
     fun setAiEnabled(enabled: Boolean): Job
     suspend fun coverTarget(id: String): CoverTarget
     suspend fun savePickedCover(target: CoverTarget, image: ByteArray, write: Boolean,
-        authorize: suspend (MetadataResult) -> WriteGrant?, automatic: Boolean = false,
+        authorize: suspend (WriteRequest) -> WriteGrant?, automatic: Boolean = false,
         validate: suspend () -> Unit = {}): AiApplied
     suspend fun applyAiChange(original: Track, candidate: MusicCandidate, writeBack: Boolean = false,
-        authorize: suspend (MetadataResult) -> WriteGrant? = { null },
+        authorize: suspend (WriteRequest) -> WriteGrant? = { null },
         coverBytes: (suspend (String) -> ByteArray)? = null, textFields: Set<String>? = null,
         validate: suspend () -> Unit = {}, replacement: CoverTarget? = null): AiApplied
     fun rememberYoutubeQuery(query: String): Job
@@ -77,5 +72,4 @@ internal interface ExtensionHost {
         existing: List<String>, candidate: PublishedTranslation, replace: Set<Int>): List<String>
     suspend fun translateSong(id: String, title: String, target: TextLanguage, destination: String,
         includeTitle: Boolean, original: List<LyricLine>, existing: List<String>, includeLyrics: Boolean = true)
-    suspend fun createReviewedPlaylist(name: String, preview: List<Track>)
 }

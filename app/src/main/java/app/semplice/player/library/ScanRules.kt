@@ -26,14 +26,20 @@ internal class ScanRules(rules: List<ScanExclusion>, private val resolver: Conte
         treeKey(Uri.parse(rule.key))?.let { Triple(it.first, it.second, Uri.parse(rule.key)) }
     }
 
+    private fun underExternalFolder(root: String, id: String): Boolean {
+        val folder = externalStorageId(root.trimEnd('/')) ?: return false
+        val path = externalStorageId(id) ?: return false
+        val prefix = if (folder.substringAfter(':').isEmpty()) folder else "$folder/"
+        return path.equals(folder, true) || path.startsWith(prefix, true)
+    }
+
     fun blocks(path: String, authority: String? = null, ids: List<String> = emptyList(), document: Uri? = null): Boolean {
         if (excludedPath(path, segments)) return true
-        val externalStorage = authority == "com.android.externalstorage.documents"
+        val externalStorage = authority == EXTERNAL_STORAGE_DOCUMENTS
         if (externalStorage && ids.any { excludedPath(it.substringAfter(':', ""), segments) }) return true
         return trees.any { (provider, rootId, tree) ->
             provider == authority && (
-                ids.any { it == rootId || (externalStorage && (if (rootId.endsWith(':')) it.startsWith(rootId, true)
-                    else it.startsWith("${rootId.trimEnd('/')}/", true))) } ||
+                ids.any { it == rootId || (externalStorage && underExternalFolder(rootId, it)) } ||
                     (document != null && !externalStorage && (
                         runCatching { rootId in DocumentsContract.findDocumentPath(resolver, document)?.path.orEmpty() }
                             .getOrDefault(false) ||

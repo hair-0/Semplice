@@ -11,7 +11,6 @@
     <string name="metadata_restore">恢复文件原值</string>
     <string name="metadata_save_local">仅在 Semplice 保存</string>
     <string name="metadata_save_file">写回音频文件</string>
-    <string name="metadata_local_only">此修改仅在 Semplice 生效。</string>
     <string name="metadata_online">在线元数据只读，下载后可在本地编辑。</string>
     <string name="metadata_file_scope">写回会修改其他播放器读取到的文件标签。</string>
     <string name="metadata_unwritable">此文件不可安全写回，仍可仅在 Semplice 保存。</string>
@@ -27,7 +26,7 @@
     <string name="metadata_empty_title">请输入歌曲标题。</string>
     <string name="metadata_wrong_folder">所选目录中找不到这首歌。</string>
     <string name="metadata_grant_folder">授权所在文件夹</string>
-    <string name="metadata_grant_hint">Android 需要写权限。授权歌曲所在文件夹后，后续修改标签和保存旁置歌词都可以沿用。</string>
+    <string name="metadata_grant_hint">请选择这首歌所在的文件夹，后续修改标签、封面和旁置歌词可继续使用该授权。也可以只授权这一个音频文件。</string>
     <string name="metadata_single_file">仅授权这一个文件</string>
     <string name="metadata_keep_current">保留当前文件</string>
     <string name="metadata_keep_current_hint">仅在确认当前文件完整时使用。写入前的原件会另存到备份目录，回读校验成功后清除这次恢复记录，当前歌曲文件不会被改动。</string>
@@ -38,4 +37,11 @@
     <string name="panel_collapse">收起面板</string>
     <string name="candidate_selected">已选中</string>
     <string name="candidate_sources">候选译文</string>
+    <string name="metadata_missing_file">原文件不存在或暂时无法访问。请检查存储设备和文件权限。</string>
+    <string name="metadata_verify_failed">保存后的检查未通过，未保留这次修改。</string>
+    <string name="metadata_no_space">本机空间不足，无法安全写回。请释放空间后重试。</string>
+    <string name="metadata_picker_failed">无法打开系统授权窗口，请检查文件管理器是否可用。</string>
+    <string name="metadata_write_pending">请先完成上一次授权。</string>
+    <string name="metadata_default_file">默认写回音频文件，也可单独选择仅在 Semplice 保存。</string>
+    <string name="metadata_default_local">默认仅在 Semplice 保存。若想让其他播放器读到修改，可选择写回音频文件。</string>
 </resources>

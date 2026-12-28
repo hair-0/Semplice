@@ -19,9 +19,9 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun ListeningPrivacy(insights: LocalInsights, canRecord: Boolean) {
     val t = labels()
-    val title = t("收听数据与推荐", "Listening data and recommendations")
+    val title = t("收听数据", "Listening data")
     var open by rememberSaveable { mutableStateOf(false) }
-    SettingRow(title, t("管理本机分时记录和每日推荐", "Manage hourly totals and daily mixes on this device"),
+    SettingRow(title, t("管理本机分时记录", "Manage hourly totals on this device"),
         Glyph.Chart, "setting-listening-data") { open = true }
     if (!open) return
 
@@ -51,8 +51,8 @@ internal fun ListeningPrivacy(insights: LocalInsights, canRecord: Boolean) {
     GlassAlert(onDismissRequest = ::back, title = { ScriptText(if (deleting) clear else title) }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (deleting) {
-                ScriptText(t("所有日期的分时数据都将删除。保留每日收听记录和推荐设置。",
-                    "Delete hourly totals for all dates. Daily listening history and mix settings will be kept."))
+                ScriptText(t("所有日期的分时数据都将删除。保留每日收听记录。",
+                    "Delete hourly totals for all dates. Daily listening history will be kept."))
             } else {
                 SwitchRow(t("分时统计", "Hourly totals"),
                     if (canRecord) t("只累计开启后的每小时收听时长。关闭后保留已有数据。",
@@ -67,10 +67,6 @@ internal fun ListeningPrivacy(insights: LocalInsights, canRecord: Boolean) {
                         ScriptText(clear, color = MaterialTheme.colors.error)
                     }
                 }
-                SwitchRow(t("每日推荐", "Daily mix"),
-                    t("根据本地曲库、收藏和允许使用的收听记录推荐歌曲。关闭时清除推荐结果。",
-                        "Uses your local library, favorites and permitted history. Turning this off clears the mix."),
-                    options.dailyMix, !working, "setting-daily-mix") { update { insights.dailyMix(it) } }
             }
             if (failed) ScriptText(stringResource(R.string.action_failed), color = MaterialTheme.colors.error)
         }

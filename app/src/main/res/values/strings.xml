@@ -19,16 +19,12 @@
     <string name="empty_library">No music here yet</string>
     <string name="empty_favorites">No favorites yet</string>
     <string name="empty_favorites_detail">Mark a song as a favorite to find it here.</string>
-    <string name="empty_playlist">This playlist is empty</string>
-    <string name="empty_playlists">No playlists yet</string>
-    <string name="empty_playlists_detail">Create a playlist and add songs from your library.</string>
     <string name="no_results">No matching tracks</string>
     <string name="more">More actions</string>
     <string name="play">Play</string>
     <string name="pause">Pause</string>
     <string name="previous">Previous track</string>
     <string name="next">Next track</string>
-    <string name="shuffle">Shuffle</string>
     <string name="now_playing">Now playing</string>
     <string name="open_player">Open full player</string>
     <string name="close_player">Collapse player</string>
@@ -44,12 +40,6 @@
     <string name="add_to_queue">Add to queue</string>
     <string name="favorite_add">Add to favorites</string>
     <string name="favorite_remove">Remove from favorites</string>
-    <string name="add_to_playlist">Add to playlist</string>
-    <string name="remove_from_playlist">Remove from playlist</string>
-    <string name="new_playlist">New playlist</string>
-    <string name="rename_playlist">Rename playlist</string>
-    <string name="delete_playlist">Delete playlist</string>
-    <string name="delete_playlist_body">The playlist is removed. Audio files stay on your device.</string>
     <string name="retry">Retry</string>
     <string name="appearance">Appearance and themes</string>
     <string name="glass">Liquid glass</string>
@@ -62,7 +52,7 @@
     <string name="failed_audio_import">Could not add this audio file.</string>
     <string name="empty_songs_detail">Add audio files or pick a music folder in Settings to populate your library.</string>
     <string name="settings_basic">General</string>
-    <string name="settings_basic_summary">Language, music import, playback history and daily mixes</string>
+    <string name="settings_basic_summary">Language, music import, playback history and listening privacy</string>
     <string name="settings_theme_summary">Light or dark theme, liquid glass, and accents</string>
     <string name="settings_plugins_summary">Import, update and review access</string>
     <string name="settings_language">App language</string>
@@ -80,16 +70,10 @@
     <string name="launcher_icon_title">Home screen icon</string>
     <string name="launcher_icon_failed">Could not change the home screen icon.</string>
     <string name="local_library">Local library</string>
-    <string name="write_file_tags">Write metadata to audio files</string>
-    <string name="write_file_tags_hint">Save future edits to supported MP3, FLAC and M4A files.</string>
+    <string name="write_file_tags">Write tags and artwork to files by default</string>
+    <string name="write_file_tags_hint">Choose a different destination at any save. Confirm file changes and grant access when prompted.</string>
     <string name="songs_home_shortcuts">Songs home shortcuts</string>
     <string name="edit_library_tabs">Edit library tabs</string>
-    <string name="local_playlists">Local playlists</string>
-    <string name="starred_playlists">Starred playlists</string>
-    <string name="empty_starred_playlists">No starred playlists</string>
-    <string name="empty_starred_playlists_hint">Star a local playlist to see it here.</string>
-    <string name="star_playlist">Star playlist</string>
-    <string name="unstar_playlist">Unstar playlist</string>
     <string name="manual_add_files">Add audio files</string>
     <string name="manual_import_report">Imported %1$d · skipped or unreadable %2$d</string>
     <string name="scan_exclusion_add">Exclude a folder</string>
@@ -98,7 +82,6 @@
     <string name="unpin_item">Unpin</string>
     <string name="select_songs">Select songs</string>
     <string name="selected_count">Selected · %1$d</string>
-    <string name="batch_playlist_result">Added %1$d · already present %2$d</string>
     <string name="local_favorites_tab">Local</string>
     <string name="online_favorites_tab">Online</string>
     <string name="clear_search">Clear current search</string>
@@ -108,7 +91,7 @@
     <string name="clear_history">Clear history</string>
     <string name="online_lyrics">Online lyrics</string>
     <string name="row_long_press">Long-press item actions</string>
-    <string name="row_long_press_hint">Hold a song, playlist or queue entry to edit it.</string>
+    <string name="row_long_press_hint">Hold a song or queue entry to edit it.</string>
     <string name="english_font">English typeface</string>
     <string name="chinese_font">Chinese typeface</string>
     <string name="number_font">Track number typeface</string>
@@ -183,4 +166,9 @@
     <string name="delete_denied">The file was kept. Check write access for its folder.</string>
     <string name="clean_cache">Clear unused cache</string>
     <string name="stop_prefetch">Stop font download</string>
+    <plurals name="queue_remove_selected">
+        <item quantity="one">Remove %1$d item from the current queue? Audio files will be kept.</item>
+        <item quantity="other">Remove %1$d items from the current queue? Audio files will be kept.</item>
+    </plurals>
+    <string name="queue_clear_confirm">Clear the queue and stop playback? Audio files will be kept.</string>
 </resources>

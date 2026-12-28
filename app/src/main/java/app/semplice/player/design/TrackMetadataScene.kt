@@ -1,12 +1,6 @@
 package app.semplice.player.design
 
-import android.app.Activity
-import android.content.Intent
-import android.net.Uri
 import android.text.format.Formatter
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.IntentSenderRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,11 +8,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material.LinearProgressIndicator
 import androidx.compose.material.MaterialTheme
-import androidx.compose.material.OutlinedButton
 import androidx.compose.material.OutlinedTextField
 import app.semplice.player.design.ScriptText as Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -34,7 +26,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.semplice.player.MainViewModel
-import app.semplice.player.MetadataResult
+import app.semplice.player.MetadataWriteFailure
+import app.semplice.player.writeMetadata
 import app.semplice.player.R
 import app.semplice.player.library.FileTagInfo
 import app.semplice.player.library.Track
@@ -69,8 +62,6 @@ internal fun TrackMetadataScene(model: MainViewModel, id: String, song: QueueSon
     }
 }
 
-private data class WriteAttempt(val uri: Uri? = null, val mayAsk: Boolean = true, val restore: Boolean = false)
-
 @Composable
 private fun EditableTags(model: MainViewModel, track: Track) {
     val context = LocalContext.current
@@ -80,9 +71,8 @@ private fun EditableTags(model: MainViewModel, track: Track) {
     var artist by rememberSaveable(track.id) { mutableStateOf(track.artist) }
     var album by rememberSaveable(track.id) { mutableStateOf(track.album) }
     var revision by remember { mutableIntStateOf(0) }
-    var awaitingRestore by rememberSaveable { mutableStateOf(false) }
-    var writing by remember { mutableStateOf<WriteAttempt?>(null) }
-    var confirmOriginal by remember(track.id) { mutableStateOf(false) }
+    val authorize = rememberWriteAuthorization(model)
+    var confirmOriginal by remember(track.id) { mutableStateOf<Track?>(null) }
     var keepCurrent by remember(track.id) { mutableStateOf(false) }
     var localBusy by remember { mutableStateOf(false) }
     var problem by rememberSaveable(track.id) { mutableIntStateOf(0) }
@@ -90,50 +80,24 @@ private fun EditableTags(model: MainViewModel, track: Track) {
         value = model.fileTags.info(track)
     }
     val details by remember(track.id) { model.recordingDetails(track.id) }.collectAsStateWithLifecycle(null)
-    val busy = writing != null || localBusy
-    var askParent by rememberSaveable { mutableStateOf(false) }
-    val parent = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) scope.launch {
-            val target = runCatching { model.library.grantWriteFolder(track.id, uri) }.getOrNull()
-            if (target != null) writing = WriteAttempt(target, mayAsk = false, restore = awaitingRestore)
-            else problem = R.string.metadata_wrong_folder
-        }
-    }
-    val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
-        if (it.resultCode == Activity.RESULT_OK) writing = WriteAttempt(mayAsk = false, restore = awaitingRestore)
-        else problem = R.string.metadata_write_denied
-    }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        val uri = it.data?.data
-        if (it.resultCode == Activity.RESULT_OK && uri != null) {
-            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
-            writing = WriteAttempt(uri, mayAsk = false, restore = awaitingRestore)
-        } else problem = R.string.metadata_write_denied
-    }
-    LaunchedEffect(writing) {
-        val request = writing ?: return@LaunchedEffect
+    val busy = localBusy
+    fun write(original: Track, restore: Boolean = false) {
+        if (busy) return
+        localBusy = true
         problem = 0
-        awaitingRestore = request.restore
-        try {
-            when (val result = model.writeMetadata(track.id, TrackTags(title, artist, album), request.uri,
-                request.mayAsk, request.restore)) {
-                MetadataResult.Saved -> {
-                    revision++
-                    model.showMessage(if (request.restore) R.string.metadata_recovered else R.string.metadata_saved)
-                }
-                is MetadataResult.Error -> { problem = result.message; revision++ }
-                is MetadataResult.Consent -> consent.launch(IntentSenderRequest.Builder(result.sender).build())
-                MetadataResult.ChooseDocument -> {
-                    problem = R.string.metadata_choose_original
-                    askParent = true
-                }
+        val draft = TrackTags(title, artist, album)
+        scope.launch {
+            try {
+                model.writeMetadata(original, draft, authorize, restoring = restore)
+                model.showMessage(if (restore) R.string.metadata_recovered else R.string.metadata_saved)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: MetadataWriteFailure) {
+                problem = e.reason
+            } finally {
+                revision++
+                localBusy = false
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            problem = R.string.metadata_write_denied
-        } finally {
-            writing = null
         }
     }
 
@@ -164,25 +128,18 @@ private fun EditableTags(model: MainViewModel, track: Track) {
             }
         }, enabled = !busy) { Text(stringResource(R.string.metadata_archive_original)) } },
         dismissButton = { SmallAction({ keepCurrent = false }) { Text(stringResource(R.string.cancel)) } })
-    if (confirmOriginal) GlassAlert({ confirmOriginal = false },
-        title = { Text(stringResource(R.string.original_backup_confirm)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    confirmOriginal?.let { original ->
+        GlassAlert({ confirmOriginal = null },
+            title = { Text(stringResource(R.string.metadata_save_file)) },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(listOf(title, artist, album).filter(String::isNotBlank).joinToString(" · "))
-                OriginalBackupFolder()
-            }
-        },
-        confirmButton = { PillAction({ confirmOriginal = false; writing = WriteAttempt() }) {
-            Text(stringResource(R.string.original_backup_confirm))
-        } },
-        dismissButton = { SmallAction({ confirmOriginal = false }) { Text(stringResource(R.string.cancel)) } })
-    if (askParent) GlassAlert({ askParent = false }, title = { Text(stringResource(R.string.metadata_grant_folder)) },
-        text = { Text(stringResource(R.string.metadata_grant_hint)) },
-        confirmButton = { SmallAction({ askParent = false; parent.launch(null) }) { Text(stringResource(R.string.metadata_grant_folder)) } },
-        dismissButton = { SmallAction({ askParent = false
-            picker.launch(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*")
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION))
-        }) { Text(stringResource(R.string.metadata_single_file)) } })
+                Text(stringResource(R.string.metadata_file_scope))
+            } },
+            confirmButton = { PillAction({ confirmOriginal = null; write(original) }) {
+                Text(stringResource(R.string.metadata_save_file))
+            } },
+            dismissButton = { SmallAction({ confirmOriginal = null }) { Text(stringResource(R.string.cancel)) } })
+    }
 
     TrackedColumn(
         modifier = Modifier.fillMaxWidth().navigationBarsPadding().testTag("metadata-details"),
@@ -217,27 +174,29 @@ private fun EditableTags(model: MainViewModel, track: Track) {
         }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(stringResource(if (settings.writeFileTags) R.string.metadata_file_scope else R.string.metadata_local_only),
+                Text(stringResource(if (settings.writeFileTags) R.string.metadata_default_file else R.string.metadata_default_local),
                     color = supportingColor(), style = MaterialTheme.typography.body2)
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (problem != 0) Text(stringResource(problem), color = MaterialTheme.colors.error)
                 if (info?.recovery == true) {
                     Text(stringResource(R.string.metadata_recovery_needed), style = MaterialTheme.typography.body2)
-                    PillAction({ writing = WriteAttempt(restore = true) }, enabled = !busy) {
+                    PillAction({ write(track, restore = true) }, enabled = !busy) {
                         Text(stringResource(R.string.metadata_recover))
                     }
                     SmallAction({ keepCurrent = true }, enabled = !busy) {
                         Text(stringResource(R.string.metadata_keep_current))
                     }
-                } else if (settings.writeFileTags) {
-                    PillAction({ confirmOriginal = true },
+                }
+                val fileAction: @Composable () -> Unit = {
+                    PillAction({ confirmOriginal = track }, Modifier.fillMaxWidth().testTag("metadata-save-file"),
                         enabled = !busy && title.isNotBlank() && info?.canWriteFormat == true) {
                         Text(stringResource(R.string.metadata_save_file))
                     }
                     if (info?.canWriteFormat == false) Text(stringResource(R.string.metadata_unwritable),
                         style = MaterialTheme.typography.body2)
                 }
-                OutlinedButton(onClick = {
+                if (settings.writeFileTags && info?.recovery != true) fileAction()
+                PillAction(onClick = {
                     scope.launch {
                         localBusy = true
                         problem = 0
@@ -251,10 +210,11 @@ private fun EditableTags(model: MainViewModel, track: Track) {
                             localBusy = false
                         }
                     }
-                }, enabled = !busy && title.isNotBlank(), modifier = Modifier.testTag("metadata-save-local")) {
+                }, enabled = !busy && title.isNotBlank(), modifier = Modifier.fillMaxWidth().testTag("metadata-save-local")) {
                     Text(stringResource(R.string.metadata_save_local))
                 }
-                SmallAction(onClick = {
+                if (!settings.writeFileTags && info?.recovery != true) fileAction()
+                PillAction(onClick = {
                     scope.launch {
                         localBusy = true
                         try {
@@ -272,7 +232,7 @@ private fun EditableTags(model: MainViewModel, track: Track) {
                             localBusy = false
                         }
                     }
-                }, enabled = !busy) { Text(stringResource(R.string.metadata_restore)) }
+                }, Modifier.fillMaxWidth(), enabled = !busy) { Text(stringResource(R.string.metadata_restore)) }
             }
         }
     }

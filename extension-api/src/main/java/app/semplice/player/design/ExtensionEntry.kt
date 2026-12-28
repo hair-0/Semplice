@@ -10,7 +10,7 @@ import okhttp3.HttpUrl
 
 internal const val HOST_API = 1
 internal enum class Capability { SEARCH, STREAM, DOWNLOAD, COMMENTS, LYRICS, TRANSLATION, MODEL, METADATA,
-    COVER, BATCH, LISTENING, DIRECTORY, USAGE }
+    COVER, BATCH, LISTENING, USAGE }
 
 /** Only the owning extension constructs public URLs or decides how to open its comments. */
 internal class MediaSource(
@@ -44,6 +44,5 @@ internal fun AppSettings.extensionEnabled(id: DiscoverModule, ai: Boolean) = whe
     DiscoverModule.BILIBILI -> bilibiliEnabled
     DiscoverModule.LYRICS -> lyricsEnabled
     DiscoverModule.AI -> ai
-    DiscoverModule.INFO -> infoEnabled
     else -> id !in disabledModules
 }

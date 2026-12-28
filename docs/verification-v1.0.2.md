@@ -23,7 +23,7 @@
 - Android 10 和 15 在 130% 字号下进行[定时开播预览测试](../app/src/androidTest/java/app/semplice/player/AlarmPreviewDeviceTest.kt)。改变重复日期后预览同步更新，所选歌曲失效时无法保存。测试不会创建系统闹钟。另测歌单中只剩下插件曲目或失效文件时不能供定时开播使用。
 - [睡眠定时测试](../app/src/test/java/app/semplice/player/SleepTimerTest.kt)覆盖本次开机、重启、开机次数不可读、已过期和异常的时间。另用单元测试验证音量和桌面歌词位置的恢复，覆盖横竖屏变化、非有限的数值及错误类型。在 Android 10 中写入错误类型、正常及已过期的睡眠定时，逐次重建后核对有效截止时间。
 - [收听设置测试](../app/src/test/java/app/semplice/player/InsightsTest.kt)核对两个独立开关，错误类型不能作为已授权的依据。推荐快照中存在重复、空白或外部曲目标识时重新选曲。日期和历史授权必须与当前请求一致。
-- [每日推荐测试](../app/src/test/java/app/semplice/player/SmartCollectionsTest.kt)用 5 万首、701 位艺人的样本与完整排序逐个对比入选顺序，另测单一艺人、少量艺人、大小写、重复输入与空列表。开发时在主机 JVM 上对照新旧算法，3,971 组不同日期、曲库规模和选曲上限的结果一致。耗时和分配量不包含数据库查询。
+- [每日推荐测试](https://github.com/hair-0/Semplice/blob/v1.0.2/app/src/test/java/app/semplice/player/SmartCollectionsTest.kt)用 5 万首、701 位艺人的样本与完整排序逐个对比入选顺序，另测单一艺人、少量艺人、大小写、重复输入与空列表。开发时在主机 JVM 上对照新旧算法，3,971 组不同日期、曲库规模和选曲上限的结果一致。耗时和分配量不包含数据库查询。
 - [曲库基准](../tools/benchmark_library.py)在主机 SQLite 上生成 1 万和 5 万条记录，检查曲名、艺人、最近添加排序的分页结果和查询计划。另用 3 万和 15 万条模拟收听记录，逐行核对播放次数、时长排行的首尾页和离线曲目的历史名称。耗时是主机查询时间，不能用于估算手机帧率。
 
 ## 检索和更新

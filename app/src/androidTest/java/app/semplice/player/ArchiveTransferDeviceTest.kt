@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semplice.player.data.*
+import app.semplice.player.library.Favorite
 import app.semplice.player.library.Track
 import java.io.File
 import java.util.UUID
@@ -12,7 +13,6 @@ import java.util.zip.ZipOutputStream
 import java.util.zip.ZipEntry
 import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -23,88 +23,56 @@ class ArchiveTransferDeviceTest {
     private val app get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val graph get() = app.sempliceGraph
 
-    @Test fun collectionTransferRetainsOrderAndResolvesNameClashes(): Unit = runBlocking(Dispatchers.IO) {
-        val name = "transfer-" + UUID.randomUUID()
-        val data = File(app.cacheDir, "$name.audio").apply { writeText(name) }
-        val target = File(app.cacheDir, "$name.zip")
-        val dao = graph.db.features()
+    @Test fun legacyImportSkipsRetiredDataAndKeepsTrackFavorites(): Unit = runBlocking(Dispatchers.IO) {
+        val id = "legacy-" + UUID.randomUUID()
+        val file = File(app.cacheDir, "$id.zip")
         val library = graph.db.library()
         val archive = graph.archive.library
-        val id = "song-$name"
-        val next = "moved-$name"
-        val track = Track(id, Uri.fromFile(data).toString(), title = name, artist = "Fixture", size = data.length())
-        val rule = SmartRule(name, name, query = name, minPlays = 4)
-        val queue = QueueSet(name, name, current = 2, atMs = 321, shuffle = true, repeatMode = 2, created = 42)
-        val entries = listOf(
-            QueueMember(name, 0, id, 2), QueueMember(name, 1, "gone", 0), QueueMember(name, 2, id, 1),
-        )
+        val track = Track(id, "content://test/$id", title = "Moved $id", artist = "Manual")
         try {
             library.upsertTracks(listOf(track))
-            dao.saveRule(rule)
-            dao.saveQueue(queue)
-            dao.addMembers(entries)
-            archive.export(Uri.fromFile(target), BackupOptions(config = false, playlists = false,
-                metadata = false, lyrics = false, art = false, collections = true))
-            ZipFile(target).use { zip ->
-                assertTrue(zip.entries().asSequence().any { it.name.matches(Regex("""queue-\d+\.jsonl""")) })
-                assertNull(zip.getEntry("settings.zip"))
-                assertNull(zip.getEntry("listening.jsonl"))
+            // Legacy records are deliberately unrelated to the local title. The user
+            // must choose a match again if the reviewed track changed in the meantime.
+            ZipOutputStream(file.outputStream()).use { out ->
+                fun record(name: String, json: String) {
+                    out.putNextEntry(ZipEntry(name))
+                    out.write(json.toByteArray())
+                    out.closeEntry()
+                }
+                record("library.json", """{"version":2,"options":{"config":false,"playlists":true,
+                    "metadata":false,"lyrics":false,"art":false,"collections":true},
+                    "lists":[{"id":7,"name":"Retired","members":["old"],"starred":true}],"favorites":["old"],
+                    "online":[],"ranks":[],"modes":[{"scope":"track:PLAYLIST:7","order":"CUSTOM"}],
+                    "profiles":null,"artists":[],"history":[],"study":{},"rules":[{"id":"r"}],"queues":[{"id":"q"}]}""")
+                record("songs.jsonl", """{"id":"old","tags":{"title":"Other $id","artist":"QA","album":""},"duration":0,"fingerprint":null}""" + "\n")
+                record("queue-0.jsonl", "{}\n")
             }
-            library.deleteTrack(id)
-            library.upsertTracks(listOf(track.copy(id = next, title = "Moved")))
-            val preview = archive.inspect(Uri.fromFile(target))
+            val preview = archive.inspect(Uri.fromFile(file))
             try {
-                assertTrue(preview.smartCount > 0 && preview.queueCount > 0)
-                archive.restore(preview, emptyMap(), replace = false)
-                val copy = dao.queues().first().single { it.title == "$name (2)" }
-                assertNotEquals(name, copy.id)
-                assertEquals(queue.copy(id = copy.id, title = copy.title, current = 1), copy)
-                assertEquals(listOf(next, next), dao.members(copy.id).map { it.mediaId })
-                assertEquals(listOf(1, 0), dao.members(copy.id).map { it.playOrder })
-                val duplicate = dao.smartRules().first().single { it.name == "$name (2)" }
-                assertEquals(rule.copy(id = duplicate.id, name = duplicate.name), duplicate)
-                assertEquals(entries, dao.members(name))
-            } finally { preview.discard() }
-            assertNull(archive.progress.value)
-        } finally {
-            dao.queues().first().filter { it.title.startsWith(name) }.forEach { dao.deleteQueue(it.id) }
-            dao.smartRules().first().filter { it.name.startsWith(name) }.forEach { dao.deleteRule(it.id) }
-            library.deleteTrack(id)
-            library.deleteTrack(next)
-            target.delete()
-            data.delete()
-        }
-    }
-
-    @Test fun emptyCandidatesCanBeManuallyMatchedButStaleChoicesCannotWrite(): Unit = runBlocking(Dispatchers.IO) {
-        val name = "manual-" + UUID.randomUUID()
-        val file = File(app.cacheDir, "$name.m3u8")
-        val library = graph.db.library()
-        val archive = graph.archive.library
-        val track = Track(name, Uri.fromFile(file).toString(), title = name, artist = "Manual")
-        try {
-            file.writeText("#EXTM3U\n#EXTINF:200,Unknown - Other\n./missing.mp3\n")
-            library.upsertTracks(listOf(track))
-            val preview = archive.inspect(Uri.fromFile(file), name)
-            try {
-                val row = preview.matches.single()
-                assertTrue(row.candidates.isEmpty())
-                val found = archive.findLocal(name).single()
-                val key = row.original.id
-                assertTrue(runCatching { archive.restore(preview, mapOf(key to name), false) }.isFailure)
-                val changed = track.copy(title = name + " changed")
+                assertTrue(preview.skippedCollections)
+                assertTrue(preview.matches.single().candidates.isEmpty())
+                val found = archive.findLocal(id).single()
+                assertTrue(runCatching { archive.restore(preview, mapOf("old" to id), false) }.isFailure)
+                val changed = track.copy(title = "Changed $id")
                 library.upsertTracks(listOf(changed))
                 assertTrue(runCatching {
-                    archive.restore(preview, mapOf(key to name), false, mapOf(key to found))
+                    archive.restore(preview, mapOf("old" to id), false, mapOf("old" to found))
                 }.isFailure)
-                assertFalse(library.playlists().first().any { it.name == name })
-                archive.restore(preview, mapOf(key to name), false, mapOf(key to changed))
-                val list = library.playlists().first().single { it.name == name }
-                assertEquals(listOf(name), graph.db.aiRecords().playlistSongs(list.id))
+                assertFalse(library.isFavorite(id))
+                archive.restore(preview, mapOf("old" to id), false, mapOf("old" to changed))
+                assertTrue(library.isFavorite(id))
+                assertFalse(graph.db.aiRecords().modes().any { retiredScope(it.scope) })
             } finally { preview.discard() }
+            archive.export(Uri.fromFile(file), BackupOptions(config = false, lyrics = false, metadata = false, art = false))
+            ZipFile(file).use { zip ->
+                assertFalse(zip.entries().asSequence().any { it.name.startsWith("queue-") || it.name.startsWith("playlist-") })
+                val index = JSONObject(zip.getInputStream(zip.getEntry("library.json")).bufferedReader().use { it.readText() })
+                assertEquals(0, index.getJSONArray("lists").length())
+                assertFalse(index.has("rules") || index.has("queues"))
+            }
         } finally {
-            library.playlists().first().filter { it.name == name }.forEach { library.deletePlaylist(it.id) }
-            library.deleteTrack(name)
+            library.deleteFavorite(Favorite(id))
+            library.deleteTrack(id)
             file.delete()
         }
     }

@@ -9,6 +9,18 @@ import java.util.UUID
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 
+/** Only a start action for this exact, reviewed selection can trigger a grouped grant. */
+internal fun reviewedBatch(input: JsonObject, job: JsonObject): List<String> {
+    val data = input.getValue("data").jsonObject
+    val ids = data.array("ids").map { it.jsonPrimitive.content }
+    require(ids.size in 1..500 && ids.all { it.length in 1..512 } && ids.distinct().size == ids.size)
+    require(data.array("ids") == job.array("ids") && data.array("tasks") == job.array("tasks"))
+    require(ids.toSet() == input.array("selected").map { it.jsonPrimitive.content }.toSet())
+    for (flag in listOf("writeBack", "sidecar", "manual"))
+        require((data[flag] == JsonPrimitive(true)) == (job[flag] == JsonPrimitive(true)))
+    return ids
+}
+
 /** The plugin owns the sequence, the host owns immutable task IDs and the write boundary. */
 internal class BatchTasks(private val db: SempliceDatabase) {
     private val dao = db.features()
@@ -20,6 +32,7 @@ internal class BatchTasks(private val db: SempliceDatabase) {
         val tasks = job.array("tasks")
         require(ids.size in 1..500 && ids.all { it.jsonPrimitive.content.length in 1..512 })
         require(tasks.size in 1..actions.size && tasks.all { it.jsonPrimitive.content in actions })
+        require(ids.distinct().size == ids.size && tasks.distinct().size == tasks.size)
         require(job.num("song") in 0..ids.size.toLong() && job.num("step") in 0 until tasks.size.toLong())
         return job.toString().also { require(it.encodeToByteArray().size <= 192 * 1024) }
     }
@@ -63,6 +76,7 @@ internal class BatchTasks(private val db: SempliceDatabase) {
                 val updated = input.getValue("job").jsonObject
                 require(state in states && updated["ids"] == ids && updated["tasks"] == tasks)
                 require(updated.str("batch") == id)
+                require(updated["writeBack"] == job["writeBack"] && updated["sidecar"] == job["sidecar"])
                 dao.saveTask(old.copy(state = state, updated = now, data = checked(updated)))
                 JsonPrimitive(true)
             }
@@ -82,7 +96,7 @@ internal class BatchTasks(private val db: SempliceDatabase) {
     }
 
     /** A second request after process death must never silently repeat a previously committed write. */
-    suspend fun write(input: JsonObject, block: suspend () -> JsonElement): JsonElement {
+    suspend fun write(input: JsonObject, method: String = "library.propose", block: suspend () -> JsonElement): JsonElement {
         val id = input.str("batch")
         val n = input.num("ordinal").toInt()
         val step = db.withTransaction {
@@ -93,6 +107,16 @@ internal class BatchTasks(private val db: SempliceDatabase) {
             require(n == job.num("song").toInt() * tasks.size + job.num("step").toInt())
             val track = job.array("ids")[n / tasks.size].jsonPrimitive.content
             require(input.str("id") == track)
+            val task = tasks[n % tasks.size].jsonPrimitive.content
+            val tags = task == "metadata" || task == "cover"
+            require(method == (if (tags) "library.propose" else "lyrics.propose"))
+            val destination = if (tags) job["writeBack"] else job["sidecar"] ?: job["writeBack"]
+            require((input.str("writeBack") == "true") == (destination == JsonPrimitive(true)))
+            if (tags) {
+                val artwork = input.str("artwork").isNotBlank()
+                require(artwork == (task == "cover"))
+                if (artwork) require(listOf("title", "artist", "album", "year", "trackNumber").none { it in input })
+            }
             val previous = dao.step(id, n)
             if (previous?.state == "done") return@withTransaction null
             check(previous?.state != "skipped")
@@ -101,6 +125,7 @@ internal class BatchTasks(private val db: SempliceDatabase) {
         } ?: return JsonPrimitive(true)
         try {
             val result = withContext(EditBatch(id, n)) { block() }
+            check(result != JsonPrimitive(false)) { "Save declined" }
             withContext(NonCancellable) {
                 db.withTransaction {
                     if (dao.step(id, n)?.state == "writing") dao.saveStep(step.copy(state = "done"))

@@ -1,7 +1,6 @@
 package app.semplice.player.data
 
 import android.content.Context
-import app.semplice.player.BuildConfig
 import androidx.datastore.core.DataMigration
 import androidx.datastore.preferences.core.Preferences
 import kotlinx.serialization.Serializable
@@ -22,7 +21,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.settingsStore by preferencesDataStore(
-    name = "semplice_settings", produceMigrations = { listOf(ZetaDefaults) })
+    name = "semplice_settings", produceMigrations = { listOf(ZetaDefaults, LibraryCategoriesMigration) })
 
 // A missing key on an installed device can be an intentional choice, e.g. no wallpaper.
 // Populate only an empty store. A restored sparse v1–6 archive keeps the old decoder defaults.
@@ -147,10 +146,10 @@ private val zetaVisual = epsilonVisual.copy(
     material = SurfaceMaterial.LIQUID, miniHeight = 68, miniControls = 40, playerLayout = PlayerLayout.IMMERSIVE,
     coverPresentation = CoverPresentation.VINYL, vinylSpectrum = true, spectrumStyle = SpectrumStyle.BARS,
     lyricsScale = 90, seekStyle = 2, lyricEffects = setOf("SMOOTH", "FADE", "SCALE", "WAVE", "KARAOKE"))
-private val zetaLibrary = listOf(LibraryCategory.PLAYLISTS, LibraryCategory.ALBUMS, LibraryCategory.FAVORITES,
+private val zetaLibrary = listOf(LibraryCategory.ALBUMS, LibraryCategory.FAVORITES,
     LibraryCategory.ARTISTS, LibraryCategory.FOLDERS, LibraryCategory.DOWNLOADS)
 private val zetaExplore = listOf(DiscoverModule.BILIBILI, DiscoverModule.YOUTUBE, DiscoverModule.LYRICS,
-    DiscoverModule.AI, DiscoverModule.BATCH, DiscoverModule.STATS, DiscoverModule.INFO, DiscoverModule.AI_STATS)
+    DiscoverModule.AI, DiscoverModule.BATCH, DiscoverModule.STATS, DiscoverModule.AI_STATS)
 
 data class AppSettings(
     val glass: Boolean = true,
@@ -184,11 +183,11 @@ data class AppSettings(
     val themePresets: List<ThemePreset> = emptyList(),
     val hiddenLyricSources: Set<String> = setOf("QQ"),
     val lyricsEnabled: Boolean = false,
-    val infoEnabled: Boolean = true,
+    val infoEnabled: Boolean = false,
     val infoNetwork: String = "ASK",
     val longPress: Boolean = true,
     val queueNumbers: Boolean = true,
-    val defaultLibrary: LibraryCategory = LibraryCategory.PLAYLISTS,
+    val defaultLibrary: LibraryCategory = LibraryCategory.ALBUMS,
     val discoverOrder: List<DiscoverModule> = zetaExplore,
     val disabledModules: Set<DiscoverModule> = emptySet(),
     val hiddenModules: Set<DiscoverModule> = emptySet(),
@@ -211,6 +210,52 @@ data class AppSettings(
 internal fun libraryOrder(raw: String?) =
     (raw.orEmpty().split(',').mapNotNull { name -> LibraryCategory.entries.firstOrNull { it.name == name } } +
         LibraryCategory.entries).distinct()
+
+/** Also runs on configuration import. Keep custom ordering, including when the
+ * retired tab was the only visible category. Never reset unrelated appearance choices. */
+internal object LibraryCategoriesMigration : DataMigration<Preferences> {
+    private val order = stringPreferencesKey("library_category_order")
+    private val hidden = stringPreferencesKey("library_hidden_categories")
+    private val selected = stringPreferencesKey("library_default")
+    private val visual = stringPreferencesKey("visual_style")
+    private val presets = stringPreferencesKey("theme_presets")
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    override suspend fun shouldMigrate(currentData: Preferences) =
+        listOf(order, hidden, selected, visual, presets).any {
+            currentData[it]?.let { value -> "PLAYLIST" in value || "playlistHeader" in value } == true
+        }
+
+    override suspend fun migrate(currentData: Preferences) = currentData.toMutablePreferences().apply { normalize(this) }
+    override suspend fun cleanUp() = Unit
+
+    private fun VisualStyle.currentCategories() = copy(
+        gridLibrary = gridLibrary - "PLAYLISTS",
+        libraryDensities = libraryDensities.filterKeys { !it.startsWith("PLAYLISTS:") && it != "PLAYLISTS" },
+    )
+
+    fun normalize(prefs: androidx.datastore.preferences.core.MutablePreferences) = with(prefs) {
+        val ordered = libraryOrder(this[order])
+        val disabled = this[hidden].orEmpty().split(',').toSet()
+        val visible = ordered.firstOrNull { it.name !in disabled } ?: LibraryCategory.ALBUMS
+        this[order] = ordered.joinToString(",") { it.name }
+        this[hidden] = ordered.filter { it.name in disabled && it != visible }.joinToString(",") { it.name }
+        this[selected] = ordered.firstOrNull { it.name == this[selected] && it.name !in disabled }?.name ?: visible.name
+        this[visual]?.let { encoded ->
+            runCatching { json.decodeFromString<VisualStyle>(encoded) }.getOrNull()?.let {
+                this[visual] = json.encodeToString(it.currentCategories())
+            }
+        }
+        this[presets]?.let { encoded ->
+            runCatching { json.decodeFromString<List<ThemePreset>>(encoded) }.getOrNull()?.let { items ->
+                this[presets] = json.encodeToString(items.map { item ->
+                    item.copy(style = item.style.copy(visual = item.style.visual.currentCategories()))
+                })
+            }
+        }
+        Unit
+    }
+}
 
 class SettingsRepository(context: Context) {
     private val store = context.settingsStore
@@ -273,7 +318,6 @@ class SettingsRepository(context: Context) {
         saved.copy(youtubeEnabled = allowed("youtube", "network"),
             bilibiliEnabled = allowed("bilibili", "network"),
             lyricsEnabled = allowed("online-lyrics", "lyrics"),
-            infoEnabled = allowed("music-database", "library"),
             disabledModules = if (allowed("listening-statistics", "statistics")) saved.disabledModules - DiscoverModule.STATS else saved.disabledModules + DiscoverModule.STATS)
     }
 
@@ -312,6 +356,7 @@ class SettingsRepository(context: Context) {
         data[visualKey.name]?.let { themeJson.decodeFromString<VisualStyle>(it) }
         data[presetsKey.name]?.let { themeJson.decodeFromString<List<ThemePreset>>(it) }
         data[workflowKey.name]?.let { themeJson.decodeFromString<app.semplice.player.ai.WorkflowPreferences>(it) }
+        LibraryCategoriesMigration.normalize(values)
     }
     internal fun assetsFor(data: Map<String, String>): Set<String> {
         val temp = androidx.datastore.preferences.core.mutablePreferencesOf()
@@ -368,7 +413,6 @@ class SettingsRepository(context: Context) {
         },
         hiddenLyricSources = (values[hiddenLyricsKey] ?: "QQ").split(',').filter(String::isNotEmpty).toSet(),
         lyricsEnabled = (values[lookupKey] ?: false),
-        infoEnabled = (values[infoEnabledKey] ?: true),
         // The earlier permission covered manually opened profiles only, not visible artist photos.
         infoNetwork = when (values[infoNetworkKey]) {
             "ALLOW_IMAGES" -> "ALLOW"
@@ -377,7 +421,7 @@ class SettingsRepository(context: Context) {
         },
         longPress = values[longPressKey] ?: true,
         queueNumbers = values[queueNumbersKey] ?: true,
-        defaultLibrary = LibraryCategory.entries.find { it.name == values[defaultKey] } ?: LibraryCategory.PLAYLISTS,
+        defaultLibrary = LibraryCategory.entries.find { it.name == values[defaultKey] } ?: LibraryCategory.ALBUMS,
         discoverOrder = restoredOrder(values[modulesKey], DiscoverModule.entries),
         disabledModules = DiscoverModule.entries.filter { it.name in values[disabledKey].orEmpty().split(',') }.toSet(),
         hiddenModules = DiscoverModule.entries.filter { it.name in values[hiddenModulesKey].orEmpty().split(',') }.toSet(),
@@ -494,7 +538,6 @@ class SettingsRepository(context: Context) {
             values[hiddenLyricsKey] = (if (enabled) hidden - source else hidden + source).joinToString(",")
         }
     }
-    internal suspend fun setInfoEnabled(value: Boolean) { store.edit { it[infoEnabledKey] = value } }
     internal suspend fun setInfoNetwork(value: Boolean) { store.edit { it[infoNetworkKey] = if (value) "ALLOW_IMAGES" else "DENY" } }
     suspend fun setLyricsEnabled(value: Boolean) { store.edit { it[lookupKey] = value } }
     suspend fun setLongPress(value: Boolean) { store.edit { it[longPressKey] = value } }

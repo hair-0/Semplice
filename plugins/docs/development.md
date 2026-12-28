@@ -10,7 +10,7 @@
 node plugins/tests/plugins.test.mjs
 python3 tools/test_bundled_plugins.py
 python3 sdk/pack.py plugins/extensions/ai-library
-python3 sdk/pack.py app/src/main/assets/plugins/ai-library-1.0.2.zip --require-signature
+python3 sdk/pack.py app/src/main/assets/plugins/ai-library-1.0.3.zip --require-signature
 (cd app/src/main/assets/plugins && sha256sum --check SHA256SUMS)
 ```
 

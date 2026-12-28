@@ -7,9 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -81,7 +79,7 @@ internal fun DesktopLyricsOptions(model: MainViewModel) {
         SwitchRow(stringResource(R.string.desktop_hide), null, style.hideInApp, true, "desktop-hide-in-app") { hide ->
             prefs.edit { it.copy(hideInApp = hide) }
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             DesktopLineMode.entries.forEach { mode ->
                 ChoicePill(stringResource(when (mode) {
                     DesktopLineMode.ONE -> R.string.desktop_one
@@ -94,7 +92,7 @@ internal fun DesktopLyricsOptions(model: MainViewModel) {
             Modifier.padding(top = 6.dp), color = supportingColor(), style = MaterialTheme.typography.caption)
         val fonts = listOf("sans-serif" to R.string.desktop_sans, "serif" to R.string.desktop_serif,
             "monospace" to R.string.desktop_mono, "sans-serif-rounded" to R.string.desktop_round)
-        Row(Modifier.padding(vertical = 8.dp).horizontalScroll(rememberScrollState()),
+        FlowRow(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             fonts.forEach { (name, label) -> ChoicePill(stringResource(label), style.font == name,
                 { prefs.edit { it.copy(font = name) } }) }
@@ -123,7 +121,7 @@ internal fun DesktopLyricsOptions(model: MainViewModel) {
 @Composable
 private fun DesktopColors(title: String, selected: Int, onSelect: (Int) -> Unit) {
     ScriptText(title)
-    Row(Modifier.horizontalScroll(rememberScrollState())) {
+    FlowRow(Modifier.fillMaxWidth()) {
         listOf(Color.White, Color(0xff101116), Color(0xff70f0c4), Color(0xff89c2ff), Color(0xffffcf68),
             Color(0xffffa0c9), LocalDecorativeAccent.current).distinct().forEach { color ->
             val label = title + " #" + (color.toArgb() and 0xffffff).toString(16).padStart(6, '0')

@@ -6,7 +6,7 @@ import android.net.Uri
 import android.util.Base64
 import androidx.room.withTransaction
 import app.semplice.player.MainViewModel
-import app.semplice.player.MetadataResult
+import app.semplice.player.writeMetadata
 import app.semplice.player.R
 import app.semplice.player.data.*
 import app.semplice.player.library.*
@@ -150,27 +150,8 @@ internal class ChangeJournal(private val model: MainViewModel) {
         return unpackChange(raw.toByteArray())
     }
 
-    suspend fun playlist(id: Long, name: String, tracks: List<String>) {
-        val state = SavedEdit(null)
-        val data = packChange(UndoPayload(state, tracks.size.toString(), null))
-        val digest = MessageDigest.getInstance("SHA-256").digest(Json.encodeToString(tracks).toByteArray()).toHexString()
-        val row = AiHistory(batch = "", at = System.currentTimeMillis(), track = id.toString(), title = name.trim(),
-            kind = "ASSIST", model = "", source = "Playlist", file = false, size = data.size.toLong(),
-            beforeHash = state.hash(), afterHash = digest)
-        records.write(parts(records.record(row), data))
-        prune()
-    }
-
-    private suspend fun samePlaylist(row: AiHistory): Boolean {
-        val id = row.track.toLong()
-        if (records.playlistName(id) != row.title || records.playlistStarred(id) || model.covers.hasOverride("playlist-cover:$id")) return false
-        val ids = records.playlistSongs(id)
-        return MessageDigest.getInstance("SHA-256").digest(Json.encodeToString(ids).toByteArray()).toHexString() == row.afterHash
-    }
-
     suspend fun preview(row: AiHistory): Pair<String, Boolean> = withContext(Dispatchers.IO) {
         val data = payload(row.seq)
-        if (row.kind == "ASSIST") return@withContext ("+ " + row.title + " · " + data.preview) to samePlaylist(row)
         val now = snapshot(row.track, row.title, row.kind, includeSidecar = data.ownsSidecar)
         val safe = (row.kind != "LYRICS" || !row.file || data.ownsSidecar) &&
             now.hash() == row.afterHash && data.old.hash() == row.beforeHash &&
@@ -202,14 +183,6 @@ internal class ChangeJournal(private val model: MainViewModel) {
             try {
                 val data = withContext(Dispatchers.IO) { payload(row.seq) }
                 val id = row.track
-                if (row.kind == "ASSIST") {
-                    db.withTransaction {
-                        check(samePlaylist(row))
-                        db.library().deletePlaylist(id.toLong())
-                        records.delete(row.seq)
-                    }
-                    continue
-                }
                 val old = data.old
                 check(row.kind != "LYRICS" || !row.file || data.ownsSidecar)
                 val live = withContext(Dispatchers.IO) { snapshot(id, row.title, row.kind, includeSidecar = data.ownsSidecar) }
@@ -218,16 +191,11 @@ internal class ChangeJournal(private val model: MainViewModel) {
                 if (saved != null) {
                     val track = requireNotNull(model.library.track(id))
                     val verified = restored[id]?.takeIf { it.first == saved.writtenHash }?.second ?: saved.writtenHash
-                    suspend fun revert(grant: app.semplice.player.WriteGrant?) = model.writeMetadata(id,
-                        old.tags ?: track.tags(), grant?.uri, grant == null, false, textFields = emptySet(),
-                        expectedUri = requireNotNull(old.uri), revert = saved.copy(writtenHash = verified))
-                    var result = revert(null)
-                    if (result is MetadataResult.Consent || result == MetadataResult.ChooseDocument) {
-                        val grant = authorize(result) ?: throw CancellationException("Undo cancelled")
-                        check(snapshot(id, row.title, row.kind).hash() == row.afterHash)
-                        result = revert(grant)
-                    }
-                    check(result == MetadataResult.Saved)
+                    check(track.uri == old.uri)
+                    model.writeMetadata(track, old.tags ?: track.tags(), authorize, textFields = emptySet(),
+                        revert = saved.copy(writtenHash = verified), validate = {
+                            check(snapshot(id, row.title, row.kind).hash() == row.afterHash)
+                        })
                     restored[id] = saved.originalHash to withContext(Dispatchers.IO) { fileDigest(track.uri) }
                 }
                 withContext(NonCancellable + Dispatchers.IO) {

@@ -25,6 +25,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UpdateReleaseTest {
+    @Test fun alphaBuild22DoesNotOfferTheOlderStableBuild21() {
+        val local = requireNotNull(InstalledVersion.parse("1.0.2-alpha"))
+        assertEquals(ReleaseCheck.Current, readRelease(release(asset("Semplice-1.0.2.apk")), local))
+        assertTrue(readRelease(release(asset("Semplice-1.0.3.apk")), local) is ReleaseCheck.Available)
+        assertTrue(requireNotNull(InstalledVersion.parse("1.1.0-alpha")).precedes(StableVersion(1, 1, 0)))
+    }
+
     @Test fun laterDefersOnlyTheSameReleaseForOneDayAndHandlesClockChanges() {
         val now = 100_000_000L
         assertTrue(updateSnoozed("1.2.3", "1.2.3", now - 86_399_999, now))

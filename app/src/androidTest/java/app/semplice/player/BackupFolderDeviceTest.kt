@@ -13,7 +13,9 @@ import app.semplice.player.library.CoverCache
 import app.semplice.player.library.HealthInspector
 import app.semplice.player.library.Track
 import app.semplice.player.library.BackupUnavailable
+import app.semplice.player.library.FileTags
 import app.semplice.player.library.FolderGrants
+import app.semplice.player.library.externalTreeChildId
 import app.semplice.player.library.OriginalBackups
 import app.semplice.player.playback.LyricAudit
 import app.semplice.player.playback.LyricLine
@@ -53,21 +55,26 @@ class BackupFolderDeviceTest {
         assumeTrue(nonce.matches(Regex("[0-9a-f]{12}")))
         val authority = "com.android.externalstorage.documents"
         val path = "primary:Documents/Semplice-QA-$nonce"
-        val expected = DocumentsContract.buildTreeDocumentUri(authority, path)
+        val allowed = setOf(DocumentsContract.buildTreeDocumentUri(authority, path),
+            DocumentsContract.buildTreeDocumentUri(authority, "home:Semplice-QA-$nonce"))
         val grants = FolderGrants(context)
         assertNull(grants.backup)
-        assertTrue(resolver.persistedUriPermissions.none { it.uri == expected })
+        assertTrue(resolver.persistedUriPermissions.none { it.uri in allowed })
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
-            val result = CompletableDeferred<Uri?>()
-            scenario.onActivity { activity ->
-                val picker = activity.activityResultRegistry.register("qa-folder", ActivityResultContracts.OpenDocumentTree()) {
-                    result.complete(it)
+            suspend fun pick(attempt: Int): Uri {
+                val result = CompletableDeferred<Uri?>()
+                scenario.onActivity { activity ->
+                    val picker = activity.activityResultRegistry.register("qa-folder-$attempt", ActivityResultContracts.OpenDocumentTree()) {
+                        result.complete(it)
+                    }
+                    picker.launch(DocumentsContract.buildDocumentUri(authority, path))
                 }
-                picker.launch(DocumentsContract.buildDocumentUri(authority, path))
+                val selected = requireNotNull(withTimeout(180_000) { result.await() })
+                assertTrue("Unexpected folder $selected", selected in allowed)
+                assertTrue(children(selected).isEmpty())
+                return selected
             }
-            val tree = requireNotNull(withTimeout(180_000) { result.await() })
-            assertEquals(expected, tree)
-            assertTrue(children(tree).isEmpty())
+            val tree = pick(1)
             val backups = OriginalBackups(context)
             val original = File.createTempFile("qa-original-", ".bin", context.cacheDir)
             val bytes = ByteArray(150_000) { (it % 223).toByte() }
@@ -78,6 +85,8 @@ class BackupFolderDeviceTest {
                 val refused = runCatching { grants.selectBackup(tree) { throw BackupUnavailable() } }
                 assertTrue(refused.exceptionOrNull() is BackupUnavailable)
                 assertTrue(resolver.persistedUriPermissions.none { it.uri == tree })
+                // Releasing the rejected grant can also revoke the right to persist it again.
+                assertEquals(tree, pick(2))
                 backups.choose(tree)
                 assertEquals(tree, grants.backup)
                 assertTrue(grants.music().none { it.uri == tree })
@@ -131,6 +140,16 @@ class BackupFolderDeviceTest {
             write(audio, sample)
             val inspector = HealthInspector(context, CoverCache(context), store) { audio }
             val track = Track(id, audio.toString(), audio.toString(), title = "Fixture", size = sample.size.toLong())
+            val tags = FileTags(context)
+            val rootId = DocumentsContract.getTreeDocumentId(tree)
+            val fullId = "primary:Documents/Semplice-QA-$nonce/fixture.mp3"
+            val childId = requireNotNull(externalTreeChildId(rootId, fullId))
+            assertArrayEquals(sample, read(DocumentsContract.buildDocumentUriUsingTree(tree, childId)))
+            fun document(id: String) = DocumentsContract.buildDocumentUri(requireNotNull(tree.authority), id)
+            assertTrue(tags.sameFile(track, document(fullId)))
+            assertTrue(tags.sameFile(track, document("home:Semplice-QA-$nonce/fixture.mp3")))
+            assertFalse(tags.sameFile(track, document("home:Other-$nonce/fixture.mp3")))
+            assertFalse(tags.sameFile(track, DocumentsContract.buildDocumentUri("other.provider", fullId)))
             var previous: HealthRow? = null
             suspend fun scan(token: Long, expectedMissing: Boolean) {
                 val row = inspector.read(track, null, previous, ScanState(token = token, total = 1, status = "running"),

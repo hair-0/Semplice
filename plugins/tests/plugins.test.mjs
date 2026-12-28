@@ -58,7 +58,7 @@ test("Field toggles never overwrite unchecked tags on save",async()=>{
   const {plugin}=load(ai,{library:{...library,propose:async x=>edits.push(x)},network:catalogue});
   const options=await plugin.catalog({data:{track,task:"metadata"}});
   const compare=await plugin.compare(options.rows[0]);
-  const changed=await plugin.compare(compare.rows.find(row=>row.data.skip.includes("year")));
+  const changed=await plugin.compare(compare.rows.find(row=>row.data.skip.length===1 && row.data.skip.includes("year")));
   assert.equal(edits.length,0);
   await plugin.save(changed.actions[0]);
   assert.equal(edits[0].trackNumber,2);
@@ -140,14 +140,15 @@ test("Every bridge used by an official script has the corresponding grant and de
   }
 });
 
-test("The assistant resolves only local tracks before proposing a playlist",async()=>{
+test("The assistant ignores legacy playlist instructions and returns only local tracks",async()=>{
   const written=[];
   const {plugin}=load(ai,{library:{...library,playlist:async request=>written.push(request)},
     ai:{generate:async()=>JSON.stringify({query:"Waves",playlist:"Study",ids:["untrusted"]})}});
   const page=await plugin.plan({fields:{request:"Study playlist"}});
   assert.equal(written.length,0);
-  await plugin.playlist(page.actions[0]);
-  assert.equal(written[0].ids.join(","),track.id);
+  assert.equal(plugin.playlist,undefined);
+  assert.equal(page.actions.length,0);
+  assert.equal(page.rows[0].data.track.id,track.id);
 });
 test("Batch only advances after a successful review and retries a pending step",async()=>{
   let approved=false;
@@ -172,7 +173,8 @@ test("Batch offers the AI steps only when AI library is enabled", async () => {
   const home = await plugin.home({lang: "zh"});
   const editor = await plugin.edit(home.actions.find(a => a.method === "edit"));
   assert.ok(editor.rows.length > 0);
-  assert.ok(editor.rows.every(row => row.subtitle === ai));
+  assert.equal(editor.rows[0].checkState,"all");
+  assert.ok(editor.rows.slice(1).every(row => row.subtitle === ai));
   assert.ok(editor.rows.some(row => row.data.toggle === "cover"));
 });
 
@@ -389,13 +391,18 @@ test("Assistant filters before limiting and resumes a host scan past empty pages
   assert.equal(result.rows[0].title,track.title);
   assert.deepEqual(seen,[[0,1],[100,1]]);
 });
-test("Uncertain edition starts unchecked, but manual field selection remains available",async()=>{
+test("Uncertain editions keep warnings, start selected and allow one-tap clear or manual choice",async()=>{
   const {plugin}=load(ai,{library});
   const page=await plugin.compare({data:{track,task:"metadata",item:{title:"Waves (Live)",artist:"Different",durationMs:200000}}});
   assert.match(page.message,/艺人不同/);
   assert.match(page.message,/录音版本不同/);
-  assert.equal(page.actions.length,0);
-  const checked=await plugin.compare(page.rows[0]);
+  assert.equal(page.actions.length,2);
+  assert.equal(page.rows[0].checkState,"all");
+  const empty=await plugin.compare(page.rows[0]);
+  assert.equal(empty.actions.length,0);
+  assert.equal(empty.rows[0].checkState,"none");
+  const checked=await plugin.compare(empty.rows[1]);
+  assert.equal(checked.rows[0].checkState,"some");
   assert.equal(checked.actions[0].data.title,"Waves (Live)");
   assert.equal(checked.actions[0].data.artist,undefined);
 });
@@ -413,8 +420,10 @@ test("Progressive search publishes early results and retries only the failed sou
   assert.match(requests[1][0],/^https:\/\/api.deezer.com/);
   assert.equal(next.rows.length,2);
   const merge=plugin.merge(next.actions.find(a=>a.method==="merge"));
-  assert.equal(merge.actions.length,0);
-  const selected=plugin.merge(merge.rows.find(r=>r.title.includes("年份")));
+  assert.equal(merge.actions.length,2);
+  const empty=plugin.merge(merge.rows[0]);
+  assert.equal(empty.actions.length,0);
+  const selected=plugin.merge(empty.rows.find(r=>r.title.includes("年份")));
   assert.equal(selected.actions[0].data.year,2016);
   assert.equal(selected.actions[0].data.artwork,undefined);
 });
@@ -517,7 +526,8 @@ test("Calendar reports keep the selected period, expose drilldown and never shar
       assert.equal(page.charts.length,4);
       assert.equal(page.metrics[3].value,"+200.0%");
       assert.equal(page.metrics[4].value,"–");
-      assert.ok(page.actions.some(x=>x.method==="playlist"));
+      assert.equal(page.actions.some(x=>x.method==="playlist"),false);
+      assert.equal(plugin.playlist,undefined);
     } else {
       assert.match(page.message,/90%/);
       assert.ok(page.rows.some(x=>x.title.includes("网络")));
@@ -628,7 +638,7 @@ test("Chinese variants compare against the original fields, independent of manua
   const manual=await plugin.catalog({features:variants,data:{track,task:"metadata"},
     fields:{title:"音樂",artist:"樂隊"}});
   assert.match(manual.message,/歌名不同/);
-  assert.equal(manual.actions.length,0);
+  assert.equal(manual.rows[0].checkState,"all");
 });
 
 test("Track numbers and short recordings never make a doubtful result look certain",async()=>{
@@ -644,10 +654,10 @@ test("Track numbers and short recordings never make a doubtful result look certa
   const mismatch=await plugin.compare({data:{task:"metadata",track:{...track,durationMs:9000},
     item:{title:"Waves",artist:"Ada",album:"Second",durationMs:19000}}});
   assert.match(mismatch.message,/请手动核对/);
-  assert.equal(mismatch.actions.length,0);
+  assert.equal(mismatch.rows[0].checkState,"all");
   const weak=await plugin.compare({data:{task:"metadata",track:{id:"a",title:"Waves"},
     item:{title:"Waves",artist:"Other",album:"Second"}}});
-  assert.equal(weak.actions.length,0);
+  assert.equal(weak.rows[0].checkState,"all");
 });
 
 test("Unchanged fallback URLs are not sent again for an empty catalogue",async()=>{
@@ -672,8 +682,9 @@ test("A comparison, a merged edition and a lyric preview keep the original host 
   await plugin.save(compare.actions[0]);
   assert.equal(writes[0].previewId,"opaque-artwork");
   const combined=plugin.merge(versions.actions.find(a=>a.method==="merge"));
-  assert.equal(combined.actions.length,0);
-  const changed=plugin.merge(combined.rows.find(r=>r.title.includes("年份")));
+  assert.equal(combined.rows[0].checkState,"all");
+  const cleared=plugin.merge(combined.rows[0]);
+  const changed=plugin.merge(cleared.rows.find(r=>r.title.includes("年份")));
   await plugin.save(changed.actions[1]);
   assert.equal(writes[1].previewId,"opaque-artwork");
   assert.equal(writes[1].writeBack,true);
@@ -818,4 +829,46 @@ test("Lyric search ignores instrumental releases and never treats structured or 
   await assert.rejects(plugin.catalog(input),/CHANGED/);
   detail={...row,id:18,plainLyrics:"another fixture"};
   await assert.rejects(plugin.catalog(input),/CHANGED/);
+});
+
+test("The save default can be overridden without writing or changing lyric destinations",async()=>{
+  let saved;
+  const {plugin}=load(ai,{library:{...library,propose:async a=>{saved=a;}}});
+  const features={defaultTagWrite:true};
+  const item={title:"New",album:"Album",artwork:"https://example.invalid/a"};
+  for(const task of ["metadata","cover"]) {
+    saved=null;
+    const page=await plugin.compare({features,data:{track,task,item}});
+    assert.equal(page.actions[0].data.writeBack,true);
+    assert.equal(saved,null);
+    await plugin.save(page.actions[1]);
+    assert.equal(!!saved.writeBack,false);
+  }
+  const workspace=load(batch,{events:{plugins:async()=>[batch,ai]}}).plugin;
+  const input={features:{...features,tasks:true},selected:[track.id],data:{tasks:["metadata","cover","language"]}};
+  const review=await workspace.prepare(input);
+  assert.equal(review.actions[0].data.writeBack,true);
+  assert.equal(review.actions[0].data.sidecar,false);
+  const appOnly=await workspace.prepare({...input,data:review.toolbar[0].data});
+  assert.equal(appOnly.actions[0].data.writeBack,false);
+  const sidecar=await workspace.prepare({...input,data:appOnly.toolbar[3].data});
+  assert.equal(sidecar.actions[0].data.writeBack,false);
+  assert.equal(sidecar.actions[0].data.sidecar,true);
+});
+test("Batch defaults to available steps, preserves saved recipes and does not advance rejected writes",async()=>{
+  const {plugin,values}=load(batch,{events:{plugins:async()=>[ai],progress:async()=>{},call:async()=>({title:"New"})},
+    library:{...library,propose:async()=>false}});
+  const home=await plugin.home({});
+  const recipe=await plugin.edit(home.actions.find(a=>a.method==="edit"));
+  assert.equal(recipe.rows[0].checkState,"all");
+  const empty=await plugin.edit(recipe.rows[0]);
+  assert.equal(empty.rows[0].checkState,"none");
+  const single=await plugin.edit(empty.rows[1]);
+  assert.equal(single.rows[0].checkState,"some");
+  const customized=await plugin.recipe(single.actions[0]);
+  assert.deepEqual([...customized.actions.find(a=>a.method==="edit").data.tasks],["metadata"]);
+  const start=await plugin.start({data:{ids:[track.id],tasks:["metadata"],manual:true}});
+  await plugin.run(start.actions[0]);
+  assert.equal(values.get("job").song,0);
+  assert.equal(values.get("job").ok,0);
 });

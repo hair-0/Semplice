@@ -22,6 +22,10 @@ import android.util.Size
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+internal fun customCoverFile(context: Context, id: String) =
+    File(File(context.filesDir, "custom-covers"), MessageDigest.getInstance("SHA-256")
+        .digest(id.toByteArray()).toHexString() + ".png")
+
 class CoverCache(private val context: Context) {
     private val io = Dispatchers.IO.limitedParallelism(2)
     private val memoryBudget = (Runtime.getRuntime().maxMemory() / 18).coerceIn(4L shl 20, 16L shl 20).toInt()
@@ -48,8 +52,7 @@ class CoverCache(private val context: Context) {
     private val edits = Mutex()
     private data class Revision(val edit: Long = 0L, val image: Long = 0L)
     private val revisions = MutableStateFlow<Map<String, Revision>>(emptyMap())
-    private fun file(id: String) = File(File(context.filesDir, "custom-covers"), MessageDigest.getInstance("SHA-256")
-        .digest(id.toByteArray()).toHexString() + ".png")
+    private fun file(id: String) = customCoverFile(context, id)
     internal fun revision(id: String) = revisions.map { it[id]?.image ?: 0L }.distinctUntilChanged()
     private fun changed(id: String, edit: Boolean = true) = revisions.update { all ->
         val old = all[id] ?: Revision()

@@ -4,7 +4,7 @@ import java.time.ZonedDateTime
 
 internal data class PlaybackAlarm(
     val hour: Int, val minute: Int, val weekdays: Int,
-    val trackId: String?, val playlistId: Long?, val label: String,
+    val trackId: String, val label: String,
 ) {
     fun next(now: ZonedDateTime): ZonedDateTime {
         require(hour in 0..23 && minute in 0..59 && weekdays in 0..127)
@@ -40,11 +40,10 @@ internal data class ScheduledPlayback(val plan: PlaybackAlarm, val timeMs: Long)
             val hour = (values["hour"] as? Int)?.takeIf { it in 0..23 } ?: return null
             val minute = (values["minute"] as? Int)?.takeIf { it in 0..59 } ?: return null
             val days = (values["days"] as? Int)?.takeIf { it in 0..127 } ?: return null
-            val track = (values["track"] as? String)?.takeIf { it.isNotBlank() }
-            val playlist = (values["playlist"] as? Long)?.takeIf { it > 0 }
-            if ((track == null) == (playlist == null)) return null
+            if ((values["playlist"] as? Long ?: -1L) > 0) return null
+            val track = (values["track"] as? String)?.takeIf { it.isNotBlank() } ?: return null
             val label = (values["label"] as? String).orEmpty()
-            return ScheduledPlayback(PlaybackAlarm(hour, minute, days, track, playlist, label), time)
+            return ScheduledPlayback(PlaybackAlarm(hour, minute, days, track, label), time)
         }
     }
 }

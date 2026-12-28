@@ -42,7 +42,6 @@
     <string name="zeta_play_content">播放内容</string>
     <string name="zeta_current_track">当前歌曲</string>
     <string name="zeta_stream">在线</string>
-    <string name="zeta_no_playlists">创建本地歌单后，可在这里选择歌单。</string>
     <string name="zeta_track_actions">歌曲操作</string>
     <string name="zeta_title_lyrics">歌词与语言</string>
     <string name="zeta_manage_lyrics">管理歌词</string>

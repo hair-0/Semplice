@@ -54,7 +54,7 @@ internal fun PluginIcon(model: MainViewModel, p: InstalledPlugin) {
         }
     }
     if (bitmap != null) CoverImage(bitmap, Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)))
-    else Box(Modifier.size(46.dp).glassCard(),contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Puzzle) }
+    else Box(Modifier.size(46.dp), contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Puzzle) }
 }
 
 @Composable
@@ -63,7 +63,9 @@ internal fun PluginAccessDialog(model: MainViewModel, dismiss: () -> Unit, initi
     val t = labels()
     val m = initial.manifest
     val scope = rememberCoroutineScope()
-    var grants by remember(initial.digest) { mutableStateOf(initial.permissions) }
+    var grants by remember(initial.digest) {
+        mutableStateOf(if (initial.pendingReview) m.permissions.toSet() else initial.permissions)
+    }
     var busy by remember { mutableStateOf(false) }
     var issue by remember { mutableStateOf<String?>(null) }
     GlassAlert({ if (!busy) dismiss() }, title = { ScriptText(t.title(m)) },
@@ -73,9 +75,7 @@ internal fun PluginAccessDialog(model: MainViewModel, dismiss: () -> Unit, initi
                 if (initial.pendingReview) ScriptText(
                     t("运行前请确认所需权限，取消可留到下次再决定。","Review access before running. You can decide later."),
                     Modifier.testTag("plugin-review-" + m.id), style = MaterialTheme.typography.body2)
-                PluginGrantDetails(m, initial.signed, initial.digest, grants, busy) { key ->
-                    grants = if (key in grants) grants - key else grants + key
-                }
+                PluginGrantDetails(m, initial.signed, initial.digest, grants, busy) { grants = it }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 issue?.let { ScriptText(it, color = MaterialTheme.colors.error) }
             }
@@ -90,7 +90,7 @@ internal fun PluginAccessDialog(model: MainViewModel, dismiss: () -> Unit, initi
                     catch (e: Exception) { issue = t.error(e) }
                     finally { busy = false }
                 }
-            }, Modifier.testTag("plugin-confirm"), enabled = !busy && (!initial.pendingReview || grants.isNotEmpty())) {
+            }, Modifier.testTag("plugin-confirm"), enabled = !busy && (!initial.pendingReview || grants.isNotEmpty() || m.permissions.isEmpty())) {
                 ScriptText(t("保存权限","Save access"))
             }
         }, dismissButton = {
@@ -100,7 +100,7 @@ internal fun PluginAccessDialog(model: MainViewModel, dismiss: () -> Unit, initi
 
 @Composable
 internal fun PluginGrantDetails(m: PluginManifest, signed: Boolean, digest: String, grants: Set<String>,
-                               busy: Boolean, toggle: (String) -> Unit) {
+                               busy: Boolean, select: (Set<String>) -> Unit) {
     val t = labels()
     var more by remember(digest) { mutableStateOf(false) }
     ScriptText(t.detail(m))
@@ -113,10 +113,15 @@ internal fun PluginGrantDetails(m: PluginManifest, signed: Boolean, digest: Stri
         m.dependencies.entries.joinToString { it.key+" "+it.value })
     if (m.permissions.isNotEmpty()) ScriptText(t("按需授权，可随时在插件管理中调整。","Choose access. Change it later in plugin settings."),
         style = MaterialTheme.typography.body2)
+    if (m.permissions.isNotEmpty()) {
+        SelectAll(grants.size, m.permissions.size, Modifier.fillMaxWidth().testTag("plugin-grant-all"), !busy) {
+            select(if (it) m.permissions.toSet() else emptySet())
+        }
+    }
     val home = m.homePermissions()
     m.permissions.forEach { key ->
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("plugin-grant-" + key)
-            .toggleable(key in grants, enabled = !busy, role = Role.Checkbox) { toggle(key) },
+            .toggleable(key in grants, enabled = !busy, role = Role.Checkbox) { select(if (it) grants + key else grants - key) },
             verticalAlignment = Alignment.CenterVertically) {
             Checkbox(key in grants, null, enabled = !busy)
             val label = t.grant(key) + if (key in home) t("（主页所需）"," (needed for home)") else ""
@@ -159,17 +164,20 @@ internal fun PluginManager(model: MainViewModel, settings: AppSettings, bottom: 
     var query by rememberSaveable { mutableStateOf("") }
     val issues = remember(plugins, t.zh) {
         val byId = plugins.associateBy { it.manifest.id }
-        plugins.associate { it.manifest.id to t.pluginIssues(it, byId, store) }
+        plugins.filterNot { it.retired }.associate { it.manifest.id to t.pluginIssues(it, byId, store) }
     }
     val reviewCount = issues.count { it.value.isNotEmpty() }
-    val listed = remember(plugins, section, query, issues) {
-        plugins.filter { plugin ->
+    val layout = rememberPluginLayout(model, settings)
+    val listed = remember(plugins, section, query, issues, layout) {
+        val byId = plugins.associateBy { it.manifest.id }
+        val pins = byId.filterValues { it.pinned }.keys
+        layout.arrange(byId.keys, pins).map(byId::getValue).filter { plugin ->
             when (section) {
-                1 -> true
+                1 -> !plugin.retired
                 2 -> issues[plugin.manifest.id].orEmpty().isNotEmpty()
                 else -> plugin.matchesPlugin(query)
             }
-        }.sortedByDescending { it.pinned }
+        }
     }
     var editing by remember { mutableStateOf<InstalledPlugin?>(null) }
     var expanded by remember { mutableStateOf<String?>(null) }
@@ -190,7 +198,7 @@ internal fun PluginManager(model: MainViewModel, settings: AppSettings, bottom: 
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 BubbleTabs(listOf(t("已安装","Installed"), t("更新中心","Updates"), t("待检查 · $reviewCount","Review · $reviewCount")),
                     section) { section = it; expanded = null }
-                if (section == 1) UpdateChannels(model, plugins, playerUpdate)
+                if (section == 1) UpdateChannels(model, plugins.filterNot { it.retired }, playerUpdate)
                 if (section == 0) {
                     PillAction({ model.pluginImport.show() },Modifier.fillMaxWidth().testTag("plugin-import")) {
                         GlyphIcon(Glyph.Import); Spacer(Modifier.width(10.dp)); ScriptText(t("导入或更新插件","Import or update"))
@@ -211,7 +219,21 @@ internal fun PluginManager(model: MainViewModel, settings: AppSettings, bottom: 
         items(listed,key={it.manifest.id}) { p ->
             val m=p.manifest
             val id=m.id
-            Column(Modifier.fillMaxWidth().padding(vertical=5.dp).glassCard().padding(12.dp)) {
+            if (id != listed.first().manifest.id) Divider()
+            if (p.retired) {
+                Column(Modifier.fillMaxWidth().testTag("retired-plugin").padding(12.dp)) {
+                    ScriptText(t.title(m), style = MaterialTheme.typography.subtitle1)
+                    ScriptText(t("此插件已停用。卸载会保留已有配置和艺人头像。",
+                        "Retired. Removing it keeps existing settings and artist portraits."))
+                    PillAction({
+                        pending = PluginConfirmation(t("卸载插件","Remove plugin"), t.title(m)) {
+                            store.remove(id, clearData = false)
+                        }
+                    }, Modifier.testTag("retired-remove")) { ScriptText(t("卸载插件", "Remove plugin")) }
+                }
+                return@items
+            }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 12.dp)) {
                 Row(Modifier.fillMaxWidth().testTag("plugin-card-$id").clickable { expanded=if (expanded==id) null else id },
                     verticalAlignment=Alignment.CenterVertically) {
                     PluginIcon(model,p)
@@ -255,8 +277,8 @@ internal fun PluginManager(model: MainViewModel, settings: AppSettings, bottom: 
                     }) { ScriptText(t("回退版本","Roll back")) }
                     PillAction({
                         val detail = when (id) {
-                            "listening-statistics" -> t("将清除插件设置、关闭并清除所有分时数据。保留每日收听记录和每日推荐。",
-                                "Clear plugin settings and disable and delete hourly totals. Daily history and mixes will be kept.")
+                            "listening-statistics" -> t("将清除插件设置、关闭并清除所有分时数据。保留每日收听记录。",
+                                "Clear plugin settings and disable and delete hourly totals. Daily history will be kept.")
                             "library-health" -> t("将停止检查并清除扫描进度和报告。音乐文件会保留。",
                                 "Stop the scan and clear progress and reports. Music files will be kept.")
                             "batch-workspace" -> t("将清除流程设置和任务历史。已完成的修改会保留。",

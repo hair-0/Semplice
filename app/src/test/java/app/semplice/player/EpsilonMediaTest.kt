@@ -47,7 +47,7 @@ class EpsilonMediaTest {
     }
 
     @Test fun scheduledPlayUsesLocalWallClockAndAdvancesPastDelivery() {
-        val alarm = PlaybackAlarm(7, 30, 1, "local", null, "A")
+        val alarm = PlaybackAlarm(7, 30, 1, "local", "A")
         val monday = ZonedDateTime.parse("2026-12-14T07:30:00+08:00[Asia/Shanghai]")
         assertEquals(monday, alarm.next(monday.minusMinutes(1)))
         assertEquals(monday.plusDays(7), alarm.next(monday))

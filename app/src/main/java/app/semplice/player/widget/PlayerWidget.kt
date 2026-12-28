@@ -8,7 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.*
 import android.os.Bundle
-import android.widget.RemoteViews
 import androidx.core.graphics.drawable.toBitmap
 import androidx.media3.common.Player
 import app.semplice.player.PlayerActivity
@@ -60,21 +59,15 @@ class PlayerWidget : AppWidgetProvider() {
                 withTimeout(7000) {
                     // An old launcher button may outlive its row or the history preference.
                     val key = action.substringAfterLast('.')
-                    if (key == "recent" || key == "starred") {
+                    if (key !in setOf("recent", "previous", "next", "toggle")) return@withTimeout
+                    if (key == "recent") {
                         val current = app.sempliceGraph.widgetShortcuts().first()
-                        if (key == "recent" && current.recent.none { it.mediaId == intent.getStringExtra("track") })
-                            return@withTimeout
-                        if (key == "starred" && current.favorite?.id != intent.getLongExtra("list", -1))
-                            return@withTimeout
+                        if (current.recent.none { it.mediaId == intent.getStringExtra("track") }) return@withTimeout
                     }
                     client.connect()
                     client.now.first { it.connected || it.error }
                     if (client.now.value.error) return@withTimeout
                     when (key) {
-                        "starred" -> {
-                            val tracks = app.sempliceGraph.db.library().playlistTracksForQueue(intent.getLongExtra("list",-1))
-                            if (tracks.isNotEmpty()) client.play(tracks.map { it.asMediaItem() },0)
-                        }
                         "recent" -> {
                             val track = app.sempliceGraph.library.track(intent.getStringExtra("track").orEmpty())
                             if (track?.available == true) client.play(listOf(track.asMediaItem()),0)
@@ -266,11 +259,8 @@ internal object WidgetPlayback {
                     }
                     if (layout.kind == 3) {
                         val recent = shortcuts.recent.firstOrNull { it.mediaId != song?.id }
-                        val favorite = shortcuts.favorite
                         setTextViewText(R.id.widget_recent, recent?.let { "↻  "+it.title } ?: context.getString(R.string.eps_widget_recent))
-                        setTextViewText(R.id.widget_starred, favorite?.let { "★  "+it.name } ?: context.getString(R.string.eps_widget_favorites))
                         setOnClickPendingIntent(R.id.widget_recent,if (recent == null) open else command("recent") { putExtra("track",recent.mediaId) })
-                        setOnClickPendingIntent(R.id.widget_starred,if (favorite == null) open else command("starred") { putExtra("list",favorite.id) })
                     }
                 }
             }

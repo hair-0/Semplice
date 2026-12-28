@@ -1,6 +1,8 @@
 package app.semplice.player
 
 import androidx.compose.ui.test.isSelected
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.unit.dp
 
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -73,6 +75,13 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class PlayerSmokeTest : PlayerSmokeFixture() {
+    private fun assertPageClearsControls() {
+        val page = compose.onNodeWithTag("page-viewport").fetchSemanticsNode().boundsInRoot
+        val controls = compose.onNodeWithTag("bottom-chrome").fetchSemanticsNode().boundsInRoot
+        assertTrue("Content $page must clear the raised navigation pill $controls",
+            page.height > 0f && page.bottom < controls.top)
+    }
+
     @Test fun bundledPluginsAskForAccessBeforeRunning() {
         val store = graph.scripts.store
         runBlocking { store.awaitReady() }
@@ -95,6 +104,10 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
         compose.onNodeWithTag("discover-ai-library").performClick()
         waitForTag("plugin-review-ai-library")
         compose.onNodeWithTag("plugin-ready-ai-library").assertDoesNotExist()
+        compose.onNodeWithTag("plugin-confirm").assertIsEnabled()
+        val all = compose.onNodeWithTag("plugin-grant-all")
+        all.performScrollTo().assertIsOn().performClick()
+        all.assertIsOff()
         compose.onNodeWithTag("plugin-confirm").assertIsNotEnabled()
         val storage = compose.onNodeWithTag("plugin-grant-storage")
         storage.performScrollTo().assertIsOff().performClick()
@@ -201,12 +214,11 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
         compose.onNodeWithTag("songs-search-input").performTextReplacement(query)
         waitForTotal(total)
         compose.onNodeWithTag("songs-multiselect").assertIsEnabled().performClick()
-        compose.onNodeWithTag("songs-select-all").performClick()
         fun awaitSelection(n: Int) = compose.waitUntil(30_000) {
             compose.onAllNodesWithText(compose.activity.getString(R.string.selected_count, n)).fetchSemanticsNodes().isNotEmpty()
         }
         awaitSelection(total)
-        compose.onNodeWithTag("songs-select-all").assertTextContains(compose.activity.getString(R.string.language_deselect_all))
+        compose.onNodeWithTag("songs-select-all").assertIsOn()
             .performClick()
         awaitSelection(0)
     }
@@ -233,19 +245,19 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
         compose.onNodeWithTag("songs-search-input").assertDoesNotExist()
     }
 
-    @Test fun miniPlayerFillsToThePausedPositionAndFullPlayerSeeksByAccessibility() {
+    @Test fun miniPlayerShowsThePausedPositionAndFullPlayerSeeksByAccessibility() {
         val uri = fixture("qa.mp3", "audio/mpeg")
         val id = trackId(uri)
         val player = connect()
         waitForTag("track:$id")
         compose.onNodeWithTag("track:$id").performClick()
         waitPlaying(player, id)
-        val duration = compose.runOnIdle { player.pause(); player.seekTo(0L); player.duration }
+        val duration = onPlayerLooper { player.pause(); player.seekTo(0L); player.duration }
         assertTrue(duration > 0)
         val mini = compose.onNodeWithTag("mini-player")
         val empty = mini.captureToImage().toPixelMap()
         compose.runOnIdle { player.seekTo(duration * 3 / 4) }
-        fun colorAt(image: androidx.compose.ui.graphics.PixelMap) = image[image.width / 3, image.height / 7]
+        fun colorAt(image: androidx.compose.ui.graphics.PixelMap) = image[image.width / 3, image.height - (image.height * .04f).toInt().coerceAtLeast(1)]
         compose.waitUntil(8_000) { colorAt(mini.captureToImage().toPixelMap()) != colorAt(empty) }
         compose.onNodeWithTag("open-full-player").performClick()
         waitForTag("seek")
@@ -260,7 +272,7 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
         waitForTag("track:$id")
         compose.onNodeWithTag("track:$id").performClick()
         waitPlaying(player, id)
-        val duration = compose.runOnIdle { player.pause(); player.duration }
+        val duration = onPlayerLooper { player.pause(); player.duration }
         compose.onNodeWithTag("open-full-player").performClick()
         waitForTag("seek")
         val previous = runBlocking { graph.settings.settings.first() }
@@ -275,7 +287,7 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
             for (theme in listOf(ThemeMode.LIGHT, ThemeMode.DARK)) {
                 runBlocking { graph.settings.setTheme(theme) }
                 for (style in 0..2) {
-                    runBlocking { graph.settings.editVisual { it.copy(seekStyle = style) } }
+                    runBlocking { graph.settings.editVisual { it.copy(seekStyle = style, seekThicknessDp = 2) } }
                     seekTo(0f)
                     val start = seek.captureToImage().toPixelMap()
                     seekTo(.5f)
@@ -287,11 +299,32 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
                         assertTrue("Unexpected paint outside thumb $theme/$style",
                             abs(middle[x, row].luminance() - start[x, row].luminance()) < .05f)
                     }
+                    seek.assertHeightIsAtLeast(48.dp)
+                    // Sample the unplayed track, away from the thumb, waveform and end caps.
+                    // With the same style/theme the extra paint must cover about 10 of 48 dp.
+                    runBlocking { graph.settings.editVisual { it.copy(seekThicknessDp = 12) } }
+                    compose.waitForIdle()
+                    seek.assertHeightIsAtLeast(48.dp)
+                    val thick = seek.captureToImage().toPixelMap()
+                    assertEquals(middle.height, thick.height)
+                    assertEquals(middle.width, thick.width)
+                    val probe = thick.width * 3 / 4
+                    val changed = (0 until thick.height).count { row ->
+                        val a = middle[probe, row]
+                        val b = thick[probe, row]
+                        maxOf(abs(a.red - b.red), abs(a.green - b.green), abs(a.blue - b.blue)) > .04f
+                    }
+                    val extra = 48f * changed / thick.height
+                    assertTrue("Line width changed by $extra dp for $theme/$style", extra in 7f..13f)
                     seekTo(1f)
                 }
             }
         } finally {
-            runBlocking { graph.settings.setTheme(previous.theme); graph.settings.editVisual { it.copy(seekStyle = previous.visual.seekStyle) } }
+            runBlocking {
+                graph.settings.setTheme(previous.theme)
+                graph.settings.editVisual { it.copy(seekStyle = previous.visual.seekStyle,
+                    seekThicknessDp = previous.visual.seekThicknessDp) }
+            }
         }
     }
 
@@ -373,6 +406,9 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
             compose.onNodeWithTag("song-list").performScrollToKey("track:$tag")
             compose.onNodeWithTag("track:$tag").performClick()
             waitPlaying(player, tag)
+            // Decoding is confirmed. Stop the playback clock before synchronizing
+            // with Compose so short fixtures cannot advance during the next tap.
+            onPlayerLooper { player.pause() }
             if (index == 3) {
                 compose.onNodeWithTag("open-full-player").performClick()
                 waitForTag("full-player")
@@ -380,13 +416,13 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
                 compose.onNodeWithTag("show-queue").performClick()
                 waitForTag("queue-list")
                 val expected = runBlocking { graph.library.queueTracks(app.semplice.player.library.TrackSelection()).map { it.id }.toSet() }
-                val actual = compose.runOnIdle { List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId } }
+                awaitPlayer(35_000) { player.mediaItemCount == expected.size }
+                val actual = onPlayerLooper { List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId } }
                 assertEquals(expected, actual.toSet())
                 assertEquals(expected.size, actual.size)
                 assertTrue(actual.containsAll(fixtures.map(::trackId)))
             }
         }
-        compose.runOnIdle { player.pause() }
         val removed = fixtures.first()
         runBlocking(Dispatchers.IO) {
             context.contentResolver.delete(removed, null, null)
@@ -422,13 +458,26 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
         compose.onNodeWithTag("song-list").performScrollToIndex(index + if (home.showHistoryShortcut || home.showDownloadsShortcut) 1 else 0)
         waitForTag("track:qa-synthetic-99")
         val start = SystemClock.elapsedRealtime()
-        compose.onNodeWithTag("track:qa-synthetic-99").performClick()
-        waitPlaying(player, "qa-synthetic-99")
-        compose.onNodeWithTag("tab-Search").performClick()
-        waitPlaying(player, "qa-synthetic-99")
-        compose.onNodeWithTag("tab-Songs").performClick()
-        waitForTag("track:qa-synthetic-99")
-        waitPlaying(player, "qa-synthetic-99")
+        // Software rendering can take longer than the 24-second WAV. Its
+        // natural end should not look like a track change caused by navigation.
+        val repeat = onPlayerLooper { player.repeatMode }
+        try {
+            onPlayerLooper { player.repeatMode = Player.REPEAT_MODE_ONE }
+            compose.onNodeWithTag("track:qa-synthetic-99").performClick()
+            waitPlaying(player, "qa-synthetic-99")
+            compose.onNodeWithTag("tab-Search").performClick()
+            waitForSelectedTab("Search")
+            waitPlaying(player, "qa-synthetic-99")
+            compose.onNodeWithTag("tab-Songs").performClick()
+            waitForSelectedTab("Songs")
+            waitForTag("track:qa-synthetic-99")
+            waitPlaying(player, "qa-synthetic-99")
+        } finally {
+            onPlayerLooper {
+                player.pause()
+                player.repeatMode = repeat
+            }
+        }
         Log.i("SempliceQA", "10,000-row smoke: index 100 rendered and restored after tab switch in " +
             (SystemClock.elapsedRealtime() - start) + " ms")
         val z = "track:qa-synthetic-z"
@@ -438,7 +487,7 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
         // outer rail, whose height changes when the mini-player appears.
         compose.onNodeWithTag("alphabet-letter-Z").performTouchInput { click(center) }
         try {
-            compose.waitUntil(12_000) { compose.onAllNodesWithTag(z).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(60_000) { compose.onAllNodesWithTag(z).fetchSemanticsNodes().isNotEmpty() }
         } catch (error: Throwable) {
             throw AssertionError("Z target rank=$position, available=" +
                 runBlocking { graph.library.track("qa-synthetic-z")?.available } +
@@ -448,11 +497,11 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
     }
 
     @Test fun libraryChipsOnlyReorderInEditorAndPreserveCurrentCategory() {
-        runBlocking { graph.settings.setLibraryOrder(LibraryCategory.entries, default = LibraryCategory.PLAYLISTS) }
+        runBlocking { graph.settings.setLibraryOrder(LibraryCategory.entries, default = LibraryCategory.FAVORITES) }
         try {
             compose.onNodeWithTag("tab-Library").performClick()
             val strip = compose.onNodeWithTag("library-category-strip")
-            strip.performScrollToIndex(0)
+            LibraryCategory.entries.forEach { compose.onNodeWithTag("library-" + it.name).assertIsDisplayed() }
             val bounds = strip.fetchSemanticsNode().boundsInRoot
             val album = compose.onNodeWithTag("library-ALBUMS").fetchSemanticsNode().boundsInRoot.center - bounds.topLeft
             val artist = compose.onNodeWithTag("library-ARTISTS").fetchSemanticsNode().boundsInRoot.center - bounds.topLeft
@@ -481,7 +530,7 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
             }
             compose.onNodeWithTag("save-library-order").performClick()
             compose.waitUntil(10_000) { runBlocking { graph.settings.settings.first().libraryOrder.first() } == LibraryCategory.ARTISTS }
-            compose.onNodeWithTag("library-PLAYLISTS").assertIsSelected()
+            compose.onNodeWithTag("library-FAVORITES").assertIsSelected()
             compose.onNodeWithTag("library-edit-tabs").performClick()
             compose.onNodeWithTag("category-default-ARTISTS").performClick()
             compose.onNodeWithTag("category-show-ALBUMS").performClick()
@@ -490,7 +539,7 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
             compose.onNodeWithTag("library-ALBUMS").assertDoesNotExist()
             compose.onNodeWithTag("library-ARTISTS").assertIsSelected()
         } finally {
-            runBlocking { graph.settings.setLibraryOrder(LibraryCategory.entries, default = LibraryCategory.PLAYLISTS) }
+            runBlocking { graph.settings.setLibraryOrder(LibraryCategory.entries, default = LibraryCategory.FAVORITES) }
         }
     }
 
@@ -517,10 +566,10 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
             compose.onNodeWithTag("settings-open-ABOUT").performClick()
             compose.onNodeWithTag("setting-licenses").performClick()
             waitForTag("licenses-list")
-            compose.waitUntil(10_000) { compose.onAllNodesWithText("Miuix", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("Backdrop —", substring = true).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("licenses-list").performScrollToIndex(12)
             compose.onNodeWithTag("licenses-list").performScrollToIndex(0)
-            compose.onNodeWithText("Miuix", substring = true).assertIsDisplayed()
+            compose.onNodeWithText("Backdrop —", substring = true).assertIsDisplayed()
         } finally {
             runBlocking {
                 prefs.bindTheme(SystemThemeSlot.DAY, ThemePack.LIGHT)
@@ -528,6 +577,42 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
                 prefs.setTheme(ThemeMode.SYSTEM)
             }
         }
+    }
+
+    @Test fun queueShowsTheSelectedModeAndClearingAllRequiresConfirmation() {
+        val player = connect()
+        val uri = fixture("qa.mp3", "audio/mpeg")
+        val item = runBlocking { requireNotNull(graph.library.track(trackId(uri))).asMediaItem() }
+        compose.runOnIdle {
+            player.setMediaItems(listOf(item, item))
+            player.shuffleModeEnabled = false
+            player.repeatMode = Player.REPEAT_MODE_OFF
+            player.prepare()
+            player.pause()
+        }
+        waitForTag("mini-queue")
+        assertPageClearsControls()
+        compose.onNodeWithTag("mini-queue").performClick()
+        waitForTag("queue-mode")
+        compose.onNodeWithTag("playback-mode-notice").assertDoesNotExist()
+        compose.onNodeWithTag("queue-mode").performClick()
+        waitForTag("playback-mode-notice")
+        compose.onNodeWithTag("playback-mode-notice").assertIsDisplayed()
+        compose.onNodeWithText(compose.activity.getString(R.string.repeat_all)).assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(3_100)
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithTag("playback-mode-notice").fetchSemanticsNodes().isEmpty()
+        }
+        compose.onNodeWithTag("queue-edit").performClick()
+        compose.onNodeWithTag("queue-select-all").assertIsOn()
+        compose.onNodeWithTag("queue-remove-batch").performClick()
+        compose.onNodeWithText(compose.activity.getString(R.string.queue_clear_confirm)).assertIsDisplayed()
+        compose.onNodeWithText(compose.activity.getString(R.string.cancel)).performClick()
+        compose.runOnIdle { assertEquals(2, player.mediaItemCount) }
+        compose.onNodeWithTag("queue-remove-batch").performClick()
+        compose.onNodeWithText(compose.activity.getString(R.string.remove)).performClick()
+        compose.waitUntil(20_000) { compose.runOnIdle { player.mediaItemCount == 0 && !player.isPlaying } }
+        assertTrue(context.contentResolver.openInputStream(uri)!!.use { it.read() >= 0 })
     }
 
     @Test fun miniQueueBatchMoveKeepsThePlayingDuplicateAndSavesFavorites() {
@@ -548,7 +633,8 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
             assertEquals(3, keys.toSet().size)
             compose.onNodeWithTag("mini-queue").performClick()
             compose.onNodeWithTag("queue-edit").performClick()
-            for (id in listOf(keys.first(), keys.last())) compose.onNodeWithTag("queue-select:$id").performClick()
+            compose.onNodeWithTag("queue-select-all").assertIsOn()
+            compose.onNodeWithTag("queue-select:" + keys[1]).assertIsOn().performClick()
             compose.onNodeWithTag("drag-order:${keys.first()}", useUnmergedTree = true).performTouchInput {
                 down(center)
                 moveTo(Offset(center.x, center.y + height * 1.65f))
@@ -561,6 +647,7 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
             compose.onNodeWithTag("queue-favorite-batch").performClick()
             compose.waitUntil(10_000) { runBlocking { graph.library.favorites.first().containsAll(listOf(first, second)) } }
             compose.onNodeWithTag("queue-remove-batch").performClick()
+            compose.onNodeWithText(compose.activity.getString(R.string.remove)).performClick()
             compose.waitUntil(10_000) { compose.runOnIdle { player.mediaItemCount == 1 && player.isPlaying } }
             assertEquals(keys[1], compose.runOnIdle { player.currentMediaItem!!.mediaMetadata.extras!!.getString("semplice.queueEntry") })
         } finally {
@@ -641,14 +728,14 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
             compose.onNodeWithText("Semplice").assertIsDisplayed()
             compose.onNodeWithTag("track:$id").performClick()
             waitPlaying(player, id)
-            compose.runOnIdle { player.pause(); player.seekTo(450L) }
+            onPlayerLooper { player.pause(); player.seekTo(450L) }
             compose.onNodeWithTag("open-full-player").performClick()
             waitForTag("player-controls")
             compose.onNodeWithTag("player-ai").assertDoesNotExist()
             compose.onNodeWithTag("player-more").performClick()
             compose.onNodeWithTag("player-edit-lyrics").assertDoesNotExist()
             compose.onNodeWithTag("lyric-bilingual").assertDoesNotExist()
-            compose.onNodeWithTag("player-playlist").assertIsDisplayed()
+            compose.onNodeWithTag("player-playlist").assertDoesNotExist()
             compose.onNodeWithContentDescription(context.getString(R.string.back)).performClick()
             compose.onNodeWithTag("player-lyrics-tools").performClick()
             compose.onNodeWithTag("player-ai-transcribe").assertDoesNotExist()
@@ -723,51 +810,6 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
             }
             compose.runOnUiThread { AppCompatDelegate.setApplicationLocales(locales) }
         }
-    }
-
-    @Test fun playlistSupportsPickingSongsFromLibraryAndBatchAddingFromSongsTab() {
-        val uri = fixture("qa.wav", "audio/wav")
-        val track = trackId(uri)
-        val name = "QA playlist"
-        val playlist = runBlocking {
-            graph.library.refreshNow()
-            graph.library.createPlaylist(name)
-        }
-        createdPlaylists.add(playlist)
-
-        waitForTag("track-menu:$track")
-        compose.onNodeWithTag("track-menu:$track").performClick()
-        compose.onNodeWithText(context.getString(R.string.add_to_playlist)).performScrollTo().performClick()
-        compose.onNodeWithText(name).performClick()
-        compose.waitUntil(10_000) { runBlocking { graph.db.library().playlistTracksForQueue(playlist).singleOrNull()?.id == track } }
-        runBlocking { graph.library.removeFromPlaylist(playlist, track) }
-        compose.onNodeWithTag("track-menu:$track").performClick()
-        compose.onNodeWithText(context.getString(R.string.add_to_queue)).performClick()
-        compose.onNodeWithTag("tab-Library").performClick()
-        compose.onNodeWithTag("library-category-strip").performScrollToNode(hasTestTag("library-PLAYLISTS"))
-        compose.onNodeWithTag("library-PLAYLISTS").performClick()
-        compose.onNodeWithTag("star-playlist-$playlist").performClick()
-        compose.waitUntil(10_000) { runBlocking { graph.library.playlists.first().any { it.id == playlist && it.starred } } }
-        compose.onNodeWithTag("playlist-starred-tab").performClick()
-        compose.onNodeWithTag("playlist-starred-tab").assertIsSelected()
-        compose.onNodeWithText(name).assertIsDisplayed()
-        compose.onNodeWithTag("playlist-local-tab").performClick()
-        compose.onNodeWithText(name).performClick()
-        waitForTag("playlist-add-songs")
-        compose.onNodeWithTag("playlist-add-songs").assertIsDisplayed().assertIsEnabled().performClick()
-        waitForTag("playlist-pick:$track")
-        compose.onNodeWithTag("playlist-pick:$track").performClick()
-        compose.onNodeWithTag("playlist-picker-done").performClick()
-        waitForTag("track:$track")
-        assertEquals(listOf(track), runBlocking { graph.db.library().playlistTracksForQueue(playlist).map { it.id } })
-        compose.onNodeWithTag("tab-Songs").performClick()
-        compose.onNodeWithTag("songs-multiselect").performClick()
-        waitForTag("select-track:$track")
-        compose.onNodeWithTag("select-track:$track").performClick()
-        compose.onNodeWithTag("batch-add-to-playlist").performClick()
-        compose.onNodeWithText(name).performClick()
-        compose.waitUntil(10_000) { compose.onAllNodesWithTag("batch-add-to-playlist").fetchSemanticsNodes().isEmpty() }
-        assertEquals(listOf(track), runBlocking { graph.db.library().playlistTracksForQueue(playlist).map { it.id } })
     }
 
     @Test fun historyAndDownloadShortcutsOpenAndCanBeHiddenIndependently() {
@@ -852,7 +894,7 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
             waitForTag("track:$id")
             compose.onNodeWithTag("track:$id").performClick()
             waitPlaying(player, id)
-            compose.runOnIdle { player.pause() }
+            onPlayerLooper { player.pause() }
             waitForTag("open-full-player")
             compose.onNodeWithTag("open-full-player").performClick()
             waitForTag("player-cover")
@@ -907,7 +949,7 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
             waitForTag("track:$id")
             compose.onNodeWithTag("track:$id").performClick()
             waitPlaying(player, id)
-            compose.runOnIdle { player.pause() }
+            onPlayerLooper { player.pause() }
             waitForTag("open-full-player")
             compose.onNodeWithTag("open-full-player").performClick()
             waitForTag("player-cover")
@@ -935,7 +977,8 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
     }
 
     private fun checkLegacyMark(dark: Boolean, onWallpaper: Boolean = false) {
-        compose.waitUntil(30_000) {
+        var last = ""
+        fun matches(): Boolean {
             val pixels = compose.onNodeWithTag("player-cover").captureToImage().toPixelMap()
             val background = pixels[pixels.width / 6, pixels.height / 2].luminance()
             val center = (8..24).flatMap { x -> (8..24).map { y ->
@@ -944,8 +987,14 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
             // A translucent tile over the default gradient must keep a legible mark too.
             val mark = if (dark) center.max() else center.min()
             val contrast = (maxOf(mark, background) + .05f) / (minOf(mark, background) + .05f)
-            contrast >= 4.5f && if (dark) mark > .65f && (onWallpaper || background < .22f)
+            last = "dark=$dark wallpaper=$onWallpaper ink=$mark background=$background contrast=$contrast"
+            return contrast >= 4.5f && if (dark) mark > .65f && (onWallpaper || background < .22f)
                 else mark < .22f && (onWallpaper || background > .55f)
+        }
+        try {
+            compose.waitUntil(30_000) { matches() }
+        } catch (failure: ComposeTimeoutException) {
+            throw AssertionError("Missing cover mark failed contrast check ($last)", failure)
         }
     }
 
@@ -983,7 +1032,12 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
 
     @Test fun appUpdatesAreAnExplicitActionUnderAbout() {
         compose.onNodeWithTag("tab-Settings").performClick()
-        compose.onNodeWithTag("settings-open-ABOUT").performClick()
+        compose.onNodeWithTag("settings-root").performScrollToNode(hasTestTag("settings-open-ABOUT"))
+        assertPageClearsControls()
+        val about = compose.onNodeWithTag("settings-open-ABOUT").assertIsDisplayed()
+        assertTrue(about.fetchSemanticsNode().boundsInRoot.bottom <
+            compose.onNodeWithTag("bottom-chrome").fetchSemanticsNode().boundsInRoot.top)
+        about.performClick()
         compose.onNodeWithTag("settings-open-UPDATE").performClick()
         waitForTag("update-check")
         compose.onNodeWithTag("update-install").assertDoesNotExist()
@@ -994,6 +1048,8 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
 
     @Test fun launcherIconIsIndependentAndDoesNotInterruptPlayback() {
         val player = connect()
+        val previousRepeat = onPlayerLooper { player.repeatMode }
+        val previousTheme = runBlocking { graph.settings.settings.first().theme }
         try {
             runBlocking {
                 graph.launcherIcons.reconcile()
@@ -1003,7 +1059,7 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
             runBlocking { graph.library.refreshNow() }
             val track = trackId(audio)
             waitForTag("track:$track")
-            compose.runOnIdle { player.repeatMode = Player.REPEAT_MODE_ALL }
+            onPlayerLooper { player.repeatMode = Player.REPEAT_MODE_ALL }
             compose.onNodeWithTag("track:$track").performClick()
             waitPlaying(player, track)
             assertLauncher(".MainActivity", R.mipmap.gram_light)
@@ -1026,10 +1082,10 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
             assertEquals(ThemeMode.LIGHT, runBlocking { graph.settings.settings.first().theme })
             waitPlaying(player, track)
         } finally {
-            compose.runOnIdle { player.repeatMode = Player.REPEAT_MODE_OFF }
+            onPlayerLooper { player.repeatMode = previousRepeat }
             runBlocking {
                 graph.launcherIcons.reconcile()
-                graph.settings.setTheme(ThemeMode.SYSTEM)
+                graph.settings.setTheme(previousTheme)
             }
         }
     }

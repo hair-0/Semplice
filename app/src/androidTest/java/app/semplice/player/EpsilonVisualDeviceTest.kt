@@ -4,7 +4,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isSelected
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -13,20 +13,13 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Rule
-import androidx.test.espresso.IdlingPolicies
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class EpsilonVisualDeviceTest {
-    // Keep Espresso's own deadlines above the Compose first-frame timeout on software emulators.
-    @org.junit.Before fun softwareEmulatorTimeouts() {
-        if ("Emulator" in android.os.Build.MODEL || "sdk" in android.os.Build.PRODUCT) {
-            IdlingPolicies.setMasterPolicyTimeout(240, java.util.concurrent.TimeUnit.SECONDS)
-            IdlingPolicies.setIdlingResourceTimeout(180, java.util.concurrent.TimeUnit.SECONDS)
-        }
-    }
-    @get:Rule val compose = createAndroidComposeRule<PlayerActivity>()
+    @get:Rule(order = 0) val idling = emulatorTimeouts()
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<PlayerActivity>()
 
     @Test fun rapidTabReversalAndSwipeReturnToTheSameSongListBounds() {
         fun await(tag: String) {

@@ -27,33 +27,6 @@ class ArchiveIntegrityTest {
         assertFalse(row.sameContentAs(row.copy(available = false)))
     }
 
-    @Test fun queueRemapKeepsDuplicateOccurrencesAndAdjustsTheShuffleRanks() {
-        val old = QueueSet("a","Test",2,45,true,1,0)
-        val members = listOf("x","y","x","z").mapIndexed { position, id ->
-            QueueMember(old.id,position,id,listOf(2,0,1,3)[position])
-        }
-        val copy = requireNotNull(old.remap(members,mapOf("x" to "new-x","z" to "new-z"),"b"))
-        assertEquals(1, copy.queue.current)
-        assertEquals(45L, copy.queue.atMs)
-        assertEquals(listOf("new-x","new-x","new-z"), copy.members.map { it.mediaId })
-        assertEquals(listOf(1,0,2), copy.members.map { it.playOrder })
-        assertTrue(copy.members.all { it.owner == "b" })
-        assertNull(old.remap(members, emptyMap()))
-        assertEquals(0L, old.remap(members,mapOf("y" to "new-y"))?.queue?.atMs)
-        assertThrows(IllegalArgumentException::class.java) { old.remap(members.reversed(), emptyMap()) }
-    }
-
-    @Test fun namesStayShortAndExistingCollectionsRemainIntact() {
-        val used = mutableSetOf("Focus", "Focus (2)")
-        assertEquals("Focus (3)", uniqueArchiveName(" Focus ",used))
-        val names = List(20) { uniqueArchiveName("a".repeat(130),used,80) }
-        assertEquals(20, names.toSet().size)
-        assertTrue(names.all { it.length <= 80 })
-        val rule = SmartRule("test","Focus")
-        assertThrows(IllegalArgumentException::class.java) { validateCollections(listOf(rule,rule),emptyList()) }
-        assertThrows(IllegalArgumentException::class.java) { validateCollections(listOf(rule.copy(recentDays = -1)),emptyList()) }
-    }
-
     @Test fun boundedInputNeverWritesPastALimitOrSpinsOnZeroLengthReads() {
         val dest = ByteArrayOutputStream()
         assertEquals(3L, byteArrayOf(1,2,3).inputStream().copyChecked(dest,3))

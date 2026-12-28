@@ -35,7 +35,6 @@ internal data class WidgetLayout(val kind: Int, val showTrackNavigation: Boolean
         show(R.id.widget_record, kind == 5)
         show(R.id.widget_lyric, kind == 5)
         show(R.id.widget_recent, kind == 3)
-        show(R.id.widget_starred, kind == 3)
 
         // Hosts can reapply a RemoteViews to the existing hierarchy after a resize.
         // Reset both edges and reserve the end for Settings in the one-row layout.

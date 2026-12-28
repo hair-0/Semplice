@@ -73,7 +73,7 @@ internal fun importFailure(e: Exception, ioIssue: String = "network"): String = 
         else -> ioIssue
     }
     else -> e.message?.takeIf { it in setOf("uri", "signature", "changed", "conflict", "version", "domain",
-        "address", "api", "webpage", "source_zip", "size", "header", "github", "https", "installed", "limit", "count") } ?: "damaged"
+        "retired", "address", "api", "webpage", "source_zip", "size", "header", "github", "https", "installed", "limit", "count") } ?: "damaged"
 }
 
 /** An import survives rotation and the system document picker. Keep links and bytes only in memory. */
@@ -104,6 +104,14 @@ internal class PluginImport(
         if (mutable.value?.busy != true) mutable.value = ImportState(ImportStep.LINK,
             url = value.take(4097), issue = if (value.length > 4096) "https" else null)
     }
+    fun selectGrants(permissions: Set<String>) {
+        val state = mutable.value ?: return
+        val manifest = state.preview?.manifest ?: return
+        if (state.step == ImportStep.REVIEW && !state.busy && manifest.permissions.containsAll(permissions)) {
+            mutable.compareAndSet(state, state.copy(grants = permissions.toSet()))
+        }
+    }
+
     fun toggle(permission: String) {
         val state = mutable.value ?: return
         if (!state.busy && permission in state.preview?.manifest?.permissions.orEmpty()) {
@@ -142,7 +150,8 @@ internal class PluginImport(
         val existing = store.installed.value.firstOrNull { it.manifest.id == pkg.manifest.id }
         val same = existing?.digest == pkg.digest
         return ImportState(if (same) ImportStep.COMPLETE else ImportStep.REVIEW, preview = pkg,
-            grants = inheritedGrants(existing, pkg), duplicate = same, previous = existing)
+            grants = if (existing == null || existing.pendingReview) pkg.manifest.permissions.toSet()
+                else inheritedGrants(existing, pkg), duplicate = same, previous = existing)
     }
 
     fun receive(uris: List<Uri>, inferType: Boolean = false) {

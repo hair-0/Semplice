@@ -18,7 +18,6 @@ import app.semplice.player.library.TrackTags
 import app.semplice.player.library.FileTags
 import app.semplice.player.library.TagWriteException
 import app.semplice.player.library.TagWriteFailure
-import app.semplice.player.library.StarredPlaylist
 import app.semplice.player.playback.HistoryEntry
 import app.semplice.player.playback.ResumeRow
 import app.semplice.player.sources.AudioType
@@ -59,7 +58,9 @@ class LibraryUpgradeTest {
 
     @Test fun migratesDeltaKeepingLibraryAndAddingAiRecords() = checkUpgrade(9)
 
-    @Test fun preservesVersionTenWhenInstallingHealthAndQueueTables() = checkUpgrade(10)
+    @Test fun preservesVersionTenWhenInstallingHealthTables() = checkUpgrade(10)
+
+    @Test fun removesVersionElevenCollectionsWhileKeepingResumeFavoritesAndHours() = checkUpgrade(11)
 
     private fun checkUpgrade(version: Int) = runBlocking(Dispatchers.IO) {
         val name = "semplice-qa-${UUID.randomUUID()}.db"
@@ -112,13 +113,48 @@ class LibraryUpgradeTest {
             }
             if (version >= 5) legacy.execSQL("""INSERT INTO recording_details(trackId,releaseYear,trackNumber,source)
                 VALUES ('media:external_primary:9',1999,2,'legacy')""")
+            if (version == 11) {
+                legacy.execSQL("INSERT INTO smart_rules VALUES ('a','Rule','','','',0,0,0,0,0)")
+                legacy.execSQL("INSERT INTO queue_sets VALUES ('q','Queue',0,10,0,0,8)")
+                legacy.execSQL("INSERT INTO queue_members VALUES ('q',0,'legacy-auto',0,'Song','','')")
+                legacy.execSQL("INSERT INTO listening_hours VALUES (4,6,1200)")
+                legacy.execSQL("INSERT INTO list_modes VALUES ('track:PLAYLIST:3','CUSTOM'), ('favorites:online','TITLE')")
+                legacy.execSQL("INSERT INTO list_ranks VALUES ('playlists:local','3',1,1)")
+                legacy.execSQL("""INSERT INTO ai_changes VALUES
+                    (1,'',0,'3','Old mix','ASSIST','','Playlist',0,1,'none','none')""")
+                legacy.execSQL("INSERT INTO ai_parts VALUES (1,0,X'01')")
+            }
             legacy.version = version
         }
+        val isolated = object : android.content.ContextWrapper(context) {
+            override fun getNoBackupFilesDir() = java.io.File(context.cacheDir, name).apply { mkdirs() }
+            override fun getFilesDir() = noBackupFilesDir
+        }
+        val oldCover = app.semplice.player.library.customCoverFile(isolated, "playlist-cover:3")
+        oldCover.parentFile!!.mkdirs()
+        oldCover.writeText("old cover")
+        val keptCover = app.semplice.player.library.customCoverFile(isolated, "media:external_primary:9")
+        keptCover.writeText("kept")
+        val removal = app.semplice.player.data.RemovedCollections(isolated)
         val upgraded = Room.databaseBuilder(context, SempliceDatabase::class.java, name)
-            .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration, RecordingDetailsMigration, WorkflowMigration, app.semplice.player.data.ReliabilityMigration, app.semplice.player.data.InfoMigration, app.semplice.player.data.LanguageMigration, app.semplice.player.data.EpsilonMigration, app.semplice.player.data.LibraryFeaturesMigration).build()
+            .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration, RecordingDetailsMigration, WorkflowMigration, app.semplice.player.data.ReliabilityMigration, app.semplice.player.data.InfoMigration, app.semplice.player.data.LanguageMigration, app.semplice.player.data.EpsilonMigration, app.semplice.player.data.LibraryFeaturesMigration, removal.migration).addCallback(removal).build()
         try {
             val key = "media:external_primary:9"
             assertTrue(upgraded.info().manual().isEmpty())
+            assertFalse(oldCover.exists())
+            assertEquals("kept", keptCover.readText())
+            val sql = upgraded.openHelper.readableDatabase
+            sql.query("SELECT name FROM sqlite_master WHERE type='table' AND name IN " +
+                "('queue_sets','queue_members','playlists','playlist_entries','starred_playlists','smart_rules')").use {
+                assertEquals(0, it.count)
+            }
+            if (version == 11) {
+                assertEquals(1200L, upgraded.features().elapsed(4,6))
+                assertTrue(upgraded.aiRecords().ranks().isEmpty())
+                assertEquals("favorites:online", upgraded.aiRecords().modes().single().scope)
+                assertTrue(upgraded.aiRecords().allChanges().isEmpty())
+                assertTrue(upgraded.aiRecords().data(1).isEmpty())
+            }
             assertTrue(upgraded.languages().known(listOf(key)).isEmpty())
             assertTrue(upgraded.workflows().items().first().isEmpty())
             assertTrue(upgraded.workflows().current() == null)
@@ -129,9 +165,7 @@ class LibraryUpgradeTest {
             assertTrue(upgraded.library().isFavorite(key))
             assertFalse(requireNotNull(upgraded.library().track("legacy-auto")).available)
             assertTrue(upgraded.library().isFavorite("legacy-auto"))
-            assertTrue("legacy-auto" in upgraded.library().playlistMemberIds(3).first())
             assertEquals(key, upgraded.organizing().publishedTrack("legacy", "file"))
-            assertEquals(key, upgraded.library().playlistTracksForQueue(3).single().id)
             assertEquals(3456L, upgraded.resume().load()?.positionMs)
             assertEquals(key, upgraded.downloads().get("legacy", "file")?.trackKey)
             if (version >= 2) {
@@ -140,9 +174,6 @@ class LibraryUpgradeTest {
                 assertEquals("Edited", upgraded.library().overrideFor(key)?.title)
             }
             assertTrue(upgraded.history().recent().first().isEmpty())
-            upgraded.library().starPlaylist(StarredPlaylist(3))
-            assertTrue(upgraded.library().playlists().first().single().starred)
-            assertEquals(key, upgraded.library().playlists().first().single().coverTrackId)
             upgraded.history().record(HistoryEntry(key, 8, "晴天", "周杰伦", null, null))
             assertEquals(key, upgraded.history().recent().first().single().mediaId)
             upgraded.organizing().saveRecordingDetails(app.semplice.player.data.RecordingDetails(
@@ -151,6 +182,7 @@ class LibraryUpgradeTest {
             assertEquals(3, upgraded.organizing().recordingDetailsNow(key)?.trackNumber)
         } finally {
             upgraded.close()
+            isolated.filesDir.deleteRecursively()
             context.deleteDatabase(name)
         }
     }
@@ -241,14 +273,10 @@ class LibraryUpgradeTest {
             }
             storage.publish(uri)
             val track = graph.library.indexPublished(uri)
+            val noBackup = FileTags(context, backup = { _, _, _ -> error("Writes must work without a backup folder") })
+            noBackup.write(track, uri, TrackTags("Write without backup", "", "")) {}
+            assertFalse(noBackup.info(track).recovery)
             val initial = hash(uri)
-            val blocked = FileTags(context, backup = { _, _, _ -> throw IOException("Backup failed") })
-            val rejected = runCatching {
-                blocked.write(track, uri, TrackTags("Never written", "", "")) { error("Should not pause playback") }
-            }.exceptionOrNull()
-            assertEquals("Backup failed", rejected?.message)
-            assertEquals(initial, hash(uri))
-            assertFalse(blocked.info(track).recovery)
             val writer = tagWriter(context) { throw IOException("Injected failure after source write") }
             val failure = runCatching { writer.write(track, uri, TrackTags("Do not keep", "", "")) {} }.exceptionOrNull()
             assertEquals(TagWriteFailure.WRITE_FAILED, (failure as TagWriteException).failure)

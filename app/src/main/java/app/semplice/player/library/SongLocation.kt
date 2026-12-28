@@ -31,6 +31,27 @@ internal fun externalParentId(documentId: String): String? {
 
 private fun validSegments(path: String) = path.split('/').none { it.isBlank() || it == "." || it == ".." }
 
+// Android's Documents shortcut aliases the primary volume's Documents folder.
+// Keep the provider-issued IDs for persisted grants and track keys.
+internal fun externalStorageId(raw: String): String? {
+    val volume = raw.substringBefore(':', "")
+    val path = raw.substringAfter(':', "")
+    if (volume.isBlank() || '/' in volume || '\\' in raw || '\u0000' in raw ||
+        (path.isNotEmpty() && !validSegments(path))) return null
+    if (volume != "home") return raw
+    return if (path.isEmpty()) "primary:Documents" else "primary:Documents/$path"
+}
+
+/** Validate the whole path, then express it in the granted tree's own namespace. */
+internal fun externalTreeChildId(root: String, child: String): String? {
+    val parent = externalStorageId(root) ?: return null
+    val target = externalStorageId(child) ?: return null
+    val prefix = if (parent.substringAfter(':').isEmpty()) parent else "$parent/"
+    if (target.length <= prefix.length || !target.startsWith(prefix)) return null
+    val suffix = target.substring(prefix.length)
+    return if (root.substringAfter(':').isEmpty()) root + suffix else "$root/$suffix"
+}
+
 internal fun mediaParentId(volume: String?, relativePath: String?, mounted: List<String>): String? {
     val path = relativePath?.trimEnd('/') ?: return null
     if (path.isNotEmpty() && !validSegments(path)) return null

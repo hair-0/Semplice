@@ -32,7 +32,6 @@ class ListeningPrivacyTest {
             runBlocking {
                 db.listening().save(ListeningDay("demo", 5, "track", "Test", "", "", 18_000, 1))
                 db.features().addHour(ListeningHour(5, 1, 12_000))
-                insights.dailyMix(true)
             }
             ui.setContent {
                 SempliceTheme(AppSettings(), false) {
@@ -41,7 +40,7 @@ class ListeningPrivacyTest {
             }
             ui.onNodeWithTag("setting-listening-data").performClick()
             ui.onNodeWithTag("setting-hourly").assertIsNotEnabled().assertIsOff()
-            ui.onNodeWithTag("setting-daily-mix").assertIsOn()
+            ui.onNodeWithTag("setting-daily-mix").assertDoesNotExist()
             ui.waitUntil(30_000) { ui.onAllNodesWithTag("clear-all-hours").fetchSemanticsNodes().isNotEmpty() }
             ui.onNodeWithTag("clear-all-hours").performScrollTo().performClick()
             ui.onNodeWithTag("cancel-clear-hours").performClick()
@@ -49,16 +48,15 @@ class ListeningPrivacyTest {
             ui.onNodeWithTag("clear-all-hours").performScrollTo().performClick()
             ui.onNodeWithTag("confirm-clear-hours").performClick()
             ui.waitUntil(30_000) {
-                ui.onAllNodesWithTag("setting-daily-mix").fetchSemanticsNodes().isNotEmpty() &&
+                ui.onAllNodesWithTag("setting-hourly").fetchSemanticsNodes().isNotEmpty() &&
                     ui.onAllNodesWithTag("clear-all-hours").fetchSemanticsNodes().isEmpty()
             }
-            ui.onNodeWithTag("setting-daily-mix").assertIsOn()
             ui.onNodeWithTag("listening-data-done").performClick()
             ui.waitForIdle()
             runBlocking {
                 assertFalse(insights.hasHours.first())
                 assertEquals(18_000L, db.listening().daily(5, 5).first().single().elapsed)
-                assertEquals(InsightOptions(hourly = false, dailyMix = true), LocalInsights(sandbox, db).options.value)
+                assertEquals(InsightOptions(hourly = false), LocalInsights(sandbox, db).options.value)
             }
         } finally {
             db.close()

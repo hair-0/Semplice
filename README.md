@@ -3,12 +3,12 @@
 </p>
 <p align="center"><img src="docs/images/semplice.svg" alt="Semplice · Android 本地音乐播放器" width="100%"></p>
 
-<p align="center"><strong>选一个音乐文件夹，放一张唱片。离线听歌，跟着歌词唱，把喜欢的歌收进歌单。</strong></p>
-<p align="center">Android 10+　·　v1.0.2　·　GPL-3.0-only</p>
+<p align="center"><strong>选一个音乐文件夹，放一张唱片。离线听歌，跟着歌词唱，收藏喜欢的歌。</strong></p>
+<p align="center">Android 10+　·　v1.0.2-alpha　·　GPL-3.0-only</p>
 <p align="center">
   <a href="https://github.com/hair-0/Semplice/releases"><b>下载 APK</b></a>　·　
   <a href="plugins/README.md">内置插件</a>　·　
-  <a href="docs/releases/v1.0.2.md">升级指南</a>　·　
+  <a href="docs/releases/v1.0.2-alpha.md">升级指南</a>　·　
   <a href="sdk/README.md">编写插件</a>　·　
   <a href="CHANGELOG.md">更新日志</a>　·　
   <a href="README.en.md">English</a>
@@ -20,9 +20,11 @@
   <a href="docs/images/v1/lyrics.png"><img src="docs/images/v1/lyrics.png" alt="同步歌词" width="31%"></a>
 </p>
 
+> **覆盖安装前请留意**　v1.0.2-alpha（22）会删除普通歌单、智能歌单、每日推荐和命名队列及其数据。单曲收藏、当前播放队列和本地音频保留。如需留存这些内容，请在旧版先导出备份，并保留旧版安装包。详见[升级指南](docs/releases/v1.0.2-alpha.md)。
+
 ## 第一次听歌
 
-**本地安装包**统一存放在项目根目录的 `releases/`，按版本分文件夹。v1.0.2 通用包为 `releases/v1.0.2/Semplice-1.0.2.apk`。从 Git 克隆的源码不含本地发布包，打包步骤见[构建说明](docs/build.md#发布)。
+**本地安装包**统一存放在项目根目录的 `releases/`，按版本分文件夹。本次测试版通用包为 `releases/v1.0.2-alpha/Semplice-1.0.2-alpha.apk`。从 Git 克隆的源码不含本地发布包，打包步骤见[构建说明](docs/build.md#发布)。
 
 1. 在 [Releases](https://github.com/hair-0/Semplice/releases) 选择已发布的 APK。大多数手机选 `arm64-v8a`，不确定就选通用包，如 `Semplice-1.0.2.apk`。
 2. 在「歌曲」点「本机曲库」，添加单曲或选择音乐文件夹。你也可以在「设置 → 权限管理 → 音乐文件夹」管理目录。
@@ -30,24 +32,25 @@
 
 **本地播放无需登录或授权插件。** 换机前可在设置中导出备份。请单独复制音频文件，妥善保管未加密的备份。
 
-## 整理曲库与续听
+## 管理曲库与播放
 
-- 「音乐库 → 歌单」可新建智能歌单，保存歌手、语言、年份、收藏和收听条件。打开时按当前曲库重新匹配。
-- 进入「保存的队列」给当前顺序起名。恢复前可查看不可用曲目。确认后保留播放位置、重复曲目和随机顺序，保持暂停。
+- 「音乐库」按专辑、艺人、文件夹或收藏浏览。当前播放队列仍支持调整顺序和移除曲目。
+- 在播放详情中切换播放模式，屏幕下方会显示 3 秒提示。在「设置 → 外观与主题 → 播放器和导航 → 播放进度条粗细」可调至 2–12 dp。
+
 - 在桌面添加「Semplice 播放器」小组件。点齿轮自定义样式，缩到最小时仍能播放或暂停。
-- 「每日推荐」和「听歌统计 → 分时统计」分别自愿开启、只保存在本机。可在「设置 → 基本设置 → 收听数据与推荐」分别关闭和清除。历史收听记录不会补算到某个小时。
-- 默认只修改播放器数据。要改动原文件，请单独选择原件备份目录。只有确认写回且备份校验成功后才会覆盖已有内容。
+- 「听歌统计」的分时统计自愿开启，仅保存在本机。可在「设置 → 基本设置 → 收听数据」关闭和清除。历史收听记录不会补算到某个小时。
+- 默认仅在应用内保存。选择「写回音频文件」可以让其他播放器读到标签和封面。无需设置备份目录，按系统提示授权原文件或所在文件夹。写入前请核对目标和选中项。
 
 ## 打开「探索」
 
-v1.0.2 提供五个[内置签名插件](plugins/README.md)。「曲库健康检查」1.0.0 检查缺失标签、封面、歌词、文件访问和重复版本，重复项只标记，点开可以对照文件名、位置、时长和音质。曲库为空或需要重新授权时，点「音乐文件夹」即可管理目录。其余四个均为 1.0.2。可在「AI 曲库工具」按来源比对发行版本，用「批量操作台」逐步核对、恢复或撤销任务，在「听歌统计」和「AI 统计」对比周期、点选图表或分享报告。
+v1.0.2-alpha 提供五个[内置签名插件](plugins/README.md)。「曲库健康检查」1.0.0 检查缺失标签、封面、歌词、文件访问和重复版本，重复项只标记，点开可以对照文件名、位置、时长和音质。曲库为空或需要重新授权时，点「音乐文件夹」即可管理目录。AI 曲库工具、批量操作台和听歌统计为 1.0.3，AI 统计为 1.0.2。可在「AI 曲库工具」按来源比对发行版本，用「批量操作台」逐步核对、恢复或撤销任务，在「听歌统计」和「AI 统计」对比周期、点选图表或分享报告。
 
-**插件默认启用，权限由你选择。** 首次打开时，核对签名和访问域名，勾选所需权限并保存。取消可留到下次再决定。使用批量 AI 步骤前，请先授权「AI 曲库工具」访问曲库和使用模型。两个统计插件须分别授权，之后才会按设置记录相应数据。
+**插件默认启用，权限由你选择。** 首次打开时，核对签名和访问域名，取消不需要的预选权限，再点保存。取消可留到下次再决定。使用批量 AI 步骤前，请先授权「AI 曲库工具」访问曲库和使用模型。两个统计插件须分别授权，之后才会按设置记录相应数据。
 
 <p align="center">
   <a href="docs/images/v1/library.png"><img src="docs/images/v1/library.png" alt="音乐库的专辑网格" width="31%"></a>
   <a href="plugins/docs/images/explore.png"><img src="plugins/docs/images/explore.png" alt="探索页与首次授权提示" width="31%"></a>
-  <a href="plugins/docs/images/listening-statistics.png"><img src="plugins/docs/images/listening-statistics.png" alt="听歌统计的近七天收听趋势" width="31%"></a>
+  <a href="plugins/docs/images/listening-statistics-ring.png"><img src="plugins/docs/images/listening-statistics-ring.png" alt="听歌统计的近七天曲目占比" width="31%"></a>
 </p>
 
 1. 在「探索」点「＋」。「从手机安装」可多选原始 ZIP 或 JS，逐包检查，无需解压。「从链接安装」可粘贴公开 HTTPS 直链，如[零权限示例](https://raw.githubusercontent.com/hair-0/Semplice/v1.0.0/sdk/examples/hello-semplice.js)。
@@ -65,7 +68,7 @@ v1.0.2 提供五个[内置签名插件](plugins/README.md)。「曲库健康检�
 flowchart LR
     F["选定的音频"] --> L["本地曲库"]
     L --> P["播放队列"] --> M["播放器"]
-    L --> C["专辑与歌单"]
+    L --> C["专辑与收藏"]
     M --> Y["同步歌词 · 桌面歌词"]
 ```
 
@@ -76,10 +79,10 @@ flowchart LR
     H --> D["探索 · 原生界面"]
 ```
 
-[独立构建与测试](docs/build.md) · [参与开发](CONTRIBUTING.md) · [v1.0.2 验证记录](docs/verification-v1.0.2.md) · [安全反馈](SECURITY.md)
+[独立构建与测试](docs/build.md) · [参与开发](CONTRIBUTING.md) · [测试版验证记录](docs/verification-v1.0.2-alpha.md) · [安全反馈](SECURITY.md)
 
 </details>
 
-截图来自 Android 测试设备。演示音频使用原创片段及 triangelx 的 [Emotional Piano](https://commons.wikimedia.org/wiki/File:Emotional_piano.wav)（CC0）。演示曲库与示例插件均未打入 APK。
+截图来自 Android 测试设备，部分为此前版本。演示音频使用原创片段及 triangelx 的 [Emotional Piano](https://commons.wikimedia.org/wiki/File:Emotional_piano.wav)（CC0）。演示曲库与示例插件均未打入 APK。
 
 [GPL-3.0-only](LICENSE) · [第三方许可](THIRD_PARTY_NOTICES.md)

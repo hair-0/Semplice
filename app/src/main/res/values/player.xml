@@ -42,7 +42,6 @@
     <string name="zeta_play_content">What to play</string>
     <string name="zeta_current_track">Current track</string>
     <string name="zeta_stream">Online</string>
-    <string name="zeta_no_playlists">Create a local playlist to schedule it here.</string>
     <string name="zeta_track_actions">Track actions</string>
     <string name="zeta_title_lyrics">Lyrics and language</string>
     <string name="zeta_manage_lyrics">Manage lyrics</string>

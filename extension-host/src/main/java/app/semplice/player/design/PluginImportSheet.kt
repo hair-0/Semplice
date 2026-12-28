@@ -40,6 +40,8 @@ private fun Labels.importIssue(code: String) = when (code) {
     "signature" -> invoke("签名无效或插件标识受保护。请重新获取原始签名包。","Invalid signature or reserved ID. Get the original signed package.")
     "version" -> invoke("已安装更高版本。如需回退，请使用插件管理。","A newer version is installed. Use plugin settings to roll back.")
     "conflict" -> invoke("版本号相同但内容不同。请获取版本号更高的安装包。","Same version, different contents. Get a newer package.")
+    "retired" -> invoke("此插件已停用，无法重新安装。旧版可在插件管理中卸载。",
+        "This plugin is retired. Remove an existing copy in plugin management.")
     "api" -> invoke("插件需要其他版本的播放器，请检查兼容性。","This plugin requires another player version.")
     "changed", "installed" -> invoke("安装状态已变化，请重新选择文件。","The installation changed. Choose the file again.")
     "header" -> invoke("请选择 Semplice 插件 ZIP，或带清单的 JS 文件。","Choose a Semplice plugin ZIP or JS with a manifest.")
@@ -52,7 +54,7 @@ private fun Labels.importIssue(code: String) = when (code) {
 private fun ImportChoice(icon: Glyph, title: String, detail: String, tag: String, action: () -> Unit) {
     Row(Modifier.fillMaxWidth().testTag(tag).clickable(onClick = action).padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.size(46.dp).controlBubble(), contentAlignment = Alignment.Center) { GlyphIcon(icon) }
+        Box(Modifier.size(46.dp), contentAlignment = Alignment.Center) { GlyphIcon(icon) }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             ScriptText(title, style = MaterialTheme.typography.subtitle1)
             ScriptText(detail, color = supportingColor(), style = MaterialTheme.typography.caption)
@@ -195,7 +197,7 @@ internal fun PluginImportSheet(model: MainViewModel, open: (String) -> Unit, man
                                         missing.keys.joinToString(), color = MaterialTheme.colors.error)
                                     if (old != null && !old.manifest.domains.containsAll(m.domains))
                                         ScriptText(t("访问范围有变化，请重新核对网络权限。","Review changed network access."))
-                                    PluginGrantDetails(m, pkg.signed, pkg.digest, s.grants, false, controller::toggle)
+                                    PluginGrantDetails(m, pkg.signed, pkg.digest, s.grants, s.busy, controller::selectGrants)
                                 }
                                 ImportStep.COMPLETE -> if (pkg != null) {
                                     ScriptText(t.title(pkg.manifest) + "  ·  v" + pkg.manifest.version, style = MaterialTheme.typography.subtitle1)

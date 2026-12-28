@@ -21,6 +21,41 @@ import org.junit.runner.RunWith
 /** No provider traffic. The interceptor runs inside the real cancellable HTTP call. */
 @RunWith(AndroidJUnit4::class)
 class CatalogDeviceTest {
+    @Test fun signedSearchLimitsRetriesRejectsRedirectsAndChecksRevocation(): Unit = runBlocking {
+        val request = okhttp3.Request.Builder().url("https://www.youtube.com/results?search_query=test").build()
+        val calls = AtomicInteger()
+        var code = 412
+        val client = CatalogTransport(OkHttpClient.Builder().addInterceptor { call ->
+            val status = if (calls.incrementAndGet() == 1) code else 200
+            Response.Builder().request(call.request()).protocol(Protocol.HTTP_1_1).code(status)
+                .message("offline").header("Location", "https://www.youtube.com/watch?v=demo")
+                .body("test".toResponseBody()).build()
+        }.build()) { CatalogRoute(null) { true } }
+        suspend fun lookup(valid: () -> Boolean = { true }) =
+            client.lookup("youtube", true, request, listOf("www.youtube.com"), valid)
+        for (status in listOf(412, 429, 403, 302, 503)) {
+            calls.set(0)
+            code = status
+            val (result, data) = lookup()
+            when (status) {
+                503 -> {
+                    assertEquals(200L, result.num("status"))
+                    assertEquals("test", data.decodeToString())
+                }
+                302 -> assertEquals("redirect", result.str("error"))
+                else -> {
+                    assertEquals(status.toLong(), result.num("status"))
+                    assertTrue(data.isEmpty())
+                }
+            }
+            assertEquals(if (status == 503) 2 else 1, calls.get())
+        }
+        calls.set(0)
+        code = 200
+        val error = runCatching { lookup { calls.get() == 0 } }.exceptionOrNull()
+        assertTrue(error is MissingPluginAccess)
+    }
+
     @Test fun sourceRetryUsesReviewedTitleAndArtistButNeverReplacesAnEditedSearch() {
         fun params(retry: Boolean) = buildJsonObject {
             putJsonObject("fields") { put("title", "Changed"); put("artist", "") }

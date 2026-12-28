@@ -35,32 +35,6 @@ internal data class TaskStep(
 )
 
 @Serializable
-@Entity(tableName = "smart_rules", primaryKeys = ["id"])
-internal data class SmartRule(
-    val id: String, val name: String, val query: String = "",
-    val artist: String = "", val language: String = "", val minYear: Int = 0,
-    val maxYear: Int = 0, val minPlays: Int = 0, val recentDays: Int = 0,
-    val favorites: Boolean = false,
-)
-
-@Serializable
-@Entity(tableName = "queue_sets", primaryKeys = ["id"])
-internal data class QueueSet(
-    val id: String, val title: String, val current: Int,
-    val atMs: Long, val shuffle: Boolean, val repeatMode: Int,
-    val created: Long,
-)
-
-@Serializable
-@Entity(tableName = "queue_members", primaryKeys = ["owner", "position"],
-    foreignKeys = [ForeignKey(entity = QueueSet::class, parentColumns = ["id"], childColumns = ["owner"], onDelete = ForeignKey.CASCADE)])
-internal data class QueueMember(
-    val owner: String, val position: Int, val mediaId: String,
-    val playOrder: Int,
-    val title: String = "", val artist: String = "", val album: String = "",
-)
-
-@Serializable
 @Entity(tableName = "listening_hours", primaryKeys = ["day", "hour"])
 internal data class ListeningHour(
     val day: Long, val hour: Int, val elapsed: Long,
@@ -101,31 +75,6 @@ internal val LibraryFeaturesMigration = object : Migration(10, 11) {
 internal data class HealthItem(val id: String, val title: String, val artist: String, val album: String,
     val durationMs: Long, val available: Boolean, val flags: String, val quality: String, val size: Long)
 internal data class FlagCount(val flags: String, val count: Int)
-
-private const val SMART_HISTORY = """WITH history AS (
-        SELECT mediaId, SUM(plays) AS plays, MAX(day) AS latest FROM listening_days
-        WHERE (:minPlays>0 OR :since>0) AND day <= :today AND elapsed>0 GROUP BY mediaId
-    )
-"""
-private const val SMART_FILTER = """
-    FROM tracks t
-    LEFT JOIN recording_details d ON t.id=d.trackId
-    LEFT JOIN track_languages l ON t.id=l.trackId
-    LEFT JOIN history h ON t.id=h.mediaId
-    WHERE t.available=1 AND t.id NOT LIKE 'plugin:%'
-        AND (:query='' OR t.searchKey LIKE :query ESCAPE '\' OR t.title LIKE :query ESCAPE '\'
-            OR t.album LIKE :query ESCAPE '\' OR t.artist LIKE :query ESCAPE '\')
-        AND (:artist='' OR t.artist LIKE :artist ESCAPE '\'
-            OR EXISTS (SELECT 1 FROM info_links il JOIN info_entities i ON i.uid=il.uid
-                WHERE il.kind='ARTIST' AND il.trackId=t.id AND i.aliases LIKE :artist ESCAPE '\'))
-        AND (:language='' OR :language IN (l.titleTag,l.extraTag,l.lyricTag,l.subTag)
-            OR (:language='zh' AND ('zh-Hans' IN (l.titleTag,l.extraTag,l.lyricTag,l.subTag)
-                OR 'zh-Hant' IN (l.titleTag,l.extraTag,l.lyricTag,l.subTag))))
-        AND (:lo=0 OR d.releaseYear>=:lo) AND (:hi=0 OR d.releaseYear<=:hi)
-        AND (:favorite=0 OR t.id IN (SELECT trackId FROM favorites))
-        AND (:minPlays=0 OR h.plays>=:minPlays)
-        AND (:since=0 OR h.latest>=:since)
-"""
 
 @Dao
 internal abstract class FeatureDao {
@@ -201,42 +150,11 @@ internal abstract class FeatureDao {
     @Query("DELETE FROM library_tasks") abstract suspend fun clearTasks()
     @Query("DELETE FROM task_steps") abstract suspend fun clearSteps()
 
-    @Query(SMART_HISTORY + "SELECT t.id " + SMART_FILTER + "ORDER BY t.titleSort,t.id")
-    abstract suspend fun matches(query: String, artist: String, language: String, lo: Int, hi: Int,
-        favorite: Boolean, minPlays: Int, since: Long, today: Long): List<String>
-    @Query(SMART_HISTORY + "SELECT count(*) " + SMART_FILTER)
-    abstract suspend fun matchCount(query: String, artist: String, language: String, lo: Int, hi: Int,
-        favorite: Boolean, minPlays: Int, since: Long, today: Long): Int
-
-    @Query("""WITH history AS (
-        SELECT mediaId, SUM(plays) AS plays, MAX(day) AS latest FROM listening_days
-        WHERE :personalized AND day BETWEEN :today-89 AND :today AND elapsed>0 GROUP BY mediaId
-    )
-    SELECT t.id, COALESCE(l.uid,t.artist) AS artist, (f.trackId IS NOT NULL) AS favorite,
-        COALESCE(h.plays,0) AS plays, COALESCE(h.latest,0) AS lastDay
-    FROM tracks t
-    LEFT JOIN favorites f ON f.trackId=t.id
-    LEFT JOIN info_links l ON l.trackId=t.id AND l.kind='ARTIST'
-    LEFT JOIN history h ON t.id=h.mediaId
-    WHERE t.available=1 AND t.id NOT LIKE 'plugin:%' ORDER BY t.id""")
-    abstract suspend fun mixPool(today: Long, personalized: Boolean): List<MixCandidate>
-
     @Query("""SELECT * FROM tracks WHERE available=1 AND id NOT LIKE 'plugin:%'
         AND (:pattern = '' OR title LIKE :pattern ESCAPE '\' OR artist LIKE :pattern ESCAPE '\'
         OR searchKey LIKE :pattern ESCAPE '\' OR album LIKE :pattern ESCAPE '\')
         ORDER BY titleSort,id LIMIT 100""")
     abstract suspend fun findLocal(pattern: String): List<Track>
-
-    @Query("SELECT * FROM smart_rules ORDER BY name,id") abstract fun smartRules(): Flow<List<SmartRule>>
-    @Upsert abstract suspend fun saveRule(value: SmartRule)
-    @Query("DELETE FROM smart_rules WHERE id=:id") abstract suspend fun deleteRule(id: String)
-    @Query("SELECT * FROM smart_rules WHERE id=:id") abstract suspend fun rule(id: String): SmartRule?
-    @Query("SELECT * FROM queue_sets WHERE id=:id") abstract suspend fun queue(id: String): QueueSet?
-    @Query("SELECT * FROM queue_sets ORDER BY created DESC") abstract fun queues(): Flow<List<QueueSet>>
-    @Upsert abstract suspend fun saveQueue(value: QueueSet)
-    @Insert abstract suspend fun addMembers(values: List<QueueMember>)
-    @Query("DELETE FROM queue_sets WHERE id=:id") abstract suspend fun deleteQueue(id: String)
-    @Query("SELECT * FROM queue_members WHERE owner=:id ORDER BY position") abstract suspend fun members(id: String): List<QueueMember>
 
     @Query("SELECT * FROM listening_hours WHERE day BETWEEN :first AND :last ORDER BY day,hour")
     abstract suspend fun hours(first: Long, last: Long): List<ListeningHour>

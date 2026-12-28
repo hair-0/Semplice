@@ -10,7 +10,7 @@ import org.junit.Test
 class AlarmScheduleTest {
     private val date = ZonedDateTime.parse("2026-12-28T07:00:00+08:00[Asia/Shanghai]")
     private val at = date.toInstant().toEpochMilli()
-    private val once = ScheduledPlayback(PlaybackAlarm(7, 0, 0, "song", null, "Test"), at)
+    private val once = ScheduledPlayback(PlaybackAlarm(7, 0, 0, "song", "Test"), at)
     private val weekly = once.copy(plan = once.plan.copy(weekdays = 1))
 
     @Test fun rebootOrClockChangeNeverStartsPlaybackOrMovesAnExpiredOneShotToTomorrow() {
@@ -53,7 +53,7 @@ class AlarmScheduleTest {
     @Test fun corruptSchedulesCannotSelectAnUnrelatedPlaybackTarget() {
         val data = mapOf("hour" to 7, "minute" to 0, "days" to 0, "track" to "song", "at" to at, "label" to "Test")
         assertEquals(once, ScheduledPlayback.read(data))
-        assertEquals(45L, ScheduledPlayback.read((data - "track") + ("playlist" to 45L))?.plan?.playlistId)
+        assertNull(ScheduledPlayback.read((data - "track") + ("playlist" to 45L)))
         for (invalid in listOf("hour" to 24, "minute" to 60, "days" to 128, "track" to " ",
                 "playlist" to 1L, "at" to 0L, "hour" to "noon")) {
             assertNull(ScheduledPlayback.read(data + invalid))

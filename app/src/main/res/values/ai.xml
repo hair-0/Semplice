@@ -13,8 +13,6 @@
     <string name="ai_find_covers">Find covers (beta)</string>
     <string name="ai_fix_metadata">Match music tags (beta)</string>
     <string name="ai_no_match">No confirmed match</string>
-    <string name="ai_old_value">Before · %1$s</string>
-    <string name="ai_new_value">Suggested · %1$s</string>
     <string name="ai_disabled">AI tools are turned off.</string>
     <string name="ai_audio_unavailable">This audio file or transcription service is not supported.</string>
     <string name="ai_audio_configure">Configure a transcription service, model and key in Settings → Plugins → AI library tools.</string>
@@ -26,7 +24,6 @@
     <string name="epsilon_assist">Library assistant</string>
     <string name="epsilon_artist">Artist portrait</string>
     <string name="epsilon_no_undo">The edit was saved but undo history could not be kept.</string>
-    <string name="epsilon_artist_search">Find artist portraits</string>
     <string name="prompt_settings">AI prompts</string>
     <string name="prompt_tags">Recording match</string>
     <string name="prompt_cover">Cover match</string>

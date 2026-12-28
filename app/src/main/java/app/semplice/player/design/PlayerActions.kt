@@ -2,7 +2,6 @@ package app.semplice.player.design
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -54,7 +53,7 @@ private enum class SongPanel(val title: Int) {
 internal fun PlayerTools(model: MainViewModel, now: NowPlaying, song: QueueSong, colors: PlayerPalette,
     local: Boolean, online: Boolean, starred: Boolean, imported: Boolean, aiEnabled: Boolean,
     lyricReady: Boolean, hasLyrics: Boolean,
-    addPlaylist: () -> Unit, locate: () -> Unit, language: () -> Unit, showInfo: () -> Unit,
+    locate: () -> Unit, language: () -> Unit, showInfo: () -> Unit,
     pick: () -> Unit, effects: () -> Unit, comments: (() -> Unit)?,
     changeCover: () -> Unit, lyricAction: (LyricAction) -> Unit,
     onlineLyrics: (() -> Unit)?) {
@@ -70,14 +69,10 @@ internal fun PlayerTools(model: MainViewModel, now: NowPlaying, song: QueueSong,
     val deadline by model.sleep.deadline.collectAsStateWithLifecycle()
     val timer = sleepStatus(deadline)
     val alarmLabel = alarm?.let { stringResource(R.string.zeta_alarm_label, alarmText(it.hour, it.minute)) }
-    val count = 3 + (if (online || local) 1 else 0) + (if (showAI) 1 else 0)
 
     BoxWithConstraints(Modifier.fillMaxWidth().testTag("player-tool-row")) {
-        val minimum = 48.dp * count
-        val available = maxWidth
-        // Only ultra-narrow split windows need horizontal scrolling.
-        Row(Modifier.then(if (available < minimum) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
-            .width(maxOf(available, minimum)), verticalAlignment = Alignment.CenterVertically) {
+        val columns = (maxWidth / 48.dp).toInt().coerceAtLeast(1)
+        FlowRow(Modifier.fillMaxWidth(), maxItemsInEachRow = columns) {
             if (online) PlayerToolButton(Glyph.Download, stringResource(R.string.player_tool_download),
                 stringResource(R.string.zeta_download_audio), colors, "player-download", { model.downloadPlaying(song) })
             else if (local) PlayerToolButton(if (starred) Glyph.HeartOn else Glyph.Heart,
@@ -115,8 +110,6 @@ internal fun PlayerTools(model: MainViewModel, now: NowPlaying, song: QueueSong,
             Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(bottom = 10.dp)) {
                 when (page) {
                     SongPanel.MORE -> {
-                        PanelRow(stringResource(R.string.add_to_playlist), glyph = Glyph.PlaylistAdd,
-                            modifier = Modifier.testTag("player-playlist")) { closeThen(addPlaylist) }
                         if (local) PanelRow(stringResource(R.string.locate_song), glyph = Glyph.Locate,
                             modifier = Modifier.testTag("player-locate")) { closeThen(locate) }
                         PanelRow(stringResource(R.string.metadata_title), glyph = Glyph.Info,

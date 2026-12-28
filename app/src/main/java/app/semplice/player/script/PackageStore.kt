@@ -31,15 +31,16 @@ import kotlinx.serialization.json.Json
 internal data class BundledRelease(val version: String, val previous: Set<String> = emptySet())
 
 internal val BUNDLED_RELEASES = mapOf(
-    "ai-library" to BundledRelease("1.0.2", setOf("30acde3f329cf0e73db66cda5972c60f8680f2e298b74952463e0024e6f76ef8", "ec424cf66ef304e57a7390ced14962e3eb29d8fa49e33328999d0ae9ba113545")),
-    "batch-workspace" to BundledRelease("1.0.2", setOf("b7beba88d6564b999aa7110f0e1055283fcc2fd9473c0580061279983b847827", "6f1a844f70756bef385d196470f72f1fe39fb896346214eee29a7738922c48d2")),
-    "listening-statistics" to BundledRelease("1.0.2", setOf("d006dc4f6ca6201f1aef51716c1cb94e1db8f66f4a6e7a346c41ec48860216fa", "995723ab60585f8da89ece7b7e1d1ffe6f9ef948ce93092cd11707ce01b7f5c9")),
+    "ai-library" to BundledRelease("1.0.3", setOf("c9cd03e22ba1c82fcbe79136718e873139e2d2c910f7135c25e94f9e121e78c5", "30acde3f329cf0e73db66cda5972c60f8680f2e298b74952463e0024e6f76ef8", "ec424cf66ef304e57a7390ced14962e3eb29d8fa49e33328999d0ae9ba113545")),
+    "batch-workspace" to BundledRelease("1.0.3", setOf("c9bb37247a01d60838b494ee86e0a9f116ecfcd1e1cc5e0a9a30f478a72aa6fc", "b7beba88d6564b999aa7110f0e1055283fcc2fd9473c0580061279983b847827", "6f1a844f70756bef385d196470f72f1fe39fb896346214eee29a7738922c48d2")),
+    "listening-statistics" to BundledRelease("1.0.3", setOf("ef1ecc6489d9f9ae21c2756a565afaddb8e262a87636882c689520a9d85f2c65", "d006dc4f6ca6201f1aef51716c1cb94e1db8f66f4a6e7a346c41ec48860216fa", "995723ab60585f8da89ece7b7e1d1ffe6f9ef948ce93092cd11707ce01b7f5c9")),
     "ai-statistics" to BundledRelease("1.0.2", setOf("bc005bb8f2ba510d8ce6be6ec40a875dbc30c7e0e10513f249f5e1a7c2cc5e23", "9607f7be59c885010f49dda01252c0a2e67d0f0d9ff803e514bf68b2a79bb79f")),
     "library-health" to BundledRelease("1.0.0"),
 )
+internal const val RETIRED_PLUGIN_ID = "music-database"
 internal val BUNDLED_PLUGIN_IDS = BUNDLED_RELEASES.keys
 internal val PluginManifest.bundledUi: Boolean
-    get() = id in BUNDLED_PLUGIN_IDS && (version == BUNDLED_RELEASES[id]?.version || id != "library-health" && version in setOf("1.0.0", "1.0.1"))
+    get() = id in BUNDLED_PLUGIN_IDS && (version == BUNDLED_RELEASES[id]?.version || id != "library-health" && version in setOf("1.0.0", "1.0.1", "1.0.2"))
 internal val BATCH_PROVIDERS = setOf("online-lyrics", "ai-library")
 
 internal class PackagePreview internal constructor(
@@ -62,7 +63,8 @@ internal data class InstalledPlugin(
     val releasePage: String? = null,
 ) {
     // An enabled default is visible in Explore before it can run or accept calls.
-    val readyToRun: Boolean get() = enabled && !pendingReview
+    val retired: Boolean get() = manifest.id == RETIRED_PLUGIN_ID
+    val readyToRun: Boolean get() = enabled && !pendingReview && !retired
 
     // The batch workspace passes a full track to each processing provider.
     val availableToBatch: Boolean get() = readyToRun &&
@@ -174,9 +176,15 @@ internal class PackageStore internal constructor(
                         else -> null
                     }
                 }.getOrNull() ?: continue
-                if (restored.error == "recovered") file.replaceAtomically(Json.encodeToString(restored).encodeToByteArray())
-                index[dir.name] = restored
-                prune(dir, restored)
+                // Keep the signed package and local settings so the user controls uninstallation.
+                val record = if (dir.name == RETIRED_PLUGIN_ID) restored.copy(
+                    enabled = false, pinned = false, releasePage = null, error = null,
+                    current = restored.current.copy(grants = emptySet(), pendingReview = false)
+                ) else restored
+                if (record.error == "recovered" || record != restored)
+                    runCatching { file.replaceAtomically(Json.encodeToString(record).encodeToByteArray()) }
+                index[dir.name] = record
+                prune(dir, record)
             } else {
                 prune(dir, null)
             }
@@ -288,6 +296,7 @@ internal class PackageStore internal constructor(
     }
 
     private fun commit(id: String, next: Install) {
+        require(id != RETIRED_PLUGIN_ID) { "retired" }
         saveRecord(id, next)
         publish()
     }
@@ -334,6 +343,7 @@ internal class PackageStore internal constructor(
         val snapshot = bytes.copyOf()
         require(!snapshot.copyOfRange(0, minOf(snapshot.size, 512)).decodeToString().trimStart().startsWith("<")) { "webpage" }
         val parsed = parseTemporary(snapshot)
+        require(parsed.manifest.id != RETIRED_PLUGIN_ID) { "retired" }
         val preview = PackagePreview(parsed.manifest, parsed.signed, snapshot.packageDigest(), snapshot)
         gate.withLock { if (index[preview.manifest.id]?.current?.digest != preview.digest) checkUpdate(preview) }
         preview
@@ -348,6 +358,7 @@ internal class PackageStore internal constructor(
     }
 
     private fun checkUpdate(preview: PackagePreview) {
+        require(preview.manifest.id != RETIRED_PLUGIN_ID) { "retired" }
         val old = index[preview.manifest.id]?.current ?: return
         require(!old.signed || preview.signed) { "signature" }
         val comparison = comparePluginVersions(preview.manifest.version, old.manifest.version)
@@ -374,6 +385,7 @@ internal class PackageStore internal constructor(
         val record = parseTemporary(bytes)
         require(record.manifest == preview.manifest && record.signed == preview.signed) { "changed" }
         require(record.manifest.permissions.containsAll(grants)) { "permissions" }
+        require(record.manifest.id != RETIRED_PLUGIN_ID) { "retired" }
         validate(record.source)
         currentCoroutineContext().ensureActive()
         gate.withLock {

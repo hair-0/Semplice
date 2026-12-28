@@ -28,9 +28,10 @@ internal fun ModelSettings(model: MainViewModel, close:()->Unit) {
     var token by remember { mutableStateOf("") }
     var saved by remember { mutableStateOf(false) }
     var ready by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf(false) }
     LaunchedEffect(speech,service,vendor) {
-        ready=false;token="";error=false
+        ready=false;token="";error=false;saved=false
         try {
             if(speech) {
                 val info=profiles.audioInfo(service)
@@ -44,41 +45,58 @@ internal fun ModelSettings(model: MainViewModel, close:()->Unit) {
     }
     GlassAlert(close,title={ScriptText(t("模型设置","Model settings"))},text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-            Row {
-                listOf(t("文本模型","Text"),t("音频听写","Speech")).forEachIndexed { i,label ->
-                    TextButton({expanded=false;speech=i==1}) {
-                        ScriptText((if(speech==(i==1)) "✓  " else "")+label)
-                    }
-                }
+            BubbleTabs(listOf(t("文本模型", "Text"), t("音频听写", "Speech")),
+                if (speech) 1 else 0, enabled = !busy) {
+                expanded = false
+                speech = it == 1
             }
-            FoldPill((if(speech) service?.title else vendor?.label).orEmpty(),expanded,{expanded=!expanded},Modifier.fillMaxWidth())
-            if(expanded) {
+            FoldPill((if(speech) service?.title else vendor?.label).orEmpty(),expanded,{ if (!busy) expanded=!expanded },Modifier.fillMaxWidth())
+            if(expanded && !busy) {
                 if(speech) SpeechService.entries.forEach { entry ->
-                    TextButton({service=entry;expanded=false}){ ScriptText(entry.title) }
+                    ChoicePill(entry.title, service == entry, { service = entry; expanded = false }, Modifier.fillMaxWidth())
                 } else AiVendor.entries.forEach { entry ->
-                    TextButton({vendor=entry;expanded=false}) {ScriptText(entry.label)}
+                    ChoicePill(entry.label, vendor == entry, { vendor = entry; expanded = false }, Modifier.fillMaxWidth())
                 }
             }
-            OutlinedTextField(endpoint,{endpoint=it},Modifier.fillMaxWidth(),label={ScriptText("HTTPS")},enabled=ready,singleLine=true)
-            OutlinedTextField(name,{name=it},Modifier.fillMaxWidth(),label={ScriptText(t("模型名称","Model"))},enabled=ready,singleLine=true)
+            OutlinedTextField(endpoint,{endpoint=it},Modifier.fillMaxWidth(),label={ScriptText("HTTPS")},enabled=ready && !busy,singleLine=true)
+            OutlinedTextField(name,{name=it},Modifier.fillMaxWidth(),label={ScriptText(t("模型名称","Model"))},enabled=ready && !busy,singleLine=true)
             OutlinedTextField(token,{token=it},Modifier.fillMaxWidth(),label={ScriptText(if(saved) t("留空保留密钥","Leave blank to keep key") else "API Key")},
-                visualTransformation=PasswordVisualTransformation(),enabled=ready,singleLine=true)
+                visualTransformation=PasswordVisualTransformation(),enabled=ready && !busy,singleLine=true)
             ScriptText(t("密钥加密保存在本机。切换接口地址后需要重新输入。","Keys stay encrypted on this device. Enter a key again after changing the endpoint."),style=MaterialTheme.typography.caption)
-            if(saved) SmallAction({scope.launch {
-                if(speech) profiles.clearAudio(requireNotNull(service)) else profiles.clear(requireNotNull(vendor))
-                token="";saved=false
-            }}) { ScriptText(t("移除已存密钥","Remove saved key"),color=MaterialTheme.colors.error) }
+            if (saved) SmallAction({
+                if (busy || !ready) return@SmallAction
+                busy = true
+                scope.launch {
+                    try {
+                        if (speech) profiles.clearAudio(requireNotNull(service)) else profiles.clear(requireNotNull(vendor))
+                        token = ""
+                        saved = false
+                        error = false
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        error = true
+                    } finally { busy = false }
+                }
+            }, enabled = ready && !busy) { ScriptText(t("移除已存密钥","Remove saved key"),color=MaterialTheme.colors.error) }
             if(error) ScriptText(t("请核对接口、模型和密钥","Check the endpoint, model and key"),color=MaterialTheme.colors.error)
         }
     },confirmButton={
-        PillAction({scope.launch {
-            ready=false
-            try {
-                if(speech) profiles.saveAudio(profiles.draftAudio(requireNotNull(service),endpoint,name,token))
-                else profiles.save(profiles.draft(requireNotNull(vendor),endpoint,name,token))
-                profiles.setEnabled(true)
-                close()
-            } catch(e:CancellationException) { throw e } catch(_:Exception) { error=true;ready=true }
-        }},enabled=ready) {ScriptText(stringResource(R.string.save))}
+        PillAction({
+            if (busy || !ready) return@PillAction
+            busy = true
+            scope.launch {
+                try {
+                    if (speech) profiles.saveAudio(profiles.draftAudio(requireNotNull(service), endpoint, name, token))
+                    else profiles.save(profiles.draft(requireNotNull(vendor), endpoint, name, token))
+                    profiles.setEnabled(true)
+                    close()
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    error = true
+                } finally { busy = false }
+            }
+        }, enabled = ready && !busy) {ScriptText(stringResource(R.string.save))}
     },dismissButton={ SmallAction(close){ScriptText(stringResource(R.string.cancel))} })
 }

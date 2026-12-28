@@ -13,8 +13,6 @@
     <string name="ai_find_covers">搜索封面(beta)</string>
     <string name="ai_fix_metadata">纠正歌曲元数据(beta)</string>
     <string name="ai_no_match">没有找到可靠匹配</string>
-    <string name="ai_old_value">修改前 · %1$s</string>
-    <string name="ai_new_value">建议 · %1$s</string>
     <string name="ai_disabled">AI 工具已关闭。</string>
     <string name="ai_audio_unavailable">当前音频文件或听写服务不受支持。</string>
     <string name="ai_audio_configure">请在「设置 → 插件管理 → AI 曲库工具 → 音频听写服务」配置服务商、模型与密钥。</string>
@@ -26,7 +24,6 @@
     <string name="epsilon_assist">曲库助手</string>
     <string name="epsilon_artist">艺人头像</string>
     <string name="epsilon_no_undo">修改已保存，但无法保留撤销记录。</string>
-    <string name="epsilon_artist_search">查找艺人头像</string>
     <string name="prompt_settings">AI 提示词管理</string>
     <string name="prompt_tags">歌曲元数据匹配</string>
     <string name="prompt_cover">专辑封面匹配</string>

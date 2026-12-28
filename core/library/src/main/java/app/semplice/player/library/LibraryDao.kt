@@ -44,24 +44,6 @@ private const val BY_LANGUAGE = """
         AND (:subs = '' OR instr(:subs, '|' || subTag || '|') > 0))
 """
 private const val LANGUAGE_SQL = "SELECT tracks.* " + TRACKS_FROM + BY_LANGUAGE + TRACK_ORDER
-private const val PLAYLIST_FROM = """
-    FROM playlist_entries AS e
-    INNER JOIN tracks AS t ON t.id = e.trackId
-    LEFT JOIN list_ranks r ON r.scope = :scope AND r.itemId = t.id
-    WHERE e.playlistId = :playlistId AND (t.available = 1 OR t.id LIKE 'plugin:%')
-    AND (:pattern = '' OR t.title LIKE :pattern ESCAPE '\' OR t.artist LIKE :pattern ESCAPE '\'
-        OR t.searchKey LIKE :pattern ESCAPE '\' OR t.album LIKE :pattern ESCAPE '\'
-        OR EXISTS (SELECT 1 FROM info_links l JOIN info_entities i ON i.uid=l.uid
-            WHERE l.trackId=t.id AND i.aliases LIKE :pattern ESCAPE '\'))
-"""
-private const val PLAYLIST_ORDER = """
-    ORDER BY COALESCE(r.pinned, 0) DESC,
-        CASE WHEN :sort = 'CUSTOM' AND r.position IS NULL THEN 1 ELSE 0 END,
-        CASE WHEN :sort = 'CUSTOM' THEN COALESCE(r.position, e.position) END,
-        t.titleSort, t.id
-"""
-
-private const val PLAYLIST_SQL = "SELECT t.* " + PLAYLIST_FROM + PLAYLIST_ORDER
 private const val ID_PAGE = " LIMIT :limit OFFSET :offset"
 
 // Use exactly the same tie breakers as the full-library index, including the final ID.
@@ -101,7 +83,6 @@ interface LibraryDao {
     suspend fun refsFor(ids: List<String>): List<FolderAudio>
     @Query("DELETE FROM folder_audio WHERE trackId = :id") suspend fun clearDocumentRefs(id: String)
     @Query("DELETE FROM published_downloads WHERE trackKey = :id") suspend fun clearPublication(id: String)
-    @Query("DELETE FROM playlist_entries WHERE trackId = :id") suspend fun clearPlaylistRefs(id: String)
     @Query("DELETE FROM tracks WHERE id = :id") suspend fun deleteTrack(id: String)
     @Query("""SELECT a.folderUri, COUNT(DISTINCT a.trackId) AS count FROM folder_audio a
         JOIN tracks t ON t.id = a.trackId WHERE t.available = 1 GROUP BY a.folderUri""")
@@ -195,27 +176,8 @@ interface LibraryDao {
     suspend fun orderedIds(kind: String, key: String, pattern: String, sort: String, scope: String,
         limit: Int = -1, offset: Int = 0): List<String>
 
-    @Query("SELECT t.id " + PLAYLIST_FROM + PLAYLIST_ORDER + ID_PAGE)
-    suspend fun playlistOrder(playlistId: Long, sort: String, scope: String, pattern: String,
-        limit: Int = -1, offset: Int = 0): List<String>
-    @Query("SELECT COUNT(*) " + PLAYLIST_FROM)
-    fun playlistMatches(playlistId: Long, pattern: String, scope: String): Flow<Int>
-
-    @Query(PLAYLIST_SQL)
-    fun playlistTracks(playlistId: Long, sort: String, scope: String, pattern: String = ""): PagingSource<Int, Track>
-
     @Query(COLLECTION_BUCKETS + TRACKS_FROM + "GROUP BY bucket ORDER BY bucket")
     fun trackSections(kind: String, key: String, pattern: String, scope: String): Flow<List<AlphabetBucket>>
-
-    @Query(COLLECTION_BUCKETS + PLAYLIST_FROM + "GROUP BY bucket ORDER BY bucket")
-    fun playlistSections(playlistId: Long, pattern: String, scope: String): Flow<List<AlphabetBucket>>
-
-    @Query("SELECT trackId FROM playlist_entries WHERE playlistId = :playlistId")
-    fun playlistMemberIds(playlistId: Long): Flow<List<String>>
-
-    @Query(PLAYLIST_SQL)
-    suspend fun playlistTracksForQueue(playlistId: Long, sort: String = "CUSTOM", scope: String = "track:PLAYLIST:$playlistId",
-        pattern: String = ""): List<Track>
 
     @Query("""
         SELECT
@@ -240,9 +202,6 @@ interface LibraryDao {
 
     @Query("SELECT * FROM tracks WHERE available = 1 AND id IN (:ids)")
     suspend fun availableTracks(ids: List<String>): List<Track>
-
-    @Query("SELECT COUNT(*) FROM tracks WHERE available = 1 AND id IN (:ids)")
-    suspend fun countAvailable(ids: List<String>): Int
 
     @Query("SELECT trackKey FROM published_downloads")
     suspend fun publishedIds(): List<String>
@@ -322,69 +281,6 @@ interface LibraryDao {
     @Delete
     suspend fun deleteFavorite(favorite: Favorite)
 
-    @Query("""
-        SELECT p.id, p.name, COUNT(t.id) AS count, (s.playlistId IS NOT NULL) AS starred,
-            (SELECT song.id FROM playlist_entries cover
-                JOIN tracks song ON song.id = cover.trackId AND (song.available = 1 OR song.id LIKE 'plugin:%')
-                WHERE cover.playlistId = p.id ORDER BY cover.position LIMIT 1) AS coverTrackId
-        FROM playlists p
-        LEFT JOIN playlist_entries e ON p.id = e.playlistId
-        LEFT JOIN tracks t ON e.trackId = t.id AND (t.available = 1 OR t.id LIKE 'plugin:%')
-        LEFT JOIN starred_playlists s ON s.playlistId = p.id
-        GROUP BY p.id ORDER BY p.name COLLATE NOCASE, p.id
-    """)
-    fun playlists(): Flow<List<PlaylistSummary>>
-
-    @Query("""SELECT p.* FROM starred_playlists s JOIN playlists p ON p.id = s.playlistId
-        WHERE EXISTS (SELECT 1 FROM playlist_entries e JOIN tracks t ON t.id = e.trackId
-            WHERE e.playlistId = p.id AND (t.available = 1 OR t.id LIKE 'plugin:%'))
-        ORDER BY p.name COLLATE NOCASE, p.id LIMIT 1""")
-    fun firstStarredPlaylist(): Flow<Playlist?>
-
-    @Query("""SELECT p.id, p.name, COUNT(t.id) AS count FROM playlists p
-        LEFT JOIN playlist_entries e ON e.playlistId=p.id
-        LEFT JOIN tracks t ON t.id=e.trackId AND """ + ALARM_LOCAL + """
-        GROUP BY p.id ORDER BY p.name COLLATE NOCASE, p.id""")
-    fun alarmPlaylists(): Flow<List<AlarmPlaylist>>
-
-    @Query("""SELECT EXISTS(SELECT 1 FROM tracks t WHERE t.id=:track AND """ + ALARM_LOCAL + """)
-        OR EXISTS(SELECT 1 FROM playlist_entries e JOIN tracks t ON e.trackId=t.id
-            WHERE e.playlistId=:playlist AND """ + ALARM_LOCAL + ")")
-    fun alarmAvailable(track: String?, playlist: Long?): Flow<Boolean>
-
-    @Insert
-    suspend fun createPlaylist(playlist: Playlist): Long
-
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun starPlaylist(item: StarredPlaylist)
-
-    @Query("DELETE FROM starred_playlists WHERE playlistId IN (:ids)")
-    suspend fun unstarPlaylists(ids: List<Long>)
-
-    @Query("DELETE FROM playlists WHERE id IN (:ids)")
-    suspend fun deletePlaylists(ids: List<Long>)
-
-    @Query("UPDATE playlists SET name = :name WHERE id = :id")
-    suspend fun renamePlaylist(id: Long, name: String)
-
-    @Query("DELETE FROM playlists WHERE id = :id")
-    suspend fun deletePlaylist(id: Long)
-
-    @Query("SELECT EXISTS(SELECT 1 FROM playlists WHERE id = :id)")
-    suspend fun playlistExists(id: Long): Boolean
-
-    @Query("SELECT COALESCE(MAX(position), -1) + 1 FROM playlist_entries WHERE playlistId = :id")
-    suspend fun nextPosition(id: Long): Int
-
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun addToPlaylist(entry: PlaylistEntry)
-
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun addPlaylistEntries(entries: List<PlaylistEntry>): List<Long>
-
-    @Query("DELETE FROM playlist_entries WHERE playlistId = :playlistId AND trackId = :trackId")
-    suspend fun removeFromPlaylist(playlistId: Long, trackId: String)
-
-    @Query("DELETE FROM playlist_entries WHERE playlistId = :playlistId AND trackId IN (:trackIds)")
-    suspend fun removePlaylistMembers(playlistId: Long, trackIds: List<String>)
+    @Query("SELECT EXISTS(SELECT 1 FROM tracks t WHERE t.id=:track AND " + ALARM_LOCAL + ")")
+    fun alarmAvailable(track: String): Flow<Boolean>
 }

@@ -20,19 +20,10 @@ import app.semplice.player.R
 
 /** Only the handle claims a drag. Row controls remain independently clickable. */
 @Composable
-internal fun <T : Enum<T>> ReorderRows(
-    order: List<T>, onOrder: (List<T>) -> Unit, modifier: Modifier = Modifier,
-    padding: PaddingValues = PaddingValues(0.dp), label: @Composable (T) -> String,
-    content: @Composable RowScope.(T) -> Unit,
-) {
-    ReorderList(order, onOrder, modifier, padding, label, { it.name }, "reorder-", true, content = content)
-}
-
-@Composable
 internal fun <T : Any> ReorderList(
     order: List<T>, onOrder: (List<T>) -> Unit, modifier: Modifier, padding: PaddingValues,
     label: @Composable (T) -> String, itemKey: (T) -> String, handlePrefix: String,
-    glassRows: Boolean = false, allowed: (T, T) -> Boolean = { _, _ -> true },
+    allowed: (T, T) -> Boolean = { _, _ -> true },
     content: @Composable RowScope.(T) -> Unit,
 ) {
     val state = rememberLazyListState()
@@ -84,11 +75,9 @@ internal fun <T : Any> ReorderList(
         itemsIndexed(order, key = { _, row -> itemKey(row) }) { index, item ->
             val title = label(item)
             val corners = androidx.compose.foundation.shape.RoundedCornerShape(LocalCornerRadius.current)
-            val material = when {
-                glassRows -> Modifier.glassMaterial(corners, app.semplice.player.data.SurfaceMaterial.LIQUID, .64f, LocalWallpaperLayers.current)
-                dragged == item -> Modifier.glassMaterial(corners, LocalStyleSettings.current.material, .92f, LocalWallpaperLayers.current)
-                else -> Modifier
-            }
+            val material = if (dragged == item)
+                Modifier.glassMaterial(corners, LocalStyleSettings.current.material, .92f, LocalWallpaperLayers.current)
+            else Modifier
             Row(Modifier.then(if (LocalStyleSettings.current.visual.pageMotion && dragged != item) Modifier.animateItem() else Modifier).fillMaxWidth().zIndex(if (dragged == item) 1f else 0f).graphicsLayer {
                 if (dragged == item) {
                     shape = corners

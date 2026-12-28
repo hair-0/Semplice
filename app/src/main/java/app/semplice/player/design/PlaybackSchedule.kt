@@ -12,7 +12,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -22,7 +21,6 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import app.semplice.player.MainViewModel
 import app.semplice.player.R
-import app.semplice.player.library.AlarmPlaylist
 import app.semplice.player.library.TrackSelection
 import app.semplice.player.playback.AlarmPlan
 import app.semplice.player.playback.PlaybackAlarm
@@ -36,7 +34,7 @@ import java.time.format.TextStyle
 import kotlinx.coroutines.delay
 
 internal enum class AlarmTarget(val title: Int) {
-    TRACK(R.string.media_eps_find_song), PLAYLIST(R.string.media_eps_choose_playlist)
+    TRACK(R.string.media_eps_find_song)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -50,30 +48,17 @@ internal fun PlaybackSchedule(model: MainViewModel, song: QueueSong?, scheduled:
     var minute by rememberSaveable { mutableIntStateOf(scheduled?.minute ?: original.minute) }
     var days by rememberSaveable { mutableIntStateOf(scheduled?.weekdays ?: 0) }
     var targetSong by rememberSaveable { mutableStateOf(if (scheduled == null) localSong?.id else scheduled.trackId) }
-    var targetList by rememberSaveable { mutableStateOf(scheduled?.playlistId) }
     var title by rememberSaveable { mutableStateOf(scheduled?.label ?: localSong?.title.orEmpty()) }
     var message by remember { mutableIntStateOf(0) }
     val scroll = rememberScrollState()
-    fun select(trackId: String?, playlistId: Long?, label: String) {
+    fun select(trackId: String, label: String) {
         targetSong = trackId
-        targetList = playlistId
         title = label
         choose(null)
     }
     when (choosing) {
         AlarmTarget.TRACK -> {
-            AlarmTrackPicker(model, targetSong) { id, name -> select(id, null, name) }
-            return
-        }
-        AlarmTarget.PLAYLIST -> {
-            val loaded by model.library.alarmPlaylists.collectAsStateWithLifecycle<List<AlarmPlaylist>?>(null)
-            val playlists = loaded.orEmpty()
-            if (loaded == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-            else if (playlists.isEmpty()) ScriptText(stringResource(R.string.zeta_no_playlists), Modifier.padding(vertical = 16.dp))
-            else CandidateList(playlists, { it.id.toString() }) { index, list ->
-                CandidateRow(index, playlists.size, list.name, subtitle = pluralStringResource(R.plurals.alarm_local_tracks, list.count, list.count),
-                    selected = targetList == list.id, enabled = list.count > 0) { select(null, list.id, list.name) }
-            }
+            AlarmTrackPicker(model, targetSong) { id, name -> select(id, name) }
             return
         }
         null -> Unit
@@ -82,9 +67,9 @@ internal fun PlaybackSchedule(model: MainViewModel, song: QueueSong?, scheduled:
         if (message == R.string.media_eps_alarm_access && AlarmPlan.canSchedule(context)) message = 0
         onPauseOrDispose { }
     }
-    val hasTarget = targetSong != null || targetList != null
-    val available = key(targetSong, targetList) {
-        val ready by remember { model.library.alarmAvailable(targetSong, targetList) }
+    val hasTarget = targetSong != null
+    val available = key(targetSong) {
+        val ready by remember { model.library.alarmAvailable(targetSong.orEmpty()) }
             .collectAsStateWithLifecycle<Boolean?>(null)
         ready
     }
@@ -112,11 +97,10 @@ internal fun PlaybackSchedule(model: MainViewModel, song: QueueSong?, scheduled:
         }
         if (localSong != null && targetSong != localSong.id) {
             PanelRow(stringResource(R.string.zeta_current_track), detail = localSong.title, glyph = Glyph.Music) {
-                select(localSong.id, null, localSong.title)
+                select(localSong.id, localSong.title)
             }
         }
         PanelRow(stringResource(R.string.media_eps_find_song), glyph = Glyph.Search) { choose(AlarmTarget.TRACK) }
-        PanelRow(stringResource(R.string.media_eps_choose_playlist), glyph = Glyph.Playlist) { choose(AlarmTarget.PLAYLIST) }
         if (message != 0) ScriptText(stringResource(message), color = MaterialTheme.colors.error)
         if (message == R.string.media_eps_alarm_access) SmallAction({
             runCatching { AlarmPlan.requestAccess(context) }.onFailure { message = R.string.media_eps_alarm_failed }
@@ -129,7 +113,7 @@ internal fun PlaybackSchedule(model: MainViewModel, song: QueueSong?, scheduled:
             PillAction({
                 if (!AlarmPlan.canSchedule(context)) message = R.string.media_eps_alarm_access
                 else {
-                    val value = PlaybackAlarm(hour, minute, days, targetSong, targetList, title)
+                    val value = PlaybackAlarm(hour, minute, days, targetSong ?: return@PillAction, title)
                     runCatching { AlarmPlan.update(context, value) }.onSuccess { close() }
                         .onFailure { message = R.string.media_eps_alarm_failed }
                 }
@@ -151,7 +135,7 @@ private fun AlarmPreview(hour: Int, minute: Int, days: Int) {
         }
     }
     val next = remember(hour, minute, days, now) {
-        PlaybackAlarm(hour, minute, days, null, null, "").next(now)
+        PlaybackAlarm(hour, minute, days, "", "").next(now)
     }
     val dayFormat = remember(locale) { DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale) }
     ScriptText(stringResource(R.string.alarm_next_playback, next.format(dayFormat), alarmText(next.hour, next.minute)),

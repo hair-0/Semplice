@@ -10,9 +10,6 @@ import android.widget.FrameLayout
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semplice.player.data.SempliceDatabase
-import app.semplice.player.library.Playlist
-import app.semplice.player.library.PlaylistEntry
-import app.semplice.player.library.StarredPlaylist
 import app.semplice.player.library.Track
 import app.semplice.player.playback.HistoryEntry
 import app.semplice.player.widget.widgetShortcuts
@@ -29,7 +26,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WidgetLayoutDeviceTest {
-    @Test fun shortcutsHideClearedOrDisabledHistoryAndSkipEmptyPlaylists(): Unit = runBlocking {
+    @Test fun shortcutsHideClearedOrDisabledHistory(): Unit = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = Room.inMemoryDatabaseBuilder(context, SempliceDatabase::class.java).build()
         try {
@@ -40,19 +37,12 @@ class WidgetLayoutDeviceTest {
             tracks.forEachIndexed { index, id ->
                 history.save(HistoryEntry(id, index.toLong(), id, "", null, null))
             }
-            val empty = library.createPlaylist(Playlist(name = "A"))
-            val playable = library.createPlaylist(Playlist(name = "B"))
-            library.starPlaylist(StarredPlaylist(empty))
-            library.starPlaylist(StarredPlaylist(playable))
-            library.addPlaylistEntries(listOf(PlaylistEntry(playable, "one", 0)))
-
             val recording = MutableStateFlow(true)
-            val rows = widgetShortcuts(recording, history.recentLocalTracks(), library.firstStarredPlaylist()).produceIn(this)
+            val rows = widgetShortcuts(recording, history.recentLocalTracks()).produceIn(this)
             try {
                 withTimeout(30_000) {
                     val initial = rows.receive()
                     assertEquals(listOf("three", "two"), initial.recent.map { it.mediaId })
-                    assertEquals(playable, initial.favorite?.id)
                     recording.value = false
                     assertTrue(rows.receive().recent.isEmpty())
                     recording.value = true
@@ -61,8 +51,6 @@ class WidgetLayoutDeviceTest {
                     assertEquals(listOf("two", "one"), rows.receive().recent.map { it.mediaId })
                     history.clear()
                     assertTrue(rows.receive().recent.isEmpty())
-                    library.unstarPlaylists(listOf(playable))
-                    assertNull(rows.receive().favorite)
                 }
             } finally { rows.cancel() }
         } finally { database.close() }

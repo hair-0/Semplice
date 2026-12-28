@@ -38,7 +38,6 @@ import kotlinx.coroutines.CancellationException
 import kotlin.math.roundToInt
 
 internal data class OrderRow(val id: String, val title: String)
-internal fun playlistCoverId(id: Long) = "playlist-cover:$id"
 
 @Composable
 internal fun listOrder(model: MainViewModel, scope: String, default: TrackOrder = TrackOrder.TITLE): TrackOrder {

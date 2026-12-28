@@ -1,7 +1,6 @@
 package app.semplice.player.playback
 
 import app.semplice.player.plugins.downloadKey
-import app.semplice.player.plugins.BILI_ID
 import app.semplice.player.plugins.mimeType
 import app.semplice.player.plugins.onlineMediaId
 import android.app.PendingIntent
@@ -96,7 +95,6 @@ class PlaybackService : MediaLibraryService() {
         }
         app.semplice.player.widget.WidgetPlayback.attach(this, player, scope)
         tuning = PlaybackEngine(this, player, mixer, scope)
-        graph.savedQueues.bind(player, tuning)
         player.addAnalyticsListener(object : AnalyticsListener {
             override fun onAudioSessionIdChanged(eventTime: AnalyticsListener.EventTime, audioSessionId: Int) {
                 graph.effects.attach(audioSessionId)
@@ -326,7 +324,6 @@ class PlaybackService : MediaLibraryService() {
         storePosition()
         desktopLyrics?.close()
         if (volumeSave?.isActive == true) saveVolume()
-        sempliceGraph.savedQueues.detach(player)
         tuning.close()
         scope.cancel()
         session.release()

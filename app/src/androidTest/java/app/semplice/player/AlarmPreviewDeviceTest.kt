@@ -25,7 +25,7 @@ class AlarmPreviewDeviceTest {
         val context = ui.activity
         val before = AlarmPlan.scheduled(context)
         val model = ui.runOnIdle { ViewModelProvider(context)[MainViewModel::class.java] }
-        val fixed = PlaybackAlarm(14, 25, 0, "preview-only", null, "Test")
+        val fixed = PlaybackAlarm(14, 25, 0, "preview-only", "Test")
         ui.setContent {
             SempliceTheme(AppSettings(fontPercent = 130), false) {
                 PlaybackPanel(model, NowPlaying(), null, fixed, {}, {})

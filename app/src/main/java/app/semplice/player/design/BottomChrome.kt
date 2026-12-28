@@ -8,12 +8,9 @@ package app.semplice.player.design
 // keeps high-contrast labels sharp, and has a four-destination local nav bar.
 
 import androidx.annotation.StringRes
-import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
@@ -32,13 +29,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.MaterialTheme
 import app.semplice.player.design.ScriptText as Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.derivedStateOf
@@ -60,7 +55,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,7 +77,7 @@ import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.InnerShadow
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import top.yukonga.miuix.kmp.basic.Surface as MiuixSurface
+import androidx.compose.material.Surface
 
 internal enum class Tab(@StringRes val title: Int, val glyph: Glyph) {
     Songs(R.string.category_songs, Glyph.Music),
@@ -189,8 +183,8 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, gravity: androi
     }
     DisposableEffect(motion) { onDispose { motion.dispose() } }
     val host = androidx.compose.ui.platform.LocalView.current
-    val tick = rememberUpdatedState<() -> Unit> {
-        if (style.tabHaptics) host.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+    val tick = rememberUpdatedState<(Float) -> Unit> { speed ->
+        if (style.tabHaptics) host.tabTick(speed)
     }
     val latestCallback = rememberUpdatedState<(Tab) -> Unit> {
         if (it != selected || abs(pagePosition() - it.ordinal) > .001f) onTab(it, false)
@@ -202,7 +196,6 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, gravity: androi
     val glass = pageBackdrop != null
     val colors = MaterialTheme.colors
     val bubble = if (style.artworkPalette) LocalDecorativeAccent.current else style.pillColor?.let(::Color)
-    val dark = !colors.isLight
     val shape = RoundedCornerShape(percent = 50)
     val decorative = LocalDecorativeAccent.current
     val exportedBar = if (glass) rememberLayerBackdrop() else null
@@ -224,11 +217,10 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, gravity: androi
             lens(24.dp.toPx(), 24.dp.toPx(), depthEffect = true, chromaticAberration = style.dispersion > 0 && quality.detailed)
         },
         highlight = { Highlight.Default.copy(alpha = .75f) },
-        exportedBackdrop = exportedBar,
+        shadow = null, exportedBackdrop = exportedBar,
         onDrawSurface = {
-            drawRect(if (dark) Color(0xff1c1c21).copy(alpha = .43f) else Color(0xfff8f8fa).copy(alpha = .45f))
             val rim = .35.dp.toPx().coerceAtLeast(1f)
-            drawRoundRect(Color.White.copy(alpha = if (dark) .19f else .62f),
+            drawRoundRect(Color.White.copy(alpha = .58f),
                 cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2),
                 style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2 * rim))
             val pressure = motion.pressProgress
@@ -237,7 +229,6 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, gravity: androi
                 // Melox's press spot, rendered with a public Compose gradient.
                 val spot = Color.White.copy(alpha = .12f * pressure)
                 val center = Offset(size.width * point.x.coerceIn(0f, 1f), size.height * point.y.coerceIn(0f, 1f))
-                drawRect(Color.White, alpha = .06f * pressure, blendMode = BlendMode.Plus)
                 drawRect(Brush.radialGradient(0f to spot, .5f to spot, 1f to Color.Transparent,
                     center = center, radius = size.minDimension * 1.2f), blendMode = BlendMode.Plus)
             }
@@ -281,13 +272,11 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, gravity: androi
                     innerShadow = {
                         val pressure = motion.pressProgress
                         if (pressure > 0.001f) InnerShadow(radius = 8.dp * pressure,
-                            offset = DpOffset.Zero, alpha = pressure * .62f) else null
+                            offset = DpOffset.Zero, alpha = pressure * .12f) else null
                     },
                     layerBlock = { scaleX = motion.stretchX; scaleY = motion.stretchY(size.height, size.width * Tab.entries.size + 8.dp.toPx(), 1.dp.toPx()) },
                     onDrawSurface = {
                         val pressure = motion.pressProgress
-                        drawRect(bubble ?: if (dark) Color.White else Color.Black,
-                            alpha = if (bubble == null) .105f - .045f * pressure else .21f + .05f * pressure)
                         if (!quality.efficient) {
                             val g = gravity.value
                             if (quality.detailed && pressure > .001f) {
@@ -309,7 +298,7 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, gravity: androi
                             val light = Offset(.52f + g.x * .42f, .72f + g.y * .42f) * size.minDimension
                             drawRoundRect(Brush.linearGradient(
                                 listOf(Color.White.copy(alpha = .39f + .34f * pressure), Color.Transparent,
-                                    Color.White.copy(alpha = .16f + .18f * pressure)),
+                                    (bubble ?: decorative).copy(alpha = .48f + .18f * pressure)),
                                 center - light, center + light),
                                 cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2),
                                 style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.45.dp.toPx()))
@@ -318,7 +307,8 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, gravity: androi
                 ) else Modifier.graphicsLayer {
                     scaleX = motion.stretchX
                     scaleY = motion.stretchY(size.height, size.width * Tab.entries.size + 8.dp.toPx(), 1.dp.toPx())
-                }.background((bubble ?: colors.onSurface).copy(alpha = if (bubble != null) .32f else if (dark) .18f else .1f), shape)
+                }.liquidRim(shape, strong = true)
+                    .border(1.dp, (bubble ?: decorative).copy(alpha = .58f), shape)
                 Box(
                     Modifier.offset {
                         val band = motion.panelOffset * 4.dp.toPx() * if (direction == LayoutDirection.Ltr) 1f else -1f
@@ -333,7 +323,7 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, gravity: androi
                     val tabInk = if (tab == visualTab) controlInk(decorative) else colors.onSurface
                     Column(
                         Modifier.weight(1f).heightIn(min = 56.dp).clip(shape)
-                            .selectable(selected = isSelected, onClick = { motion.followPage(); onTab(tab, true) }, role = Role.Tab)
+                            .glassTab(isSelected) { motion.followPage(); onTab(tab, true) }
                             .testTag("tab-" + tab.name)
                             .padding(horizontal = 4.dp, vertical = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -365,12 +355,10 @@ internal fun playbackFraction(position: Long, duration: Long): Float =
 private fun MiniPlayerFrame(backdrop: Backdrop?, gravity: androidx.compose.runtime.State<Offset>, progress: () -> Float, modifier: Modifier, content: @Composable () -> Unit) {
     val shape = RoundedCornerShape(34.dp)
     val colors = MaterialTheme.colors
-    val base = colors.surface
-    val tint = base.copy(alpha = if (colors.isLight) .56f else .66f)
     val style = LocalStyleSettings.current.visual
     val quality = LocalRenderPolicy.current
     val edge = if (style.artworkPalette) LocalDecorativeAccent.current.copy(alpha = .40f)
-        else if (colors.isLight) Color.Black.copy(alpha = .12f) else Color.White.copy(alpha = .16f)
+        else Color.White.copy(alpha = .55f)
     val material = if (backdrop == null) Modifier.glassMaterial(shape, LocalStyleSettings.current.material, 1f, LocalPageLayers.current) else Modifier.drawBackdrop(
         backdrop = backdrop, shape = { shape },
         effects = {
@@ -378,19 +366,22 @@ private fun MiniPlayerFrame(backdrop: Backdrop?, gravity: androidx.compose.runti
             vibrancy(); blur(4.dp.toPx()); lens(20.dp.toPx(), 24.dp.toPx())
             if (!quality.efficient) prismaticRim(gravity.value * (style.gravityPower.coerceIn(0,100) / 60f), style.dispersion / 85f)
         },
-        onDrawSurface = { drawRect(tint) },
+        shadow = null, onDrawSurface = {},
     )
-    val fill = LocalDecorativeAccent.current.copy(alpha = if (colors.isLight) .24f else .30f)
-    MiuixSurface(
+    val fill = LocalDecorativeAccent.current.copy(alpha = .78f)
+    Surface(
         modifier = modifier.then(material),
         shape = shape,
         color = Color.Transparent,
         contentColor = colors.onSurface,
         border = BorderStroke(1.dp, edge),
-        shadowElevation = if (backdrop != null) 0.dp else 3.dp,
     ) {
         Box(Modifier.fillMaxWidth().clip(shape).graphicsLayer().drawBehind {
-            drawRect(fill, size = androidx.compose.ui.geometry.Size(size.width * progress(), size.height))
+            val thickness = 2.5.dp.toPx()
+            val inset = (size.height * .32f).coerceAtMost(size.width / 2f)
+            val length = (size.width - 2f * inset) * progress().coerceIn(0f, 1f)
+            if (length > 0f) drawLine(fill, Offset(inset, size.height - thickness),
+                Offset(inset + length, size.height - thickness), thickness, androidx.compose.ui.graphics.StrokeCap.Round)
         }) { content() }
     }
 }

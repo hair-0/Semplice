@@ -2,7 +2,6 @@ package app.semplice.player.data
 
 import android.content.Context
 import android.net.Uri
-import android.provider.OpenableColumns
 import app.semplice.player.R
 import app.semplice.player.library.Track
 import java.util.zip.ZipException
@@ -68,21 +67,8 @@ internal class LibraryTransfer(
         message(R.string.backup_ok)
     }
 
-    fun playlist(uri: Uri, id: Long) = run {
-        archive.exportPlaylist(uri, id)
-        message(R.string.backup_ok)
-    }
-
-    fun inspect(uri: Uri, playlist: Boolean = false) = run {
-        val name = if (playlist) withContext(Dispatchers.IO) {
-            val label = try {
-                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-                    ?.use { if (it.moveToFirst()) it.getString(0) else null }
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { null }
-            label?.substringBeforeLast('.') ?: "M3U"
-        } else null
-        val next = archive.inspect(uri, name)
+    fun inspect(uri: Uri) = run {
+        val next = archive.inspect(uri)
         mutable.value.preview?.discard()
         mutable.value = TransferState(busy = true, preview = next)
     }

@@ -66,7 +66,7 @@ class BubbleTabsDeviceTest {
         ui.onNodeWithText(labels[1]).performClick().assertIsSelected()
     }
 
-    @Test fun selectingAnOffscreenLongLabelScrollsItIntoView() {
+    @Test fun longLabelsWrapAndAllOptionsRemainVisibleAtLargeFontSizes() {
         var selected by mutableIntStateOf(0)
         val labels = listOf("Library assistant", "Edit workflow", "Recommendations", "Last month")
         ui.setContent {
@@ -74,7 +74,8 @@ class BubbleTabsDeviceTest {
                 Box(Modifier.width(216.dp)) { BubbleTabs(labels,selected) { selected = it } }
             }
         }
-        ui.runOnIdle { selected = labels.lastIndex }
+        labels.forEach { ui.onNodeWithText(it).assertIsDisplayed() }
+        ui.onNodeWithText(labels.last()).performClick()
         ui.onNodeWithText(labels.last()).assertIsSelected().assertIsDisplayed()
         ui.runOnIdle { selected = 0 }
         ui.onNodeWithText(labels.first()).assertIsDisplayed()

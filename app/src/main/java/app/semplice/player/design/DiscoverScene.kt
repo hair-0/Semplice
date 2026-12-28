@@ -1,5 +1,6 @@
 package app.semplice.player.design
 
+import android.content.SharedPreferences
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
@@ -18,6 +19,7 @@ import app.semplice.player.R
 import app.semplice.player.script.PluginGroup
 import app.semplice.player.script.matchesPlugin
 import app.semplice.player.script.inGroup
+import app.semplice.player.data.AppSettings
 import app.semplice.player.data.DiscoverModule
 import app.semplice.player.design.ScriptText as Text
 
@@ -29,7 +31,6 @@ internal val DiscoverModule.label get() = when (this) {
     DiscoverModule.BATCH -> R.string.batch_desk
     DiscoverModule.AI_STATS -> R.string.epsilon_ai_statistics
     DiscoverModule.STATS -> R.string.statistics
-    DiscoverModule.INFO -> R.string.info_title
 }
 internal val DiscoverModule.icon get() = when (this) {
     DiscoverModule.YOUTUBE -> Glyph.Youtube
@@ -39,7 +40,32 @@ internal val DiscoverModule.icon get() = when (this) {
     DiscoverModule.BATCH -> Glyph.Batch
     DiscoverModule.AI_STATS -> Glyph.AiStats
     DiscoverModule.STATS -> Glyph.Chart
-    DiscoverModule.INFO -> Glyph.ArchiveMusic
+}
+
+/** The manager and Explore use the same order. Only Explore applies visibility. */
+internal data class PluginLayout(val order: List<String>, val hidden: Set<String>) {
+    fun arrange(ids: Set<String>, pins: Set<String> = emptySet()): List<String> =
+        (order.filter { it in ids } + (ids - order.toSet()).sorted()).distinct().sortedByDescending { it in pins }
+}
+
+private val MainViewModel.pluginOrder
+    get() = applicationContext.getSharedPreferences("plugin-order", 0)
+
+@Composable
+internal fun rememberPluginLayout(model: MainViewModel, settings: AppSettings): PluginLayout {
+    val prefs = remember(model) { model.pluginOrder }
+    val order = settings.discoverOrder
+    val hidden = settings.hiddenModules
+    fun read() = PluginLayout(prefs.getString("order", null)?.split(',') ?: order.map { it.pluginId },
+        prefs.getStringSet("hidden", null)?.toSet() ?: hidden.map { it.pluginId }.toSet())
+    var layout by remember(prefs, order, hidden) { mutableStateOf(read()) }
+    DisposableEffect(prefs, order, hidden) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> layout = read() }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        layout = read()
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    return layout
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -48,12 +74,10 @@ internal fun DiscoverScene(model: MainViewModel, bottom: Dp, open: (String) -> U
     val t = labels()
     val prefs = LocalStyleSettings.current
     val records by model.scripts.store.installed.collectAsStateWithLifecycle()
-    val favorites = remember { model.applicationContext.getSharedPreferences("plugin-order",0) }
-    var customOrder by remember { mutableStateOf(favorites.getString("order",null)?.split(',') ?: prefs.discoverOrder.map { it.pluginId }) }
-    var excluded by remember { mutableStateOf(favorites.getStringSet("hidden",null)?.toSet() ?: prefs.hiddenModules.map { it.pluginId }.toSet()) }
-    val byId = records.associateBy { it.manifest.id }
-    val all = (customOrder + byId.keys).distinct().filter { it in byId }
-    val visible = all.filterNot { it in excluded }.sortedByDescending { byId.getValue(it).pinned }
+    val layout = rememberPluginLayout(model, prefs)
+    val byId = records.filterNot { it.retired }.associateBy { it.manifest.id }
+    val all = layout.arrange(byId.keys)
+    val visible = all.filterNot { it in layout.hidden }.sortedByDescending { byId.getValue(it).pinned }
     var group by rememberSaveable { mutableStateOf(PluginGroup.ALL) }
     var finding by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -68,16 +92,15 @@ internal fun DiscoverScene(model: MainViewModel, bottom: Dp, open: (String) -> U
     var editing by rememberSaveable { mutableStateOf(false) }
     if (editing && all.isNotEmpty()) {
         var order by remember(all) { mutableStateOf(all) }
-        var hidden by remember { mutableStateOf(excluded) }
+        var hidden by remember(layout.hidden) { mutableStateOf(layout.hidden) }
         androidx.activity.compose.BackHandler { editing=false }
         TopLine(stringResource(R.string.discover_edit),{ editing=false }) {
             GlyphButton(Glyph.Check,stringResource(R.string.save),{
-                customOrder=order; excluded=hidden
-                favorites.edit().putString("order",order.joinToString(",")).putStringSet("hidden",hidden).apply()
+                model.pluginOrder.edit().putString("order",order.joinToString(",")).putStringSet("hidden",hidden).apply()
                 editing=false
             })
         }
-        ReorderList(order,{order=it},Modifier,itemKey={it},handlePrefix="reorder-",glassRows=true,padding=PaddingValues(12.dp,8.dp,12.dp,bottom+16.dp),
+        ReorderList(order,{order=it},Modifier,itemKey={it},handlePrefix="reorder-",padding=PaddingValues(12.dp,8.dp,12.dp,bottom+16.dp),
             label={t.title(byId.getValue(it).manifest)}) { id ->
             val p=byId.getValue(id)
             PluginIcon(model,p)
@@ -142,9 +165,9 @@ internal fun DiscoverScene(model: MainViewModel, bottom: Dp, open: (String) -> U
         }
         items(choices,key={it}) { id ->
             val p=byId.getValue(id)
-            Row(Modifier.fillMaxWidth().padding(bottom=10.dp).glassCard().clickable {
+            Row(Modifier.fillMaxWidth().clickable {
                 if(p.enabled) open(id) else plugins()
-            }.testTag("discover-"+id).padding(horizontal = 15.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            }.testTag("discover-"+id).padding(horizontal = 2.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 PluginIcon(model,p)
                 Column(Modifier.weight(1f).padding(horizontal=12.dp)) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

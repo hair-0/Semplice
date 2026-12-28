@@ -30,7 +30,9 @@ internal data class InstalledVersion(val number: StableVersion, val preview: Boo
     companion object {
         fun parse(value: String): InstalledVersion? =
             when {
-                value.endsWith("-beta") || value.endsWith("-gamma") || value.endsWith("-delta") || value.endsWith("-epsilon") || value.endsWith("-zeta") ->
+                // Build 22 follows the stable 1.0.2 (21). Offering that APK would be a downgrade.
+                value == "1.0.2-alpha" -> InstalledVersion(StableVersion(1, 0, 2))
+                value.endsWith("-alpha") || value.endsWith("-beta") || value.endsWith("-gamma") || value.endsWith("-delta") || value.endsWith("-epsilon") || value.endsWith("-zeta") ->
                     StableVersion.parse(value.substringBeforeLast('-'))?.let { InstalledVersion(it, preview = true) }
                 else -> StableVersion.parse(value)?.let { InstalledVersion(it) }
             }

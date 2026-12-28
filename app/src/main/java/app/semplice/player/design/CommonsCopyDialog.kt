@@ -1,6 +1,7 @@
 package app.semplice.player.design
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.*
@@ -33,7 +34,7 @@ internal fun CommonsCopyDialog(model: MainViewModel, task: DownloadTask, close: 
                 copy == null -> Text(stringResource(R.string.commons_no_copy))
                 else -> {
                     if (copies.orEmpty().size > 1) copies.orEmpty().forEachIndexed { i, item ->
-                        TextButton(onClick = { selected = i }) { Text(item.title) }
+                        ChoicePill(item.title, selected == i, { selected = i }, Modifier.fillMaxWidth())
                     }
                     Text(copy.title, style = MaterialTheme.typography.subtitle1)
                     Text(copy.artist); Text(copy.license); Text(copy.page)

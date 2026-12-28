@@ -1,6 +1,5 @@
 package app.semplice.player.design
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Divider
 import androidx.compose.material.MaterialTheme
 import app.semplice.player.design.ScriptText as Text
@@ -25,7 +23,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -72,7 +69,7 @@ private fun Shortcut(icon: Glyph, title: String, shortTitle: String, subtitle: S
         val compact = maxWidth < 230.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale
         Row(Modifier.fillMaxWidth().padding(horizontal = if (compact) 10.dp else 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(if (compact) 32.dp else 36.dp).clip(RoundedCornerShape(9.dp)).background(accent.copy(alpha = .14f)),
+            Box(Modifier.size(if (compact) 32.dp else 36.dp),
                 contentAlignment = Alignment.Center) { GlyphIcon(icon, tint = accent, size = 21.dp) }
             Column(Modifier.weight(1f).padding(start = if (compact) 8.dp else 12.dp)) {
                 Text(if (compact) shortTitle else title, style = MaterialTheme.typography.subtitle1,

@@ -65,7 +65,7 @@ Page methods receive `lang`, `query`, `data`, `fields` and optionally `task`. Wi
 
 | Field | Player behavior |
 | --- | --- |
-| `rows` | Numbered rows with a `title`, optional `subtitle`, remote `image`, a `bar` from 0 to 1, actions and a `selectable` ID |
+| `rows` | Rows with a `title`, optional `subtitle`, remote `image`, a `bar` from 0 to 1, actions and a `selectable` ID |
 | `actions` | Each button takes a `title`, `method` and optional `data` object. Method names use letters, digits and underscores, beginning with a letter or underscore |
 | `query` | Shows a search box with this placeholder. Submission invokes `search(input)` |
 | `fields` | Supply `key`, `label` and `value` for each field. Read submitted text from `input.fields[key]`. A masked field only hides the display. Use model settings for credentials |
@@ -77,7 +77,7 @@ Bridge calls return promises. Permission names match the namespace except where 
 
 | Namespace | Operations |
 | --- | --- |
-| `semplice.library` | `list({query,offset,limit})` returns up to 250 tracks. Use `get({id})` for details, `propose`, `portrait` and `playlist` for reviewed changes |
+| `semplice.library` | `list({query,offset,limit})` returns up to 250 tracks. Use `get({id})` for details, `propose` and `portrait` for reviewed changes |
 | `semplice.player` | `current()` returns the current track. `play({id})` plays a local song, or pass a remote media descriptor |
 | `semplice.lyrics` | `get({id})` reads lyrics. `propose({id,text})` asks for review and accepts an optional `translation` string. Set `writeBack:true` for a separate sidecar file confirmation |
 | `semplice.storage` | `get({key})` and `set({key,value})` use private JSON storage. A null value deletes a key. Each revision has up to 512 keys and 1 MiB |
@@ -95,6 +95,13 @@ Semplice 1.0.2 adds optional page fields to API 1.0.0. Put tab actions in `toolb
 Send up to 12 `metrics` and four `charts`, each with optional `controls`. A `bar` or `line` chart supports 720 points, a `ring` supports eight and a `calendar` supports 366 consecutive ISO dates. Each point has a `label`, a finite nonnegative `value` and optional `detail`. Use `failed` for the failed portion of a count and `unknown` to flag dates with missing costs.
 
 With statistics permission and `input.features?.statsSummary`, use `semplice.statistics.summary` for today, seven days, 30 days or all time (`days: 0`) in local time. All-time trends are monthly. The calendar always covers the past year. For rankings, increment `offset` by 50 if `more` is true. Shares include the top five and the combined remainder. Costs exclude unpriced calls, counted in `unknown`. See [types](semplice.d.ts) and [Listening statistics](../plugins/extensions/listening-statistics/index.js).
+
+### Selection in v1.0.2-alpha
+
+- Give each `selectable` row a stable ID. The host shows a select-page control and initially selects eligible rows. Refreshing the same selection scope respects cleared rows. Explicit incoming selections take precedence.
+- Reuse `selectionScope` when paging through one query and change it for a new query. Keep each page under the 500-item selection limit. Exceeding it preserves the previous selection. Receiving `input.selected` requires library access.
+- For plugin-managed controls set `checkState` to `"none"`, `"some"` or `"all"` with `method` and `data`. Omit `selectable` on these rows. Consecutive responses with the same nonempty `selectionGroup` update the current page in place.
+- The host has removed `semplice.library.playlist`. Remove playlist actions and calls in existing scripts. The optional page fields retain API version 1.0.0.
 
 ### Optional features in 1.0.2
 

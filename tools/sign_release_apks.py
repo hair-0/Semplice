@@ -23,7 +23,7 @@ else:
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_ID = "app.semplice.player"
-VERSION = r"[0-9]+\.[0-9]+\.[0-9]+(?:-(?:beta|gamma|delta|epsilon|zeta))?"
+VERSION = r"[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta|gamma|delta|epsilon|zeta))?"
 ABIS = tuple(ABI_LAYOUTS)
 # Public signing certificate shared by all five official v1.0.0 APKs.
 RELEASE_CERT = "b17603ab05ad28d5c7912af07764b8699747db4f064199bcbca788ece4744d6e"

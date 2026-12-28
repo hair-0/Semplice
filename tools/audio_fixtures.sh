@@ -15,3 +15,9 @@ mkdir -p "$fixtures"
     -af volume=0.18 -metadata 'title=Semplice QA FLAC' -c:a flac "$fixtures/qa.flac"
 "$encoder" -hide_banner -loglevel error -y -f lavfi -i 'sine=frequency=784:duration=7:sample_rate=22050' \
     -af volume=0.18 -metadata 'title=Semplice QA M4A' -c:a aac -b:a 48k "$fixtures/qa.m4a"
+
+# Two-second low-amplitude signals for the on-device Ogg container round trip.
+for pair in ogg:libvorbis opus:libopus; do
+    "$encoder" -hide_banner -loglevel error -y -f lavfi -i 'sine=frequency=360:duration=2:sample_rate=48000' \
+        -af volume=0.117 -c:a "${pair##*:}" "$fixtures/qa.${pair%%:*}"
+done

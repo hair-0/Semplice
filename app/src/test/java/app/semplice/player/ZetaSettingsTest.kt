@@ -11,13 +11,40 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ZetaSettingsTest {
+    @Test fun removedDefaultChoosesFirstVisibleAndClearsRetiredLayoutSettings() = runTest {
+        val order = stringPreferencesKey("library_category_order")
+        val hidden = stringPreferencesKey("library_hidden_categories")
+        val selected = stringPreferencesKey("library_default")
+        val visual = stringPreferencesKey("visual_style")
+        val previous = mutablePreferencesOf(
+            order to "PLAYLISTS,FOLDERS,ARTISTS,ALBUMS,FAVORITES,DOWNLOADS",
+            hidden to "FOLDERS,PLAYLISTS,DOWNLOADS",
+            selected to "PLAYLISTS",
+            visual to """{"gridLibrary":["PLAYLISTS","ARTISTS"],"libraryDensities":{"PLAYLISTS:songs":2,"ARTISTS":4}}""",
+        )
+        assertTrue(LibraryCategoriesMigration.shouldMigrate(previous))
+        val after = LibraryCategoriesMigration.migrate(previous)
+        assertEquals("FOLDERS,ARTISTS,ALBUMS,FAVORITES,DOWNLOADS", after[order])
+        assertEquals("FOLDERS,DOWNLOADS", after[hidden])
+        assertEquals("ARTISTS", after[selected])
+        val style = Json.decodeFromString<VisualStyle>(requireNotNull(after[visual]))
+        assertEquals(setOf("ARTISTS"), style.gridLibrary)
+        assertEquals(mapOf("ARTISTS" to 4), style.libraryDensities)
+        assertFalse(LibraryCategoriesMigration.shouldMigrate(after))
+        assertEquals(after, LibraryCategoriesMigration.migrate(after))
+        previous[hidden] = "FOLDERS,ALBUMS,FAVORITES,ARTISTS,DOWNLOADS"
+        val allHidden = LibraryCategoriesMigration.migrate(previous)
+        assertEquals("ALBUMS", allHidden[selected])
+        assertFalse("ALBUMS" in allHidden[hidden].orEmpty())
+    }
+
     @Test fun freshSettingsAddNewEntriesAfterTheOriginalExploreOrder() = runTest {
         val fresh = ZetaDefaults.migrate(emptyPreferences())
         val expectedOrder = restoredOrder("BILIBILI,YOUTUBE,LYRICS,AI,BATCH,STATS", DiscoverModule.entries)
         val settings = AppSettings()
         assertEquals(expectedOrder, settings.discoverOrder)
         assertEquals(expectedOrder, restoredOrder(fresh[stringPreferencesKey("discover_modules")], DiscoverModule.entries))
-        assertEquals(listOf(LibraryCategory.PLAYLISTS, LibraryCategory.ALBUMS, LibraryCategory.FAVORITES,
+        assertEquals(listOf(LibraryCategory.ALBUMS, LibraryCategory.FAVORITES,
             LibraryCategory.ARTISTS, LibraryCategory.FOLDERS), settings.visibleLibraryCategories)
         val visual = Json.decodeFromString<VisualStyle>(requireNotNull(fresh[stringPreferencesKey("visual_style")]))
         assertEquals(68, visual.miniHeight)

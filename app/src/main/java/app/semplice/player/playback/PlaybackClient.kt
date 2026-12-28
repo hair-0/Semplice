@@ -43,6 +43,15 @@ data class NowPlaying(
     val problem: PlaybackProblem? = null,
 )
 
+internal enum class PlaybackMode { ORDERED, ALL, ONE, SHUFFLE }
+
+internal fun playbackMode(shuffle: Boolean, repeat: Int): PlaybackMode = when {
+    shuffle -> PlaybackMode.SHUFFLE
+    repeat == Player.REPEAT_MODE_ONE -> PlaybackMode.ONE
+    repeat == Player.REPEAT_MODE_ALL -> PlaybackMode.ALL
+    else -> PlaybackMode.ORDERED
+}
+
 @OptIn(UnstableApi::class)
 class PlaybackClient(private val app: Context) {
     private val mutableNow = MutableStateFlow(NowPlaying())
@@ -52,6 +61,10 @@ class PlaybackClient(private val app: Context) {
     private var future: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private var connecting: CompletableDeferred<MediaController?>? = null
+
+    private val selectedMode = kotlinx.coroutines.flow.MutableSharedFlow<PlaybackMode>(
+        extraBufferCapacity = 1, onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
+    internal val modeChanges: kotlinx.coroutines.flow.Flow<PlaybackMode> = selectedMode
 
     private val clockRevision = MutableStateFlow(0L)
     internal val positionChanges = clockRevision.asStateFlow()
@@ -267,13 +280,12 @@ class PlaybackClient(private val app: Context) {
         return true
     }
 
-    internal fun removeEntries(entries: Set<String>, allowCurrent: Boolean = false): Boolean {
-        val player = controller ?: return true
+    internal fun removeEntries(expected: List<String>, entries: Set<String>, allowCurrent: Boolean = false): Boolean {
+        val player = controller ?: return false
         val current = player.currentMediaItem?.queueIdentity()
-        if (!allowCurrent && current in entries) return false
-        for (index in player.mediaItemCount - 1 downTo 0) {
-            if (player.getMediaItemAt(index).queueIdentity() in entries) player.removeMediaItem(index)
-        }
+        if (!allowCurrent && current in entries || queueKeys(player) != expected) return false
+        val ranges = queueRemovalRanges(expected, entries) ?: return false
+        for (range in ranges) player.removeMediaItems(range.first, range.last + 1)
         return true
     }
 
@@ -293,6 +305,7 @@ class PlaybackClient(private val app: Context) {
     fun repeat() { controller?.let { it.repeatMode = (it.repeatMode + 1) % 3 } }
     fun switchMode() {
         val player = controller ?: return
+        val previous = playbackMode(player.shuffleModeEnabled, player.repeatMode)
         when {
             player.shuffleModeEnabled -> {
                 player.shuffleModeEnabled = false
@@ -305,6 +318,8 @@ class PlaybackClient(private val app: Context) {
             player.repeatMode == Player.REPEAT_MODE_ALL -> player.repeatMode = Player.REPEAT_MODE_ONE
             else -> player.repeatMode = Player.REPEAT_MODE_ALL
         }
+        val current = playbackMode(player.shuffleModeEnabled, player.repeatMode)
+        if (current != previous) selectedMode.tryEmit(current)
     }
     fun move(from: Int, to: Int) {
         controller?.let { if (from in 0 until it.mediaItemCount && to in 0 until it.mediaItemCount) it.moveMediaItem(from, to) }
@@ -326,3 +341,24 @@ internal fun MediaItem.withQueueIdentity(entryId: String = UUID.randomUUID().toS
     buildUpon().setMediaMetadata(mediaMetadata.buildUpon().setExtras(Bundle(mediaMetadata.extras ?: Bundle.EMPTY).apply {
         putString(ENTRY_KEY, entryId)
     }).build()).build()
+
+/** Descending runs preserve the indices of earlier items and clear a full queue in one call.
+ * Entry keys identify individual occurrences of a song. Reject stale or ambiguous keys. */
+internal fun queueRemovalRanges(queue: List<String>, selected: Set<String>): List<IntRange>? {
+    if (selected.isEmpty() || selected.size > queue.size) return null
+    val remaining = selected.toMutableSet()
+    val runs = mutableListOf<IntRange>()
+    var end = -1
+    for (i in queue.indices.reversed()) {
+        val key = queue[i]
+        if (key in selected) {
+            if (!remaining.remove(key)) return null
+            if (end == -1) end = i
+        } else if (end >= 0) {
+            runs.add((i + 1)..end)
+            end = -1
+        }
+    }
+    if (end >= 0) runs.add(0..end)
+    return runs.takeIf { remaining.isEmpty() }
+}

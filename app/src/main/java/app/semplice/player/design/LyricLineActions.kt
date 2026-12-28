@@ -67,6 +67,11 @@ internal class LyricLineState(val id: String, private val prefs: SharedPreferenc
 
 private enum class LineStage { ACTIONS, SHARE, ALIGN, CARD, CONSENT, WORKING, REVIEW }
 
+internal fun lyricSelectionWindow(indices: List<Int>, anchor: Int): Set<Int> {
+    val start = indices.indexOf(anchor).coerceIn(0, (indices.size - 8).coerceAtLeast(0))
+    return indices.drop(start).take(8).toSet()
+}
+
 @Composable
 internal fun LyricLineActions(model: MainViewModel, title: String, lines: List<LyricLine>, state: LyricLineState) {
     val index = state.selected
@@ -138,7 +143,9 @@ internal fun LyricLineActions(model: MainViewModel, title: String, lines: List<L
                         line.vocals?.roman?.text?.contains(query, true) == true || line.vocals?.kana?.text?.contains(query, true) == true)
             }
         }
+        val group = remember(indices, index) { lyricSelectionWindow(indices, index) }
         LaunchedEffect(stage, query) {
+            selection = group
             list.scrollToItem(if (query.isEmpty()) indices.indexOf(index).coerceAtLeast(0) else 0)
         }
         DetailPanel(stringResource(if (align) R.string.eps_align_timing else R.string.eps_share_card), ::back, footer = {
@@ -151,6 +158,11 @@ internal fun LyricLineActions(model: MainViewModel, title: String, lines: List<L
         }) {
             OutlinedTextField(query, { query = it.take(90) }, Modifier.fillMaxWidth().testTag("lyric-line-search"),
                 label = { ScriptText(stringResource(R.string.eps_find)) }, singleLine = true)
+            if (group.isNotEmpty()) SelectAll(selection.size, minOf(8, indices.size),
+                Modifier.fillMaxWidth().testTag("lyric-lines-select-all"),
+                label = if (indices.size > 8) labels()("全选（最多 8 行）", "Select up to 8 lines") else null) {
+                selection = if (it) group else emptySet()
+            }
             TrackedColumn(Modifier.fillMaxWidth().weight(1f), list) {
                 if (indices.isEmpty()) item { ScriptText(stringResource(R.string.lyric_no_lines), Modifier.padding(vertical = 12.dp)) }
                 items(indices, key = { it }) { i ->

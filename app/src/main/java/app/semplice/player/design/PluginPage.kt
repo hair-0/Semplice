@@ -8,6 +8,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.triStateToggleable
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -96,9 +98,10 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
         installed.firstOrNull { it.manifest.id == "ai-library" && it.enabled && !it.availableToBatch }
     } else null
     val uri=LocalUriHandler.current
+    val resources = LocalResources.current
     val keyboard=LocalSoftwareKeyboardController.current
     val scope=rememberCoroutineScope()
-    val authorize=rememberAiWriteAuthorization()
+    val authorize=rememberWriteAuthorization(model)
     var approval by remember { mutableStateOf<Approval?>(null) }
     var config by remember { mutableStateOf(false) }
     var working by remember { mutableStateOf(false) }
@@ -110,6 +113,7 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
     val stack=remember { mutableStateListOf<PluginHistory>() }
     var query by remember { mutableStateOf(initialQuery) }
     var selected by remember { mutableStateOf(initialSelection) }
+    val defaults = remember { PluginSelectionDefaults(initialSelection.isNotEmpty()) }
     val fields=remember { mutableStateMapOf<String,String>() }
     val list=rememberLazyListState()
     var job by remember { mutableStateOf<Job?>(null) }
@@ -131,7 +135,12 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
         return LyricSelection(id, mode)
     }
     fun display(result:JsonObject, previous: PluginHistory? = null, reset: Boolean = true) {
-        if (healthPage && !sameCategory(result)) selected = emptySet()
+        val ids = result.array("rows").asSequence().filterIsInstance<JsonObject>().take(1000)
+            .map { it.str("selectable") }.filter { it.isNotBlank() && it.length <= 512 }.toSet()
+        val group = if (healthPage) result.str("healthReport") + "/" + result.str("healthCategory")
+            else result.str("selectionScope")
+        selected = defaults.page(selected, ids, group)
+        if (defaults.overflow) model.showMessage(R.string.plugin_selection_limit)
         page=result
         missingGrant = if (lyricSelection(result) == null) null else "lyrics"
         if (previous == null && "queryValue" in result) query = result.str("queryValue").take(4096)
@@ -172,7 +181,7 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
                         initialId?.let { model.library.track(it) }?.let { put("track",it.asScriptItem()) }
                     }
                 }
-                val response=host.invoke(m.id,method,input,digest=plugin.digest,callback=bridge::call) as? JsonObject ?: return@launch
+                val response=host.invoke(m.id,method,input,digest=plugin.digest,callback=bridge.forInvocation(method, input)) as? JsonObject ?: return@launch
                 val answer=if (m.id=="online-lyrics" && "actions" in response) {
                     JsonObject(response + ("actions" to JsonArray(response.array("actions").filterNot {
                         val args=(it as? JsonObject)?.get("data") as? JsonObject
@@ -180,7 +189,9 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
                     })))
                 } else response
                 if (listOf("rows", "actions", "fields", "query", "toolbar", "charts", "metrics", "track").any { it in answer }) {
-                    val replace = answer.str("replace") == "true" && page.str("replace") == "true"
+                    val group = answer.str("selectionGroup")
+                    val replace = (answer.str("replace") == "true" && page.str("replace") == "true") ||
+                        (group.isNotEmpty() && group == page.str("selectionGroup"))
                     if (plugin.signed && m.id == "ai-library" && method == "save" && answer.str("saved") == "true") {
                         // Keep the user's search and scroll position. Completed edit forms are obsolete.
                         while (stack.isNotEmpty() && "searchData" !in stack.last().page) stack.removeAt(stack.lastIndex)
@@ -195,7 +206,7 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
             catch(e:Exception) {
                 missingGrant = (e as? MissingPluginAccess)?.grant
                 list.requestScrollToItem(0)
-                message = t.error(e)
+                message = if (e is app.semplice.player.MetadataWriteFailure) resources.getString(e.reason) else t.error(e)
             } finally { working=false; partial=null }
         }
     }
@@ -318,7 +329,7 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
     val pageTag = if (!working && page.isNotEmpty()) "plugin-ready-" else "plugin-page-"
     TrackedColumn(state = list, contentPadding = PaddingValues(14.dp, 10.dp, 14.dp, 18.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.padding(bottom = bottom).testTag(pageTag + m.id)) {
+        modifier = Modifier.padding(bottom = bottom).pageEntrance(stack.size, stack.isNotEmpty()).testTag(pageTag + m.id)) {
         partial?.let { early ->
             item {
                 Column(Modifier.fillMaxWidth().glassCard().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -432,14 +443,22 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
         }
         if(page.array("actions").isNotEmpty()) item { PluginActions(page.array("actions"),!working,::trigger) }
         if(page.array("rows").any { it is JsonObject && it.containsKey("selectable") }) item {
-            val ids=page.array("rows").filterIsInstance<JsonObject>().map { it.str("selectable") }.filter(String::isNotEmpty).toSet()
+            val ids=page.array("rows").filterIsInstance<JsonObject>().take(1000).map { it.str("selectable") }
+                .filter { it.isNotBlank() && it.length <= 512 }.toSet()
             if (ids.isNotEmpty()) PluginSelectionBar(ids, selected, !working, ::toggle) { selected = emptySet() }
         }
         itemsIndexed(page.array("rows").filterIsInstance<JsonObject>().take(1000)) { index,row ->
-            val choice=row.str("selectable")
+            val choice=row.str("selectable").takeIf { it.isNotBlank() && it.length <= 512 }.orEmpty()
+            val check = when (row.str("checkState")) {
+                "all" -> ToggleableState.On
+                "some" -> ToggleableState.Indeterminate
+                "none" -> ToggleableState.Off
+                else -> null
+            }
             val interaction = when {
                 choice.isNotEmpty() -> Modifier.toggleable(choice in selected, enabled = !working,
                     role = Role.Checkbox) { toggle(setOf(choice)) }
+                check != null -> Modifier.triStateToggleable(check, !working, Role.Checkbox) { trigger(row) }
                 row.str("method").isNotBlank() -> Modifier.clickable(enabled = !working) { trigger(row) }
                 else -> Modifier
             }
@@ -448,8 +467,9 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
             Column(Modifier.fillMaxWidth().then(target).then(interaction)
                 .heightIn(min=48.dp).padding(horizontal=6.dp,vertical=7.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                    if (choice.isBlank() && (m.id.endsWith("-statistics") || row.str("image").isNotBlank())) ScriptText((index+1).toString().padStart(2,'0'),color=supportingColor(),style=MaterialTheme.typography.caption)
-                    if (choice.isNotBlank()) Checkbox(choice in selected,null)
+                    if (check == null && choice.isBlank() && (m.id.endsWith("-statistics") || row.str("image").isNotBlank())) ScriptText((index+1).toString().padStart(2,'0'),color=supportingColor(),style=MaterialTheme.typography.caption)
+                    if (choice.isNotBlank()) Checkbox(choice in selected, null, enabled = !working)
+                    else if (check != null) TriStateCheckbox(check, null, enabled = !working)
                     val url=row.str("image")
                     if(url.isNotBlank()) {
                         val image by produceState<Bitmap?>(null,url,plugin.digest) {

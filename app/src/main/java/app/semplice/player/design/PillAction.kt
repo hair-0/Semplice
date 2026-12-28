@@ -2,71 +2,80 @@ package app.semplice.player.design
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 
-/** A control samples the wallpaper only. Repeated row icons use the same rim without a blur layer. */
+// A filled ripple would obscure the glass during a long press. Keyboard and pointer
+// focus still need a visible indicator independent of the moving selection.
+@Composable
+private fun Modifier.focusRim(source: MutableInteractionSource): Modifier {
+    val focused by source.collectIsFocusedAsState()
+    val hovered by source.collectIsHoveredAsState()
+    return if (focused || hovered) border(if (focused) 2.dp else 1.dp,
+        controlInk(MaterialTheme.colors.onSurface).copy(alpha = if (focused) .9f else .5f), CircleShape)
+    else this
+}
+
+@Composable
+internal fun Modifier.glassTab(selected: Boolean, enabled: Boolean = true, onClick: () -> Unit): Modifier {
+    val source = remember { MutableInteractionSource() }
+    return focusRim(source).selectable(selected, interactionSource = source, indication = null,
+        enabled = enabled, role = Role.Tab, onClick = onClick)
+}
+
+/** Text actions share a clear outline. Only a full-size action samples the wallpaper. */
 @Composable
 internal fun Modifier.controlBubble(source: MutableInteractionSource? = null, enabled: Boolean = true,
                                     strong: Boolean = false, lightweight: Boolean = false): Modifier {
-    val colors = MaterialTheme.colors
-    val accent = LocalDecorativeAccent.current
-    val style = LocalStyleSettings.current
-    val glass = LocalGlassEnabled.current
+    val settings = LocalStyleSettings.current
     val policy = LocalRenderPolicy.current
-    val pressed = source?.collectIsPressedAsState()?.value == true
-    val target = if (pressed && enabled) 1f else 0f
-    val down = if (style.visual.pageMotion && policy.animations)
-        animateFloatAsState(target, spring(.78f, 850f), label = "bubble press").value else 0f
-    val rim = if (colors.isLight) Color.White.copy(.85f) else Color.White.copy(.36f)
-    val tint = (if (strong) .24f else .095f) + down * .12f
-    val base = if (glass && !lightweight && !policy.efficient)
-        Modifier.glassMaterial(CircleShape, style.material, .62f, LocalWallpaperLayers.current)
-    else Modifier.background(colors.surface.copy(if (!glass) 1f else if (policy.efficient) .85f else .56f), CircleShape)
+    val pressed = source?.collectIsPressedAsState()?.value == true && enabled
+    val down = animateFloatAsState(if (pressed && settings.visual.pageMotion && policy.animations) 1f else 0f,
+        spring(.76f, 760f), label = "bubble press")
+    val layers = LocalWallpaperLayers.current
+    val shape = CircleShape
+    val material = if (!lightweight && !policy.efficient && layers.liquid != null)
+        Modifier.glassMaterial(shape, app.semplice.player.data.SurfaceMaterial.LIQUID, 1f, layers, strong)
+    else Modifier.liquidRim(shape, strong).clip(shape)
     return graphicsLayer {
-        scaleX = 1f + .028f * down
-        scaleY = 1f - .045f * down
-        alpha = if (enabled) 1f else .54f
-    }.then(base).clip(CircleShape)
-        .background(accent.copy(alpha = tint))
-        .then(if (glass) Modifier
-            .background(Brush.verticalGradient(listOf(rim.copy(alpha = .13f + .12f * down),
-                Color.Transparent, accent.copy(alpha = .045f))))
-            .border(1.dp, Brush.verticalGradient(listOf(rim, accent.copy(alpha = .14f), rim.copy(alpha = .25f))), CircleShape)
-        else Modifier)
+        scaleX = 1f + .022f * down.value
+        scaleY = 1f - .044f * down.value
+        alpha = if (enabled) 1f else .52f
+    }.then(material).then(if (source == null) Modifier else Modifier.focusRim(source))
 }
 
+@OptIn(ExperimentalMaterialApi::class)
 @Composable
 internal fun PillAction(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
-    primary: Boolean = false, content: @Composable RowScope.() -> Unit) {
+    primary: Boolean = false, compact: Boolean = false, content: @Composable RowScope.() -> Unit) {
     val source = remember { MutableInteractionSource() }
-    TextButton(onClick, modifier.heightIn(min = 48.dp).controlBubble(source, enabled, primary),
-        enabled = enabled, shape = CircleShape, interactionSource = source,
-        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colors.onSurface),
-        contentPadding = PaddingValues(horizontal = if (primary) 15.dp else 12.dp, vertical = 6.dp), content = content)
+    CompositionLocalProvider(LocalRippleConfiguration provides null) {
+        TextButton(onClick, modifier.heightIn(min = 48.dp).controlBubble(source, enabled, primary, compact),
+            enabled = enabled, shape = CircleShape, interactionSource = source,
+            colors = ButtonDefaults.textButtonColors(contentColor = controlInk(MaterialTheme.colors.onSurface),
+                disabledContentColor = MaterialTheme.colors.onSurface),
+            contentPadding = PaddingValues(horizontal = if (compact) 8.dp else 12.dp, vertical = 6.dp), content = content)
+    }
 }
 
-/** Keep the original text-button footprint in dense toolbars and editors. */
 @Composable
 internal fun SmallAction(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
                          content: @Composable RowScope.() -> Unit) {
-    val source = remember { MutableInteractionSource() }
-    TextButton(onClick, modifier.padding(horizontal = 2.dp).heightIn(min = 48.dp).controlBubble(source, enabled, lightweight = true),
-        enabled = enabled, shape = CircleShape, interactionSource = source,
-        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colors.onSurface),
-        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp), content = content)
+    PillAction(onClick, modifier.padding(horizontal = 2.dp), enabled, compact = true, content = content)
 }
 
 @Composable
@@ -75,5 +84,17 @@ internal fun FoldPill(label: String, expanded: Boolean, onClick: () -> Unit, mod
         ScriptText(label, Modifier.weight(1f, fill = false))
         Spacer(Modifier.width(8.dp))
         GlyphIcon(if (expanded) Glyph.Up else Glyph.Down, size = 18.dp)
+    }
+}
+
+@Composable
+internal fun ChoicePill(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val source = remember { MutableInteractionSource() }
+    Box(modifier.heightIn(min = 48.dp).controlBubble(source, strong = selected, lightweight = true)
+        .selectable(selected, interactionSource = source, indication = null, role = Role.Tab, onClick = onClick).padding(horizontal = 12.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center) {
+        ScriptText(label, color = controlInk(MaterialTheme.colors.onSurface), style = MaterialTheme.typography.button,
+            fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.Bold else null,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }

@@ -27,8 +27,6 @@
     <string name="cover_review_title">Restore source covers</string>
     <string name="cover_review_empty">No missing covers found in accessible downloads. Check that the corresponding plugins are enabled.</string>
     <string name="cover_review_note">Only checked downloads without a cover will be updated. The original source image is embedded when possible or saved locally. Other tags stay intact.</string>
-    <string name="cover_mark_all">Select all</string>
-    <string name="cover_unmark_all">Clear selection</string>
     <string name="cover_restore_selected">Restore %1$d</string>
     <string name="cover_waiting_total">Pending %1$d · Failed %2$d</string>
     <string name="cover_pending">Cover pending</string>

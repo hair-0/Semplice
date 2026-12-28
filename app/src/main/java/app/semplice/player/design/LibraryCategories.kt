@@ -1,12 +1,8 @@
 package app.semplice.player.design
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.selectableGroup
 import app.semplice.player.design.ScriptText as Text
 import androidx.compose.material.Switch
 import androidx.compose.runtime.Composable
@@ -23,21 +19,10 @@ import app.semplice.player.library.LibraryCategory
 @Composable
 internal fun LibraryCategories(savedOrder: List<LibraryCategory>, current: LibraryCategory, select: (LibraryCategory) -> Unit) {
     val selected = savedOrder.indexOf(current).coerceAtLeast(0)
-    val strip = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = selected)
-    androidx.compose.runtime.LaunchedEffect(current, savedOrder) {
-        val visible = strip.layoutInfo.visibleItemsInfo.firstOrNull { it.index == selected }
-        if (visible == null || visible.offset < strip.layoutInfo.viewportStartOffset ||
-            visible.offset + visible.size > strip.layoutInfo.viewportEndOffset) strip.scrollToItem(selected)
-    }
-    LazyRow(
-        state = strip, modifier = Modifier.fillMaxWidth().selectableGroup().testTag("library-category-strip"),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        items(savedOrder, key = { it.name }) { category ->
-            ChoicePill(stringResource(category.label), category == current, { select(category) },
-                Modifier.testTag("library-" + category.name))
-        }
+    androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+        .testTag("library-category-strip")) {
+        BubbleTabs(savedOrder.map { stringResource(it.label) }, selected,
+            itemTag = { "library-" + savedOrder[it].name }) { select(savedOrder[it]) }
     }
 }
 

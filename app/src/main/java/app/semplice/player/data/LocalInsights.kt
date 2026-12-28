@@ -4,8 +4,6 @@ import android.content.Context
 import androidx.room.withTransaction
 import java.time.Instant
 import java.time.ZoneId
-import java.time.LocalDate
-import kotlinx.serialization.json.Json
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,23 +13,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Independently opt-in. No location, online suggestions or inference of historical hours. */
-internal data class InsightOptions(val hourly: Boolean = false, val dailyMix: Boolean = false) {
+internal data class InsightOptions(val hourly: Boolean = false) {
     companion object {
         // Settings are read during application startup. Never infer consent from another type.
-        fun read(saved: Map<String, *>) = InsightOptions(saved["hours"] == true, saved["mix"] == true)
+        fun read(saved: Map<String, *>) = InsightOptions(saved["hours"] == true)
     }
-}
-
-internal fun cachedDailyMix(value: Any?, day: Long, history: Boolean): List<MixPick>? {
-    if (value !is String || value.length !in 1..262_144) return null
-    val mix = try { Json.decodeFromString<DailyMix>(value) } catch (_: IllegalArgumentException) { return null }
-    if (mix.day != day || mix.history != history || mix.picks.size !in 1..24) return null
-    val ids = HashSet<String>()
-    for (pick in mix.picks) {
-        if (pick.id.isBlank() || pick.id.startsWith("plugin:", ignoreCase = true) || !ids.add(pick.id)) return null
-        if (!history && pick.reason == MixReason.RETURN) return null
-    }
-    return mix.picks
 }
 
 private data class HourWindow(val generation: Long, val from: Long, val active: Boolean)
@@ -58,6 +44,10 @@ internal fun listeningHours(start: Long, end: Long, zone: ZoneId): List<Listenin
 
 internal class LocalInsights(context: Context, private val db: SempliceDatabase) {
     private val prefs = context.getSharedPreferences("local-insights", Context.MODE_PRIVATE)
+    init {
+        if (prefs.contains("mix") || prefs.contains("suggestions"))
+            prefs.edit().remove("mix").remove("suggestions").apply()
+    }
     private val state = MutableStateFlow(InsightOptions.read(prefs.all))
     val options = state.asStateFlow()
     val hasHours = db.features().hasHours()
@@ -103,26 +93,4 @@ internal class LocalInsights(context: Context, private val db: SempliceDatabase)
         }
     }
 
-    suspend fun suggestions(history: Boolean, date: LocalDate = LocalDate.now(), refresh: Boolean = false): List<MixPick> =
-        withContext(Dispatchers.IO) {
-            lock.withLock {
-                if (!state.value.dailyMix) return@withLock emptyList()
-                val day = date.toEpochDay()
-                if (!refresh) {
-                    val stored = cachedDailyMix(prefs.all["suggestions"], day, history)
-                    if (stored != null && db.library().availableTracks(stored.map { it.id }).size == stored.size)
-                        return@withLock stored
-                }
-                val next = DailyMix(day, history, dailyPicks(db.features().mixPool(day, history), day))
-                check(prefs.edit().putString("suggestions", Json.encodeToString(next)).commit())
-                next.picks
-            }
-        }
-
-    suspend fun dailyMix(value: Boolean) = withContext(Dispatchers.IO) {
-        lock.withLock {
-            check(prefs.edit().putBoolean("mix", value).remove("suggestions").commit())
-            state.value = state.value.copy(dailyMix = value)
-        }
-    }
 }

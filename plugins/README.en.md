@@ -9,14 +9,14 @@
 
 [简体中文](README.md) · [Player](../README.en.md) · [Development](docs/development.md) · [Changes](CHANGELOG.md)
 
-Semplice 1.0.2 includes five signed plugins. Each asks for access on first use. Local playback works without granting access.
+Semplice 1.0.2-alpha includes five signed plugins. On first use, clear unwanted permissions and confirm your selection. Closing the prompt grants no access. Local playback works without granting access.
 
 | Plugin | What you can do | Version |
 | --- | --- | --- |
 | [Library health](extensions/library-health/) | Find missing information, inaccessible files and possible duplicates on this device | 1.0.0 |
-| [AI library](extensions/ai-library/) | Review the current track or choose another, compare editions and artwork, edit lyrics and build playlists | 1.0.2 |
-| [Batch workspace](extensions/batch-workspace/) | Edit steps, select tracks, review the queue and resume interrupted work | 1.0.2 |
-| [Listening statistics](extensions/listening-statistics/) | Explore time, plays, trends, track and artist shares and a year of listening activity | 1.0.2 |
+| [AI library](extensions/ai-library/) | Review the current track or choose another, compare editions and artwork and edit lyrics | 1.0.3 |
+| [Batch workspace](extensions/batch-workspace/) | Edit steps, select tracks, review the queue and resume interrupted work | 1.0.3 |
+| [Listening statistics](extensions/listening-statistics/) | Explore time, plays, trends, track and artist shares and a year of listening activity | 1.0.3 |
 | [AI statistics](extensions/ai-statistics/) | Track calls, failures, tokens and known costs, set a budget and review changes | 1.0.2 |
 
 <p align="center">
@@ -29,7 +29,7 @@ Tap a bar or drag along the line to inspect a date. Tap a ring segment or its le
 
 ## Updates and recovery
 
-Semplice adds Library health once on upgrade. Listening statistics now requests optional access to the library when you save a ranking as a playlist. Hourly totals and daily recommendations are separate, local opt-ins.
+Semplice adds Library health once on upgrade. Listening statistics no longer requests library access. Hourly totals are opt-in and stay on the device.
 
 Player upgrades update recognized original packages and keep settings, granted access and disabled states. New permissions or broader domain access require review. Rolling back a plugin keeps that revision until the player offers a newer update.
 

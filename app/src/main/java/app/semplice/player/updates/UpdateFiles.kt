@@ -86,6 +86,12 @@ internal class UpdateFiles(private val directory: File) {
     }
 }
 
+/** Android 10 PackageManager collects archive certificates only when GET_SIGNATURES
+ * is present. Request both flags, but compare only the current signers in SigningInfo. */
+@Suppress("DEPRECATION")
+internal fun PackageManager.signedArchive(file: File): PackageInfo? =
+    getPackageArchiveInfo(file.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES)
+
 internal class UpdateArchiveVerifier(private val context: Context) {
     fun verify(file: File, versionName: String, size: Long, sha256: String): StagedUpdate {
         if (!file.isFile || file.length() != size) throw UpdateFailure(UpdateIssue.BAD_APK)
@@ -104,7 +110,7 @@ internal class UpdateArchiveVerifier(private val context: Context) {
         val flags = PackageManager.GET_SIGNING_CERTIFICATES
         val installed = pm.getPackageInfo(context.packageName, flags)
         val candidate = try {
-            pm.getPackageArchiveInfo(file.absolutePath, flags)
+            pm.signedArchive(file)
         } catch (error: RuntimeException) {
             throw UpdateFailure(UpdateIssue.BAD_APK, error)
         } ?: throw UpdateFailure(UpdateIssue.BAD_APK)

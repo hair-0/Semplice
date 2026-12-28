@@ -2,8 +2,7 @@ package app.semplice.player.design
 
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.clickable
 import app.semplice.player.playback.LyricBaseline
 import app.semplice.player.playback.LyricsChanged
@@ -31,7 +30,6 @@ import androidx.compose.material.LinearProgressIndicator
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedTextField
 import androidx.compose.material.Slider
-import androidx.compose.material.Surface
 import app.semplice.player.design.ScriptText as Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -41,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -56,16 +55,14 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.semplice.player.MainViewModel
 import app.semplice.player.R
-import app.semplice.player.ai.AiChange
 import app.semplice.player.ai.AiFailure
 import app.semplice.player.ai.AiIssue
-import app.semplice.player.ai.AiTask
+import app.semplice.player.ai.SpeechConfig
 import app.semplice.player.library.Track
 import app.semplice.player.playback.LyricLine
 import app.semplice.player.playback.LyricSheet
 import app.semplice.player.playback.NowPlaying
 import app.semplice.player.playback.QueueSong
-import app.semplice.player.playback.parseLyrics
 import app.semplice.player.playback.validLyricDraft
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
@@ -158,7 +155,7 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
         whole = !whole
         scope.launch { list.scrollToItem(activeIndex.coerceAtLeast(0)) }
     }
-    val speech = currentSpeech(model)
+    val speech = produceState<SpeechConfig?>(null, model) { value = model.aiTools.profiles.audioInfo() }.value
     val run: (LyricAction) -> Unit = request@{ task ->
         if (locked || !enabled || task == LyricAction.EDIT) return@request
         val snapshot = rowSnapshot.map(LyricEditRow::line)
@@ -224,9 +221,9 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
     Dialog(onDismissRequest = { if (!saving) close() },
         properties = DialogProperties(usePlatformDefaultWidth = false)) {
         ApplyWindowFrost(blur)
-        Surface(Modifier.imePadding().widthIn(max = 650.dp).fillMaxWidth(.95f)
-            .fillMaxHeight(.90f).testTag("lyrics-editor"), color = frostedSurface(blur),
-            contentColor = MaterialTheme.colors.onSurface, shape = RoundedCornerShape(LocalCornerRadius.current)) {
+        WindowPanel(blur, RoundedCornerShape(LocalCornerRadius.current),
+            Modifier.imePadding().widthIn(max = 650.dp).fillMaxWidth(.95f)
+                .fillMaxHeight(.90f).testTag("lyrics-editor")) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -288,7 +285,7 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
                 if (whole) {
                     val min = maxOf(limits.first, -30_000L)
                     val max = minOf(limits.last, 30_000L)
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                    FlowRow(Modifier.fillMaxWidth(), itemVerticalAlignment = Alignment.CenterVertically) {
                         SmallAction({ previousOffset = offset; offset = 0L }, enabled = !locked && offset != 0L) {
                             Text(stringResource(R.string.lyric_reset_all))
                         }

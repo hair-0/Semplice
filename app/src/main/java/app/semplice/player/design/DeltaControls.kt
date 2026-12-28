@@ -1,13 +1,10 @@
 package app.semplice.player.design
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -18,10 +15,7 @@ import app.semplice.player.ai.PromptStore
 @Composable
 internal fun PrimaryAction(label: String, enabled: Boolean, modifier: Modifier = Modifier, busy: Boolean = false,
     icon: Glyph? = null, onClick: () -> Unit) {
-    val accent = LocalDecorativeAccent.current
-    Button(onClick, modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = enabled && !busy,
-        elevation = null, shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(
-            backgroundColor = accent, contentColor = if (accent.luminance() > .18f) Color.Black else Color.White)) {
+    PillAction(onClick, modifier.fillMaxWidth(), enabled = enabled && !busy, primary = true) {
         if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
         else icon?.let { GlyphIcon(it, size = 20.dp) }
         if (icon != null || busy) Spacer(Modifier.width(8.dp))

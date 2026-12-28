@@ -33,6 +33,11 @@ class DeltaPipelineTest {
         assertEquals(2, zoomStep(2, 1.05f))
         assertEquals(3, zoomStep(2, 1.2f))
         assertEquals(4, zoomStep(3, 2f))
+        assertEquals(-1, zoomStep(0, .4f, explore = true))
+        assertEquals(5, zoomStep(2, 2f, explore = true))
+        assertEquals(2, zoomStep(2, Float.NaN, explore = true))
+        assertEquals(.75f, app.semplice.player.design.sectionFactor(-1), 0f)
+        assertEquals(1.35f, app.semplice.player.design.sectionFactor(5), 0f)
     }
 
     @Test fun promptsKeepRequiredContractsAndSeparateTitleFromLyrics() {

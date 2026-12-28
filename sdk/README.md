@@ -65,7 +65,7 @@ python3 sdk/test_pack.py
 
 | 字段 | 宿主行为 |
 | --- | --- |
-| `rows` | 编号列表，支持 `title`、`subtitle`、远程 `image`、0 到 1 的 `bar`、按钮及勾选用的 `selectable` |
+| `rows` | 列表，支持 `title`、`subtitle`、远程 `image`、0 到 1 的 `bar`、按钮及勾选用的 `selectable` |
 | `actions` | 每个操作包含 `title`、`method`，可附加 `data` 对象。方法名使用字母、数字和下划线，以字母或下划线开头 |
 | `query` | 显示搜索框并以该字符串作为提示。提交时调用 `search(input)` |
 | `fields` | 每项提供 `key`、`label`、`value`。提交时由 `input.fields[key]` 读取。密码样式只隐藏显示，密钥交给宿主的模型设置管理 |
@@ -77,7 +77,7 @@ python3 sdk/test_pack.py
 
 | 命名空间 | 常用操作 |
 | --- | --- |
-| `semplice.library` | `list({query,offset,limit})` 每次最多 250 首，`get({id})` 查详情，`propose`、`portrait`、`playlist` 提交修改建议 |
+| `semplice.library` | `list({query,offset,limit})` 每次最多 250 首，`get({id})` 查详情，`propose`、`portrait` 提交修改建议 |
 | `semplice.player` | `current()` 查看当前播放，`play({id})` 播放本地歌曲，或传入远程媒体描述 |
 | `semplice.lyrics` | `get({id})` 读取歌词，`propose({id,text})` 提交预览，可附加字符串 `translation`。设置 `writeBack:true` 会另行申请写入旁挂歌词文件 |
 | `semplice.storage` | `get({key})` 和 `set({key,value})` 操作插件私有 JSON。值为 null 时删除。每个版本上限 512 键、1 MiB |
@@ -95,6 +95,13 @@ python3 sdk/test_pack.py
 `metrics` 支持 12 项。每页至多 4 个 `charts`，可给每张图设置 `controls`。柱状图和折线图（`bar`、`line`）最多 720 个点，环图（`ring`）最多 8 项，日历（`calendar`）最多 366 个连续日期，标签为 `YYYY-MM-DD`。数据点提供 `label`、非负有限的 `value` 和可选的 `detail`。`failed` 代表总数中的失败部分，`unknown` 标记费用不全的日期。
 
 已声明并获得统计权限的插件可在 `input.features?.statsSummary` 为真时调用 `semplice.statistics.summary`。按本地日历统计今日、近 7 天、近 30 天或全部时间（`days: 0`）。全部时间的趋势按月汇总。日历始终覆盖过去一年。每页返回最多 50 条排行，`more` 为真时将 `offset` 增加 50。占比按所选指标取前五项及其余合计。费用只加总已知值，`unknown` 是费用未知的次数。详见[类型声明](semplice.d.ts)和[听歌统计示例](../plugins/extensions/listening-statistics/index.js)。
+
+### v1.0.2-alpha 的勾选行为
+
+- 曲目行设置 `selectable` 为稳定 ID 后，播放器在列表顶部显示「全选本页」。首次加载默认选中符合条件的行。用户已清空的行在同一范围内重新加载时不会自动选回。已有明确选区时，以传入的选区为准。
+- 同一查询的各页沿用 `selectionScope`，新查询换用新的值。每页建议不超过 500 条可选记录。超过已选上限时保持原选区并提示用户缩小范围。只有授予曲库权限后才能收到 `input.selected`。
+- 由插件管理的行可设 `checkState` 为 `"none"`、`"some"` 或 `"all"`，并配置 `method` 与 `data`。这一用法请省略 `selectable`。连续返回相同的非空 `selectionGroup` 时，页面原位更新，避免每次勾选都多出一个返回步骤。
+- 宿主已经移除 `semplice.library.playlist`。请从脚本中移除创建歌单的入口和调用。API 版本仍为 1.0.0，新增页面属性均为可选。
 
 ### 1.0.2 的可选能力
 

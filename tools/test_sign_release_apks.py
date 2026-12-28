@@ -126,6 +126,31 @@ class ReleaseTests(unittest.TestCase):
         overrides.start()
         self.addCleanup(overrides.stop)
 
+    def test_alpha_has_an_independent_tag_checksum_set_and_release_directory(self):
+        with patch("builtins.print"):
+            release.sign_release(self.args)
+        stable = {path.name: path.read_bytes() for path in self.destination.iterdir()}
+        version = "2.3.4-alpha"
+        tag = "v" + version
+        build = release.ROOT / "app/build.gradle.kts"
+        build.write_text(f'val playerVersion = "{version}"\nversionCode = 46\n')
+        self.git("commit", "-qam", "Alpha", "--no-gpg-sign")
+        self.git("tag", "-a", "--no-sign", tag, "-m", "Alpha")
+        metadata = self.args.input / "output-metadata.json"
+        data = json.loads(metadata.read_text())
+        for item in data["elements"]:
+            item.update(versionName=version, versionCode=46)
+        metadata.write_text(json.dumps(data))
+        with patch("builtins.print"):
+            release.sign_release(self.args)
+        inputs, source, name, mapping = release.release_files(self.destination.parent / tag)
+        self.assertEqual(name, version)
+        self.assertEqual(release.check_source(source, name)[0], 46)
+        self.assertEqual(inputs["arm64-v8a"].name, "Semplice-2.3.4-alpha-arm64-v8a.apk")
+        self.assertEqual(inputs["universal"].name, "Semplice-2.3.4-alpha.apk")
+        self.assertTrue(mapping.is_file())
+        self.assertEqual(stable, {path.name: path.read_bytes() for path in self.destination.iterdir()})
+
     def test_complete_release(self):
         (release.ROOT / "README.md").write_text("new docs")
         self.git("commit", "-qam", "Update docs", "--no-gpg-sign")

@@ -48,13 +48,14 @@ internal fun FolderSettings(model: MainViewModel, bottom: Dp, onPermissions: () 
     var browseFolder by remember { mutableStateOf<MusicFolder?>(null) }
     var browseSong by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
-    var selected by remember { mutableStateOf(emptySet<String>()) }
+    var selected by remember { mutableStateOf<Set<String>?>(null) }
     val rows = if (showRemoved && removedCount > 0) {
         val matches by remember(model, query) { model.library.removedSongs(query) }
             .collectAsStateWithLifecycle(emptyList())
         matches
     } else emptyList()
-    val selectedIds = remember(rows, selected) { rows.mapNotNullTo(mutableSetOf()) { it.id.takeIf(selected::contains) } }
+    val rowIds = remember(rows) { rows.mapTo(linkedSetOf()) { it.id } }
+    val selectedIds = remember(rowIds, selected) { selected?.intersect(rowIds) ?: rowIds }
     val renewAudio = rememberAudioRegrant(model)
     val audio = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
         if (it.isNotEmpty()) model.importAudio(it)
@@ -129,7 +130,7 @@ internal fun FolderSettings(model: MainViewModel, bottom: Dp, onPermissions: () 
             FoldRow(stringResource(R.string.files_removed_count, removedCount), showRemoved, "folder-removed") {
                 showRemoved = !showRemoved
                 query = ""
-                selected = emptySet()
+                selected = null
             }
         }
         if (showRemoved) {
@@ -137,21 +138,18 @@ internal fun FolderSettings(model: MainViewModel, bottom: Dp, onPermissions: () 
                 if (removedCount == 0) Hint(stringResource(R.string.files_none_removed))
                 else {
                     Hint(stringResource(R.string.files_removed_hint))
-                    OutlinedTextField(query, { query = it; selected = emptySet() },
+                    OutlinedTextField(query, { query = it; selected = null },
                         Modifier.fillMaxWidth().testTag("removed-query"), singleLine = true,
                         visualTransformation = scriptInput(),
                         placeholder = { Text(stringResource(R.string.files_find_removed)) },
                         leadingIcon = { GlyphIcon(Glyph.Search, size = 20.dp) },
                         trailingIcon = if (query.isEmpty()) null else ({
-                            GlyphButton(Glyph.Close, stringResource(R.string.cancel), { query = ""; selected = emptySet() })
+                            GlyphButton(Glyph.Close, stringResource(R.string.cancel), { query = ""; selected = null })
                         }))
                     if (rows.isNotEmpty()) {
-                        val all = selectedIds.size == rows.size
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SmallAction(onClick = {
-                                selected = if (all) emptySet() else rows.mapTo(mutableSetOf()) { it.id }
-                            }, enabled = !restore.busy, modifier = Modifier.testTag("removed-select-all")) {
-                                Text(stringResource(if (all) R.string.files_none else R.string.files_all))
+                            SelectAll(selectedIds.size, rowIds.size, Modifier.testTag("removed-select-all"), !restore.busy) {
+                                selected = if (it) rowIds else emptySet()
                             }
                             if (selectedIds.isNotEmpty()) PillAction({
                                 model.restoreRemoved(selectedIds)
@@ -172,7 +170,7 @@ internal fun FolderSettings(model: MainViewModel, bottom: Dp, onPermissions: () 
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Row(Modifier.weight(1f).heightIn(min = 58.dp)
                         .toggleable(song.id in selectedIds, enabled = !restore.busy, role = Role.Checkbox) { checked ->
-                            selected = if (checked) selected + song.id else selected - song.id
+                            selected = if (checked) selectedIds + song.id else selectedIds - song.id
                         }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(song.id in selectedIds, null, Modifier.padding(end = 12.dp))
                         Column {

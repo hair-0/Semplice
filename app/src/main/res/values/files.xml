@@ -10,7 +10,7 @@
     <string name="folder_reauthorization_needed">Access lost. Select this folder again.</string>
     <string name="folder_wrong_selection">Select the original folder to restore its access.</string>
     <string name="folder_remove">Remove folder</string>
-    <string name="folder_remove_hint">Audio files, favorites and playlists will not be deleted.</string>
+    <string name="folder_remove_hint">Audio files and favorites will not be deleted.</string>
     <string name="folder_import_failed">Could not scan the selected folder.</string>
     <string name="folder_scan_done">No audio was found in this folder.</string>
     <string name="folder_scan_summary">Added %1$d · Skipped %2$d · Unreadable %3$d</string>
@@ -40,8 +40,6 @@
     <string name="files_find_removed">Search removed songs, artists or folders</string>
     <string name="files_none_removed">No removed songs</string>
     <string name="files_no_match">No matching songs</string>
-    <string name="files_all">Select all results</string>
-    <string name="files_none">Deselect all</string>
     <string name="files_restore_selected">Restore selected (%1$d)</string>
     <string name="files_restore_summary">Restored %1$d · Still unavailable %2$d</string>
     <string name="files_restore_busy">Checking access and restoring songs…</string>

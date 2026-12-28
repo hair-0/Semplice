@@ -12,6 +12,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -109,8 +110,12 @@ internal fun PlayerCoverPresentation(configure: () -> Unit, entry: String?, art:
         } else {
             val shape = if (style.playerCoverIsRound) CircleShape else RoundedCornerShape(style.playerRadius.dp)
             val immersive = style.playerLayout == PlayerLayout.IMMERSIVE
+            // The mark is also visible over photos and animated wallpapers. Bound
+            // the contrast of the empty sleeve without tinting real album artwork.
+            val paper = if (art == null) Modifier.background(MaterialTheme.colors.background.copy(alpha = .72f))
+                else Modifier
             CoverImage(art, Modifier.fillMaxSize().then(if (immersive) Modifier.shadow(12.dp, shape) else Modifier)
-                .clip(shape), fallbackInk = ink)
+                .clip(shape).then(paper), fallbackInk = ink)
         }
     }
 }

@@ -37,7 +37,6 @@ abstract class PlaybackDeviceFixture {
     private var controller: MediaController? = null
     protected val media = mutableListOf<Uri>()
     private val indexedFixtures = mutableMapOf<String, String>()
-    protected val createdPlaylists = mutableListOf<Long>()
     protected var synthetic = false
 
     @After
@@ -50,7 +49,6 @@ abstract class PlaybackDeviceFixture {
             }
         }
         runBlocking(Dispatchers.IO) {
-            for (id in createdPlaylists) graph.library.deletePlaylist(id)
             if (synthetic) {
                 graph.db.openHelper.writableDatabase.execSQL("DELETE FROM tracks WHERE id LIKE 'qa-synthetic-%'")
             }

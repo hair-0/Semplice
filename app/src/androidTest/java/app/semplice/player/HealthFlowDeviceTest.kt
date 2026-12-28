@@ -39,7 +39,7 @@ class HealthFlowDeviceTest : PlayerSmokeFixture() {
             compose.onNodeWithTag("discover-$id").performClick()
             waitForTag("plugin-review-$id")
             for (permission in listOf("library", "lyrics")) {
-                compose.onNodeWithTag("plugin-grant-$permission").performScrollTo().assertIsOff().performClick()
+                compose.onNodeWithTag("plugin-grant-$permission").performScrollTo().assertIsOn()
             }
             compose.onNodeWithTag("plugin-confirm").performClick()
             waitForTag("health-folders")
@@ -70,13 +70,16 @@ class HealthFlowDeviceTest : PlayerSmokeFixture() {
             back()
             clickRow("缺少歌词", "Missing lyrics")
             waitForTag("plugin-select-page")
-            compose.onNodeWithTag("plugin-select-page").performClick()
+            compose.onNodeWithTag("plugin-select-page").assertIsOn()
             waitForTag("plugin-clear-selection")
             compose.onNodeWithTag("plugin-clear-selection").assertTextContains("2", substring = true)
+            compose.onNodeWithTag("plugin-select-page").performClick()
+            compose.onNodeWithTag("plugin-clear-selection").assertDoesNotExist()
             back()
             clickRow("缺少封面", "Missing artwork")
             waitForTag("plugin-select-page")
-            compose.onNodeWithTag("plugin-clear-selection").assertDoesNotExist()
+            compose.onNodeWithTag("plugin-select-page").assertIsOn()
+            compose.onNodeWithTag("plugin-clear-selection").assertTextContains("2", substring = true)
             for (uri in songs) assertArrayEquals(source, context.contentResolver.openInputStream(uri)!!.use { it.readBytes() })
         } finally {
             runBlocking {

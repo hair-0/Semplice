@@ -6,15 +6,12 @@ import app.semplice.player.plugins.*
 import app.semplice.player.script.safeNetworkClient
 import app.semplice.player.script.ScriptHost
 import app.semplice.player.playback.DesktopLyricPreferences
-import app.semplice.player.playback.SavedQueues
 import android.content.Context
 import androidx.room.Room
-import app.semplice.player.ai.AiPlaylistAdvisor
 import app.semplice.player.ai.AiProfiles
 import app.semplice.player.ai.PublicMusicLookup
 import app.semplice.player.ai.deleteInterruptedTranscriptions
 import app.semplice.player.ai.AiLibraryTools
-import app.semplice.player.ai.UnavailableAiPlaylistAdvisor
 import app.semplice.player.data.SempliceDatabase
 import app.semplice.player.data.LibraryMigration
 import app.semplice.player.data.HistoryAndFavoritesMigration
@@ -32,6 +29,7 @@ import app.semplice.player.data.ThemeImages
 import app.semplice.player.downloads.DownloadRepository
 import app.semplice.player.library.LibraryHealth
 import app.semplice.player.data.LibraryFeaturesMigration
+import app.semplice.player.data.RemovedCollections
 import app.semplice.player.data.EpsilonMigration
 import app.semplice.player.launcher.LauncherIcons
 import app.semplice.player.library.CoverCache
@@ -40,6 +38,7 @@ import app.semplice.player.library.OriginalBackups
 import app.semplice.player.data.LocalInsights
 import app.semplice.player.data.ListeningDay
 import app.semplice.player.library.LibraryRepository
+import app.semplice.player.playback.AlarmPlan
 import app.semplice.player.playback.ResumeStore
 import app.semplice.player.playback.SessionAudioEffects
 import app.semplice.player.playback.PlaybackHistory
@@ -49,8 +48,6 @@ import app.semplice.player.playback.LyricsStore
 import app.semplice.player.plugins.PluginSearchRegistry
 import app.semplice.player.plugins.PublicSabr
 import app.semplice.player.downloads.CommonsAudio
-import app.semplice.player.plugins.youtubeMedia
-import app.semplice.player.plugins.allowedBiliMedia
 import app.semplice.player.plugins.DirectLyrics
 import app.semplice.player.plugins.BiliArtwork
 import app.semplice.player.plugins.SearchPageCache
@@ -99,8 +96,10 @@ class AppGraph(private val app: Application) {
         val processStartMs = System.currentTimeMillis()
         scope.launch { deleteInterruptedTranscriptions(app, processStartMs) }
     }
+    private val retired = RemovedCollections(app)
     val db = Room.databaseBuilder(app, SempliceDatabase::class.java, "semplice.db")
-        .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration, RecordingDetailsMigration, WorkflowMigration, ReliabilityMigration, InfoMigration, LanguageMigration, EpsilonMigration, LibraryFeaturesMigration).build()
+        .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration, RecordingDetailsMigration, WorkflowMigration, ReliabilityMigration, InfoMigration, LanguageMigration, EpsilonMigration,
+            LibraryFeaturesMigration, retired.migration).addCallback(retired).build()
     internal val diagnostics = LocalLog(app)
     internal val scripts = ScriptHost(app)
     val settings = SettingsRepository(app)
@@ -123,7 +122,6 @@ class AppGraph(private val app: Application) {
     internal fun recordListening(row: ListeningDay, start: Long, end: Long, zone: java.time.ZoneId) {
         insights.record(row, start, end, zone, scripts.has("listening-statistics", "statistics"))
     }
-    internal val savedQueues by lazy { SavedQueues(this) }
     val resume = ResumeStore(db.resume(), scope)
     internal val history by lazy { PlaybackHistory(db.history(), scope) { settings.settings.first().recordHistory } }
     internal val desktopLyrics = DesktopLyricPreferences(app)
@@ -171,7 +169,6 @@ class AppGraph(private val app: Application) {
     internal val aiTools by lazy { AiLibraryTools(AiProfiles(app), PublicMusicLookup()) }
     internal val musicInfo by lazy { MusicInfoRepository(app, db, settings) }
     internal val archive by lazy { ConfigArchive(app, settings, themeImages, aiTools.profiles, effects, musicInfo) }
-    init { musicInfo.indexIn(scope) }
     private val recoveryGate = kotlinx.coroutines.sync.Mutex()
     internal fun recoverPendingWrites() {
         scope.launch {
@@ -189,8 +186,8 @@ class AppGraph(private val app: Application) {
         }
     }
     init {
+        AlarmPlan.discardRemovedTarget(app)
         recoverPendingWrites()
         scope.launch { WidgetPlayback.watchShortcuts(app) }
     }
-    val ai: AiPlaylistAdvisor = UnavailableAiPlaylistAdvisor
 }

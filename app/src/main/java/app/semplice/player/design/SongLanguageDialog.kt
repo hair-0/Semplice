@@ -374,7 +374,7 @@ private fun TranslationComparison(review: TranslationReview, close: () -> Unit,
     val changes = remember(candidate) { candidate.lines.indices.filter { i ->
         candidate.lines[i].isNotBlank() && review.existing[i] != candidate.lines[i]
     } }
-    var selected by remember(candidate) { mutableStateOf(emptySet<Int>()) }
+    var selected by remember(candidate, changes) { mutableStateOf(changes.toSet()) }
     var replaceAll by remember(candidate) { mutableStateOf(false) }
     val missing = changes.count { review.existing[it].isBlank() }
     val list = rememberLazyListState()
@@ -396,7 +396,7 @@ private fun TranslationComparison(review: TranslationReview, close: () -> Unit,
     }
     if (!replaceAll) DetailPanel(stringResource(R.string.compare_translation), close, footer = {
         if (selected.isNotEmpty()) PrimaryAction(stringResource(R.string.translation_selected, selected.size), true) {
-            apply(candidate, selected)
+            if (selected.size == changes.size && missing < changes.size) replaceAll = true else apply(candidate, selected)
         } else PrimaryAction(stringResource(R.string.translation_fill, missing), missing > 0) {
             apply(candidate, emptySet())
         }
@@ -409,6 +409,9 @@ private fun TranslationComparison(review: TranslationReview, close: () -> Unit,
                 ScriptText(stringResource(if (candidate.verified) R.string.translation_preview else R.string.translation_uncertain),
                     style = MaterialTheme.typography.body2, color = supportingColor())
                 if (changes.isEmpty()) ScriptText(stringResource(R.string.translation_identical))
+                else SelectAll(selected.size, changes.size, Modifier.fillMaxWidth().testTag("translation-select-all")) {
+                    selected = if (it) changes.toSet() else emptySet()
+                }
                 SmallAction({ replaceAll = true }, enabled = changes.isNotEmpty()) {
                     ScriptText(stringResource(R.string.translation_replace_all))
                 }

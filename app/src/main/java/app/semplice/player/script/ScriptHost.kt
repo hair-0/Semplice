@@ -1,6 +1,7 @@
 package app.semplice.player.script
 
 import android.content.Context
+import app.semplice.player.sempliceGraph
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -125,6 +126,7 @@ internal class ScriptHost(private val app: Context) {
             else input.str("body").toByteArray()
         require(payload.size <= 2097152)
         val client = safeNetworkClient()
+        val lookup = !image && sourceLookup(p.manifest.id, p.signed, post, target)
         repeat(5) {
             check(store.allowed(p.manifest.id,p.digest,"network"))
             val builder = Request.Builder().url(target).header("User-Agent","Semplice/1.0 (Android; https://github.com/hair-0/Semplice)")
@@ -133,6 +135,9 @@ internal class ScriptHost(private val app: Context) {
                     builder.header(name,value.jsonPrimitive.content.take(2048))
             }
             val call = builder.method(post, if (post == "POST") payload.toRequestBody() else null).build()
+            if (lookup) return catalog.lookup(p.manifest.id, p.signed, call, p.manifest.domains) {
+                store.allowed(p.manifest.id, p.digest, "network")
+            }
             val result = client.consume(call) { response ->
                 val bytes = response.body.byteStream().bounded(8 * 1024 * 1024)
                 if (image) require(response.isSuccessful || response.isRedirect)
@@ -157,6 +162,8 @@ internal class ScriptHost(private val app: Context) {
         val p = entry(id) ?: throw PluginFailure(PluginIssue.DISABLED)
         check(digest == null || p.digest == digest)
         if (method == "process") check(p.availableToBatch)
+        if (p.signed && id in setOf("youtube", "bilibili") && method == "search" && "network" !in p.permissions)
+            throw MissingPluginAccess("network")
         val job = currentCoroutineContext().job
         val watcher = launch {
             store.installed.first { entries -> entries.none { it.readyToRun && it.manifest.id == id &&
@@ -172,6 +179,9 @@ internal class ScriptHost(private val app: Context) {
             val code = store.source(id,p.digest)
             val params = if (p.signed && p.manifest.bundledUi || "statistics" in p.manifest.permissions || "library" in p.permissions)
                 JsonObject(input + ("features" to buildJsonObject {
+                if (p.signed && id in setOf("batch-workspace", "ai-library")) {
+                    put("defaultTagWrite", app.sempliceGraph.settings.settings.first().writeFileTags)
+                }
                 put("health", p.signed && id == "library-health")
                 put("tasks", p.signed && id == "batch-workspace")
                 put("filterMissing", "library" in p.permissions)
@@ -185,11 +195,11 @@ internal class ScriptHost(private val app: Context) {
                 put("statsSummary", "statistics" in p.manifest.permissions)
                 put("statsPeriods", "statistics" in p.manifest.permissions)
                 put("reports", p.signed && id in setOf("listening-statistics", "ai-statistics"))
-                put("reportPlaylist", p.signed && id == "listening-statistics" && "library" in p.permissions)
             })) else input
             val result = engine.invoke(code,method,params.toString()) { name, json ->
                 check(calls.incrementAndGet() <= 4096)
                 val arg = parseScriptJson(json) as? JsonObject ?: buildJsonObject {}
+                if (name == "library.playlist") error("REMOVED_FEATURE")
                 val permission = when (name) {
                     "ui.open", "downloads.append" -> "network"
                     "ui.message" -> null
@@ -252,7 +262,7 @@ internal class ScriptHost(private val app: Context) {
             }
             check(store.allowed(id,p.digest))
             if (p.lastError != null) store.error(id,p.digest,null)
-            parseScriptJson(result)
+            legacySearchResponse(id, p.manifest.version, p.signed, method, input, parseScriptJson(result))
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
             store.error(id,p.digest, if (e is java.io.IOException) "NETWORK" else "EXECUTION")

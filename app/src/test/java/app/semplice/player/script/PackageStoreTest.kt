@@ -238,7 +238,7 @@ class PackageStoreTest {
         val plugins = store.installed.value.associateBy { it.manifest.id }
         assertEquals(setOf("ai-library", "batch-workspace", "ai-statistics", "listening-statistics", "library-health"), plugins.keys)
         for ((id, plugin) in plugins) {
-            assertEquals(if (id == "library-health") "1.0.0" else "1.0.2", plugin.manifest.version)
+            assertEquals(BUNDLED_RELEASES.getValue(id).version, plugin.manifest.version)
             assertTrue(plugin.signed && plugin.enabled && plugin.pendingReview)
             assertTrue(plugin.permissions.isEmpty())
             assertFalse(plugin.availableToBatch)
@@ -283,7 +283,7 @@ class PackageStoreTest {
         val empty = launchStore()
         assertTrue(empty.installed.value.isEmpty())
         assertTrue(reads.isEmpty())
-        val reimport = empty.preview(assets.resolve("plugins/ai-library-1.0.2.zip").readBytes())
+        val reimport = empty.preview(assets.resolve("plugins/ai-library-1.0.3.zip").readBytes())
         empty.install(reimport, setOf("storage"))
         assertEquals("metadata", empty.readValue(id, "mode"))
         assertEquals(id, launchStore().installed.value.single().manifest.id)

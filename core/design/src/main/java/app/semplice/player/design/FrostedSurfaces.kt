@@ -7,7 +7,6 @@ import android.view.WindowManager
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -48,33 +47,53 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import java.util.function.Consumer
+import app.semplice.player.data.BackgroundKind
 import app.semplice.player.data.SurfaceMaterial
+import app.semplice.player.data.ThemePack
 
 @Composable
 internal fun frostedSurface(windowBlur: Boolean = false): Color {
     val base = MaterialTheme.colors.surface
     if (!LocalGlassEnabled.current) return base
-    val liquid = LocalStyleSettings.current.material == SurfaceMaterial.LIQUID
-    // Text behind an unblurred dialog must remain faint even on high-contrast artwork.
-    return base.copy(alpha = if (windowBlur) (if (liquid) .64f else .74f) else .94f)
+    if (LocalStyleSettings.current.material == SurfaceMaterial.LIQUID) return base
+    return base.copy(alpha = if (windowBlur) .74f else .94f)
 }
 
-// Never draw a Backdrop or Haze source owned by the Activity across a separate
-// window. System blur keeps sampling the actual playing scene, including video.
+// A dialog owns a separate window. Recreate only the clean wallpaper under its
+// transparent controls. An Activity Backdrop cannot cross windows, and some
+// devices report blur support while leaving every letter underneath readable.
 private val detachedLayers = GlassLayers(null, null)
 
 @Composable
-private fun WindowPanel(blur: Boolean, shape: RoundedCornerShape, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+private fun Modifier.panelWallpaper(): Modifier {
+    val colors = MaterialTheme.colors
+    val pack = if (colors.isLight) ThemePack.LIGHT else ThemePack.DARK
+    val wallpaper = LocalStyleSettings.current.background(pack, LocalStylePage.current)
+    if (wallpaper?.kind != BackgroundKind.GRADIENT || wallpaper.visibility == 0) {
+        // A custom photo or movie stays in the original window. Do not start a
+        // second decoder, or expose part of that photo behind a permission prompt.
+        return background(colors.background)
+    }
+    val amount = minOf(wallpaper.visibility / 100f, if (colors.isLight) .46f else .32f)
+    val gradient = remember(wallpaper.file) {
+        val palette = flowColors(wallpaper.file)
+        Brush.verticalGradient(listOf(palette[1], palette[0], palette[2]))
+    }
+    return background(colors.background).background(gradient, alpha = amount)
+}
+
+@Composable
+internal fun WindowPanel(blur: Boolean, shape: RoundedCornerShape, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
     val colors = MaterialTheme.colors
     val glass = LocalGlassEnabled.current
     val surface = frostedSurface(blur)
     val edge = if (colors.isLight) Color.White.copy(alpha = .78f) else Color.White.copy(alpha = .28f)
     val tint = LocalDecorativeAccent.current
     val liquid = LocalStyleSettings.current.material == SurfaceMaterial.LIQUID
-    val material = if (glass) Modifier
+    val material = if (liquid) Modifier.panelWallpaper().liquidRim(shape) else if (glass) Modifier
         .background(Brush.linearGradient(listOf(surface, surface.copy(alpha = (surface.alpha + .10f).coerceAtMost(1f)), surface)))
         .background(Brush.linearGradient(listOf(Color.White.copy(alpha = .06f), Color.Transparent, tint.copy(alpha = .055f))))
-        .border(1.dp, Brush.linearGradient(listOf(edge, if (liquid) tint.copy(alpha = .35f) else edge.copy(alpha = .10f),
+        .border(1.dp, Brush.linearGradient(listOf(edge, edge.copy(alpha = .10f),
             edge.copy(alpha = .09f), edge)), shape)
     else Modifier.background(surface)
     CompositionLocalProvider(LocalPageLayers provides detachedLayers, LocalWallpaperLayers provides detachedLayers,
@@ -120,12 +139,7 @@ internal fun GlassAlert(onDismissRequest: () -> Unit, confirmButton: @Composable
             }
             val controls = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = margin / 2)
             val spacing = Arrangement.spacedBy(8.dp, androidx.compose.ui.Alignment.End)
-            if (compact) {
-                Row(controls.horizontalScroll(rememberScrollState(), reverseScrolling = true), horizontalArrangement = spacing) {
-                    dismissButton?.invoke()
-                    confirmButton()
-                }
-            } else FlowRow(controls, horizontalArrangement = spacing) {
+            FlowRow(controls, horizontalArrangement = spacing, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 dismissButton?.invoke()
                 confirmButton()
             }
@@ -169,7 +183,7 @@ internal fun GlassMenu(expanded: Boolean, onDismissRequest: () -> Unit, modifier
 private fun popupBlur(sourceRoot: View, enabled: Boolean): Boolean {
     val root = LocalView.current.rootView
     val manager = LocalContext.current.getSystemService(WindowManager::class.java)
-    val radius = with(LocalDensity.current) { 8.dp.roundToPx() }
+    val radius = with(LocalDensity.current) { 20.dp.roundToPx() }
     var active by remember(root, enabled) { mutableStateOf(false) }
     DisposableEffect(root, enabled, manager, radius) {
         val params = root.layoutParams as? WindowManager.LayoutParams
@@ -193,9 +207,10 @@ private fun popupBlur(sourceRoot: View, enabled: Boolean): Boolean {
 }
 
 @Composable
-internal fun isGlassBlurAvailable(): Boolean {
+internal fun isGlassBlurAvailable(includeLiquid: Boolean = false): Boolean {
     val manager = LocalContext.current.getSystemService(WindowManager::class.java) ?: return false
-    val use = LocalGlassEnabled.current && Build.VERSION.SDK_INT >= 31
+    val use = LocalGlassEnabled.current && Build.VERSION.SDK_INT >= 31 &&
+        (includeLiquid || LocalStyleSettings.current.material == SurfaceMaterial.FROSTED)
     var supported by remember(manager, use) { mutableStateOf(false) }
     DisposableEffect(use, manager) {
         if (Build.VERSION.SDK_INT >= 31 && use) {

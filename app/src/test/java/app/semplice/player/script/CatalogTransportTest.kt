@@ -7,6 +7,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CatalogTransportTest {
+    @Test fun signedSearchIsBoundToThePublisherMethodAndEndpoint() {
+        for ((id, method, path) in listOf(
+            Triple("youtube", "GET", "www.youtube.com/results?search_query=demo"),
+            Triple("youtube", "POST", "www.youtube.com/youtubei/v1/search"),
+            Triple("bilibili", "GET", "api.bilibili.com/x/web-interface/search/type"),
+            Triple("online-lyrics", "GET", "lrclib.net/api/search")
+        )) {
+            val url = "https://$path".toHttpUrl()
+            assertTrue(sourceLookup(id, true, method, url))
+            assertFalse(sourceLookup(id, false, method, url))
+            assertFalse(sourceLookup("other", true, method, url))
+            assertFalse(sourceLookup(id, true, if (method == "GET") "POST" else "GET", url))
+            for (modified in listOf("http://$path", "https://$path#frag", "https://user@$path"))
+                assertFalse(sourceLookup(id, true, method, modified.toHttpUrl()))
+        }
+        for (path in listOf("www.youtube.com/watch", "www.youtube.com:8443/results",
+            "www.youtube.com/results/other", "www.youtube.com.evil.org/results", "youtu.be/results"))
+            assertFalse(sourceLookup("youtube", true, "GET", "https://$path".toHttpUrl()))
+    }
+
     @Test fun vpnAnswersAreScopedAndMixedAnswersPreferPublicAddresses() {
         val fake = InetAddress.getByName("198.18.0.31")
         val public = InetAddress.getByName("1.1.1.1")

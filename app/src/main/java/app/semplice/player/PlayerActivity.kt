@@ -16,6 +16,7 @@ import androidx.core.view.doOnPreDraw
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import app.semplice.player.design.LaunchIcon
 import app.semplice.player.design.SempliceApp
 import app.semplice.player.library.TrackSelection
 import app.semplice.player.playback.PlaybackService
@@ -31,6 +32,7 @@ class PlayerActivity : AppCompatActivity() {
     private val model: MainViewModel by viewModels()
     private val playerRequests = MutableStateFlow(0)
     private var voiceSearch: Job? = null
+    private var launchIcon: LaunchIcon? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // v1 saved UI state contains retired tab/category enum values. Do not restore
@@ -49,6 +51,10 @@ class PlayerActivity : AppCompatActivity() {
         // deduplicates configuration changes within the same process.
         model.checkStartupUpdate()
         setContent { SempliceApp(model, playerRequests) }
+        if (savedInstanceState == null && intent?.action == Intent.ACTION_MAIN &&
+            intent.hasCategory(Intent.CATEGORY_LAUNCHER)) {
+            launchIcon = LaunchIcon(this, model).also { it.attach() }
+        }
         // Binding a media session starts a service with its own startup deadline. Let the
         // first frame finish first. An external plugin review may never need a player.
         // Explicit playback commands can still connect immediately through PlaybackClient.
@@ -80,6 +86,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        launchIcon?.dismiss()
         model.workflow.visible(false)
         super.onStop()
     }
@@ -90,6 +97,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun onNewIntent(intent: Intent) {
+        launchIcon?.dismiss()
         super.onNewIntent(intent)
         // Secondary intents are consumed here. Keep the activity's launch intent stable across recreation.
         handleIntent(intent)
@@ -135,7 +143,7 @@ class PlayerActivity : AppCompatActivity() {
         }
         if (intent?.action == MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {
             // Only bounded text may cross the exported alias. Never accept a
-            // caller-supplied media URI, identifier, playlist or playback extras.
+            // caller-supplied media URI, identifier or playback extras.
             if (intent.data != null || intent.clipData != null) return
             fun text(key: String) = runCatching { intent.getStringExtra(key) }.getOrNull()
                 ?.takeIf { it.length <= 200 && "://" !in it }?.trim()?.takeIf { it.isNotEmpty() }
@@ -178,6 +186,6 @@ class PlayerActivity : AppCompatActivity() {
     private companion object {
         const val PENDING_BILI_LINK = "app.semplice.player.pendingBiliLink"
         const val UI_STATE_KEY = "app.semplice.player.uiStateVersion"
-        const val UI_STATE_VERSION = 2
+        const val UI_STATE_VERSION = 3
     }
 }

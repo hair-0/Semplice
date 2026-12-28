@@ -9,7 +9,7 @@ import android.view.PixelCopy
 import java.util.concurrent.CountDownLatch
 import android.provider.MediaStore
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.room.withTransaction
@@ -34,21 +34,14 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
-import androidx.test.espresso.IdlingPolicies
 import org.junit.Test
 import org.junit.runner.RunWith
 
 /** Opt in on an empty disposable emulator only. The fixture recordings and art never enter release builds. */
 @RunWith(AndroidJUnit4::class)
 class EpsilonShowcaseTest {
-    // Keep Espresso's own deadlines above the Compose first-frame timeout on software emulators.
-    @org.junit.Before fun softwareEmulatorTimeouts() {
-        if ("Emulator" in android.os.Build.MODEL || "sdk" in android.os.Build.PRODUCT) {
-            IdlingPolicies.setMasterPolicyTimeout(240, java.util.concurrent.TimeUnit.SECONDS)
-            IdlingPolicies.setIdlingResourceTimeout(180, java.util.concurrent.TimeUnit.SECONDS)
-        }
-    }
-    @get:Rule val ui = createAndroidComposeRule<PlayerActivity>()
+    @get:Rule(order = 0) val idling = emulatorTimeouts()
+    @get:Rule(order = 1) val ui = createAndroidComposeRule<PlayerActivity>()
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val context get() = instrumentation.targetContext
     private val graph get() = context.sempliceGraph
@@ -178,6 +171,7 @@ class EpsilonShowcaseTest {
     private fun reviewBundled(plugin: InstalledPlugin) {
         val id = plugin.manifest.id
         ready("plugin-review-$id")
+        ui.onNodeWithTag("plugin-grant-all").performScrollTo().assertIsOn().performClick()
         ui.onNodeWithTag("plugin-confirm").assertIsNotEnabled()
         if (id == "ai-library") {
             // A partial grant is not enough to read the library or show the home page.
@@ -431,6 +425,10 @@ class EpsilonShowcaseTest {
         if (args.getString("emptyHost") == "true") {
             ready("song-list")
             click("tab-Search")
+            if (args.getString("pillDemo") == "true") {
+                ready("discover-import")
+                recordNavigationPill()
+            }
             recordDefaultHost()
             return
         }

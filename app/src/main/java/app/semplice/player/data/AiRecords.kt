@@ -47,11 +47,6 @@ internal interface AiRecords {
 
     @Query("SELECT * FROM tracks WHERE available=1 AND id NOT LIKE 'plugin:%' ORDER BY id LIMIT 250 OFFSET :offset")
     suspend fun songs(offset: Int): List<app.semplice.player.library.Track>
-    @Query("SELECT * FROM tracks WHERE id LIKE 'plugin:%'") suspend fun remoteTracks(): List<app.semplice.player.library.Track>
-    @Query("SELECT EXISTS(SELECT 1 FROM starred_playlists WHERE playlistId=:id)")
-    suspend fun playlistStarred(id: Long): Boolean
-    @Query("SELECT name FROM playlists WHERE id=:id") suspend fun playlistName(id: Long): String?
-    @Query("SELECT trackId FROM playlist_entries WHERE playlistId=:id ORDER BY position") suspend fun playlistSongs(id: Long): List<String>
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun log(call: AiUsage)
     @Query("SELECT * FROM ai_usage WHERE at >= :start ORDER BY at DESC")
     fun observe(start: Long): Flow<List<AiUsage>>

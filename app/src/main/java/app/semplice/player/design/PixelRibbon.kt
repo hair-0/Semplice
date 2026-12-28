@@ -7,9 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.semplice.player.playback.SpectrumAudio
 import app.semplice.player.playback.SpectrumAnalyzer
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -45,7 +43,7 @@ internal fun songHeaders(shortcuts: Boolean, banner: Boolean) = 1 + (if (shortcu
     }
     PixelRibbon(options, model)
     SwitchRow(stringResource(R.string.pixel_show), null, options.visible, true, "pixel-show") { v -> update { it.copy(visible = v) } }
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    FlowRow(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         val heroes = listOfNotNull(R.string.pixel_singer, R.string.pixel_keeper, R.string.pixel_wizard,
             R.string.pixel_custom.takeIf { options.custom != null })
         heroes.forEachIndexed { index, label ->
@@ -55,7 +53,7 @@ internal fun songHeaders(shortcuts: Boolean, banner: Boolean) = 1 + (if (shortcu
     SwitchRow(stringResource(R.string.pixel_auto), stringResource(R.string.pixel_time), options.automatic, true, "pixel-auto") {
         v -> update { it.copy(automatic = v) }
     }
-    if (!options.automatic) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    if (!options.automatic) FlowRow(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf(R.string.pixel_morning, R.string.pixel_day, R.string.pixel_evening, R.string.pixel_night).forEachIndexed { index, label ->
             ChoicePill(stringResource(label), options.period == index, { update { it.copy(period = index) } })
         }

@@ -63,9 +63,9 @@ async function home(i) {
   }
   if (!tasks.length) message=local(i,"请先启用在线歌词或 AI 曲库工具","Enable Online lyrics or AI library first");
   else {
-    const selected=await read("recipe")||[];
-    const active=selected.filter(t=>tasks.includes(t));
-    if (!active.length) active.push(tasks[0]);
+    const selected=await read("recipe");
+    const active=Array.isArray(selected)?[...new Set(selected.filter(t=>tasks.includes(t)))]:[];
+    if (!active.length) active.push(...tasks);
     actions.push(tab(local(i,"编辑流程","Edit steps"),"edit",{tasks:active}),
       {...action(local(i,"核对歌曲","Review selection"),"prepare",{tasks:active}),kind:"primary"});
     message=label(i,active);
@@ -73,11 +73,11 @@ async function home(i) {
     rows.push(...tracks.slice(0,60).map(t=>({title:t.title,subtitle:[t.artist,t.album].filter(Boolean).join(" · "),selectable:t.id})));
     if (tracks.length>60) actions.push(action(local(i,"更多歌曲","More tracks"),"home",{offset:offset+60,query}));
   }
-  return {title:local(i,"批量操作台","Batch workspace"),query:local(i,"搜索歌曲","Search songs"),actions,rows,message};
+  return {title:local(i,"批量操作台","Batch workspace"),query:local(i,"搜索歌曲","Search songs"),selectionScope:query,actions,rows,message};
 }
 async function edit(i) {
   const available=supported(await semplice.events.plugins({}));
-  const tasks=i.data.tasks.filter(t=>available.includes(t));
+  const tasks=[...new Set((i.data.tasks??available).filter(t=>available.includes(t)))];
   if (available.includes(i.data.toggle)) {
     const pos=tasks.indexOf(i.data.toggle);
     if (pos<0) tasks.push(i.data.toggle); else tasks.splice(pos,1);
@@ -85,10 +85,15 @@ async function edit(i) {
   if (tasks.includes(i.data.first)) tasks.unshift(tasks.splice(tasks.indexOf(i.data.first),1)[0]);
   const rows=[...new Set([...tasks,...available])].map(task=>{
     const idx=tasks.indexOf(task);
-    return {...action((idx<0?"○  ":"✓  ")+title(i,task),"edit",{tasks,toggle:task}),subtitle:provider(task),
+    return {checkState:idx<0?"none":"all",...action(title(i,task),"edit",{tasks,toggle:task}),subtitle:provider(task),
       actions:idx>0?[action(local(i,"置顶","Move first"),"edit",{tasks,first:task})]:[]};
   });
-  return {title:local(i,"步骤按添加顺序执行","Steps run in selection order"),rows,
+  if (available.length) {
+    const all=tasks.length===available.length;
+    rows.unshift({...action(local(i,"全选","Select all"),"edit",{tasks:all?[]:[...new Set([...tasks,...available])]}),
+      checkState:all?"all":tasks.length?"some":"none",subtitle:tasks.length+" / "+available.length});
+  }
+  return {title:local(i,"步骤按添加顺序执行","Steps run in selection order"),rows,selectionGroup:"recipe",
     toolbar:i.features?.tasks?[selectTab(i),tab(local(i,"编辑流程","Edit steps"),"edit",{tasks},true),centerTab(i)]:[],
     actions:tasks.length?[action(local(i,"保存流程","Save steps"),"recipe",{tasks})]:[]};
 }
@@ -99,25 +104,37 @@ async function recipe(i) {
 async function prepare(i) {
   const ids=[...new Set(i.selected||[])];
   if (!ids.length) return {...await home(i),message:local(i,"请先选择歌曲","Select tracks first")};
-  const {tasks,writeBack=false}=i.data;
+  const {tasks}=i.data;
   const audio=tasks.some(t=>["transcribe","align"].includes(t));
-  const actions=[action(local(i,"逐项预览","Preview each"),"start",{ids,tasks,manual:true,writeBack}),
-    action(local(i,"连续处理","Continue through queue"),"start",{ids,tasks,manual:false,writeBack})];
-  const warning=audio?local(i,"音频和歌词可能发给所选服务。","Audio and lyrics may be sent to your providers."):"";
-  const toolbar=i.features?.tasks?[
-    {...tab(local(i,"仅应用内","App only"),"prepare",{tasks,writeBack:false},!writeBack),group:"target"},
-    {...tab(local(i,"备份后写入","Back up and write"),"prepare",{tasks,writeBack:true},writeBack),group:"target"}
-  ]:[];
+  const tags=tasks.some(t=>["metadata","cover"].includes(t));
+  const lyrics=tasks.some(t=>!["metadata","cover"].includes(t));
+  const writeBack=tags && (i.data.writeBack??i.features?.defaultTagWrite)===true;
+  const sidecar=lyrics && i.data.sidecar===true;
+  const options={tasks,writeBack,sidecar};
+  const actions=[action(local(i,"逐项预览","Preview each"),"start",{ids,...options,manual:true}),
+    action(local(i,"连续处理","Continue through queue"),"start",{ids,...options,manual:false})];
+  const warning=audio?local(i,"音频和歌词可能发给所选服务。","Audio and lyrics may be sent to your providers. "):"";
+  const toolbar=[];
+  if (i.features?.tasks && tags) toolbar.push(
+    {...tab(local(i,"标签和封面仅应用内","Tags in app"),"prepare",{...options,writeBack:false},!writeBack),group:"target"},
+    {...tab(local(i,"写回音频文件","Write audio file"),"prepare",{...options,writeBack:true},writeBack),group:"target"});
+  if (i.features?.tasks && lyrics) toolbar.push(
+    {...tab(local(i,"歌词仅应用内","Lyrics in app"),"prepare",{...options,sidecar:false},!sidecar),group:"sidecar"},
+    {...tab(local(i,"写入旁置歌词","Write sidecar"),"prepare",{...options,sidecar:true},sidecar),group:"sidecar"});
+  const subtitle=[
+    tags && (writeBack?local(i,"每次写回标签和封面前都会确认。","Confirm each file change."):
+      local(i,"标签和封面仅在应用内保存。","Tags and covers stay in the app.")),
+    lyrics && (sidecar?local(i,"覆盖已有旁置歌词前需要备份。","Back up existing sidecars before replacing them."):
+      local(i,"歌词仅在应用内保存。","Lyrics stay in the app."))
+  ].filter(Boolean).join(" ");
   return {title:ids.length+local(i," 首歌曲"," tracks"),message:warning+local(i,"模型调用可能计费。保存前仍须确认。","Model fees may apply. Confirm before saving."),
-    rows:[{title:label(i,tasks),subtitle:writeBack?
-      local(i,"需要设置备份目录并逐次授权写入。","Choose a backup folder and confirm each file edit."):
-      local(i,"更改保存在应用内","Changes stay in the app")}],actions,toolbar};
+    rows:[{title:label(i,tasks),subtitle}],actions,toolbar,selectionGroup:"destination"};
 }
 async function start(i) {
   if (inProgress(await loadJob(i))) return home(i);
-  const {ids,tasks,manual,writeBack}=i.data;
+  const {ids,tasks,manual,writeBack,sidecar}=i.data;
   if (!ids.length || ids.length>500 || !tasks.length || tasks.some(t=>!Object.hasOwn(names,t))) throw Error("INVALID");
-  const job={ids,tasks,manual,writeBack:writeBack===true,song:0,step:0,ok:0,skipped:0};
+  const job={ids,tasks,manual,writeBack:writeBack===true,sidecar:sidecar===true,song:0,step:0,ok:0,skipped:0};
   if (i.features?.tasks) {
     job.batch=await taskOp("create",{job,title:label(i,tasks)});
     await save("job",{batch:job.batch});
@@ -187,12 +204,15 @@ async function run(i) {
           if (plugin==="ai-library") notice=String(result.error).slice(0,300);
           throw Error("PROVIDER");
         }
-        const target={id,...(previewId?{previewId}:{}),writeBack:job.writeBack===true,...(job.batch?{batch:job.batch,ordinal:cursor(job)}:{})};
-        if (task==="language" && previewId && Array.isArray(result?.translations)) await semplice.lyrics.propose({...target,translations:result.translations});
-        else if (result?.text) await semplice.lyrics.propose({...target,text:result.text,translation:result.translation||""});
+        const writeBack=["metadata","cover"].includes(task)?job.writeBack:(job.sidecar??job.writeBack);
+        const target={id,...(previewId?{previewId}:{}),writeBack:writeBack===true,...(job.batch?{batch:job.batch,ordinal:cursor(job)}:{})};
+        let saved;
+        if (task==="language" && previewId && Array.isArray(result?.translations)) saved=await semplice.lyrics.propose({...target,translations:result.translations});
+        else if (result?.text) saved=await semplice.lyrics.propose({...target,text:result.text,translation:result.translation||""});
         else if (result?.artwork || result?.title || result?.artist || result?.album)
-          await semplice.library.propose({...result,...target});
+          saved=await semplice.library.propose({...result,...target});
         else throw Error("NO_MATCH");
+        if (saved===false) throw Error("SAVE_FAILED");
         await advance(job,true);
       }
     } catch (e) {

@@ -1,7 +1,6 @@
 package app.semplice.player
 
 import app.semplice.player.data.ListRank
-import app.semplice.player.data.PlaylistHeader
 import app.semplice.player.data.VisualStyle
 import app.semplice.player.design.centerDelta
 import app.semplice.player.design.Glyph
@@ -30,8 +29,7 @@ class LibraryDisplayTest {
         val previous = Json.decodeFromString<VisualStyle>("{}")
         assertTrue(previous.pinchSongRows)
         assertEquals(65, previous.songRowHeight)
-        assertEquals(PlaylistHeader.SIDE, previous.playlistHeader)
-        val dense = previous.copy(pinchSongRows = false, songRowHeight = 48, playlistHeader = PlaylistHeader.CENTER)
+        val dense = previous.copy(pinchSongRows = false, songRowHeight = 48)
         assertEquals(dense, Json.decodeFromString<VisualStyle>(Json.encodeToString(VisualStyle.serializer(), dense)))
     }
 

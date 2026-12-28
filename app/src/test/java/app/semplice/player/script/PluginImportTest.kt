@@ -27,6 +27,11 @@ class PluginImportTest {
         importer.restore("ai-library")
         withTimeout(5_000) { importer.state.first { it?.busy == false } }
         assertEquals(ImportStep.REVIEW, importer.state.value?.step)
+        val review = requireNotNull(importer.state.value)
+        assertEquals(review.preview!!.manifest.permissions.toSet(), review.grants)
+        importer.selectGrants(setOf("not-declared"))
+        assertEquals(review, importer.state.value)
+        importer.selectGrants(emptySet())
         importer.toggle("storage")
         assertEquals(setOf("storage"), importer.state.value?.grants)
         importer.open(null)

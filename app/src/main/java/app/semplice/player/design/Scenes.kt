@@ -54,26 +54,45 @@ internal fun TopLine(
     wordmark: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
-    Row(
-        Modifier.fillMaxWidth().controlGroup().heightIn(min = 56.dp).padding(horizontal = 8.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        when {
-            onBack != null -> GlyphButton(Glyph.Back, stringResource(R.string.back), onBack)
-            branded -> Image(
-                painterResource(R.drawable.aria_mark), null, Modifier.padding(start = 12.dp, end = 8.dp).size(28.dp),
-                colorFilter = ColorFilter.tint(MaterialTheme.colors.primary),
-            )
+    // Keep a real title column on narrow phones. Actions that need the available width
+    // move together under the title, with full-sized touch targets on every line.
+    androidx.compose.ui.layout.Layout(
+        modifier = Modifier.fillMaxWidth().controlGroup().padding(horizontal = 8.dp, vertical = 4.dp),
+        content = {
+            Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                when {
+                    onBack != null -> GlyphButton(Glyph.Back, stringResource(R.string.back), onBack)
+                    branded -> Image(
+                        painterResource(R.drawable.aria_mark), null, Modifier.padding(start = 12.dp, end = 8.dp).size(28.dp),
+                        colorFilter = ColorFilter.tint(MaterialTheme.colors.primary),
+                    )
+                }
+                Text(
+                    title, Modifier.weight(1f).padding(start = if (onBack != null) 2.dp else 8.dp, end = 4.dp),
+                    style = if (wordmark) MaterialTheme.typography.h5.copy(
+                        fontFamily = androidx.compose.ui.text.font.FontFamily(androidx.compose.ui.text.font.Font(R.font.dancing_script)),
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                    else MaterialTheme.typography.h6, color = MaterialTheme.colors.onBackground,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement = Arrangement.End, verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) { actions() }
+        },
+    ) { children, constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val actionsRow = children[1].measure(loose)
+        val width = constraints.maxWidth
+        val room = width - actionsRow.width
+        val minimum = (if (onBack != null || branded) 136.dp else 104.dp).roundToPx()
+        val wrap = actionsRow.width > 0 && (room < minimum || actionsRow.height > 64.dp.roundToPx())
+        val titleRow = children[0].measure(loose.copy(maxWidth = if (wrap) width else room))
+        val height = if (wrap) titleRow.height + actionsRow.height else maxOf(titleRow.height, actionsRow.height)
+        layout(width, height.coerceIn(constraints.minHeight, constraints.maxHeight)) {
+            titleRow.placeRelative(0, if (wrap) 0 else (height - titleRow.height) / 2)
+            actionsRow.placeRelative(room, if (wrap) titleRow.height else (height - actionsRow.height) / 2)
         }
-        Text(
-            title, Modifier.weight(1f).padding(start = if (onBack != null) 2.dp else 8.dp, end = 4.dp),
-            style = if (wordmark) MaterialTheme.typography.h5.copy(
-                fontFamily = androidx.compose.ui.text.font.FontFamily(androidx.compose.ui.text.font.Font(R.font.dancing_script)),
-                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
-            else MaterialTheme.typography.h6, color = MaterialTheme.colors.onBackground,
-            maxLines = 2, overflow = TextOverflow.Ellipsis,
-        )
-        actions()
     }
     PageHairline()
 }
@@ -114,7 +133,7 @@ internal fun EmptyScene(glyph: Glyph, title: String, detail: String? = null, act
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Box(
-            Modifier.size(56.dp).clip(RoundedCornerShape(20.dp)).background(LocalDecorativeAccent.current.copy(alpha = .1f)),
+            Modifier.size(56.dp),
             contentAlignment = Alignment.Center,
         ) { GlyphIcon(glyph, tint = MaterialTheme.colors.primary, size = 26.dp) }
         Text(title, style = MaterialTheme.typography.subtitle1, textAlign = TextAlign.Center)

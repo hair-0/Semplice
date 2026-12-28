@@ -7,7 +7,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.*
 import androidx.compose.runtime.Composable
@@ -107,25 +106,4 @@ internal fun CandidateRow(
             null -> GlyphIcon(Glyph.Forward, tint = supportingColor(), size = 16.dp)
         }
     }
-}
-
-@Composable
-internal fun ChangePreview(
-    title: String, before: String, after: String, checked: Boolean,
-    modifier: Modifier = Modifier, enabled: Boolean = true, change: (Boolean) -> Unit,
-) {
-    Row(modifier.fillMaxWidth().heightIn(min = 80.dp)
-        .toggleable(checked, enabled = enabled, role = Role.Checkbox, onValueChange = change)
-        .padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            ScriptText(title, style = MaterialTheme.typography.subtitle1, fontWeight = FontWeight.SemiBold)
-            ScriptText(stringResource(R.string.ai_old_value, before.ifBlank { "—" }),
-                style = MaterialTheme.typography.body2, color = supportingColor())
-            ScriptText(stringResource(R.string.ai_new_value, after.ifBlank { "—" }),
-                style = MaterialTheme.typography.body1,
-                color = if (checked) MaterialTheme.colors.primary else supportingColor())
-        }
-        Checkbox(checked, null, modifier = Modifier.padding(start = 12.dp), enabled = enabled)
-    }
-    Divider(color = MaterialTheme.colors.onSurface.copy(.10f))
 }

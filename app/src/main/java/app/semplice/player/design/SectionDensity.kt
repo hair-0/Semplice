@@ -35,17 +35,27 @@ internal fun Modifier.ownZoomGestures() = composed {
 
 private val factors = floatArrayOf(.85f, .92f, 1f, 1.10f, 1.20f)
 
-internal fun zoomStep(start: Int, factor: Float) =
-    (start + (ln(factor.coerceIn(.25f, 4f)) / .19f).roundToInt()).coerceIn(0, factors.lastIndex)
+// Retain the five stored indices. Explore adds one step at either end.
+internal fun sectionFactor(index: Int) = when {
+    index < 0 -> .75f
+    index > factors.lastIndex -> 1.35f
+    else -> factors[index]
+}
+
+internal fun zoomStep(start: Int, factor: Float, explore: Boolean = false): Int {
+    val range = if (explore) -1..5 else factors.indices
+    val scale = if (factor.isFinite() && factor > 0f) factor.coerceIn(.25f, 4f) else 1f
+    return (start.coerceIn(range) + (ln(scale) / .19f).roundToInt()).coerceIn(range)
+}
 
 @Composable
 internal fun SectionDensity(tab: Tab, model: MainViewModel, content: @Composable () -> Unit) {
     if (tab != Tab.Search && tab != Tab.Settings) { content(); return }
     val style = LocalStyleSettings.current.visual
-    val index = (if (tab == Tab.Search) style.exploreDensity else style.settingsDensity).coerceIn(0, 4)
+    val index = if (tab == Tab.Search) style.exploreDensity.coerceIn(-1, 5) else style.settingsDensity.coerceIn(0, 4)
     var live by remember(tab, index) { mutableIntStateOf(index) }
     val density = LocalDensity.current
-    val factor = factors[live]
+    val factor = sectionFactor(live)
     val enabled = style.pinchSections && WindowInsets.ime.getBottom(density) == 0
     val crops = remember { mutableMapOf<Any, Rect>() }
     var origin by remember { mutableStateOf(Offset.Zero) }
@@ -77,7 +87,7 @@ internal fun SectionDensity(tab: Tab, model: MainViewModel, content: @Composable
                     if (abs(zoom - 1f) > .05f) claimed = true
                     if (claimed) {
                         event.changes.forEach { it.consume() }
-                        live = zoomStep(index, zoom)
+                        live = zoomStep(index, zoom, tab == Tab.Search)
                     }
                 }
             } finally {

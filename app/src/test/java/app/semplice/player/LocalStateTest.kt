@@ -1,15 +1,10 @@
 package app.semplice.player
 
-import app.semplice.player.ai.AiPlaylistAdvisor
-import app.semplice.player.ai.AiPlaylistResult
-import app.semplice.player.ai.TrackSummary
-import app.semplice.player.ai.UnavailableAiPlaylistAdvisor
 import app.semplice.player.downloads.audioFilename
 import app.semplice.player.downloads.downloadWorkName
 import app.semplice.player.playback.PlaybackSnapshot
 import app.semplice.player.playback.RestorePlan
 import app.semplice.player.playback.restoreQueue
-import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -37,12 +32,5 @@ class LocalStateTest {
         assertTrue(short.endsWith(".mp3"))
         assertEquals(71, short.substringBeforeLast('.').length)
         assertNotEquals(downloadWorkName("first", "same"), downloadWorkName("second", "same"))
-    }
-
-    @Test fun theAiExtensionIsUnavailableAndCanBeReplacedByATestDouble() = runTest {
-        val tracks = listOf(TrackSummary("local-1", "Piece", "Artist", "Album"))
-        assertEquals(AiPlaylistResult.Unavailable, UnavailableAiPlaylistAdvisor.suggestPlaylist("Focus", tracks))
-        val fake = AiPlaylistAdvisor { _, candidates -> AiPlaylistResult.Suggestions(candidates.map { it.id }) }
-        assertEquals(AiPlaylistResult.Suggestions(listOf("local-1")), fake.suggestPlaylist("Focus", tracks))
     }
 }

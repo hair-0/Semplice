@@ -15,11 +15,7 @@ import app.semplice.player.ai.AiChange
 import app.semplice.player.ai.AiFailure
 import app.semplice.player.ai.AiIssue
 import app.semplice.player.ai.MusicCandidate
-import android.app.RecoverableSecurityException
-import android.content.IntentSender
 import android.net.Uri
-import android.os.Build
-import android.provider.MediaStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.semplice.player.script.PluginImport
@@ -34,20 +30,16 @@ import app.semplice.player.data.OnlineFavorite
 import app.semplice.player.data.SearchRecord
 import androidx.room.withTransaction
 import app.semplice.player.data.AccentMode
-import app.semplice.player.data.LauncherIconMode
 import app.semplice.player.data.SystemThemeSlot
 import app.semplice.player.data.ThemePack
 import app.semplice.player.downloads.DownloadTask
 import app.semplice.player.downloads.DownloadCovers
-import app.semplice.player.downloads.DownloadStage
 import app.semplice.player.library.LibraryCategory
 import app.semplice.player.library.Track
 import app.semplice.player.library.TrackFilter
 import app.semplice.player.library.TrackOrder
 import app.semplice.player.library.TrackSelection
 import app.semplice.player.library.TrackTags
-import app.semplice.player.library.TagWriteException
-import app.semplice.player.library.TagWriteFailure
 import app.semplice.player.library.WrongFolder
 import app.semplice.player.playback.PlaybackClient
 import app.semplice.player.playback.HistoryEntry
@@ -63,16 +55,11 @@ import app.semplice.player.plugins.BiliQuery
 import app.semplice.player.plugins.bilibiliPage
 import app.semplice.player.plugins.historyKeyword
 import app.semplice.player.plugins.parseBiliQuery
-import app.semplice.player.plugins.BILI_DOWNLOAD_SOURCE
 import app.semplice.player.plugins.PluginTrack
 import app.semplice.player.plugins.biliTrackId
 import app.semplice.player.plugins.downloadKey
-import app.semplice.player.plugins.parseBiliTrackKey
 import app.semplice.player.plugins.BILI_ID
 import app.semplice.player.plugins.YOUTUBE_ID
-import app.semplice.player.plugins.PluginSearchResult
-import app.semplice.player.plugins.PluginFailure
-import app.semplice.player.plugins.PluginIssue
 import app.semplice.player.plugins.onlineMediaId
 import app.semplice.player.plugins.sourceTrackId
 import app.semplice.player.plugins.sourceKey
@@ -96,22 +83,6 @@ import kotlinx.coroutines.withContext
 internal class MainViewModel(app: Application) : AndroidViewModel(app), ExtensionHost {
     override val applicationContext = app
     override val storage by lazy { ExtensionStorage(app.sempliceGraph.db) }
-    override suspend fun createReviewedPlaylist(name: String, preview: List<Track>) {
-        graph.db.withTransaction {
-            val ids = preview.map { it.id }
-            val current = library.availableByIds(ids)
-            check(current.size == ids.size && preview.all { current[it.id] == it })
-            val target = library.createPlaylist(name)
-            graph.db.library().addPlaylistEntries(ids.mapIndexed { index, id -> app.semplice.player.library.PlaylistEntry(target, id, index) })
-            changeJournal.playlist(target, name, ids)
-        }
-    }
-    internal suspend fun createMatchedPlaylist(name: String, ids: List<String>) {
-        graph.db.withTransaction {
-            val target = library.createSelectionPlaylist(name, ids)
-            changeJournal.playlist(target, name, ids)
-        }
-    }
     internal fun resetAppearance() = runAction { graph.themeImages.resetAppearance() }
     internal fun setLocalModule(module: DiscoverModule, enabled: Boolean) = runAction {
         graph.settings.setLocalModule(module, enabled)
@@ -129,10 +100,6 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
     internal val updates = graph.updates
     internal val diagnostics = graph.diagnostics
     internal val effects = graph.effects
-    override val musicInfo = graph.musicInfo
-    override fun setInfoEnabled(value: Boolean) = runAction { graph.settings.setInfoEnabled(value) }
-    override fun allowInfoNetwork(value: Boolean) = runAction { graph.settings.setInfoNetwork(value) }
-    override fun clearInfoCache() = runAction { musicInfo.clear(); showMessage(R.string.info_cleared) }
     override val aiTools = graph.aiTools
     override val changeJournal by lazy { ChangeJournal(this) }
     internal val scripts = graph.scripts
@@ -149,14 +116,14 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
     /** Capture before opening a picker or matching images. Never use the currently playing ID on return. */
     override suspend fun coverTarget(id: String): CoverTarget {
         val revision = covers.version(id)
-        if (id.startsWith("playlist-cover:") || id.startsWith("artist-cover:"))
+        if (id.startsWith("artist-cover:"))
             return CoverTarget(id, null, revision, null)
         val track = library.track(id)?.takeIf { it.available } ?: throw AiFailure(AiIssue.CHANGED)
         return CoverTarget(id, track.uri, revision, fileTags.pictureStamp(track))
     }
 
     override suspend fun savePickedCover(target: CoverTarget, image: ByteArray, write: Boolean,
-        authorize: suspend (MetadataResult) -> WriteGrant?, automatic: Boolean,
+        authorize: suspend (WriteRequest) -> WriteGrant?, automatic: Boolean,
         validate: suspend () -> Unit): AiApplied = covers.editCover(target.id) {
         suspend fun checkedTrack(): Track {
             validate()
@@ -174,34 +141,24 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
             return@editCover AiApplied.LOCAL
         }
         val track = checkedTrack()
-        val writeFile = write && (!automatic || graph.settings.settings.first().writeFileTags)
-        if (writeFile && (automatic || target.artwork != null)) {
-            suspend fun attempt(grant: WriteGrant?) =
-                writeMetadata(track.id, TrackTags(track.title, track.artist, track.album), grant?.uri, grant == null,
-                    restoring = false, cover = image, textFields = emptySet(),
-                    replacement = target.takeUnless { automatic }, expectedUri = track.uri)
-            var result = attempt(null)
-            if (result is MetadataResult.Consent || result == MetadataResult.ChooseDocument) {
-                val grant = authorize(result)
-                if (grant == null && !automatic) throw CancellationException("Cover authorization cancelled")
-                checkedTrack()
-                if (grant != null) result = attempt(grant)
-            }
-            if (result.aiSaved()) {
-                withContext(kotlinx.coroutines.NonCancellable) {
-                    covers.clearOverride(track.id)
-                    covers.updateSource(track.id, null)
-                    try { library.refreshEmbeddedCover(track) } catch (_: Exception) { diagnostics.event("cover", "rescan") }
-                }
-                return@editCover AiApplied.FILE
-            }
+        if (!write) {
+            covers.setOverride(target.id, image)
+            return@editCover AiApplied.LOCAL
         }
-        covers.setOverride(target.id, image)
-        if (write) AiApplied.LOCAL_ONLY else AiApplied.LOCAL
+        if (!automatic && target.artwork == null) throw MetadataWriteFailure(R.string.metadata_unwritable)
+        writeMetadata(track, TrackTags(track.title, track.artist, track.album), authorize,
+            cover = image, textFields = emptySet(), replaceArtwork = target.takeUnless { automatic }?.artwork,
+            validate = { checkedTrack() })
+        withContext(NonCancellable) {
+            covers.clearOverride(track.id)
+            covers.updateSource(track.id, null)
+            try { library.refreshEmbeddedCover(track) } catch (_: Exception) { diagnostics.event("cover", "rescan") }
+        }
+        AiApplied.FILE
     }
 
     override suspend fun applyAiChange(original: Track, candidate: MusicCandidate, writeBack: Boolean,
-        authorize: suspend (MetadataResult) -> WriteGrant?,
+        authorize: suspend (WriteRequest) -> WriteGrant?,
         coverBytes: (suspend (String) -> ByteArray)?, textFields: Set<String>?,
         validate: suspend () -> Unit, replacement: CoverTarget?): AiApplied {
         if (!aiEnabled.value) throw AiFailure(AiIssue.DISABLED)
@@ -237,32 +194,22 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
             is AiChange.Metadata -> {
                 val dao = graph.db.organizing()
                 val previous = dao.recordingDetailsNow(current.id)
-                var written = false
-                if (writeBack && graph.settings.settings.first().writeFileTags && fileTags.info(current).canWriteFormat) {
-                    val attempt = writeMetadata(current.id, change.tags, null, true, false, change.releaseYear, change.trackNumber, textFields = textFields, expectedUri = current.uri)
-                    written = attempt.aiSaved()
-                    if (attempt is MetadataResult.Consent || attempt == MetadataResult.ChooseDocument) {
-                        val grant = try { authorize(attempt) } catch (e: CancellationException) { throw e }
-                            catch (changed: AiFailure) { throw changed }
-                            catch (_: Exception) { null }
-                        validate()
-                        val stillMatches = library.track(current.id)?.let { it.title == current.title &&
-                            it.artist == current.artist && it.album == current.album && it.uri == current.uri } == true
-                        if (!stillMatches) throw AiFailure(AiIssue.CHANGED)
-                        if (grant != null && aiEnabled.value) {
-                            written = writeMetadata(current.id, change.tags, grant.uri, false, false, change.releaseYear, change.trackNumber, textFields = textFields, expectedUri = current.uri).aiSaved()
-                        }
-                    }
-                }
-                if (!aiEnabled.value && !written) throw AiFailure(AiIssue.DISABLED)
                 val details = app.semplice.player.data.RecordingDetails(current.id, change.releaseYear ?: previous?.releaseYear,
                     change.trackNumber ?: previous?.trackNumber, candidate.source)
-                if (written) dao.saveRecordingDetails(details)
-                else {
+                if (writeBack) {
+                    writeMetadata(current, change.tags, authorize, year = change.releaseYear, trackNumber = change.trackNumber,
+                        textFields = textFields, validate = {
+                            if (!aiEnabled.value) throw AiFailure(AiIssue.DISABLED)
+                            validate()
+                            if (dao.recordingDetailsNow(current.id) != previous) throw AiFailure(AiIssue.CHANGED)
+                        })
+                    dao.saveRecordingDetails(details)
+                } else {
+                    if (!aiEnabled.value) throw AiFailure(AiIssue.DISABLED)
                     validate()
                     if (!library.saveReviewedMetadata(current, previous, change.tags, details)) throw AiFailure(AiIssue.CHANGED)
                 }
-                if (written) AiApplied.FILE else if (writeBack) AiApplied.LOCAL_ONLY else AiApplied.LOCAL
+                if (writeBack) AiApplied.FILE else AiApplied.LOCAL
             }
             }
         }
@@ -270,7 +217,6 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
     internal val fileTags = graph.fileTags
     override val settings = graph.settings.settings.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
     val favorites = library.favorites.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
-    val playlists = library.playlists.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val history = graph.history.recent.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     override val pluginDownloads = graph.downloads.pluginTasks.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     override val youtube = graph.youtube
@@ -385,24 +331,6 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
                 items(rows.subList(0, start)) to items(rows.subList(start + 1, rows.size))
             } ?: return@runAction
             playback.completeSelection(entry, split.first, split.second)
-        }
-    }
-
-    internal suspend fun restoreSavedQueue(preview: app.semplice.player.playback.QueuePreview) {
-        startPlayback?.cancel()
-        graph.savedQueues.restore(preview)
-    }
-
-    internal fun playCollection(selection: TrackSelection, shuffled: Boolean) {
-        startPlayback?.cancel()
-        startPlayback = runAction(R.string.failed_playback) {
-            val rows = library.queueTracks(selection)
-            if (rows.isEmpty()) showMessage(R.string.empty_playlist)
-            else {
-                val items = withContext(Dispatchers.Default) { rows.map { playableItem(it) } }
-                if (!playback.play(items, if (shuffled) items.indices.random() else 0, shuffled))
-                    showMessage(R.string.player_connecting)
-            }
         }
     }
 
@@ -611,73 +539,6 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
         showMessage(R.string.metadata_saved)
     }
 
-    internal suspend fun writeMetadata(
-        id: String, tags: TrackTags, permissionUri: Uri?, mayAsk: Boolean, restoring: Boolean,
-        year: Int? = null, trackNumber: Int? = null, cover: ByteArray? = null, textFields: Set<String>? = null,
-        replacement: CoverTarget? = null, expectedUri: String? = null, revert: app.semplice.player.library.SavedFileTags? = null,
-    ): MetadataResult {
-        val track = library.track(id)?.takeIf { it.available } ?: return MetadataResult.Error(R.string.metadata_no_track)
-        if (expectedUri != null && expectedUri != track.uri) return MetadataResult.Error(R.string.metadata_file_changed)
-        val explicitPicture = replacement != null && replacement.id == id && replacement.uri == track.uri &&
-            cover != null && textFields?.isEmpty() == true && year == null && trackNumber == null
-        if (!restoring && revert == null && !explicitPicture && !graph.settings.settings.first().writeFileTags) {
-            return MetadataResult.Error(R.string.metadata_unwritable)
-        }
-        val value = tags.normalized()
-        if (!restoring && value.title.isBlank()) return MetadataResult.Error(R.string.metadata_empty_title)
-        val uri = permissionUri ?: fileTags.writeTarget(track, library.grantedTreeDocument(id))
-        var resume: () -> Unit = {}
-        val pause: suspend () -> Unit = {
-            withContext(Dispatchers.Main.immediate) { resume = playback.holdFileForTagWrite(id) }
-            if (expectedUri != null && library.track(id)?.takeIf { it.available }?.uri != expectedUri)
-                throw TagWriteException(TagWriteFailure.FILE_CHANGED)
-        }
-        return try {
-            if (restoring) {
-                fileTags.restore(track, uri, pause)
-            } else {
-                fileTags.write(track, uri, value, year, trackNumber, cover, textFields, replacement?.artwork, revert, pause)
-            }
-            diagnostics.event("tags", if (restoring) "restored" else "written")
-            MetadataResult.Saved
-        } catch (err: CancellationException) {
-            throw err
-        } catch (_: app.semplice.player.library.BackupUnavailable) {
-            diagnostics.event("tags", "backup_unavailable")
-            MetadataResult.Error(R.string.original_backup_failed)
-        } catch (err: TagWriteException) {
-            diagnostics.event("tags", err.failure.name)
-            MetadataResult.Error(when (err.failure) {
-                TagWriteFailure.UNSUPPORTED -> R.string.metadata_unwritable
-                TagWriteFailure.WRONG_FILE -> R.string.metadata_choose_original
-                TagWriteFailure.FILE_CHANGED -> R.string.metadata_file_changed
-                TagWriteFailure.RECOVERY -> R.string.metadata_recovery_needed
-                TagWriteFailure.WRITE_FAILED -> R.string.metadata_write_failed
-            })
-        } catch (err: SecurityException) {
-            if (!mayAsk) MetadataResult.Error(R.string.metadata_write_denied)
-            else if (uri.authority != MediaStore.AUTHORITY) MetadataResult.ChooseDocument
-            else if (Build.VERSION.SDK_INT >= 30) {
-                val app = getApplication<Application>()
-                val request = runCatching { MediaStore.createWriteRequest(app.contentResolver, listOf(uri)) }.getOrNull()
-                if (request == null) MetadataResult.ChooseDocument else MetadataResult.Consent(request.intentSender)
-            } else if (err is RecoverableSecurityException) {
-                MetadataResult.Consent(err.userAction.actionIntent.intentSender)
-            } else MetadataResult.ChooseDocument
-        } catch (_: java.io.FileNotFoundException) {
-            if (mayAsk && uri.authority != MediaStore.AUTHORITY) MetadataResult.ChooseDocument
-            else MetadataResult.Error(R.string.metadata_unwritable)
-        } catch (_: Exception) {
-            MetadataResult.Error(R.string.metadata_write_failed)
-        } catch (_: LinkageError) {
-            MetadataResult.Error(R.string.metadata_unwritable)
-        } finally {
-            // Session methods always run on the controller's looper, even when a batch
-            // write was dispatched from a worker or cancelled during the disk operation.
-            withContext(NonCancellable + Dispatchers.Main.immediate) { resume() }
-        }
-    }
-
     internal fun favoriteQueue(items: List<QueueSong>) = runAction {
         val online = items.mapNotNull { song ->
             val id = onlineMediaId(song.id) ?: return@mapNotNull null
@@ -701,22 +562,6 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
     }
 
     fun toggleFavorite(id: String) = runAction { library.toggleFavorite(id) }
-    internal fun savePlayingToPlaylist(song: QueueSong, id: Long?, name: String?) = runAction { library.savePlayingToPlaylist(song, id, name) }
-    fun createPlaylist(name: String, addId: String? = null, onCreated: ((Long) -> Unit)? = null) = runAction {
-        val created = library.createPlaylist(name)
-        if (addId != null) library.addToPlaylist(created, addId)
-        onCreated?.invoke(created)
-        messageBus.trySend(if (addId == null) R.string.playlist_created else R.string.playlist_added)
-    }
-    fun renamePlaylist(id: Long, name: String) = runAction { library.renamePlaylist(id, name) }
-    fun deletePlaylist(id: Long) = runAction { library.deletePlaylist(id) }
-    fun setPlaylistStar(id: Long, starred: Boolean) = runAction { library.setPlaylistStar(id, starred) }
-    fun managePlaylists(ids: Set<Long>, removeStarsOnly: Boolean) = runAction { library.managePlaylists(ids, removeStarsOnly) }
-    fun addToPlaylist(id: Long, track: Track) = runAction {
-        library.addToPlaylist(id, track.id)
-        messageBus.trySend(R.string.playlist_added)
-    }
-    fun removeFromPlaylist(id: Long, track: Track) = runAction { library.removeFromPlaylist(id, track.id) }
 
     internal fun setFontPercent(value: Int) = runAction { graph.settings.setFontPercent(value) }
     internal fun saveThemePreset(value: String) = runAction { themeImages.savePreset(value) }
@@ -889,12 +734,6 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
     internal fun setListOrder(scope: String, order: TrackOrder) = runAction { library.setOrder(scope, order) }
     internal fun togglePin(scope: String, item: String) = runAction { library.togglePin(scope, item) }
     internal fun reorderList(scope: String, ids: List<String>) = runAction { library.reorder(scope, ids) }
-    internal fun addBatchToPlaylist(id: Long?, name: String?, selection: TrackSelection, ids: Set<String>,
-        done: () -> Unit) = runAction {
-        val (added, duplicates) = library.addBatchToPlaylist(id, name, selection, ids)
-        showText(getApplication<Application>().resources.getString(R.string.batch_playlist_result, added, duplicates))
-        done()
-    }
     internal fun changeCover(id: String, uri: Uri?) = runAction(R.string.cover_failed) {
         covers.editCover(id) { if (uri == null) covers.clearOverride(id) else covers.setOverride(id, uri) }
     }
@@ -920,17 +759,4 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
         if (transferSession.isInitialized()) transferSession.value.close()
         playback.close()
     }
-}
-
-internal sealed interface MetadataResult {
-    data object Saved : MetadataResult
-    data object ChooseDocument : MetadataResult
-    data class Consent(val sender: IntentSender) : MetadataResult
-    data class Error(val message: Int) : MetadataResult
-}
-
-private fun MetadataResult.aiSaved(): Boolean {
-    if (this is MetadataResult.Error && message in setOf(R.string.metadata_file_changed, R.string.metadata_choose_original, R.string.metadata_recovery_needed))
-        throw AiFailure(AiIssue.CHANGED)
-    return this == MetadataResult.Saved
 }

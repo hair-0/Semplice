@@ -35,6 +35,30 @@ internal fun catalogEndpoint(url: HttpUrl): Boolean =
         (endpoints[url.host] == url.encodedPath ||
             (url.host == "lrclib.net" && Regex("/api/get/[0-9]{1,20}").matches(url.encodedPath)))
 
+/** Only the publisher's signed search calls may use the VPN-bound DNS path.
+ * Media URLs, artwork, package files and arbitrary plugin requests keep the normal resolver. */
+internal fun sourceLookup(id: String, signed: Boolean, method: String, url: HttpUrl): Boolean {
+    if (!signed || !url.isHttps || url.port != 443 || url.username.isNotEmpty() || url.password.isNotEmpty() ||
+        url.fragment != null || url.toString().length > 8192) return false
+    val path = url.encodedPath
+    return when (id) {
+        "bilibili" -> method == "GET" && url.host == "api.bilibili.com" &&
+            path in setOf("/x/web-interface/search/type", "/x/web-interface/view")
+        "youtube" -> url.host == "www.youtube.com" && when (method) {
+            "GET" -> path == "/results" || path == "/oembed"
+            "POST" -> path == "/youtubei/v1/search"
+            else -> false
+        }
+        "online-lyrics" -> method == "GET" && when (url.host) {
+            "lrclib.net" -> path == "/api/search"
+            "lyrics.kugou.com", "itunes.apple.com" -> path == "/search"
+            "u.y.qq.com" -> path == "/cgi-bin/musicu.fcg"
+            else -> false
+        }
+        else -> false
+    }
+}
+
 private fun archive(host: String) = host == "archive.org" || host.endsWith(".archive.org")
 internal fun catalogImage(url: HttpUrl) = url.isHttps && url.port == 443 &&
     url.username.isEmpty() && url.password.isEmpty() && (url.host == "coverartarchive.org" ||
@@ -50,7 +74,7 @@ internal fun coverRedirect(original: HttpUrl, next: HttpUrl): HttpUrl {
 
 // Never return rejected records to OkHttp, even when a DNS response is mixed.
 // Synthetic addresses are usable ONLY with a socket and DNS lookup bound to the
-// same active VPN, for signed catalog requests to the fixed endpoints above.
+// same active VPN, for signed metadata requests to the fixed endpoints above.
 internal fun catalogAddresses(records: List<InetAddress>, vpn: Boolean): List<InetAddress> {
     val external = records.filter(::publicAddress)
     if (external.isNotEmpty()) return external
@@ -114,7 +138,7 @@ private class CatalogConnections(context: Context) {
     }
 }
 
-/** Narrow, GET-only transport. General plugin downloads never use this resolver. */
+/** Fixed metadata endpoints. General plugin downloads never use this resolver. */
 internal class CatalogTransport(http: OkHttpClient, private val captureRoute: () -> CatalogRoute) {
     constructor(context: Context) : this(safeNetworkClient(), CatalogConnections(context)::capture)
 
@@ -137,6 +161,75 @@ internal class CatalogTransport(http: OkHttpClient, private val captureRoute: ()
                 return catalogAddresses(addresses, route.vpn != null)
             }
         }).build()
+    }
+
+    suspend fun lookup(
+        id: String, signed: Boolean, request: Request, domains: List<String>, valid: () -> Boolean,
+    ): Pair<JsonObject, ByteArray> {
+        fun failed(reason: String) = buildJsonObject {
+            put("status", 0)
+            put("error", reason)
+            putJsonObject("headers") {}
+        } to byteArrayOf()
+        val origin = pluginNetworkUrl(request.url.toString(), domains)
+        require(sourceLookup(id, signed, request.method, origin)) { "domain" }
+        require((request.body?.contentLength() ?: 0) in 0L..65536L) { "size" }
+        return withTimeoutOrNull(18_000L) {
+            slots.withPermit {
+                var url = origin
+                var retried = false
+                var redirects = 0
+                // Initial request, at most three redirects and one transient retry.
+                repeat(5) {
+                    if (!valid()) throw MissingPluginAccess("network")
+                    val route = captureRoute()
+                    val result = try {
+                        val reply = client(route).consume(request.newBuilder().url(url).build()) { response ->
+                            val bytes = if (response.isSuccessful) response.body.byteStream().bounded(8 * 1024 * 1024)
+                                else byteArrayOf()
+                            Reply(response.code, response.header("Location"), response.header("Retry-After"), bytes)
+                        }
+                        route.verify()
+                        reply
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        currentCoroutineContext().ensureActive()
+                        val code = catalogError(e)
+                        if (retried || request.method != "GET" || code !in setOf("connection", "timeout", "dns"))
+                            return@withPermit failed(code)
+                        retried = true
+                        delay(450)
+                        return@repeat
+                    }
+                    if (!valid()) throw MissingPluginAccess("network")
+                    if (result.code in setOf(301, 302, 303, 307, 308)) {
+                        val next = result.next?.let(url::resolve)
+                        if (request.method != "GET" || ++redirects > 3 || next == null || next.host != origin.host ||
+                            next.encodedPath != origin.encodedPath || !sourceLookup(id, signed, request.method, next))
+                            return@withPermit failed("redirect")
+                        url = pluginNetworkUrl(next.toString(), domains)
+                        return@repeat
+                    }
+                    // A rate limit or verification page needs a user decision. Never retry those responses.
+                    if (!retried && request.method == "GET" && result.code in setOf(408, 500, 502, 503, 504)) {
+                        val wait = catalogRetryMillis(result.code, result.retry)
+                        if (wait != null) {
+                            retried = true
+                            delay(wait)
+                            return@repeat
+                        }
+                    }
+                    return@withPermit buildJsonObject {
+                        put("status", result.code)
+                        putJsonObject("headers") {
+                            result.retry?.take(128)?.let { put("retry-after", it) }
+                        }
+                    } to result.bytes
+                }
+                failed("connection")
+            }
+        } ?: failed("timeout")
     }
 
     private suspend fun throttle(url: HttpUrl) {

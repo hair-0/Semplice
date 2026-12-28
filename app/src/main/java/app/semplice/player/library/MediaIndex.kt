@@ -152,14 +152,19 @@ internal class MediaIndex(private val context: Context) {
     }
 
     fun mediaIdentity(uri: Uri): Pair<String, Long>? {
-        val canonical = runCatching { MediaStore.getMediaUri(context, uri) }.getOrNull() ?: return null
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT) return null
+        val canonical = if (uri.authority == MediaStore.AUTHORITY) uri
+            else runCatching { MediaStore.getMediaUri(context, uri) }.getOrNull() ?: return null
+        val parts = canonical.pathSegments
+        // MediaStore's Files and Audio collections share row ids, playlists and albums do not.
+        if (!(parts.size == 4 && parts[1] == "audio" && parts[2] == "media" ||
+                parts.size == 3 && parts[1] == "file")) return null
         if (canonical.authority != MediaStore.AUTHORITY) return null
         val rowId = canonical.lastPathSegment?.toLongOrNull() ?: return null
         val sourceVolume = canonical.pathSegments.firstOrNull() ?: return null
         val volume = if (sourceVolume != MediaStore.VOLUME_EXTERNAL) sourceVolume
         else runCatching {
-            val audio = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, rowId)
-            resolver.query(audio, arrayOf(MediaStore.MediaColumns.VOLUME_NAME), null, null, null)
+            resolver.query(canonical, arrayOf(MediaStore.MediaColumns.VOLUME_NAME), null, null, null)
                 ?.use { if (it.moveToFirst()) it.getString(0) else null }
         }.getOrNull()
         return volume?.takeIf(String::isNotBlank)?.let { it to rowId }
