@@ -12,10 +12,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.view.doOnPreDraw
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.repeatOnLifecycle
 import app.semplice.player.design.LaunchIcon
 import app.semplice.player.design.SempliceApp
 import app.semplice.player.library.TrackSelection
@@ -25,7 +22,6 @@ import app.semplice.player.script.PLUGIN_FILE_TYPES
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class PlayerActivity : AppCompatActivity() {
@@ -54,19 +50,6 @@ class PlayerActivity : AppCompatActivity() {
         if (savedInstanceState == null && intent?.action == Intent.ACTION_MAIN &&
             intent.hasCategory(Intent.CATEGORY_LAUNCHER)) {
             launchIcon = LaunchIcon(this, model).also { it.attach() }
-        }
-        // Binding a media session starts a service with its own startup deadline. Let the
-        // first frame finish first. An external plugin review may never need a player.
-        // Explicit playback commands can still connect immediately through PlaybackClient.
-        window.decorView.doOnPreDraw { root ->
-            root.post {
-                lifecycleScope.launch {
-                    repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                        model.pluginImport.state.first { it == null }
-                        model.playback.connect()
-                    }
-                }
-            }
         }
     }
 

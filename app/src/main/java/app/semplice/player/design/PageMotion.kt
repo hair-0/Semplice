@@ -10,8 +10,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
+
+// During a display change Android can briefly measure the window at 0 x 0.
+// Measuring a fill-width pager then skips every zero-width page up to the last
+// one. Leave the existing page, offset and content alone until the view is sized.
+internal fun Modifier.deferEmptyPagerMeasure() = layout { measurable, constraints ->
+    if (constraints.maxWidth == 0 || constraints.maxHeight == 0) {
+        layout(constraints.minWidth, constraints.minHeight) {}
+    } else {
+        val viewport = measurable.measure(constraints)
+        layout(viewport.width, viewport.height) { viewport.place(0, 0) }
+    }
+}
 
 // Foundation animates the scroll distance in pixels. A fractional entrance offset
 // uses different units, so do not hold a pager unsettled for a sub-pixel tail.

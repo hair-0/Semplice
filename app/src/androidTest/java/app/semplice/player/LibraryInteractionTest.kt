@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -16,6 +18,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -25,6 +28,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.semplice.player.data.AppSettings
 import app.semplice.player.data.ThemeMode
 import app.semplice.player.design.SempliceTheme
+import app.semplice.player.design.Tab
+import app.semplice.player.design.deferEmptyPagerMeasure
 import app.semplice.player.design.AlphabetRail
 import app.semplice.player.design.CenterRow
 import app.semplice.player.design.GlassAlert
@@ -49,6 +54,41 @@ import kotlin.math.abs
 @RunWith(AndroidJUnit4::class)
 class LibraryInteractionTest {
     @get:Rule val ui = createComposeRule()
+
+    @Test fun emptyViewportKeepsTheCurrentTabAndAllowsAccessibleNavigationAfterResize() {
+        val pager = PagerState(currentPage = Tab.Search.ordinal) { Tab.entries.size }
+        var width by mutableStateOf(260.dp)
+        var measuredWidth = -1
+        ui.setContent {
+            Box(Modifier.fillMaxSize()) {
+                HorizontalPager(
+                    state = pager,
+                    modifier = Modifier.width(width).height(128.dp)
+                        .onSizeChanged { measuredWidth = it.width }
+                        .testTag("viewport").deferEmptyPagerMeasure(),
+                    key = { Tab.entries[it].name }
+                ) { page ->
+                    Box(Modifier.fillMaxSize().testTag("page-$page"))
+                }
+            }
+        }
+        ui.runOnIdle {
+            assertEquals(Tab.Search.ordinal, pager.settledPage)
+            width = 0.dp
+        }
+        ui.runOnIdle {
+            // The skipped pager has no semantic bounds. Read the actual host width instead.
+            assertEquals(0, measuredWidth)
+            assertEquals(Tab.Search.ordinal, pager.settledPage)
+            width = 210.dp
+        }
+        ui.runOnIdle { assertEquals(Tab.Search.ordinal, pager.settledPage) }
+        ui.onNodeWithTag("page-2").assertIsDisplayed()
+        ui.onNodeWithTag("viewport").performScrollToIndex(Tab.Settings.ordinal)
+        ui.onNodeWithTag("page-3").assertIsDisplayed()
+        ui.onNodeWithTag("viewport").performTouchInput { swipeRight() }
+        ui.onNodeWithTag("page-2").assertIsDisplayed()
+    }
 
     @Test fun compactAlphabetRailUsesOneHitTargetForEachDisplayedLetter() {
         var current by mutableStateOf("A")

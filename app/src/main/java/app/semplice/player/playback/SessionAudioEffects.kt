@@ -4,9 +4,12 @@ import android.content.Context
 import android.media.audiofx.AudioEffect
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
-import android.os.Handler
-import android.os.Looper
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,6 +45,8 @@ internal data class EffectBand(val frequency: Int, val level: Int)
 internal data class EffectPreset(val index: Short, val name: String)
 internal data class EffectState(
     val session: Int = 0,
+    val output: OutputRoute = OutputRoute.SPEAKER,
+    val connecting: Boolean = false,
     val bands: List<EffectBand> = emptyList(),
     val presets: List<EffectPreset> = emptyList(),
     val presetName: String? = null,
@@ -55,20 +60,33 @@ internal data class EffectState(
 
 internal class SessionAudioEffects(context: Context) {
     private val app = context
+    // Effects talk to system audio services. Serialize their native calls and preference
+    // changes, including control callbacks delivered on the main looper by some devices.
+    private val dispatcher = Dispatchers.IO.limitedParallelism(1)
+    private val worker = CoroutineScope(SupervisorJob() + dispatcher)
+    private fun enqueue(action: () -> Unit) {
+        worker.launch { action() }
+    }
+
+    private fun changeCurrent(visible: EffectState, action: () -> Unit) {
+        enqueue {
+            // A gesture from the old device must not change the new route's settings.
+            if (visible.session == session && visible.output == route && !visible.connecting) action()
+        }
+    }
+
     private var route = OutputRoute.SPEAKER
     private fun preferences(output: OutputRoute) = app.getSharedPreferences(
         if (output == OutputRoute.SPEAKER) "session_audio_effects" else "effects_" + output.name, Context.MODE_PRIVATE)
-    private var store = preferences(route)
-    fun route(destination: OutputRoute) {
-        if (route == destination) return
-        saveChanges()
+    private val store get() = preferences(route)
+    fun route(destination: OutputRoute) = enqueue {
+        if (route == destination) return@enqueue
+        flushChanges()
         route = destination
-        store = preferences(destination)
         restoreAttached()
     }
-    private val handler = Handler(Looper.getMainLooper())
     private val pending = mutableMapOf<String, Int>()
-    private val flush = Runnable { saveChanges() }
+    private var flushJob: Job? = null
     private var manual = false
     private var session = 0
     private var eq: Equalizer? = null
@@ -76,12 +94,17 @@ internal class SessionAudioEffects(context: Context) {
     private val mutable = MutableStateFlow(EffectState())
     val state = mutable.asStateFlow()
 
-    fun attach(id: Int) {
+    fun attach(id: Int) = enqueue { bind(id.coerceAtLeast(0)) }
+
+    private fun bind(id: Int) {
         if (id == session) return
-        saveChanges()
-        runCatching { eq?.release() }
-        runCatching { lower?.release() }
+        flushChanges()
         session = id
+        if (id > 0) mutable.value = EffectState(session = id, output = route, connecting = true)
+        listOfNotNull(eq, lower).forEach {
+            runCatching { it.setControlStatusListener(null) }
+            runCatching { it.release() }
+        }
         eq = if (id > 0) runCatching { Equalizer(0, id) }.getOrNull() else null
         lower = if (id > 0) runCatching { BassBoost(0, id) }.getOrNull() else null
         lower?.let { boost ->
@@ -92,8 +115,9 @@ internal class SessionAudioEffects(context: Context) {
         }
         listOfNotNull(eq, lower).forEach { effect ->
             runCatching { effect.setControlStatusListener { source, granted ->
-                if (source === eq || source === lower) {
-                    saveChanges()
+                enqueue {
+                    if (source !== eq && source !== lower) return@enqueue
+                    flushChanges()
                     if (granted) restore(source)
                     refresh()
                 }
@@ -137,14 +161,14 @@ internal class SessionAudioEffects(context: Context) {
         }
     }.getOrDefault(emptyList())
 
-    fun reconnect() {
-        val id = session.takeIf { it > 0 } ?: return
-        attach(0)
-        attach(id)
+    fun reconnect(visible: EffectState = state.value) = changeCurrent(visible) {
+        val id = session.takeIf { it > 0 } ?: return@changeCurrent
+        bind(0)
+        bind(id)
     }
 
-    fun toggle(enable: Boolean) {
-        val effect = eq ?: return
+    fun toggle(enable: Boolean, visible: EffectState = state.value) = changeCurrent(visible) {
+        val effect = eq ?: return@changeCurrent
         runCatching {
             if (effect.setEnabled(enable) == AudioEffect.SUCCESS) {
                 store.edit().putBoolean("enabled", effect.enabled).apply()
@@ -153,13 +177,13 @@ internal class SessionAudioEffects(context: Context) {
         refresh()
     }
 
-    fun band(index: Int, value: Int) {
-        val effect = eq ?: return
+    fun band(index: Int, value: Int, visible: EffectState = state.value) = changeCurrent(visible) {
+        val effect = eq ?: return@changeCurrent
         val current = mutable.value
-        val previous = current.bands.getOrNull(index) ?: return
-        if (!current.canEdit || !current.enabled) return
+        val previous = current.bands.getOrNull(index) ?: return@changeCurrent
+        if (!current.canEdit || !current.enabled) return@changeCurrent
         val level = value.coerceIn(current.minimum, current.maximum)
-        if (previous.level == level) return
+        if (previous.level == level) return@changeCurrent
         runCatching {
             val key = index.toShort()
             val preferenceKey = "band:${effect.getCenterFreq(key)}"
@@ -172,11 +196,11 @@ internal class SessionAudioEffects(context: Context) {
         }.onFailure { refresh() }
     }
 
-    fun preset(preset: EffectPreset) {
-        val effect = eq ?: return
+    fun preset(preset: EffectPreset, visible: EffectState = state.value) = changeCurrent(visible) {
+        val effect = eq ?: return@changeCurrent
         val current = mutable.value
-        if (!current.canEdit || !current.enabled || preset !in current.presets) return
-        saveChanges()
+        if (!current.canEdit || !current.enabled || preset !in current.presets) return@changeCurrent
+        flushChanges()
         runCatching {
             effect.usePreset(preset.index)
             val edit = store.edit().putString("preset", preset.name)
@@ -189,9 +213,9 @@ internal class SessionAudioEffects(context: Context) {
         refresh()
     }
 
-    fun bass(value: Int) {
-        val boost = lower ?: return
-        if (!mutable.value.canBoost) return
+    fun bass(value: Int, visible: EffectState = state.value) = changeCurrent(visible) {
+        val boost = lower ?: return@changeCurrent
+        if (!mutable.value.canBoost) return@changeCurrent
         runCatching {
             val strength = value.coerceIn(0, 1000)
             boost.setStrength(strength.toShort())
@@ -205,12 +229,19 @@ internal class SessionAudioEffects(context: Context) {
 
     private fun queueChange(key: String, value: Int) {
         pending[key] = value
-        handler.removeCallbacks(flush)
-        handler.postDelayed(flush, 250L)
+        flushJob?.cancel()
+        flushJob = worker.launch {
+            delay(250L)
+            flushJob = null
+            flushChanges()
+        }
     }
 
-    fun saveChanges() {
-        handler.removeCallbacks(flush)
+    fun saveChanges() = enqueue { flushChanges() }
+
+    private fun flushChanges() {
+        flushJob?.cancel()
+        flushJob = null
         if (pending.isEmpty()) return
         val edit = store.edit()
         pending.forEach { (key, value) -> edit.putInt(key, value) }
@@ -233,8 +264,8 @@ internal class SessionAudioEffects(context: Context) {
             prefs.getString("preset", null), levels, options.balance, options.gain)
     }
 
-    suspend fun snapshot(): EffectSettings = withContext(Dispatchers.Main.immediate) {
-        saveChanges()
+    suspend fun snapshot(): EffectSettings = withContext(dispatcher) {
+        flushChanges()
         val speaker = readRoute(OutputRoute.SPEAKER)
         EffectSettings(speaker.enabled, speaker.bass, speaker.preset, speaker.levels,
             app.listeningOptions(OutputRoute.SPEAKER), readRoute(OutputRoute.WIRED), readRoute(OutputRoute.BLUETOOTH))
@@ -242,8 +273,8 @@ internal class SessionAudioEffects(context: Context) {
 
     suspend fun restoreSettings(settings: EffectSettings) {
         settings.validate()
-        withContext(Dispatchers.Main.immediate) {
-            saveChanges()
+        withContext(dispatcher) {
+            flushChanges()
             for ((route, profile) in mapOf(OutputRoute.SPEAKER to settings.speaker(),
                 OutputRoute.WIRED to settings.wired, OutputRoute.BLUETOOTH to settings.bluetooth)) {
                 val edit = preferences(route).edit().clear().putBoolean("enabled", profile.enabled)
@@ -253,16 +284,14 @@ internal class SessionAudioEffects(context: Context) {
                 app.updateListening(route, settings.listening.copy(balance = profile.balance, gain = profile.gain))
             }
             restoreAttached()
-        }
-        // Drain the asynchronous preferences write before clearing the DataStore restore journal.
-        withContext(Dispatchers.IO) {
+            // Drain preference writes before the restore journal is cleared.
             for (route in OutputRoute.entries) check(preferences(route).edit().commit())
             check(app.tuningPreferences().edit().commit())
         }
     }
 
-    fun reset() {
-        saveChanges()
+    fun reset(visible: EffectState = state.value) = changeCurrent(visible) {
+        flushChanges()
         store.edit().clear().apply()
         restoreAttached()
     }
@@ -273,7 +302,7 @@ internal class SessionAudioEffects(context: Context) {
     }
 
     private fun refresh() {
-        val base = EffectState(session = session)
+        val base = EffectState(session = session, output = route)
         val fresh = eq?.let { effect ->
             runCatching {
                 val range = effect.bandLevelRange

@@ -144,7 +144,7 @@ internal fun DiscoverScene(model: MainViewModel, bottom: Dp, open: (String) -> U
                                 PluginGroup.REPORT -> t("统计","Reports")
                                 PluginGroup.EXTERNAL -> t("外部","External")
                             }
-                        }, groups.indexOf(active)) { group = groups[it] }
+                        }, groups.indexOf(active), itemTag = { "discover-group-${groups[it].name}" }) { group = groups[it] }
                     }
                     GlyphButton(if (finding) Glyph.Close else Glyph.Search,
                         if (finding) t("结束搜索","Close search") else t("搜索插件","Search plugins"), {

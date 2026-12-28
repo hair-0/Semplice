@@ -262,9 +262,12 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, gravity: androi
                         if (!quality.efficient) {
                             val down = gravity.value * (style.gravityPower.coerceIn(0, 100) / 60f)
                             val speed = motion.impulse * if (direction == LayoutDirection.Ltr) 1f else -1f
+                            // Tilt can double the shader's reach. Keep it within the label padding
+                            // at rest and let the rim widen as the pressed lens rises.
                             prismaticRim(down + Offset(motion.panelOffset + speed * .52f, 0f),
                                 style.dispersion / (if (quality.detailed) 64f else 88f) *
-                                    (.65f + .4f * motion.compression + .45f * kotlin.math.abs(motion.impulse)))
+                                    (.65f + .4f * motion.compression + .45f * kotlin.math.abs(motion.impulse)),
+                                edgeWidth = 2.dp + 8.dp * pressure)
                         }
                     },
                     highlight = { Highlight.Default.copy(alpha = .28f + .72f * motion.pressProgress) },

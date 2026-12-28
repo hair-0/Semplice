@@ -296,7 +296,8 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
                         }
                     } else {
                         HorizontalPager(pager, Modifier.weight(1f).widthIn(max = if (immersive) 680.dp else 560.dp).fillMaxWidth()
-                            .padding(horizontal = if (immersive) 8.dp else gutter).testTag("player-pager"),
+                            .padding(horizontal = if (immersive) 8.dp else gutter).testTag("player-pager")
+                            .deferEmptyPagerMeasure(),
                             verticalAlignment = Alignment.Top) { page ->
                             Column(Modifier.fillMaxSize()) {
                                 if (page == 0) {

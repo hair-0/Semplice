@@ -30,7 +30,9 @@ python3 tools/check_apk_resources.py --aapt2 "$ANDROID_HOME/build-tools/36.0.0/a
 SEMPLICE_TEST_RELEASES="$PWD/releases" ./gradlew :app:testDebugUnitTest --rerun
 ```
 
-调试包位于 `app/build/outputs/apk/debug/`。调整资源目录后，如果 APK 缺少默认图标，请先运行 `./gradlew :app:clean` 再重建。CI 与正式签名、归档复核流程会读取实际资源表，检查 Android 10 的兼容图标、Android 13 的主题图标及所引用的图层。SDK 测试使用 Node.js 22 或更新版本、Python 3 和 OpenSSL。示例和模板只用于开发，不会被打进应用。
+调试包位于 `app/build/outputs/apk/debug/`。若同一次 Gradle 调用带上了 `-PsempliceAbiApks=true`，调试包也会按架构拆分。此时把以上三条 APK 检查命令中的 `app-debug.apk` 改成 `app-universal-debug.apk`。
+
+调整资源目录后，如果 APK 缺少默认图标，请先运行 `./gradlew :app:clean` 再重建。CI 与正式签名、归档复核流程会读取实际资源表，检查 Android 10 的兼容图标、Android 13 的主题图标及所引用的图层。SDK 测试使用 Node.js 22 或更新版本、Python 3 和 OpenSSL。示例和模板只用于开发，不会被打进应用。
 
 ## 默认插件
 
@@ -47,6 +49,19 @@ adb install -r -t app/build/outputs/apk/debug/app-debug.apk
 adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb shell am instrument -w -e class app.semplice.player.script.EngineDeviceTest,app.semplice.player.script.PackageDeviceTest,app.semplice.player.script.StatisticsDeviceTest,app.semplice.player.UpdatePipelineTest,app.semplice.player.UpdateOverlayTest,app.semplice.player.PluginChartTest,app.semplice.player.BubbleTabsDeviceTest app.semplice.player.test/androidx.test.runner.AndroidJUnitRunner
 adb shell am instrument -w -e class app.semplice.player.LibraryUpgradeTest,app.semplice.player.LibrarySectionsTest,app.semplice.player.ArchiveTransferDeviceTest,app.semplice.player.CollectionDeviceTest app.semplice.player.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+使用以下命令检查均衡器、输出设备切换和设置恢复。系统不提供可控均衡器时，第一条命令中的硬件曲线测试会跳过。第二条会通过播放界面检查能否调节选中的频段，或者显示对应的不可用提示。
+
+```sh
+adb shell am instrument -w -e class app.semplice.player.AudioEffectsDeviceTest,app.semplice.player.ReliabilityDeviceTest app.semplice.player.test/androidx.test.runner.AndroidJUnitRunner
+adb shell am instrument -w -e class 'app.semplice.player.PlayerSmokeTest#equalizerFromPlayingTrackAdjustsTheSelectedBand' app.semplice.player.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+以下测试会在空白模拟器上临时安装一个无权限的示例插件，播放并暂停一首合成 WAV，选中「探索 → 外部」，连续重建两次页面。检查筛选、底栏、暂停曲目及播放状态后清理示例。另两项会检查横滑、点击和拖动的选择结果。
+
+```sh
+adb shell am instrument -w -e class 'app.semplice.player.PlayerSmokeTest#recreatingExploreKeepsExternalFilterAndPausedTrack,app.semplice.player.PlayerSmokeTest#swipingThePageAndTappingTheDockKeepTheSameSelection,app.semplice.player.PlayerSmokeTest#draggingFromAnUnselectedTabCommitsTheFingerDestinationOnlyOnRelease' app.semplice.player.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
 在没有个人数据的全新模拟器上检查本地播放与大曲库。安装时不加 `-g`，不要授予读取全部音乐的权限。先检查应用创建的四种格式和删除同步，再检查窄屏索引与一万首曲目的定位。最后一项会生成临时曲目，在切页时循环播放测试 WAV，以免软件渲染慢于音频长度而自然切歌。建议逐项运行，设备耗时不作真机性能指标。
@@ -78,7 +93,7 @@ adb shell am instrument -w -e showcase true -e pluginsOnly true -e class app.sem
 
 在同样的空白模拟器上，可为第二条命令增加 `-e chartDemo true`，用临时曲目信息和封面检查选歌、搜索与返回操作，并用模拟收听和调用记录检查趋势、占比和活动日历。另会检查插件滚动区域是否与底栏重叠，分别记录统计首页及柱状图、折线图、环形图和日历。增加 `-e pillDemo true` 还会截取长按、拖动和取消后的底栏，核对取消手势后当前标签不变。观察气泡形变时，将专用模拟器的动画时长缩放设为 1 倍，启用页面动效并关闭省电模式。系统禁用动画时播放器会主动减少形变。测试收尾时会清理生成的记录和封面。可用 `-e showcaseLanguage zh-CN` 或 `-e showcaseLanguage en` 指定演示语言。
 
-如果只检查导航和弹窗，可在没有授权插件、尚未添加音频的专用模拟器上单独运行以下测试。`emptyHost` 会跳过歌曲示例和插件授权。弹窗测试在相反颜色的背景上分别检查两种主题，并读取弹窗自己的像素，核对阅读区域的遮挡与文字对比度。
+如果只检查导航和弹窗，可在没有授权插件、尚未添加音频的专用模拟器上单独运行以下测试。`emptyHost` 会跳过歌曲示例和插件授权。导航用例还会把分页宽度降至 0 再恢复，核对原选区并通过无障碍操作和横滑切换页面。弹窗测试在相反颜色的背景上分别检查两种主题，并读取弹窗自己的像素，核对阅读区域的遮挡与文字对比度。
 
 ```sh
 adb shell am instrument -w -e showcase true -e emptyHost true -e pillDemo true -e showcaseLanguage zh-CN -e class app.semplice.player.EpsilonShowcaseTest app.semplice.player.test/androidx.test.runner.AndroidJUnitRunner
@@ -161,7 +176,7 @@ python3 tools/sign_release_apks.py --build \
   --password-file "$signing/keystore-password"
 ```
 
-使用 `--build` 时，脚本在编译前后检查工作区与 HEAD。它从 Gradle 的 `output-metadata.json` 读取版本和架构，签名前核对标签中的安装序号、内置插件、源码与 v1.0.0 官方证书指纹。五个 APK 和映射文件应为普通文件。使用同一签名并提高 versionCode 才能覆盖升级。独立发行的分支可用 `--expected-cert-sha256` 指定自己的证书指纹。密码只通过文件提供。
+使用 `--build` 时，脚本在编译前后检查工作区与 HEAD。它从 Gradle 的 `output-metadata.json` 读取版本和架构，签名前核对标签中的安装序号、内置插件、源码与 v1.0.0 官方证书指纹。五个 APK 和映射文件应为普通文件。签名前检查 APK 中已有的 Git 提交号。同版本号重新构建时，若提交号与标签不符，请先在对应提交重跑 Gradle。使用同一签名并提高 versionCode 才能覆盖升级。独立发行的分支可用 `--expected-cert-sha256` 指定自己的证书指纹。密码只通过文件提供。
 
 已有对应标签的 `./gradlew -PsempliceAbiApks=true :app:assembleRelease` 产物时，可省略 `--build`。脚本会从 `app/build/outputs/apk/release/` 读取五个未签名包，并使用同一次构建的 R8 映射。自定义路径可用 `--input` 和 `--mapping`。
 
@@ -178,6 +193,8 @@ python3 -B tools/sign_release_apks.py --verify releases/v1.0.2-alpha \
 ```
 
 完整复验会检查文件集合、摘要、签名证书、版本、ZIP 内的 16 KiB 对齐和 R8 映射标识。还会核对四种架构的原生库清单，确认 QuickJS 和 TagLib 齐全，检查 ELF 的目标架构与加载段。64 位库的加载段至少按 16 KiB 对齐。它会逐项比较通用包和四个架构包中的代码、资源与原生库，按标签核对源码 ZIP 和随包插件。将目录改成 `releases/v1.0.0` 等可复验旧版本。v1.0.0 未归档映射文件。
+
+从 v1.0.2 起，复验工具还会核对 APK 中 Android Gradle 插件记录的项目提交号。源码压缩包独立构建时，若没有 Git 信息，则只做其余检查。这个字段无法反映未提交的本地文件改动，正式打包建议使用干净检出和 `--build`。历史 v1.0.0 没有记录 Git 提交，v1.0.1 的 APK 记录了打标签前的提交。这两版只跳过提交号比对，源码 ZIP 仍逐项与对应标签比较。
 
 ### 检查正式版覆盖升级
 

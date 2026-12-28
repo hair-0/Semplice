@@ -14,6 +14,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -99,12 +100,12 @@ half4 main(float2 coord) {
 }
 """
 
-internal fun BackdropEffectScope.prismaticRim(pull: Offset, intensity: Float) {
+internal fun BackdropEffectScope.prismaticRim(pull: Offset, intensity: Float, edgeWidth: Dp = 10.dp) {
     if (intensity <= 0f && pull == Offset.Zero) return
     val width = size.width
     val height = size.height
     val insetPx = padding
-    val edge = minOf(10.dp.toPx(), height * .21f)
+    val edge = minOf(edgeWidth.toPx(), height * .21f)
     runtimeShaderEffect("semplice-chromatic-rim", DISPERSION, "scene") {
         setFloatUniform("dimensions", width, height)
         setFloatUniform("inset", insetPx)

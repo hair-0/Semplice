@@ -81,7 +81,25 @@ def apk_contents(apk):
     return result
 
 
-def check_apks(build_tools, inputs, version, version_code, mapping, tagged_plugins=None, *, check_worktree=False):
+def check_revision(apk, commit):
+    """Catch a stale Gradle output even if its version, mapping and plugins still match."""
+    name = "META-INF/version-control-info.textproto"
+    if name not in apk.namelist():
+        return  # AGP can omit VCS information when building an extracted source archive.
+    if apk.getinfo(name).file_size > 65536:
+        raise ValueError("Unexpected APK revision metadata size")
+    data = apk.read(name)
+    if data.strip() == b"generate_error_reason: NO_SUPPORTED_VCS_FOUND":
+        return
+    roots = [block for block in re.findall(rb"repositories\s*\{([^{}]*)\}", data)
+             if re.search(rb'local_root_path:\s*"\$PROJECT_DIR"', block)]
+    if (len(roots) != 1 or not re.search(rb"\bsystem:\s*GIT\b", roots[0]) or
+            re.findall(rb'\brevision:\s*"([^"]*)"', roots[0]) != [commit.encode("ascii")]):
+        raise ValueError("APK revision differs from the Git tag. Rebuild from the tagged commit.")
+
+
+def check_apks(build_tools, inputs, version, version_code, mapping, tagged_plugins=None, *,
+               check_worktree=False, commit=None):
     aapt2 = build_tools / "aapt2"
     package = f"package: name='{APP_ID}' versionCode='{version_code}' versionName='{version}'"
     map_id = re.search(rb"^# pg_map_id: (\S+)", mapping, re.MULTILINE) if mapping is not None else None
@@ -100,6 +118,8 @@ def check_apks(build_tools, inputs, version, version_code, mapping, tagged_plugi
             if map_id and map_id[1] not in apk.read("classes.dex"):
                 raise ValueError(f"R8 mapping does not match {source.name}")
             if abi == "universal":
+                if commit is not None:
+                    check_revision(apk, commit)
                 check_native_libraries(apk)
                 universal = contents
             elif contents != {name: digest for name, digest in universal.items()
@@ -120,7 +140,7 @@ def verify_signature(build_tools, signed, expected_cert):
         raise ValueError(f"Unexpected signing certificate in {signed.name}")
 
 
-def sign_apks(args, stage, inputs, version, version_code, tagged_plugins=None):
+def sign_apks(args, stage, inputs, version, version_code, tagged_plugins=None, *, commit=None):
     zipalign, apksigner = args.build_tools / "zipalign", args.build_tools / "apksigner"
     # Compare the public certificate before allowing the keystore to sign any APK.
     cert = subprocess.check_output([
@@ -133,7 +153,7 @@ def sign_apks(args, stage, inputs, version, version_code, tagged_plugins=None):
 
     with args.mapping.open("rb") as mapping:
         check_apks(args.build_tools, inputs, version, version_code, mapping.read(4096), tagged_plugins,
-                   check_worktree=True)
+                   check_worktree=True, commit=commit)
 
     for abi, source in inputs.items():
         name = apk_name(version, abi)
@@ -211,21 +231,23 @@ def check_source(source, version):
             code = re.search(r"^\s*versionCode\s*=\s*(\d+)\s*$", build, re.M)
             if not code or f'val playerVersion = "{version}"' not in build:
                 raise ValueError(f"Unexpected Android version in {tag}")
-    return int(code[1]), plugins
+    return int(code[1]), plugins, commit
 
 
 def verify_release(directory, build_tools, expected_cert):
     inputs, source, version, mapping = release_files(directory)
     for signed in inputs.values():
         verify_signature(build_tools, signed, expected_cert)
-    code, plugins = check_source(source, version)
+    code, plugins, commit = check_source(source, version)
     header = None
     if mapping:
         with gzip.open(mapping, "rb") as stream:
             header = stream.read(4096)
             # Read to EOF to verify the gzip checksum as well.
             stream_checksum(stream)
-    check_apks(build_tools, inputs, version, code, header, plugins)
+    # The first two archives predate builds from a clean tagged checkout.
+    check_apks(build_tools, inputs, version, code, header, plugins,
+               commit=None if version in ("1.0.0", "1.0.1") else commit)
     print(f"Verified {len(inputs)} APKs and tagged sources for {APP_ID} {version} (versionCode {code})")
 
 
@@ -264,10 +286,12 @@ def sign_release(args):
         source = stage / f"Semplice-{version}-source.zip"
         run("git", "-C", ROOT, "archive", "--format=zip", f"--prefix=Semplice-{tag}/",
             "-o", source.resolve(), commit)
-        tagged_code, tagged_plugins = check_source(source, version)
+        tagged_code, tagged_plugins, revision = check_source(source, version)
+        if revision != commit:
+            raise ValueError(f"Git tag changed during archiving: {tag}")
         if tagged_code != version_code:
             raise ValueError(f"Android version code does not match {tag}")
-        cert = sign_apks(args, stage, inputs, version, version_code, tagged_plugins)
+        cert = sign_apks(args, stage, inputs, version, version_code, tagged_plugins, commit=commit)
         with args.mapping.open("rb") as raw, gzip.GzipFile(stage / "mapping.txt.gz", "wb", mtime=0) as gz:
             shutil.copyfileobj(raw, gz)
         sums = "".join(f"{checksum(path)}  {path.name}\n" for path in sorted(stage.iterdir()))

@@ -48,7 +48,10 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import app.semplice.player.MainViewModel
 import app.semplice.player.R
 import androidx.compose.runtime.CompositionLocalProvider
@@ -57,6 +60,7 @@ import app.semplice.player.data.SurfaceMaterial
 import app.semplice.player.data.ThemePack
 import app.semplice.player.library.TrackFilter
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import androidx.compose.runtime.snapshotFlow
@@ -110,6 +114,17 @@ internal fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
             else androidx.compose.material.Text(stringResource(R.string.app_name))
         }
         return
+    }
+    // The launch icon can be drawn before preferences and the actual first page are ready.
+    // Avoid starting the media service's deadline while composing that page. Explicit playback
+    // requests still connect directly, even if the user is reviewing a shared plugin.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(model, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            androidx.compose.runtime.withFrameNanos { }
+            model.pluginImport.state.first { it == null }
+            model.playback.connect()
+        }
     }
     val authorizeWorkflowWrite = rememberWriteAuthorization(model)
     androidx.compose.runtime.DisposableEffect(model, authorizeWorkflowWrite) {
@@ -311,7 +326,8 @@ internal fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                             // extra margin leaves room for the raised edge of the pressed lens.
                             val clearance = if (showChrome) bottomSpace + 8.dp else 0.dp
                             HorizontalPager(pager, Modifier.fillMaxSize().padding(bottom = clearance)
-                                .clipToBounds().testTag("page-viewport"), key = { Tab.entries[it].name },
+                                .clipToBounds().testTag("page-viewport").deferEmptyPagerMeasure(),
+                                key = { Tab.entries[it].name },
                                 userScrollEnabled = !nestedPage && !expandedQueue) { position ->
                                 val shown = Tab.entries[position]
                                 val pageStyle = when (shown) {

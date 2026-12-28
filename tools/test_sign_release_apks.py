@@ -19,7 +19,7 @@ else:
     import sign_release_apks as release
 
 
-def fake_sign(args, stage, inputs, version, version_code, tagged_plugins=None):
+def fake_sign(args, stage, inputs, version, version_code, tagged_plugins=None, *, commit=None):
     for abi in inputs:
         suffix = "" if abi == "universal" else "-" + abi
         (stage / f"Semplice-{version}{suffix}.apk").write_bytes(abi.encode())
@@ -229,10 +229,33 @@ class ReleaseTests(unittest.TestCase):
             release.verify_release(self.destination, Path("tools"), release.RELEASE_CERT)
         self.assertEqual(verify.call_count, 5)
         self.assertEqual(check.call_args.args[2:], ("2.3.4", 45, self.args.mapping.read_bytes(), {}))
+        self.assertEqual(check.call_args.kwargs["commit"], self.commit.decode())
         with ZipFile(self.destination / "Semplice-2.3.4-source.zip", "a") as z:
             z.writestr("Semplice-v2.3.4/extra", b"unexpected")
         with self.assertRaisesRegex(ValueError, "Source archive"):
             release.check_source(self.destination / "Semplice-2.3.4-source.zip", "2.3.4")
+
+    def test_apk_records_the_tagged_project_even_with_another_nested_repository(self):
+        other = 'repositories { system: GIT local_root_path: "$PROJECT_DIR/library" revision: "old" }'
+        root = 'repositories { system: GIT local_root_path: "$PROJECT_DIR" revision: "%s" }'
+        name = "META-INF/version-control-info.textproto"
+        expected = self.commit.decode()
+        for info in (other + "\n" + root % expected, None, "generate_error_reason: NO_SUPPORTED_VCS_FOUND\n"):
+            with self.subTest(info=info), ZipFile(BytesIO(), "w") as apk:
+                if info is not None:
+                    apk.writestr(name, info)
+                release.check_revision(apk, expected)
+
+    def test_stale_or_ambiguous_revision_cannot_be_signed_as_the_same_version(self):
+        inputs, version, code = release.release_inputs(self.args.input)
+        expected = self.commit.decode()
+        record = 'repositories { system: GIT local_root_path: "$PROJECT_DIR" revision: "%s" }'
+        for info in (record % ("0" * 40), (record % expected) * 2, "broken", "x" * 65537):
+            with self.subTest(length=len(info)):
+                with ZipFile(inputs["universal"], "w") as apk:
+                    apk.writestr("META-INF/version-control-info.textproto", info)
+                with self.assertRaisesRegex(ValueError, "revision"):
+                    release.check_apks(Path("tools"), inputs, version, code, None, {}, commit=expected)
 
     def test_manifest_must_cover_exactly_the_archived_files(self):
         with patch("builtins.print"):

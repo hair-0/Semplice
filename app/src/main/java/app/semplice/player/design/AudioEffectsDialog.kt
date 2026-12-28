@@ -31,8 +31,9 @@ import kotlin.math.roundToInt
 
 @Composable
 internal fun AudioEffectsDialog(effects: SessionAudioEffects, onClose: () -> Unit) {
-    val state by effects.state.collectAsStateWithLifecycle()
-    var presetsOpen by remember(state.session) { mutableStateOf(false) }
+    // Callbacks carry the route the user saw, even if another device connects before recomposition.
+    val state = effects.state.collectAsStateWithLifecycle().value
+    var presetsOpen by remember(state.session, state.output) { mutableStateOf(false) }
     var selection by rememberSaveable { mutableIntStateOf(0) }
     val selected = selection.coerceIn(0, state.bands.lastIndex.coerceAtLeast(0))
     DisposableEffect(effects) { onDispose { effects.saveChanges() } }
@@ -40,16 +41,18 @@ internal fun AudioEffectsDialog(effects: SessionAudioEffects, onClose: () -> Uni
         text = {
             Column(Modifier.fillMaxWidth().heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (state.bands.isEmpty()) {
+                if (state.connecting) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth().testTag("effects-connecting"))
+                } else if (state.bands.isEmpty()) {
                     Text(stringResource(if (state.session <= 0) R.string.effects_play_first else R.string.effects_not_supported))
-                    if (state.session > 0) PillAction(effects::reconnect) { Text(stringResource(R.string.retry)) }
+                    if (state.session > 0) PillAction({ effects.reconnect(state) }) { Text(stringResource(R.string.retry)) }
                 } else {
                     val title = stringResource(R.string.effects_equalizer)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         GlyphIcon(Glyph.Equalizer, tint = MaterialTheme.colors.primary, size = 20.dp)
                         Text(title, Modifier.weight(1f).padding(horizontal = 8.dp),
                             style = MaterialTheme.typography.subtitle1)
-                        Switch(state.enabled, effects::toggle, enabled = state.canEdit,
+                        Switch(state.enabled, { effects.toggle(it, state) }, enabled = state.canEdit,
                             modifier = Modifier.semantics { contentDescription = title })
                     }
                     if (!state.canEdit) Text(stringResource(R.string.effects_control_unavailable))
@@ -67,7 +70,7 @@ internal fun AudioEffectsDialog(effects: SessionAudioEffects, onClose: () -> Uni
                             GlassMenu(presetsOpen, { presetsOpen = false }) {
                                 for (preset in state.presets) {
                                     DropdownMenuItem({
-                                        effects.preset(preset)
+                                        effects.preset(preset, state)
                                         presetsOpen = false
                                     }) {
                                         Text(preset.name, Modifier.weight(1f))
@@ -80,32 +83,36 @@ internal fun AudioEffectsDialog(effects: SessionAudioEffects, onClose: () -> Uni
                     BubbleTabs(state.bands.map { formatBand(it.frequency) }, selected,
                         itemTag = { "eq-band-$it" }) { selection = it }
                     val band = state.bands[selected]
-                    var level by remember(state.session, selected, state.enabled) { mutableStateOf<Float?>(null) }
-                    val actual = level ?: band.level.toFloat()
-                    val bandLabel = stringResource(R.string.effects_band, band.frequency, actual / 100f)
-                    Text(bandLabel, style = MaterialTheme.typography.subtitle2)
-                    Slider(actual, { level = it; effects.band(selected, it.roundToInt()) },
-                        modifier = Modifier.fillMaxWidth().testTag("eq-band-gain").semantics { contentDescription = bandLabel },
-                        valueRange = state.minimum.toFloat()..state.maximum.toFloat(),
-                        onValueChangeFinished = { effects.saveChanges(); level = null }, enabled = state.enabled && state.canEdit)
+                    key(state.session, state.output, selected) {
+                        var level by remember(state.enabled, state.canEdit) { mutableStateOf<Float?>(null) }
+                        val actual = level ?: band.level.toFloat()
+                        val bandLabel = stringResource(R.string.effects_band, band.frequency, actual / 100f)
+                        Text(bandLabel, style = MaterialTheme.typography.subtitle2)
+                        Slider(actual, { level = it; effects.band(selected, it.roundToInt(), state) },
+                            modifier = Modifier.fillMaxWidth().testTag("eq-band-gain").semantics { contentDescription = bandLabel },
+                            valueRange = state.minimum.toFloat()..state.maximum.toFloat(),
+                            onValueChangeFinished = { effects.saveChanges(); level = null }, enabled = state.enabled && state.canEdit)
+                    }
                 }
                 state.bass?.let { strength ->
                     Divider()
-                    var boost by remember(state.session, state.canBoost) { mutableStateOf<Float?>(null) }
-                    val effective = boost ?: strength.toFloat()
-                    val bass = stringResource(R.string.effects_bass)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(bass, Modifier.weight(1f), style = MaterialTheme.typography.subtitle2)
-                        Text(stringResource(R.string.effects_percent, effective.roundToInt() / 10), style = MaterialTheme.typography.caption)
+                    key(state.session, state.output) {
+                        var boost by remember(state.canBoost) { mutableStateOf<Float?>(null) }
+                        val effective = boost ?: strength.toFloat()
+                        val bass = stringResource(R.string.effects_bass)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(bass, Modifier.weight(1f), style = MaterialTheme.typography.subtitle2)
+                            Text(stringResource(R.string.effects_percent, effective.roundToInt() / 10), style = MaterialTheme.typography.caption)
+                        }
+                        Slider(effective, { boost = it; effects.bass(it.roundToInt(), state) },
+                            modifier = Modifier.semantics { contentDescription = bass }, enabled = state.canBoost,
+                            onValueChangeFinished = { effects.saveChanges(); boost = null }, valueRange = 0f..1000f)
                     }
-                    Slider(effective, { boost = it; effects.bass(it.roundToInt()) },
-                        modifier = Modifier.semantics { contentDescription = bass }, enabled = state.canBoost,
-                        onValueChangeFinished = { effects.saveChanges(); boost = null }, valueRange = 0f..1000f)
                 }
             }
         },
         confirmButton = { PillAction(onClose) { Text(stringResource(R.string.done)) } },
-        dismissButton = { SmallAction(effects::reset, enabled = state.canEdit || state.canBoost) {
+        dismissButton = { SmallAction({ effects.reset(state) }, enabled = state.canEdit || state.canBoost) {
             Text(stringResource(R.string.effects_reset))
         } })
 }

@@ -167,6 +167,47 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
         }
     }
 
+    @Test fun recreatingExploreKeepsExternalFilterAndPausedTrack() {
+        val store = graph.scripts.store
+        val pluginId = "example.restore-${java.util.UUID.randomUUID().toString().take(8)}"
+        val sample = """
+            // @semplice {"id":"$pluginId","name":"Restore","version":"1.0.0","author":"Test","description":"Local sample","apiVersion":"^1.0.0","capabilities":["explore"],"permissions":[]}
+            definePlugin({home() {return {title:"Restore"};}});
+        """.trimIndent()
+        runBlocking {
+            val preview = store.preview(sample.encodeToByteArray())
+            store.install(preview, emptySet(), graph.scripts.engine::validate)
+        }
+        try {
+            val player = connect()
+            val id = trackId(fixture("qa.wav", "audio/wav"))
+            waitForTag("track:$id")
+            compose.onNodeWithTag("track:$id").performClick()
+            waitPlaying(player, id)
+            onPlayerLooper { player.pause() }
+            waitForTag("open-full-player")
+            compose.onNodeWithTag("tab-Search").performClick()
+            waitForSelectedTab("Search")
+            val external = "discover-group-EXTERNAL"
+            waitForTag(external)
+            compose.onNodeWithTag(external).performClick().assertIsSelected()
+            waitForTag("discover-$pluginId")
+            repeat(2) {
+                compose.activityRule.scenario.recreate()
+                waitForTag("tab-Search")
+                compose.onNodeWithTag("tab-Search").assertIsSelected()
+                compose.onNodeWithTag(external).assertIsSelected()
+                compose.onNodeWithTag("discover-$pluginId").assertIsDisplayed()
+                compose.onNodeWithTag("discover-ai-library").assertDoesNotExist()
+                waitForTag("open-full-player")
+                assertEquals(id, onPlayerLooper { player.currentMediaItem?.mediaId })
+                assertTrue(onPlayerLooper { !player.playWhenReady })
+            }
+        } finally {
+            runBlocking { store.remove(pluginId, clearData = true) }
+        }
+    }
+
     @Test fun swipingThePageAndTappingTheDockKeepTheSameSelection() {
         waitForTag("song-list")
         compose.onNodeWithTag("song-list").performTouchInput { swipeLeft() }
@@ -672,9 +713,14 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
             waitForTag("player-controls")
             compose.onNodeWithTag("volume-speed").performClick()
             compose.onNodeWithTag("player-audio-effects").performScrollTo().performClick()
+            compose.waitUntil(30_000) {
+                val state = graph.effects.state.value
+                state.session > 0 && !state.connecting
+            }
             val state = graph.effects.state.value
             if (state.canEdit && state.bands.isNotEmpty()) {
                 compose.onNodeWithContentDescription(context.getString(R.string.effects_equalizer)).performClick()
+                compose.waitUntil(10_000) { graph.effects.state.value.enabled }
                 val index = state.bands.lastIndex
                 compose.onNodeWithTag("eq-band-$index").performScrollTo().performClick().assertIsSelected()
                 compose.onNodeWithTag("eq-band-gain").performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) {
