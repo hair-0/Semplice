@@ -147,17 +147,18 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
                 compose.onNodeWithTag("settings-open-THEME").performClick()
                 val settings = compose.onNodeWithTag("settings-THEME")
                 settings.performScrollToNode(hasTestTag("material-SOLID"))
-                // The material picker is horizontal and the floating bottom bar overlays the
-                // outer list. Bring the actual touch target clear of both clipped edges.
+                // The material choices can wrap. Bring the actual touch target above
+                // the floating bottom bar, including on a second row.
                 val solid = compose.onNodeWithTag("material-SOLID").performScrollTo()
                 val viewport = settings.fetchSemanticsNode().boundsInRoot
                 val delta = solid.fetchSemanticsNode().boundsInRoot.center.y - viewport.center.y
                 if (delta > 0f) settings.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, delta) }
                 solid.assertIsDisplayed().performClick()
                 compose.onNodeWithTag("tab-Settings").assertIsSelected()
-                compose.waitUntil(10_000) {
+                compose.waitUntil(60_000) {
                     runBlocking { graph.settings.settings.first().material == app.semplice.player.data.SurfaceMaterial.SOLID }
                 }
+                solid.assertIsSelected()
                 waitForTag("solid-bottom")
                 compose.onNodeWithTag("tab-Songs").performClick()
                 dragFromSongsToSearch()

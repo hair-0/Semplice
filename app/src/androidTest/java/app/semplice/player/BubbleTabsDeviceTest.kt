@@ -1,19 +1,38 @@
 package app.semplice.player
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.semplice.player.data.AppSettings
+import app.semplice.player.data.ThemeBackground
+import app.semplice.player.data.ThemeMode
+import app.semplice.player.data.VisualStyle
 import app.semplice.player.design.BubbleTabs
+import app.semplice.player.design.ChoicePill
+import app.semplice.player.design.LibraryCategories
+import app.semplice.player.design.LiquidTabBar
+import app.semplice.player.design.LocalDecorativeAccent
+import app.semplice.player.design.PillAction
+import app.semplice.player.design.ScriptText
 import app.semplice.player.design.SempliceTheme
+import app.semplice.player.design.Tab
+import app.semplice.player.library.LibraryCategory
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -29,6 +48,7 @@ class BubbleTabsDeviceTest {
                 BubbleTabs(listOf("Today", "近七天", "Month"),selected,enabled) { selected = it; calls++ }
             }
         }
+        ui.onNodeWithTag("bubble-tab-frame").assertDoesNotExist()
         val row = ui.onNodeWithTag("bubble-tabs")
         row.performTouchInput {
             down(Offset(width * .15f,centerY))
@@ -56,7 +76,7 @@ class BubbleTabsDeviceTest {
         ui.setContent {
             SempliceTheme(AppSettings(),false) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                    BubbleTabs(labels, selected) { selected = it }
+                    BubbleTabs(labels, selected, framed = true) { selected = it }
                 }
             }
         }
@@ -79,5 +99,110 @@ class BubbleTabsDeviceTest {
         ui.onNodeWithText(labels.last()).assertIsSelected().assertIsDisplayed()
         ui.runOnIdle { selected = 0 }
         ui.onNodeWithText(labels.first()).assertIsDisplayed()
+    }
+
+    @Test fun aSingleLibraryFrameEnclosesAllRowsOnNarrowScreens() {
+        var selected by mutableStateOf(LibraryCategory.ALBUMS)
+        ui.setContent {
+            SempliceTheme(AppSettings(fontPercent = 130), false) {
+                Box(Modifier.width(260.dp)) {
+                    LibraryCategories(LibraryCategory.entries, selected) { selected = it }
+                }
+            }
+        }
+        ui.onNodeWithTag("bubble-tab-frame").assertHeightIsAtLeast(96.dp)
+        for (tab in LibraryCategory.entries) {
+            ui.onNodeWithTag("library-" + tab.name).assertIsDisplayed()
+                .assert(hasAnyAncestor(hasTestTag("bubble-tab-frame")))
+                .assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        }
+        ui.onNodeWithTag("library-PLAYLISTS").performClick().assertIsSelected()
+    }
+
+    @Test fun selectedLabelStaysWhiteAndDropsOnlyItsOwnPhotoShadow() {
+        val wallpaper = ThemeBackground("a".repeat(32) + ".png", visibility = 100)
+        ui.setContent {
+            SempliceTheme(AppSettings(theme = ThemeMode.LIGHT, lightBackground = wallpaper), false) {
+                CompositionLocalProvider(LocalDecorativeAccent provides Color(0xFFFFF28A)) {
+                    Box(Modifier.width(240.dp).background(Color.Black)) {
+                        BubbleTabs(listOf("Bold", "Other"), 0, itemTag = { "chip-$it" }) {}
+                    }
+                }
+            }
+        }
+        fun style(label: String) = mutableListOf<TextLayoutResult>().also { results ->
+            ui.onNodeWithText(label, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+        }.single().layoutInput.style
+        assertEquals(0f, style("Bold").shadow?.color?.alpha ?: 0f, 0f)
+        assertTrue((style("Other").shadow?.color?.alpha ?: 0f) > 0f)
+        val pixels = ui.onNodeWithTag("chip-0").captureToImage().toPixelMap()
+        val ink = (pixels.height / 4 until pixels.height * 3 / 4).any { y ->
+            (pixels.width / 4 until pixels.width * 3 / 4).any { x -> pixels[x, y].luminance() > .85f }
+        }
+        assertTrue("Expected white type over the darkened yellow fill", ink)
+        assertTrue(pixels[pixels.width / 5, pixels.height / 2].luminance() in 0.16f..0.19f)
+    }
+
+    @Test fun bottomBarKeepsWhiteGlyphAndLabelUntilTheFingerClearsThePill() {
+        val settings = AppSettings(theme = ThemeMode.DARK, visual = VisualStyle(pillColor = 0xFF17DCD9.toInt()))
+        ui.setContent {
+            SempliceTheme(settings, false) {
+                Box(Modifier.width(320.dp).background(Color.Black)) {
+                    LiquidTabBar(Tab.Songs, null, remember { mutableStateOf(Offset.Zero) }, { 0f }, false) { _, _ -> }
+                }
+            }
+        }
+        val tab = ui.onNodeWithTag("tab-Songs")
+        fun assertInk(pressed: Boolean) {
+            val pixels = tab.captureToImage().toPixelMap()
+            val w = pixels.width
+            val h = pixels.height
+            fun hasInk(ys: IntRange) = ys.any { y ->
+                (w / 4 until w * 3 / 4).any { x ->
+                    val color = pixels[x, y]
+                    if (pressed) color.red < .3f && color.green > .65f && color.blue > .65f
+                    else color.red > .8f && color.green > .8f && color.blue > .8f
+                }
+            }
+            assertTrue("Bottom icon, pressed=$pressed", hasInk(h / 8 until h / 2))
+            assertTrue("Bottom label, pressed=$pressed", hasInk(h * 9 / 16 until h * 7 / 8))
+        }
+        assertInk(false)
+        tab.performTouchInput { down(center) }
+        assertInk(true)
+        tab.performTouchInput { cancel() }
+        assertInk(false)
+        tab.assertIsSelected()
+    }
+
+    @Test fun longControlsKeepACompleteRimAndTransparentInteriorInBothThemes() {
+        var dark by mutableStateOf(false)
+        ui.setContent {
+            SempliceTheme(AppSettings(theme = if (dark) ThemeMode.DARK else ThemeMode.LIGHT), false) {
+                Column(Modifier.background(if (dark) Color.Black else Color.White).padding(6.dp)) {
+                    ChoicePill("自动增强", false, {}, Modifier.fillMaxWidth().testTag("option"))
+                    ChoicePill("高对比度", true, {}, Modifier.fillMaxWidth().testTag("selected"))
+                    PillAction({}, Modifier.fillMaxWidth().testTag("action")) { ScriptText("Apply") }
+                }
+            }
+        }
+        for (night in listOf(false, true)) {
+            ui.runOnIdle { dark = night }
+            val base = if (night) 0f else 1f
+            for (id in listOf("option", "selected", "action")) {
+                val pixels = ui.onNodeWithTag(id).captureToImage().toPixelMap()
+                val w = pixels.width
+                val h = pixels.height
+                fun edge(x: Int, y: Int) = abs(pixels[x, y].luminance() - base) > .06f
+                for (x in listOf(w / 4, w / 2, w * 3 / 4)) {
+                    assertTrue("Top $id at $x", (0..2).any { edge(x, it) })
+                    assertTrue("Bottom $id at $x", (0..2).any { edge(x, h - 1 - it) })
+                }
+                assertTrue("Left $id", (0..2).any { edge(it, h / 2) })
+                assertTrue("Right $id", (0..2).any { edge(w - 1 - it, h / 2) })
+                assertEquals(base, pixels[w / 8, h / 2].luminance(), .02f)
+            }
+        }
     }
 }

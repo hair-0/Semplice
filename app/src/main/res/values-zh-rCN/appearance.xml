@@ -17,7 +17,6 @@
     <string name="accent_wallpaper">跟随系统壁纸</string>
     <string name="wallpaper_title">主题背景</string>
     <string name="wallpaper_hint">选择背景图片，调整模糊、可见度和卡片。</string>
-    <string name="wallpaper_preview">背景预览</string>
     <string name="wallpaper_blur">模糊程度</string>
     <string name="wallpaper_visibility">背景可见度</string>
     <string name="wallpaper_surface">卡片不透明度</string>
@@ -52,7 +51,6 @@
     <string name="delta_prefetch">离线字体</string>
     <string name="delta_font_progress">已下载 %1$d / %2$d 款字体</string>
     <string name="delta_cleared">缓存已清理</string>
-    <string name="delta_page">页面</string>
     <string name="delta_role">文字范围</string>
     <string name="motion_images">图片与动图</string>
     <string name="motion_video">MP4 视频</string>
@@ -81,7 +79,7 @@
     <string name="epsilon_immersive">沉浸</string>
     <string name="epsilon_minimal">极简</string>
     <string name="epsilon_unified">统一使用全局背景</string>
-    <string name="epsilon_unified_hint">关闭后可编辑各页背景，重新开启仍会保留分页面设置。</string>
+    <string name="epsilon_unified_hint">保留各页设置。播放详情可独立选择背景，歌词默认跟随播放详情。</string>
     <string name="epsilon_frame">背景适配</string>
     <string name="epsilon_crop">居中裁剪</string>
     <string name="epsilon_fit">完整显示</string>
@@ -101,7 +99,7 @@
     <string name="epsilon_weather_no_city">未找到城市，请尝试更详细的名称。</string>
     <string name="epsilon_weather_credit">天气数据来自挪威气象局 · CC BY 4.0</string>
     <string name="epsilon_weather_loading">正在查询城市…</string>
-    <string name="epsilon_palette_hint">播放控件和底栏使用封面颜色。关闭统一背景且未指定播放页背景时，封面也会铺满播放页。</string>
+    <string name="epsilon_palette_hint">播放控件和底栏使用封面颜色。播放背景可单独设置。</string>
     <string name="zeta_reset">恢复默认外观与布局</string>
     <string name="zeta_reset_detail">重置主题、字体、播放界面与栏目排序。已保存的主题预设、曲库、插件授权和账号都会保留。</string>
 </resources>

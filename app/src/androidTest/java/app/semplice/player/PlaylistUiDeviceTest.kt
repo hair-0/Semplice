@@ -25,6 +25,11 @@ class PlaylistUiDeviceTest : PlayerSmokeFixture() {
             waitForTag("library-PLAYLISTS")
             compose.onNodeWithTag("library-PLAYLISTS").assertIsDisplayed().performClick()
             waitForTag("star-playlist-$id")
+            compose.onAllNodesWithTag("bubble-tab-frame").assertCountEquals(2)
+            val inFrame = hasAnyAncestor(hasTestTag("bubble-tab-frame"))
+            compose.onNodeWithTag("playlist-local-tab").assert(inFrame)
+            compose.onNodeWithTag("new-playlist").assert(!inFrame)
+            compose.onNodeWithTag("playlist-section-menu").assert(!inFrame)
             compose.onNodeWithTag("star-playlist-$id").performClick()
             compose.waitUntil(30_000) { runBlocking { graph.db.aiRecords().playlistStarred(id) } }
             compose.onNodeWithTag("playlist-starred-tab").performClick()

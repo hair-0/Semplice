@@ -2,6 +2,14 @@ package app.semplice.player.design
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.semantics.Role
+import app.semplice.player.design.ScriptText as Text
 import androidx.compose.material.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -12,7 +20,7 @@ import app.semplice.player.R
 import app.semplice.player.data.*
 
 internal val LocalStylePage = staticCompositionLocalOf { StylePage.GLOBAL }
-private val StylePage.label get() = when (this) {
+internal val StylePage.label get() = when (this) {
     StylePage.GLOBAL -> R.string.scope_global
     StylePage.SONGS -> R.string.category_songs
     StylePage.LIBRARY -> R.string.nav_library
@@ -24,91 +32,143 @@ private val StylePage.label get() = when (this) {
     StylePage.TOOLS -> R.string.scope_tools
 }
 
+internal val LocalDraftId = staticCompositionLocalOf<String?> { null }
+
 @Composable
-internal fun PageChoices(selected: StylePage, change: (StylePage) -> Unit) {
-    SelectionFold(stringResource(R.string.delta_page), StylePage.entries, selected, { stringResource(it.label) }, change)
+internal fun pageSourceLabel(style: ThemeAppearance, page: StylePage, pack: ThemePack): String {
+    val t = labels()
+    val bg = style.resolvePage(page, pack)
+    return when {
+        page == StylePage.LYRICS && bg.inherited -> t("跟随播放详情", "Follow player")
+        bg.inherited -> t("跟随全局", "Follow global")
+        bg.source == BackgroundSource.COVER -> t("当前封面", "Current cover")
+        bg.source == BackgroundSource.SOLID || bg.wallpaper == null -> t("纯色", "Solid color")
+        else -> when (bg.wallpaper.kind) {
+            BackgroundKind.IMAGE -> t("自定义图片", "Custom image")
+            BackgroundKind.GRADIENT -> stringResource(R.string.motion_gradient)
+            BackgroundKind.ANIMATION -> t("动图", "Animated image")
+            BackgroundKind.VIDEO -> stringResource(R.string.motion_video)
+        }
+    }
+}
+
+@Composable
+internal fun PageDirectory(model: MainViewModel, settings: AppSettings, bottom: Dp) {
+    val t = labels()
+    val style = settings.snapshot()
+    var editing by rememberSaveable { mutableStateOf<StylePage?>(null) }
+    val initialPack = if (MaterialTheme.colors.isLight) ThemePack.LIGHT else ThemePack.DARK
+    var pack by rememberSaveable { mutableStateOf(initialPack) }
+    var unify by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    unify?.let { enabled ->
+        val preview = style.copy(visual = style.visual.copy(globalWallpaper = enabled))
+        GlassAlert({ unify = null }, title = {
+            Text(if (enabled) t("统一使用全局背景？", "Use a shared background?") else t("使用分页面背景？", "Use page backgrounds?"))
+        }, text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(stringResource(R.string.epsilon_unified_hint))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (target in listOf(StylePage.SONGS, StylePage.LIBRARY, StylePage.PLAYER)) {
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                            PageSample(model, preview, target, pack, Modifier.fillMaxWidth().height(96.dp), true)
+                            Text(stringResource(target.label), style = MaterialTheme.typography.caption)
+                        }
+                    }
+                }
+            }
+        }, confirmButton = {
+            PrimaryAction(t("应用", "Apply"), true, Modifier.testTag("apply-unified")) {
+                model.editVisual { it.copy(globalWallpaper = enabled) }
+                unify = null
+            }
+        }, dismissButton = {
+            SmallAction({ unify = null }) { Text(stringResource(R.string.cancel)) }
+        })
+    }
+    val groups = listOf(
+        t("全局设置", "Global") to listOf(StylePage.GLOBAL),
+        t("主要页面", "Main pages") to listOf(StylePage.SONGS, StylePage.LIBRARY, StylePage.EXPLORE, StylePage.SETTINGS),
+        t("播放页面", "Playback") to listOf(StylePage.PLAYER, StylePage.LYRICS, StylePage.QUEUE),
+        t("其他", "Other") to listOf(StylePage.TOOLS),
+    )
+    TrackedColumn(Modifier.fillMaxWidth().testTag("theme-background-editor"),
+        contentPadding = PaddingValues(16.dp, 6.dp, 16.dp, bottom + 18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { ThemePackSelector(pack) { pack = it } }
+        for ((label, pages) in groups) {
+            item {
+                Column {
+                    AppearanceHeading(label)
+                    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colors.surface.copy(alpha = .96f)) {
+                        Column {
+                            pages.forEachIndexed { index, page ->
+                                if (index > 0) PageHairline()
+                                Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { editing = page }
+                                    .testTag("edit-page-$page").padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    PageSample(model, style, page, pack, Modifier.size(48.dp, 60.dp), small = true)
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text(if (page == StylePage.GLOBAL) t("全局背景", "Global background")
+                                            else stringResource(page.label), style = MaterialTheme.typography.subtitle1)
+                                        Text(pageSourceLabel(style, page, pack), color = supportingColor(),
+                                            style = MaterialTheme.typography.body2)
+                                    }
+                                    GlyphIcon(Glyph.Forward, size = 18.dp)
+                                }
+                            }
+                            if (StylePage.GLOBAL in pages) {
+                                PageHairline()
+                                SwitchRow(stringResource(R.string.epsilon_unified),
+                                    stringResource(R.string.epsilon_unified_hint),
+                                    style.visual.globalWallpaper, true, "wallpaper-unified") { enabled ->
+                                    unify = enabled
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    editing?.let { page -> PageEditor(model, settings, page, pack) { editing = null } }
+}
+
+@Composable
+internal fun ThemePackSelector(pack: ThemePack, change: (ThemePack) -> Unit) {
+    BubbleTabs(ThemePack.entries.map { stringResource(it.label) }, pack.ordinal,
+        itemTag = { "background-pack-" + ThemePack.entries[it].name }) { change(ThemePack.entries[it]) }
+}
+
+@Composable
+internal fun OptionRow(label: String, chosen: Boolean, tag: String, click: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(chosen, role = Role.RadioButton, onClick = click)
+        .testTag(tag).padding(horizontal = 6.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        RadioButton(chosen, null, colors = RadioButtonDefaults.colors(selectedColor = LocalDecorativeAccent.current))
+        Text(label, Modifier.weight(1f))
+    }
 }
 
 @Composable
 internal fun <T> SelectionFold(title: String, options: List<T>, current: T, label: @Composable (T) -> String, choose: (T) -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
-        FoldPill(title + "  ·  " + label(current), open, { open = !open }, Modifier.fillMaxWidth())
-        if (open) FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            options.forEach { choice -> ChoicePill(label(choice), current == choice, { open = false; choose(choice) }) }
+        DetailRow(title, label(current), open) { open = !open }
+        if (open) options.forEach { choice ->
+            OptionRow(label(choice), current == choice, "select-$choice") { open = false; choose(choice) }
         }
     }
 }
 
 @Composable
-internal fun TextOverrides(model: MainViewModel, settings: AppSettings, page: StylePage) {
-    var role by rememberSaveable(page) { mutableStateOf(TextRole.ALL) }
-    val key = "$page/$role"
-    val own = settings.visual.typeOverrides[key]
-    fun adjust(change: (TextTuning) -> TextTuning) {
-        model.editVisual { style -> style.copy(typeOverrides = style.typeOverrides +
-            (key to change(style.typeOverrides[key] ?: TextTuning()))) }
-    }
-    Column {
-        AppearanceHeading(stringResource(R.string.font_settings))
-        val t = labels()
-        val options = when (page) {
-            StylePage.GLOBAL -> TextRole.entries
-            StylePage.LYRICS -> listOf(TextRole.ALL, TextRole.LYRICS, TextRole.TRANSLATION, TextRole.PRONUNCIATION)
-            else -> listOf(TextRole.ALL, TextRole.TITLE, TextRole.BODY, TextRole.CONTROLS)
+internal fun DetailRow(title: String, summary: String?, expanded: Boolean, click: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).clickable(onClick = click).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.subtitle1)
+            if (summary != null) Text(summary, style = MaterialTheme.typography.body2, color = supportingColor())
         }
-        SelectionFold(stringResource(R.string.delta_role), options, role, {
-            when (it) {
-                TextRole.ALL -> stringResource(R.string.scope_all)
-                TextRole.TITLE -> stringResource(R.string.scope_title)
-                TextRole.BODY -> stringResource(R.string.scope_body)
-                TextRole.CONTROLS -> stringResource(R.string.scope_controls)
-                TextRole.LYRICS -> t("原文歌词", "Lead lyrics")
-                TextRole.TRANSLATION -> t("译文歌词", "Translated lyrics")
-                TextRole.PRONUNCIATION -> t("假名与罗马音", "Kana and romanization")
-            }
-        }) { role = it }
-        SwitchRow(stringResource(R.string.use_global), null, own == null, true, "font-inherit") { inherit ->
-            if (inherit) model.editVisual { it.copy(typeOverrides = it.typeOverrides - key) } else adjust { it }
-        }
-        if (own != null) {
-            for (latin in listOf(true, false)) {
-                Text(stringResource(if (latin) R.string.english_font else R.string.chinese_font))
-                val options = if (latin) listOf("system" to "System", "inter" to "Inter", "crimson" to "Crimson Text", "script" to "Dancing Script")
-                    else listOf("system" to "System", "lxgw" to "霞鹜文楷")
-                val configured = if (latin) settings.visual.english else settings.visual.chinese
-                val choices = if (configured.endsWith(".font")) options + (configured to stringResource(R.string.local_font)) else options
-                val selected = (if (latin) own.english else own.chinese) ?: configured
-                var expanded by rememberSaveable(key, latin) { mutableStateOf(false) }
-                FoldPill(choices.find { it.first == selected }?.second ?: catalogFonts.find { it.digest + ".font" == selected }?.label
-                    ?: stringResource(R.string.font_system), expanded, { expanded = !expanded })
-                if (expanded) FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) { choices.indices.forEach { i ->
-                    val (name, label) = choices[i]
-                    ChoicePill(label, name == (if (latin) own.english else own.chinese), {
-                        adjust { if (latin) it.copy(english = name) else it.copy(chinese = name) }
-                    })
-                }
-                    app.semplice.player.data.catalogFonts.filter { (it.slot == FontSlot.ENGLISH) == latin }.forEach { font ->
-                        CatalogFontChoice(model, font, if (latin) own.english else own.chinese) { style, name ->
-                            val tuning = style.typeOverrides[key] ?: TextTuning()
-                            style.copy(typeOverrides = style.typeOverrides + (key to if (latin) tuning.copy(english = name) else tuning.copy(chinese = name)))
-                        }
-                    }
-                }
-            }
-            ValueSlider(stringResource(R.string.english_size), own.englishSize, 70..175, "%", { n -> adjust { it.copy(englishSize = n) } }, "latin-scale")
-            ValueSlider(stringResource(R.string.chinese_size), own.chineseSize, 70..175, "%", { n -> adjust { it.copy(chineseSize = n) } }, "han-scale")
-            ValueSlider(stringResource(R.string.font_weight), own.weight ?: 400, 100..900, "", { n -> adjust { it.copy(weight = n) } }, "font-weight")
-        }
-    }
-}
-
-@Composable internal fun PageWallpaper(model: MainViewModel, settings: AppSettings, page: StylePage) {
-    Column {
-        AppearanceHeading(stringResource(R.string.wallpaper_title))
-        GlobalWallpaperSwitch(model, settings)
-        if (!settings.visual.globalWallpaper || page == StylePage.GLOBAL)
-            WallpaperEditor(model, settings, page, !MaterialTheme.colors.isLight)
+        GlyphIcon(if (expanded) Glyph.Up else Glyph.Down, size = 18.dp)
     }
 }

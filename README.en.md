@@ -4,11 +4,11 @@
 <p align="center"><img src="docs/images/semplice.svg" alt="Semplice · Local music for Android" width="100%"></p>
 
 <p align="center"><strong>Pick a folder and put on a record. Listen offline, follow the lyrics and build your own collection.</strong></p>
-<p align="center">Android 10+　·　v1.0.2-beta　·　GPL-3.0-only</p>
+<p align="center">Android 10+　·　v1.0.3 local preview　·　GPL-3.0-only</p>
 <p align="center">
-  <a href="https://github.com/hair-0/Semplice/releases/tag/v1.0.2-beta"><b>Download APK</b></a> ·
+  <a href="https://github.com/hair-0/Semplice/releases/tag/v1.0.2-beta"><b>Download v1.0.2-beta APK</b></a> ·
   <a href="plugins/README.en.md">Built-in plugins</a> ·
-  <a href="docs/releases/v1.0.2-beta.md">Upgrade guide (中文)</a> ·
+  <a href="docs/releases/v1.0.3.md">v1.0.3 guide (中文)</a> ·
   <a href="sdk/README.en.md">Build a plugin</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="README.md">简体中文</a>
@@ -20,17 +20,24 @@
   <a href="docs/images/v1/lyrics.png"><img src="docs/images/v1/lyrics.png" alt="Synced lyrics" width="31%"></a>
 </p>
 
-> **Export a library backup before updating.** Install beta (23) directly over v1.0.2 (21) to keep regular playlists, their order, stars and artwork. Skip alpha (22). If you have already opened alpha, install beta and go to **Settings → Configuration backup → Exchange playlists → Restore only playlists from ZIP**. Recovery of deleted lists requires an earlier library backup or playlist file. Smart playlists, daily recommendations and named queues remain retired. [Upgrade guide in Chinese](docs/releases/v1.0.2-beta.md)
+> **Export a library backup before updating.** Install beta (23) or v1.0.3 (24) directly over v1.0.2 (21) to keep regular playlists, their order, stars and artwork. Skip alpha (22). If you have already opened alpha, upgrade and go to **Settings → Configuration backup → Exchange playlists → Restore only playlists from ZIP**. Recovery of deleted lists requires an earlier library backup or playlist file. Smart playlists, daily recommendations and named queues remain retired. [Upgrade guide in Chinese](docs/releases/v1.0.2-beta.md)
 
 ## Play your first song
 
-**Local releases** are grouped by version under `releases/` at the project root. The universal APK is `releases/v1.0.2-beta/Semplice-1.0.2-beta.apk`. Git checkouts exclude these local archives. See the [release instructions](docs/build.md#发布) to build them.
+**v1.0.3 is a local preview.** It has not been pushed or published. The five signed APKs and source archive are under `releases/v1.0.3/` at the project root. Most phones use `Semplice-1.0.3-arm64-v8a.apk`. The universal build is `Semplice-1.0.3.apk`. Git checkouts exclude local archives. See the [build instructions](docs/build.md#发布).
 
-1. Pick a published APK from [Releases](https://github.com/hair-0/Semplice/releases/tag/v1.0.2-beta). Most phones use `arm64-v8a`. If unsure, choose the universal build, such as `Semplice-1.0.2-beta.apk`.
+1. Install a local preview APK or [download the published v1.0.2-beta](https://github.com/hair-0/Semplice/releases/tag/v1.0.2-beta). If unsure, choose the universal build.
 2. In Songs, tap the local library count and select a file or a music folder. Manage your folders under Settings → Permissions.
-3. Play a track and tap the mini player. Tap the cover to switch between still artwork and vinyl. Open Playback for volume, speed and the sleep timer. Open Lyrics to import LRC files, adjust timing or display lyrics over other apps.
+3. Play a track and tap the mini player. Tap the cover to open **Cover display** and choose still artwork or vinyl. Open Playback for volume, speed and the sleep timer. Open Lyrics to import LRC files, adjust timing or display lyrics over other apps.
 
 **Local playback works without an account or plugin permissions.** When moving devices, export a backup in Settings and copy the audio files separately. Keep the unencrypted backup private.
+
+## Try the v1.0.3 appearance settings
+
+- If text shows through menus, open **Settings → Appearance and themes → Player and navigation → Pop-up panels**. Preview opacity and blur before applying. Panels stay at least 96% opaque when blur is unavailable.
+- In the player, tap the cover and choose **Playback background**. All three layouts share a light and a dark background. Each can follow the global background, use the current cover, show a custom background or display a solid color.
+- Under **Appearance and themes**, open **Theme presets** to preview every page or **Page appearance** to edit one. Review changes to a page or to the shared background setting, then tap **Apply**.
+- Selected bubbles show white text and icons. Hold to reveal the accent color on a clear background. Each row of Library categories has its own rounded outline, and longer buttons keep a continuous border.
 
 ## Organize your library
 
@@ -89,7 +96,7 @@ flowchart LR
     H --> D["Native Explore screens"]
 ```
 
-[Build and test](docs/build.md) · [Contribute](CONTRIBUTING.md) · [Beta verification](docs/verification-v1.0.2-beta.md) · [Security](SECURITY.md)
+[Build and test](docs/build.md) · [Contribute](CONTRIBUTING.md) · [v1.0.3 verification](docs/verification-v1.0.3.md) · [Beta verification](docs/verification-v1.0.2-beta.md) · [Security](SECURITY.md)
 
 </details>
 

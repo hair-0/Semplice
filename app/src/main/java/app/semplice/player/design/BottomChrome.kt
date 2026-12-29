@@ -39,7 +39,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.runtime.remember
@@ -175,7 +174,8 @@ internal fun BottomChrome(
 }
 
 @Composable
-private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, gravity: androidx.compose.runtime.State<Offset>, pagePosition: () -> Float, animate: Boolean, onTab: (Tab, Boolean) -> Unit) {
+internal fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, gravity: androidx.compose.runtime.State<Offset>,
+                          pagePosition: () -> Float, animate: Boolean, onTab: (Tab, Boolean) -> Unit) {
     val direction = LocalLayoutDirection.current
     val scope = rememberCoroutineScope()
     val latestPosition = rememberUpdatedState(pagePosition)
@@ -203,7 +203,8 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, gravity: androi
     val decorative = LocalDecorativeAccent.current
     val exportedBar = if (glass) rememberLayerBackdrop() else null
     val accent = (bubble ?: decorative).copy(alpha = 1f)
-    val label = lerp(accent.onAccent(), accent, motion.clear)
+    val fill = remember(accent) { selectedPillFill(accent) }
+    val label = lerp(Color.White, accent, motion.clear)
     val pillBackdrop = if (pageBackdrop != null && exportedBar != null) {
         rememberCombinedBackdrop(pageBackdrop, exportedBar)
     } else null
@@ -321,7 +322,7 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, gravity: androi
                         .graphicsLayer {
                             rotationZ = motion.drift * 3.8f * if (direction == LayoutDirection.Ltr) 1f else -1f
                         }.then(lensMaterial).drawBehind {
-                            drawRoundRect(accent.copy(alpha = 1f - motion.clear),
+                            drawRoundRect(fill.copy(alpha = 1f - motion.clear),
                                 cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.minDimension / 2f))
                         },
                 )
@@ -347,7 +348,7 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, gravity: androi
                             GlyphIcon(tab.glyph, tint = tabInk, size = 21.dp)
                         }
                         Text(stringResource(tab.title), style = MaterialTheme.typography.caption,
-                            color = tabInk,
+                            color = tabInk, wallpaperShadow = tab != visualTab,
                             fontWeight = if (tab == visualTab) FontWeight.SemiBold else FontWeight.Normal,
                             textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
@@ -392,8 +393,6 @@ private fun MiniPlayerFrame(backdrop: Backdrop?, gravity: androidx.compose.runti
         }) { content() }
     }
 }
-
-internal fun Color.onAccent() = if (luminance() > .179f) Color.Black else Color.White
 
 /** Locally depress the glass edges, leaving the hit area and sharp labels intact. */
 private fun Modifier.pressDent(motion: DampedNavPill) = drawWithContent {

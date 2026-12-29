@@ -91,7 +91,8 @@ internal fun LibraryScene(
                     .selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) {
                         BubbleTabs(listOf(stringResource(R.string.local_favorites_tab), stringResource(R.string.online_favorites_tab)),
-                            if (onlineFavorites) 1 else 0, itemTag = { if (it == 0) "favorite-local-tab" else "favorite-online-tab" }
+                            if (onlineFavorites) 1 else 0, framed = true,
+                            itemTag = { if (it == 0) "favorite-local-tab" else "favorite-online-tab" }
                         ) { onlineFavorites = it == 1 }
                     }
                     ListOrderButton(model, scope, order) {

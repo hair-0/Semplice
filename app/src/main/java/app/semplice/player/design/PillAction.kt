@@ -15,9 +15,24 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
+
+// The original accent is still used for the label when the finger clears the fill.
+internal fun selectedPillFill(accent: Color): Color {
+    val solid = accent.copy(alpha = 1f)
+    if (contrastRatio(solid.luminance(), 1f) >= 4.5f) return solid
+    var low = 0f
+    var high = 1f
+    repeat(9) {
+        val mid = (low + high) * .5f
+        if (contrastRatio(lerp(solid, Color.Black, mid).luminance(), 1f) >= 4.5f) high = mid else low = mid
+    }
+    return lerp(solid, Color.Black, high)
+}
 
 // A filled ripple would obscure the glass during a long press. Keyboard and pointer
 // focus still need a visible indicator independent of the moving selection.
@@ -46,16 +61,12 @@ internal fun Modifier.controlBubble(source: MutableInteractionSource? = null, en
     val pressed = source?.collectIsPressedAsState()?.value == true && enabled
     val down = animateFloatAsState(if (pressed && settings.visual.pageMotion && policy.animations) 1f else 0f,
         spring(.76f, 760f), label = "bubble press")
-    val layers = LocalWallpaperLayers.current
-    val shape = CircleShape
-    val material = if (!lightweight && !policy.efficient && layers.liquid != null)
-        Modifier.glassMaterial(shape, app.semplice.player.data.SurfaceMaterial.LIQUID, 1f, layers, strong)
-    else Modifier.liquidRim(shape, strong).clip(shape)
     return graphicsLayer {
         scaleX = 1f + .022f * down.value
         scaleY = 1f - .044f * down.value
         alpha = if (enabled) 1f else .52f
-    }.then(material).then(if (source == null) Modifier else Modifier.focusRim(source))
+    }.then(if (source == null) Modifier else Modifier.focusRim(source))
+        .controlSurface(CircleShape, strong, lightweight)
 }
 
 @OptIn(ExperimentalMaterialApi::class)

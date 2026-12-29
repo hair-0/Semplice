@@ -21,7 +21,7 @@ internal fun LibraryCategories(savedOrder: List<LibraryCategory>, current: Libra
     val selected = savedOrder.indexOf(current).coerceAtLeast(0)
     androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
         .testTag("library-category-strip")) {
-        BubbleTabs(savedOrder.map { stringResource(it.label) }, selected,
+        BubbleTabs(savedOrder.map { stringResource(it.label) }, selected, framed = true,
             itemTag = { "library-" + savedOrder[it].name }) { select(savedOrder[it]) }
     }
 }

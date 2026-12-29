@@ -13,6 +13,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.unit.dp
 import app.semplice.player.data.HomeCard
 import app.semplice.player.data.SurfaceMaterial
@@ -91,8 +92,27 @@ internal fun Modifier.liquidRim(shape: Shape, strong: Boolean = false, amount: F
     ), shape)
 }
 
+// Keep a continuous seam under the highlights, even along very long straight edges.
+// Compose the colors before drawing so the whole stroke follows the same inset path.
 @Composable
-internal fun Modifier.glassMaterial(shape: Shape, mode: SurfaceMaterial, opacity: Float, layers: GlassLayers, strong: Boolean = false): Modifier {
+internal fun Modifier.controlSurface(shape: Shape, strong: Boolean = false, lightweight: Boolean = false): Modifier {
+    val light = MaterialTheme.colors.isLight
+    val brush = remember(light, strong) {
+        val base = if (light) Color(0xFF415571) else Color(0xFFC3D5EF)
+        val seam = base.copy(alpha = if (strong) .82f else .59f)
+        val gleam = Color.White.copy(alpha = .24f).compositeOver(seam)
+        Brush.linearGradient(0f to gleam, .34f to seam, .76f to gleam, 1f to seam)
+    }
+    val rim = Modifier.border(if (strong) 1.5.dp else 1.dp, brush, shape)
+    val layers = LocalWallpaperLayers.current
+    return if (lightweight || LocalRenderPolicy.current.efficient || layers.liquid == null)
+        then(rim).clip(shape)
+    else glassMaterial(shape, SurfaceMaterial.LIQUID, 1f, layers, rim)
+}
+
+@Composable
+internal fun Modifier.glassMaterial(shape: Shape, mode: SurfaceMaterial, opacity: Float, layers: GlassLayers,
+                                   liquidOutline: Modifier? = null): Modifier {
     val colors = MaterialTheme.colors
     val surface = colors.surface
     val amount = opacity.coerceIn(0f, 1f)
@@ -121,7 +141,7 @@ internal fun Modifier.glassMaterial(shape: Shape, mode: SurfaceMaterial, opacity
         }
     }
     return when (mode) {
-        SurfaceMaterial.LIQUID -> then(paint).liquidRim(shape, strong, amount)
+        SurfaceMaterial.LIQUID -> then(paint).then(liquidOutline ?: Modifier.liquidRim(shape, amount = amount))
         SurfaceMaterial.SOLID -> then(paint)
         SurfaceMaterial.FROSTED -> then(paint).border(1.dp, edge, shape)
     }.clip(shape)

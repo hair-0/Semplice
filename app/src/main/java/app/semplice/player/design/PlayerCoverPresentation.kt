@@ -61,6 +61,14 @@ internal fun CoverPresentationOptions(model: MainViewModel, showHeading: Boolean
         PlayerChoices(PlayerLayout.choices, style.playerLayout, { stringResource(it.title) }, { "cover-layout-" + it.name }) { layout ->
             model.editVisual { it.copy(playerLayout = layout) }
         }
+        val t = labels()
+        var editing by rememberSaveable { mutableStateOf(false) }
+        val pack = if (MaterialTheme.colors.isLight) app.semplice.player.data.ThemePack.LIGHT else app.semplice.player.data.ThemePack.DARK
+        val page = app.semplice.player.data.StylePage.PLAYER
+        val settings = LocalStyleSettings.current
+        SettingRow(t("播放背景", "Playback background"), pageSourceLabel(settings.snapshot(), page, pack),
+            Glyph.Palette, "player-background") { editing = true }
+        if (editing) PageEditor(model, settings, page) { editing = false }
         SectionHeader(stringResource(R.string.zeta_cover_type))
         PlayerChoices(listOf(CoverPresentation.STATIC, CoverPresentation.VINYL), style.coverPresentation, {
             stringResource(if (it == CoverPresentation.STATIC) R.string.cover_still else R.string.cover_vinyl)

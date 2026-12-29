@@ -2,7 +2,6 @@ package app.semplice.player.design
 
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -11,14 +10,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.material.DropdownMenuItem
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Slider
-import androidx.compose.material.Surface
 import app.semplice.player.design.ScriptText as Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -37,27 +30,16 @@ import app.semplice.player.MainViewModel
 import app.semplice.player.R
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
-import androidx.compose.runtime.CompositionLocalProvider
 import app.semplice.player.data.CardTuning
 import app.semplice.player.data.FontSlot
 import app.semplice.player.data.HomeCard
 import app.semplice.player.data.SurfaceMaterial
-import app.semplice.player.data.ThemeAppearance
-import app.semplice.player.data.ThemeMode
-import app.semplice.player.data.ThemePack
 import app.semplice.player.data.AppSettings
 import kotlin.math.roundToInt
 
 @Composable
 internal fun VisualOptionsScene(model: MainViewModel, settings: AppSettings, bottom: Dp, section: SettingsPage) {
-    var selectedPage by rememberSaveable { mutableStateOf(app.semplice.player.data.StylePage.SONGS) }
+    if (section == SettingsPage.PAGES) return PageDirectory(model, settings, bottom)
     val style = settings.visual
     val cardOpacity = (LocalCardOpacity.current * 100).roundToInt()
     TrackedColumn(Modifier.fillMaxWidth().testTag("visual-options"),
@@ -73,13 +55,6 @@ internal fun VisualOptionsScene(model: MainViewModel, settings: AppSettings, bot
             }
             item { ValueSlider(stringResource(R.string.app_font_scale), settings.fontPercent, 80..150, "%", model::setFontPercent, "font-size") }
             items(FontSlot.entries) { slot -> FontOptions(model, slot, style.font(slot)) }
-        }
-        if (section == SettingsPage.PAGES) {
-            item { PageChoices(selectedPage) { selectedPage = it } }
-            item { PageWallpaper(model, settings, selectedPage) }
-            item { TextOverrides(model, settings, selectedPage) }
-            if (!style.globalWallpaper && selectedPage == app.semplice.player.data.StylePage.QUEUE) item { ValueSlider(stringResource(R.string.queue_opacity), style.queueOpacity, 0..100, "%",
-                { value -> model.editVisual { it.copy(queueOpacity = value) } }, "queue-opacity") }
         }
         if (section == SettingsPage.CARDS) {
             item { AppearanceHeading(stringResource(R.string.global_cards)) }
@@ -282,83 +257,13 @@ internal fun ValueSlider(label: String, value: Int, range: IntRange, suffix: Str
 
 @Composable
 internal fun ThemePresetsScene(model: MainViewModel, settings: AppSettings, bottom: Dp) {
-    var preview by rememberSaveable { mutableStateOf<String?>(null) }
-    var dark by rememberSaveable { mutableStateOf(false) }
     var adding by rememberSaveable { mutableStateOf(false) }
     var renaming by rememberSaveable { mutableStateOf<String?>(null) }
     var removing by rememberSaveable { mutableStateOf<String?>(null) }
     var updating by rememberSaveable { mutableStateOf<String?>(null) }
-    val presets = remember(settings.themePresets) { settings.themePresets.distinctBy { it.id } }
-    val current = settings.snapshot()
-    TrackedColumn(Modifier.fillMaxWidth().testTag("theme-presets"),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = bottom + 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            PillAction({ adding = true }, Modifier.fillMaxWidth().testTag("theme-preset-save")) {
-                Text(stringResource(R.string.theme_preset_save))
-            }
-        }
-        if (presets.isEmpty()) item {
-            EmptyScene(Glyph.Palette, stringResource(R.string.theme_presets), stringResource(R.string.theme_preset_empty))
-        }
-        itemsIndexed(presets, key = { _, preset -> preset.id }) { index, preset ->
-            var menu by remember { mutableStateOf(false) }
-            Surface(shape = MaterialTheme.shapes.large, color = frostedSurface(), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        CandidateNumber(index, presets.size)
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(preset.name, style = MaterialTheme.typography.subtitle1, fontWeight = FontWeight.SemiBold)
-                            Text(presetSummary(preset.style), style = MaterialTheme.typography.body2, color = supportingColor())
-                            if (current == preset.style) Text(stringResource(R.string.theme_preset_current),
-                                color = MaterialTheme.colors.primary, style = MaterialTheme.typography.body2)
-                        }
-                        Box {
-                            GlyphButton(Glyph.More, stringResource(R.string.more), { menu = true })
-                            GlassMenu(menu, { menu = false }) {
-                                DropdownMenuItem({ menu = false; renaming = preset.id }) { Text(stringResource(R.string.theme_preset_rename)) }
-                                DropdownMenuItem({ menu = false; updating = preset.id }) { Text(stringResource(R.string.theme_preset_update)) }
-                                DropdownMenuItem({ menu = false; removing = preset.id }) { Text(stringResource(R.string.theme_preset_delete)) }
-                            }
-                        }
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (night in listOf(false, true)) {
-                            Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).clickable {
-                                dark = night
-                                preview = preset.id
-                            }, horizontalAlignment = Alignment.CenterHorizontally) {
-                                PresetSample(model, preset.style, night, Modifier.fillMaxWidth(), true)
-                                Text(stringResource(if (night) R.string.theme_dark else R.string.theme_light),
-                                    Modifier.padding(top = 4.dp), style = MaterialTheme.typography.body2)
-                            }
-                        }
-                    }
-                    PillAction({ preview = preset.id }, Modifier.fillMaxWidth().testTag("theme-apply:" + preset.id)) {
-                        Text(stringResource(R.string.preview_theme))
-                    }
-                }
-            }
-        }
-    }
-    presets.firstOrNull { it.id == preview }?.let { preset ->
-        DetailPanel(preset.name, { preview = null }, footer = {
-            PrimaryAction(stringResource(R.string.theme_preset_apply), true) {
-                model.applyThemePreset(preset.id)
-                preview = null
-            }
-        }) {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SectionHeader(presetSummary(preset.style))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ChoicePill(stringResource(R.string.theme_light), !dark, { dark = false }, Modifier.weight(1f))
-                    ChoicePill(stringResource(R.string.theme_dark), dark, { dark = true }, Modifier.weight(1f))
-                }
-                PresetSample(model, preset.style, dark, Modifier.fillMaxWidth().padding(bottom = 8.dp), false)
-            }
-        }
-    }
+    ThemeAlbum(model.themeImages, settings, bottom, add = { adding = true },
+        rename = { renaming = it }, update = { updating = it }, remove = { removing = it },
+        apply = { model.applyThemePreset(it) })
     if (adding) InputDialog(stringResource(R.string.theme_preset_save), stringResource(R.string.theme_preset_name),
         stringResource(R.string.save), onClose = { adding = false }, onSubmit = { model.saveThemePreset(it); adding = false })
     renaming?.let { id ->
@@ -373,52 +278,5 @@ internal fun ThemePresetsScene(model: MainViewModel, settings: AppSettings, bott
     removing?.let { id ->
         ConfirmDialog(stringResource(R.string.theme_preset_delete), stringResource(R.string.theme_preset_delete_hint),
             onClose = { removing = null }, confirm = { model.deleteThemePreset(id); removing = null })
-    }
-}
-
-@Composable
-private fun presetSummary(style: ThemeAppearance): String {
-    val material = style.visual.material ?: if (style.glass) SurfaceMaterial.LIQUID else SurfaceMaterial.SOLID
-    val label = stringResource(when (material) {
-        SurfaceMaterial.LIQUID -> R.string.material_liquid
-        SurfaceMaterial.FROSTED -> R.string.material_frost
-        SurfaceMaterial.SOLID -> R.string.material_solid
-    })
-    return "$label · ${stringResource(R.string.app_font_scale)} ${style.fontPercent}%"
-}
-
-@Composable
-internal fun PresetSample(model: MainViewModel, style: ThemeAppearance, dark: Boolean, modifier: Modifier, small: Boolean) {
-    val sample = remember(style, dark) { AppSettings(glass = style.glass, theme = if (dark) ThemeMode.DARK else ThemeMode.LIGHT,
-        accent = style.accent, lightBackground = style.lightBackground, darkBackground = style.darkBackground,
-        font = style.font, fontPercent = style.fontPercent, corners = style.corners, visual = style.visual) }
-    SempliceTheme(sample, normalSystemBars = false) {
-        val background = sample.background(if (dark) ThemePack.DARK else ThemePack.LIGHT, app.semplice.player.data.StylePage.SONGS)
-        val layers = rememberWallpaperLayers(background, setOfNotNull(sample.material, style.visual.cards.material, style.visual.history?.material))
-        CompositionLocalProvider(LocalWallpaperLayers provides layers,
-            LocalStylePage provides app.semplice.player.data.StylePage.SONGS) {
-            Box(modifier.height(if (small) 126.dp else 232.dp).clip(RoundedCornerShape(14.dp))) {
-                Wallpaper(model.themeImages, background, dark, Modifier.matchParentSize().glassSource(layers), posterOnly = true)
-                Column(Modifier.fillMaxSize().padding(if (small) 7.dp else 14.dp),
-                    verticalArrangement = Arrangement.SpaceBetween) {
-                    Text("Semplice", style = if (small) MaterialTheme.typography.subtitle1 else MaterialTheme.typography.h5)
-                    val shortcut = if (style.visual.inlineShortcuts) Modifier.glassCard(HomeCard.HISTORY) else Modifier
-                    Row(Modifier.fillMaxWidth().then(shortcut).padding(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                        GlyphIcon(Glyph.Clock, tint = LocalDecorativeAccent.current, size = 14.dp)
-                        Text(stringResource(R.string.history_title), Modifier.padding(start = 4.dp), maxLines = 1,
-                            style = MaterialTheme.typography.caption)
-                    }
-                    if (!small) Text("01   Midnight Serenade · 夜曲", style = MaterialTheme.typography.body2)
-                    Row(Modifier.align(Alignment.CenterHorizontally).fillMaxWidth(style.visual.miniWidth.coerceIn(70, 100) / 100f)
-                        .height((style.visual.miniHeight.coerceIn(56, 88) * if (small) .44f else .70f).dp)
-                        .glassMaterial(RoundedCornerShape(50), sample.material, 1f, layers).padding(horizontal = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        CoverImage(null, Modifier.size(15.dp).clip(artworkShape()))
-                        Text("Aria", Modifier.weight(1f).padding(start = 4.dp), style = MaterialTheme.typography.caption)
-                        GlyphIcon(Glyph.Play, size = 13.dp, tint = LocalDecorativeAccent.current)
-                    }
-                }
-            }
-        }
     }
 }

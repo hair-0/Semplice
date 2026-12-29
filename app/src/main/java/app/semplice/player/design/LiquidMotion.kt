@@ -140,6 +140,9 @@ internal fun BackdropEffectScope.prismaticRim(pull: Offset, intensity: Float, ed
                 "Live refraction in the dock with simpler lighting on controls.")
         }
         ScriptText(hint, Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.body2, color = supportingColor())
+        PanelSettings(style) { opacity, frost ->
+            model.editVisual { it.copy(panelOpacity = opacity, panelFrost = frost) }
+        }
         AppearanceHeading(stringResource(R.string.gravity_glass))
         SwitchRow(stringResource(R.string.tilt_glass), stringResource(R.string.tilt_detail), style.glassGravity,
             !policy.efficient, "tilt_glass") { v -> model.editVisual { it.copy(glassGravity = v) } }

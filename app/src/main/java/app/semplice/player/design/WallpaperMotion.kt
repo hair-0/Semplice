@@ -94,8 +94,9 @@ internal fun WallpaperMotionLayer(prefs: ThemeBackground?, preview: Boolean, pos
 
 @Composable
 internal fun AnimatedWallpaper(store: ThemeImages, prefs: ThemeBackground, modifier: Modifier, poster: @Composable () -> Unit) {
-    val animation by produceState<AnimatedImageDrawable?>(null, prefs.file, prefs.speed) {
-        try { value = store.animation(prefs) }
+    val draftId = LocalDraftId.current
+    val animation by produceState<AnimatedImageDrawable?>(null, prefs.file, prefs.speed, draftId) {
+        try { value = store.animation(prefs, draftId) }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { value = null }
     }

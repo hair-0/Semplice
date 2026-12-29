@@ -10,12 +10,14 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -87,7 +89,7 @@ internal fun tabRows(widths: List<Int>, available: Int): List<IntRange> {
 
 @Composable
 internal fun BubbleTabs(labels: List<String>, selected: Int, enabled: Boolean = true,
-                        itemTag: ((Int) -> String)? = null, onSelect: (Int) -> Unit) {
+                        itemTag: ((Int) -> String)? = null, framed: Boolean = false, onSelect: (Int) -> Unit) {
     if (labels.isEmpty()) return
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
     val type = MaterialTheme.typography.button.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
@@ -99,9 +101,15 @@ internal fun BubbleTabs(labels: List<String>, selected: Int, enabled: Boolean = 
         }
     }
     BoxWithConstraints(Modifier.fillMaxWidth().testTag("bubble-tabs").selectableGroup()) {
-        val available = constraints.maxWidth.coerceAtLeast(1)
+        val inset = if (framed) 4.dp else 0.dp
+        val available = (constraints.maxWidth - 2 * with(density) { inset.roundToPx() }).coerceAtLeast(1)
         val rows = remember(widths, available) { tabRows(widths, available) }
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        // Frame the group once, including all wrapped rows. The selection already
+        // has 4 dp of vertical clearance, so only reserve space at the two ends.
+        val frame = if (framed) Modifier.testTag("bubble-tab-frame")
+            .controlSurface(if (rows.size == 1) CircleShape else RoundedCornerShape(24.dp))
+            .padding(horizontal = inset) else Modifier
+        Column(frame, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             for (indices in rows) key(indices) {
                 TabStrip(labels, widths, indices, available, selected, enabled, itemTag, onSelect)
             }
@@ -186,6 +194,7 @@ private fun TabStrip(labels: List<String>, widths: List<Int>, indices: IntRange,
         }
     }
     val accent = LocalDecorativeAccent.current
+    val fill = remember(accent) { selectedPillFill(accent) }
     val current = indicator?.index ?: selected
     Box(Modifier.fillMaxWidth()) {
         if (indicator != null) {
@@ -202,7 +211,7 @@ private fun TabStrip(labels: List<String>, widths: List<Int>, indices: IntRange,
                         scaleX = 1.02f + .048f * abs(active.speed)
                         scaleY = 1.04f + .044f * active.force - .05f * abs(active.speed)
                     }
-                }.then(if (active == null) Modifier.background(accent, CircleShape)
+                }.then(if (active == null) Modifier.background(fill, CircleShape)
                     else Modifier.liquidRim(CircleShape, strong = true)
                         .border(1.dp, accent.copy(alpha = .58f), CircleShape)))
         }
@@ -221,8 +230,9 @@ private fun TabStrip(labels: List<String>, widths: List<Int>, indices: IntRange,
                         color = when {
                             index != current -> MaterialTheme.colors.onSurface
                             active != null -> accent
-                            else -> accent.onAccent()
+                            else -> Color.White
                         },
+                        wallpaperShadow = index != current,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
             }

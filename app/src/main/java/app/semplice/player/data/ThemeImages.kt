@@ -10,6 +10,7 @@ import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -21,10 +22,12 @@ internal fun fontFile(context: Context, name: String): File? =
     name.takeIf(fontKey::matches)?.let { File(File(context.filesDir, "typefaces"), it) }
 
 internal data class WallpaperImage(val bitmap: Bitmap, val darkest: Int, val lightest: Int)
+internal class MissingDraftImage(val filename: String) : IOException("Staged wallpaper unavailable")
 
 internal class ThemeImages(private val context: Context, private val settings: SettingsRepository) {
     private val folder get() = File(context.filesDir, "theme-backgrounds")
     private val edits = Mutex()
+    private val drafts = Mutex()
     private val decoders = Array(4) { Mutex() }
     private val budget = (Runtime.getRuntime().maxMemory() / 10).coerceIn(6L shl 20, 24L shl 20).toInt()
     internal fun trimMemory() = images.trimToSize(budget / 4)
@@ -32,33 +35,107 @@ internal class ThemeImages(private val context: Context, private val settings: S
         override fun sizeOf(key: String, value: WallpaperImage) = value.bitmap.allocationByteCount
     }
 
-    suspend fun replace(pack: ThemePack, uri: Uri, page: StylePage = StylePage.GLOBAL) = withContext(Dispatchers.IO) {
-        edits.withLock {
-            val old = settings.settings.first().background(pack, page)
-            if (!folder.isDirectory && !folder.mkdirs()) throw IOException("Cannot store wallpaper")
-            val staged = File.createTempFile("wallpaper-", ".tmp", folder)
-            try {
-                requireNotNull(context.contentResolver.openInputStream(uri)).use { it.stageWallpaper(staged) }
-                val probe = probeWallpaper(staged)
-                val ext = try {
-                    if (probe.format in setOf("gif", "webp", "mp4")) probe.format
-                    else {
-                        staged.outputStream().use { check(probe.bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
-                        "png"
-                    }
-                } finally { probe.bitmap.recycle() }
-                val name = staged.backgroundId() + "." + ext
-                val dest = File(folder, name)
-                if (!dest.exists()) check(staged.renameTo(dest)) else require(dest.backgroundId() == name.substringBefore('.'))
-                withContext(NonCancellable) {
-                    val imported = if (ext == "png") ThemeBackground(name, blur = 0, visibility = 100,
-                        surfaceOpacity = old?.surfaceOpacity ?: 80)
-                    else old?.copy(file = name) ?: ThemeBackground(name)
-                    try { settings.setBackground(pack, imported, page) }
-                    finally { cleanInactive(setOfNotNull(old?.asset, name)) }
+    private fun draftFolder(id: String): File {
+        require(java.util.UUID.fromString(id).toString() == id)
+        return File(context.cacheDir, "page-drafts/$id")
+    }
+
+    private fun source(settings: ThemeBackground, draftId: String?): File {
+        val saved = File(folder, settings.file)
+        return if (draftId == null || saved.isFile) saved else File(draftFolder(draftId), settings.file)
+    }
+
+    // Staging never changes DataStore or the set of committed theme assets. A process
+    // death can leave only a cache file. A missing staged file fails closed on Apply.
+    internal suspend fun stage(id: String, uri: Uri, old: ThemeBackground?): ThemeBackground = withContext(Dispatchers.IO) {
+        val directory = draftFolder(id)
+        check(directory.isDirectory || directory.mkdirs() || directory.isDirectory)
+        val staged = File.createTempFile("wallpaper-", ".tmp", directory)
+        try {
+            requireNotNull(context.contentResolver.openInputStream(uri)).use { it.stageWallpaper(staged) }
+            val probe = probeWallpaper(staged)
+            val ext = try {
+                if (probe.format in setOf("gif", "webp", "mp4")) probe.format
+                else {
+                    staged.outputStream().use { check(probe.bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                    "png"
                 }
-            } finally { staged.delete() }
+            } finally { probe.bitmap.recycle() }
+            val name = staged.backgroundId() + "." + ext
+            val dest = File(directory, name)
+            drafts.withLock {
+                // A previous attempt may have left a damaged cache file. Replace it
+                // atomically with the newly probed copy, including on a retry.
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                check(staged.renameTo(dest))
+            }
+            if (ext == "png") ThemeBackground(name, blur = 0, visibility = 100,
+                surfaceOpacity = old?.surfaceOpacity ?: 80)
+            else old?.copy(file = name) ?: ThemeBackground(name)
+        } finally { staged.delete() }
+    }
+
+    internal suspend fun discardDraft(id: String) = withContext(Dispatchers.IO + NonCancellable) {
+        drafts.withLock {
+            draftFolder(id).deleteRecursively()
+            images.snapshot().keys.filter { it.endsWith(":$id") }.forEach { images.remove(it) }
         }
+    }
+
+    internal suspend fun pruneDraft(id: String, current: PageEdit) = withContext(Dispatchers.IO) {
+        drafts.withLock {
+            val directory = draftFolder(id)
+            val keep = setOfNotNull(current.light?.asset, current.dark?.asset)
+            directory.listFiles()?.filter { backgroundFile.matches(it.name) && it.name !in keep }?.forEach { it.delete() }
+            images.snapshot().keys.filter { it.endsWith(":$id") && it.substringBefore(':') !in keep }
+                .forEach { images.remove(it) }
+            val expiry = System.currentTimeMillis() - 24L * 60 * 60 * 1000
+            directory.parentFile?.listFiles()?.filter { it.isDirectory && it != directory && it.lastModified() < expiry }
+                ?.forEach { it.deleteRecursively() }
+        }
+    }
+
+    internal suspend fun hasApplied(page: StylePage, edit: PageEdit) = edits.withLock {
+        settings.settings.first().snapshot().editPage(page) == edit
+    }
+
+    internal suspend fun applyDraft(id: String, page: StylePage, before: PageEdit, edit: PageEdit) =
+        withContext(Dispatchers.IO + NonCancellable) {
+            edits.withLock {
+                val prior = references(settings.settings.first())
+                val staged = setOfNotNull(edit.light?.asset, edit.dark?.asset)
+                val added = mutableSetOf<String>()
+                try {
+                    for (name in staged) {
+                        val dest = File(folder, name)
+                        if (dest.isFile) {
+                            if (name !in prior) check(dest.backgroundId() == name.substringBefore('.'))
+                            continue
+                        }
+                        val file = File(draftFolder(id), name)
+                        if (!file.isFile || file.backgroundId() != name.substringBefore('.')) throw MissingDraftImage(name)
+                        check(folder.isDirectory || folder.mkdirs())
+                        val temp = File.createTempFile("apply-", ".tmp", folder)
+                        try {
+                            file.copyTo(temp, overwrite = true)
+                            check(temp.renameTo(dest))
+                            added += name
+                        } finally { temp.delete() }
+                    }
+                    settings.commitPage(page, before, edit)
+                } finally { cleanInactive(prior + added) }
+                discardDraft(id)
+            }
+        }
+
+    suspend fun replace(pack: ThemePack, uri: Uri, page: StylePage = StylePage.GLOBAL) {
+        val id = java.util.UUID.randomUUID().toString()
+        try {
+            val style = settings.settings.first().snapshot()
+            val before = style.editPage(page)
+            val imported = stage(id, uri, before.image(pack) ?: style.resolvePage(page, pack).wallpaper)
+            applyDraft(id, page, before, before.withImage(pack, imported))
+        } finally { discardDraft(id) }
     }
 
     suspend fun gradient(pack: ThemePack, page: StylePage, key: String) = changePreset {
@@ -67,22 +144,18 @@ internal class ThemeImages(private val context: Context, private val settings: S
         settings.setBackground(pack, current?.copy(file = key) ?: ThemeBackground(key, blur = 0, visibility = 65), page)
     }
 
-    internal fun movieFile(settings: ThemeBackground): File {
+    internal fun movieFile(settings: ThemeBackground, draftId: String? = null): File {
         require(settings.kind == BackgroundKind.VIDEO)
-        return File(folder, settings.file)
+        return source(settings, draftId)
     }
 
-    internal suspend fun animation(settings: ThemeBackground) = withContext(Dispatchers.IO) {
+    internal suspend fun animation(settings: ThemeBackground, draftId: String? = null) = withContext(Dispatchers.IO) {
         require(settings.kind == BackgroundKind.ANIMATION)
-        decodeAnimation(File(folder, settings.file), settings.speed)
+        decodeAnimation(source(settings, draftId), settings.speed)
     }
 
-    suspend fun remove(pack: ThemePack, page: StylePage = StylePage.GLOBAL) = withContext(Dispatchers.IO + NonCancellable) {
-        edits.withLock {
-            val old = settings.settings.first().background(pack, page)
-            settings.setBackground(pack, null, page)
-            old?.let { cleanInactive(setOf(it.file)) }
-        }
+    suspend fun remove(pack: ThemePack, page: StylePage = StylePage.GLOBAL) = changePreset {
+        settings.setBackground(pack, null, page)
     }
 
     suspend fun importSprite(uris: List<Uri>) = withContext(Dispatchers.IO) {
@@ -161,11 +234,11 @@ internal class ThemeImages(private val context: Context, private val settings: S
 
     internal suspend fun <T> exclusive(action: suspend () -> T): T = edits.withLock { action() }
     internal suspend fun unusedFontBytes(): Long {
-        val protected = references(settings.settings.first())
+        val protected = settings.storedAppearanceFiles()
         return catalogFonts.map { it.digest + ".font" }.filterNot { it in protected }.sumOf { fontFile(context, it)?.length() ?: 0L }
     }
     internal suspend fun cleanCatalogCache() = edits.withLock {
-        val protected = references(settings.settings.first())
+        val protected = settings.storedAppearanceFiles()
         for (font in catalogFonts) {
             val name = font.digest + ".font"
             if (name !in protected) fontFile(context, name)?.delete()
@@ -174,7 +247,11 @@ internal class ThemeImages(private val context: Context, private val settings: S
 
     private fun references(value: AppSettings) = value.snapshot().files + value.themePresets.flatMap { it.style.files }
     internal suspend fun cleanInactive(old: Set<String>) {
-        val removed = old - references(settings.settings.first())
+        if (old.isEmpty()) return
+        val active = try { settings.storedAppearanceFiles() }
+        catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+        catch (_: Exception) { return } // Leave files intact if the saved references cannot be verified.
+        val removed = old - active
         removed.filterNot { name -> catalogFonts.any { it.digest + ".font" == name } }.forEach { fontFile(context, it)?.delete() }
         for (name in removed) if (backgroundFile.matches(name) || spriteFile.matches(name)) {
             File(folder, name).delete()
@@ -196,18 +273,23 @@ internal class ThemeImages(private val context: Context, private val settings: S
         }
     }
 
-    suspend fun load(settings: ThemeBackground, thumbnail: Boolean = false): WallpaperImage? = withContext(Dispatchers.IO) {
+    suspend fun load(settings: ThemeBackground, thumbnail: Boolean = false, draftId: String? = null): WallpaperImage? = withContext(Dispatchers.IO) {
         if (settings.asset == null) return@withContext null
         val softwareRadius = if (Build.VERSION.SDK_INT < 31) settings.blur else 0
-        val key = "${settings.file}:$softwareRadius:$thumbnail"
+        val key = "${settings.file}:$softwareRadius:$thumbnail:$draftId"
         images.get(key) ?: decoders[key.hashCode() and 3].withLock {
             images.get(key)?.let { return@withLock it }
-            val original = runCatching { probeWallpaper(File(folder, settings.file), thumbnail).bitmap }.getOrNull()
+            val original = runCatching { probeWallpaper(source(settings, draftId), thumbnail).bitmap }.getOrNull()
                 ?: return@withLock null
             val result = withContext(Dispatchers.Default) {
                 measureWallpaper(if (softwareRadius > 0) softwareBlur(original, softwareRadius) else original)
             }
-            if (result.bitmap.allocationByteCount <= budget) images.put(key, result)
+            if (result.bitmap.allocationByteCount <= budget) {
+                if (draftId == null) images.put(key, result)
+                else drafts.withLock {
+                    if (source(settings, draftId).isFile) images.put(key, result)
+                }
+            }
             result
         }
     }

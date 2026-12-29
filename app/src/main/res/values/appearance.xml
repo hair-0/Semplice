@@ -17,7 +17,6 @@
     <string name="accent_wallpaper">System wallpaper</string>
     <string name="wallpaper_title">Theme background</string>
     <string name="wallpaper_hint">Choose an image and adjust blur, visibility and cards.</string>
-    <string name="wallpaper_preview">Background preview</string>
     <string name="wallpaper_blur">Blur</string>
     <string name="wallpaper_visibility">Background visibility</string>
     <string name="wallpaper_surface">Card opacity</string>
@@ -52,7 +51,6 @@
     <string name="delta_prefetch">Offline fonts</string>
     <string name="delta_font_progress">Fonts downloaded · %1$d / %2$d</string>
     <string name="delta_cleared">Cache cleared</string>
-    <string name="delta_page">Page</string>
     <string name="delta_role">Text group</string>
     <string name="motion_images">Images &amp; animation</string>
     <string name="motion_video">MP4 video</string>
@@ -81,7 +79,7 @@
     <string name="epsilon_immersive">Immersive</string>
     <string name="epsilon_minimal">Minimal</string>
     <string name="epsilon_unified">Use one wallpaper everywhere</string>
-    <string name="epsilon_unified_hint">Turn off to edit individual wallpapers. Your previous selections will be kept.</string>
+    <string name="epsilon_unified_hint">Previous backgrounds are kept. The player can use its own background. Lyrics follow it by default.</string>
     <string name="epsilon_frame">Wallpaper fit</string>
     <string name="epsilon_crop">Center crop</string>
     <string name="epsilon_fit">Show entire image</string>
@@ -101,7 +99,7 @@
     <string name="epsilon_weather_no_city">City unavailable. Try a more specific name.</string>
     <string name="epsilon_weather_credit">Weather data by MET Norway · CC BY 4.0</string>
     <string name="epsilon_weather_loading">Looking up city…</string>
-    <string name="epsilon_palette_hint">Tint playback controls and the dock. With individual backgrounds enabled, artwork also fills the player unless you choose a player background.</string>
+    <string name="epsilon_palette_hint">Use the cover color for playback controls and navigation. Choose a playback background separately.</string>
     <string name="zeta_reset">Reset appearance and layout</string>
     <string name="zeta_reset_detail">Restore the default theme, type, player controls and tab order. Your saved presets, library, plugin permissions and accounts are kept.</string>
 </resources>

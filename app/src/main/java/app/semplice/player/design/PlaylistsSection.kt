@@ -53,7 +53,8 @@ internal fun PlaylistsSection(model: MainViewModel, bottom: Dp, starred: Boolean
         verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) {
             BubbleTabs(listOf(stringResource(R.string.local_playlists), stringResource(R.string.starred_playlists)),
-                if (starred) 1 else 0, itemTag = { if (it == 0) "playlist-local-tab" else "playlist-starred-tab" }
+                if (starred) 1 else 0, framed = true,
+                itemTag = { if (it == 0) "playlist-local-tab" else "playlist-starred-tab" }
             ) { selectStarred(it == 1) }
         }
         GlyphButton(Glyph.Plus, stringResource(R.string.new_playlist), { create = true }, Modifier.testTag("new-playlist"))

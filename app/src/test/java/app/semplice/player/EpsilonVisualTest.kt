@@ -65,6 +65,7 @@ class EpsilonVisualTest {
         assertEquals(ThemeBackground("flow-ocean", 0, 70, 60, 100, WallpaperFit.CUSTOM, 10_000, 0, 320), framed)
         val base = AppSettings()
         val settings = base.copy(visual = base.visual.copy(
+            playerLayout = app.semplice.player.data.PlayerLayout.CLASSIC,
             wallpapers = StylePage.entries.associate { "$it/LIGHT" to framed }
         ))
         val separate = settings.copy(visual = settings.visual.copy(globalWallpaper = false))

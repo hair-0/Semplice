@@ -96,7 +96,8 @@ internal fun styledScripts(text: String, chinese: FontFamily, size: TextUnit = T
 internal fun ScriptText(text: String, modifier: Modifier = Modifier, color: Color = Color.Unspecified,
     fontSize: TextUnit = TextUnit.Unspecified, fontWeight: FontWeight? = null, textAlign: TextAlign? = null,
     lineHeight: TextUnit = TextUnit.Unspecified, overflow: TextOverflow = TextOverflow.Clip, maxLines: Int = Int.MAX_VALUE,
-    style: TextStyle = LocalTextStyle.current, onTextLayout: (androidx.compose.ui.text.TextLayoutResult) -> Unit = {}) {
+    style: TextStyle = LocalTextStyle.current, wallpaperShadow: Boolean = true,
+    onTextLayout: (androidx.compose.ui.text.TextLayoutResult) -> Unit = {}) {
     val page = LocalStylePage.current
     val typography = androidx.compose.material.MaterialTheme.typography
     val role = when {
@@ -126,10 +127,10 @@ internal fun ScriptText(text: String, modifier: Modifier = Modifier, color: Colo
     if (useWenKai && annotated.spanStyles.isNotEmpty()) RequestWenKai()
     val settings = LocalStyleSettings.current
     val pack = if (androidx.compose.material.MaterialTheme.colors.isLight) ThemePack.LIGHT else ThemePack.DARK
-    val background = settings.background(pack, page)
+    val background = if (wallpaperShadow && page != StylePage.PLAYER && page != StylePage.LYRICS)
+        settings.background(pack, page) else null
     val resolved = if (english == null) style else style.copy(fontFamily = english)
-    val readable = if (background?.kind == BackgroundKind.IMAGE && background.visibility > 0 &&
-        page != StylePage.PLAYER && page != StylePage.LYRICS && resolved.shadow == null) {
+    val readable = if (background?.kind == BackgroundKind.IMAGE && background.visibility > 0 && resolved.shadow == null) {
         val ink = if (color != Color.Unspecified) color else androidx.compose.material.LocalContentColor.current
         val halo = if (ink.luminance() > .179f) Color.Black else Color.White
         resolved.copy(shadow = Shadow(halo.copy(alpha = .92f), blurRadius = with(androidx.compose.ui.platform.LocalDensity.current) { 2f * density }))

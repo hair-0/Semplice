@@ -1,5 +1,8 @@
 package app.semplice.player
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import app.semplice.player.data.AccentMode
 import app.semplice.player.data.GlassQuality
 import app.semplice.player.data.VisualStyle
 import app.semplice.player.design.*
@@ -8,6 +11,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GlassInteractionTest {
+    @Test fun whiteLabelsHaveContrastOnThemeAndArtworkAccentsWithoutRetintingDarkFills() {
+        val accents = buildList {
+            for (mode in AccentMode.entries) for (dark in listOf(false, true)) add(fixedAccent(mode, dark))
+            for (red in 0..4) for (green in 0..4) for (blue in 0..4)
+                add(Color(red / 4f, green / 4f, blue / 4f))
+            add(Color(0x66FFF9CD))
+        }
+        for (accent in accents) {
+            val fill = selectedPillFill(accent)
+            assertEquals(1f, fill.alpha, 0f)
+            assertTrue("Unreadable fill for $accent", contrastRatio(fill.luminance(), 1f) >= 4.5f)
+            assertEquals(fill, selectedPillFill(fill))
+            if (contrastRatio(accent.luminance(), 1f) >= 4.5f) assertEquals(accent.copy(alpha = 1f), fill)
+            else assertTrue("Over-darkened $accent", fill.luminance() > .17f)
+        }
+    }
+
     @Test fun shortAlphabetRailsNeverRepeatLabelsOrSkipADragTarget() {
         val labels = listOf("0") + ('A'..'Z').map(Char::toString) + "#"
         for (n in 2..labels.size) for (highlight in labels + "unknown") {

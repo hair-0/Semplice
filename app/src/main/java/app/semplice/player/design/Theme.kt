@@ -60,7 +60,8 @@ private val ariaTypography = Typography(
 )
 
 @Composable
-internal fun SempliceTheme(settings: AppSettings, normalSystemBars: Boolean, content: @Composable () -> Unit) {
+internal fun SempliceTheme(settings: AppSettings, normalSystemBars: Boolean, staticPreview: Boolean = false,
+    content: @Composable () -> Unit) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val dark = settings.effectiveTheme(isSystemInDarkTheme()) == ThemePack.DARK
@@ -90,8 +91,9 @@ internal fun SempliceTheme(settings: AppSettings, normalSystemBars: Boolean, con
     val type = remember(english, settings.fontPercent) { themedTypography(english, settings.fontPercent) }
     val card = settings.visual.card(null, settings.corners.radius, 100)
     val radius = requireNotNull(card.radius).dp
-    CompositionLocalProvider(LocalWallpaperMotion provides remember { WallpaperMotion() },
-        LocalRenderPolicy provides rememberRenderPolicy(settings.visual.glassQuality),
+    CompositionLocalProvider(LocalWallpaperMotion provides (if (staticPreview) LocalWallpaperMotion.current else remember { WallpaperMotion() }),
+        // A gallery may show many static samples. The host already observes power and display changes.
+        LocalRenderPolicy provides (if (staticPreview) LocalRenderPolicy.current else rememberRenderPolicy(settings.visual.glassQuality)),
         LocalDecorativeAccent provides accent, LocalGlassEnabled provides (settings.material != app.semplice.player.data.SurfaceMaterial.SOLID),
         LocalStyleSettings provides settings, LocalNumberFont provides numbers,
         LocalWenKai provides wenKai,

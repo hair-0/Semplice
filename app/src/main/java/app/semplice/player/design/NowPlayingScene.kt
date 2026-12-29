@@ -1,6 +1,15 @@
 package app.semplice.player.design
 
 import app.semplice.player.data.ShareMode
+import app.semplice.player.data.BackgroundSource
+import app.semplice.player.data.BackgroundKind
+import app.semplice.player.data.ThemeBackground
+import app.semplice.player.data.ThemeImages
+import androidx.compose.ui.graphics.compositeOver
+import app.semplice.player.data.resolvePage
+import app.semplice.player.data.ThemePack
+import app.semplice.player.data.StylePage
+import androidx.compose.ui.graphics.luminance
 import app.semplice.player.data.DiscoverModule
 import app.semplice.player.data.PlayerLayout
 import androidx.compose.animation.animateColorAsState
@@ -104,7 +113,39 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal data class PlayerPalette(val ink: Color, val secondary: Color, val accent: Color)
+internal data class PlayerPalette(val ink: Color, val secondary: Color, val accent: Color,
+    val backing: Color = Color.Transparent)
+
+internal fun Modifier.playerBacking(color: Color) =
+    if (color == Color.Transparent) this else background(color, RoundedCornerShape(16.dp))
+
+// Choose foregrounds from the visible photo, without changing the photo itself.
+// If a photo contains both extremes, protect only the controls and text.
+internal data class PhotoInk(val light: Boolean, val backing: Color, val worst: Float)
+
+@Composable
+internal fun photoInk(images: ThemeImages, background: ThemeBackground?, base: Color): PhotoInk? {
+    if (background == null || background.kind != BackgroundKind.IMAGE || background.visibility == 0) return null
+    val draft = LocalDraftId.current
+    val sample = key(draft, background.file) {
+        produceState<app.semplice.player.data.WallpaperImage?>(null) {
+            value = images.load(background.copy(blur = 0), thumbnail = true, draftId = draft)
+        }.value
+    } ?: return null
+    val opacity = background.visibility / 100f
+    fun luma(pixel: Int): Float {
+        val c = Color(pixel)
+        return c.copy(alpha = c.alpha * opacity).compositeOver(base).luminance()
+    }
+    val dark = luma(sample.darkest)
+    val light = luma(sample.lightest)
+    return when {
+        dark >= .175f -> PhotoInk(true, Color.Transparent, dark)
+        light <= .183f -> PhotoInk(false, Color.Transparent, light)
+        base.luminance() > .179f -> PhotoInk(true, Color.White.copy(alpha = .66f), .38f)
+        else -> PhotoInk(false, Color.Black.copy(alpha = .66f), .1f)
+    }
+}
 
 @Composable
 internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Unit,
@@ -129,16 +170,34 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
     val cover = playerArtwork(model, song, track)
     val settings = LocalStyleSettings.current
     val appearance = settings.visual
-    val slot = if (light) "LIGHT" else "DARK"
+    val pack = if (light) ThemePack.LIGHT else ThemePack.DARK
+    val backdrop = settings.snapshot().resolvePage(StylePage.PLAYER, pack)
     val immersive = appearance.playerLayout == PlayerLayout.IMMERSIVE
     val minimal = appearance.playerLayout == PlayerLayout.MINIMAL
-    val artBackdrop = cover != null && !appearance.globalWallpaper && (immersive || appearance.artworkPalette) &&
-        "PLAYER/$slot" !in appearance.wallpapers
-    SideEffect { updateSystemBars(context, !artBackdrop && light) }
-    val baseInk = MaterialTheme.colors.onBackground
-    val ink = if (artBackdrop) Color(0xFFF7F5F2) else baseInk
-    val sampled = artworkAccent(cover, light && !artBackdrop)
-    val palette = PlayerPalette(ink, ink.copy(alpha = .74f), sampled)
+    val artBackdrop = cover != null && backdrop.source == BackgroundSource.COVER
+    val solid = if (backdrop.source == BackgroundSource.SOLID)
+        backdrop.solid?.let(::Color) ?: MaterialTheme.colors.background else null
+    val photo = photoInk(model.themeImages,
+        if (!artBackdrop && backdrop.source == BackgroundSource.COVER) settings.background(pack) else backdrop.wallpaper,
+        MaterialTheme.colors.background)
+    val lightSurface = when {
+        photo != null -> photo.light
+        artBackdrop -> false
+        solid != null -> solid.luminance() > .179f
+        else -> light
+    }
+    SideEffect { updateSystemBars(context, lightSurface) }
+    val ink = when {
+        artBackdrop -> Color(0xFFF7F5F2)
+        lightSurface -> Color.Black
+        else -> Color.White
+    }
+    val accent = artworkAccent(cover, lightSurface)
+    val worst = photo?.worst ?: solid?.luminance()
+    val sampled = if (worst == null || contrastRatio(accent.luminance(), worst) >= 4.5f &&
+        (accent.luminance() < worst) == lightSurface) accent else ink
+    val palette = PlayerPalette(ink, if (worst == null) ink.copy(alpha = .74f) else ink, sampled,
+        photo?.backing ?: Color.Transparent)
     val media = remember(song.id, song.sourcePart, settings) { settings.playerSource(song) }
     val source = stringResource(media?.entry?.id?.label ?:
         if (song.id.startsWith("plugin:")) R.string.zeta_stream else R.string.player_local_source)
@@ -261,10 +320,12 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
     }
     CompositionLocalProvider(LocalLyricPreview provides { preview = it }, LocalDecorativeAccent provides sampled) {
         Box(Modifier.fillMaxSize().testTag("full-player")) {
-            if (artBackdrop) CoverBackdrop(cover, Modifier.matchParentSize())
-            if (immersive && !artBackdrop) Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-                0f to sampled.copy(alpha = .12f), .45f to Color.Transparent,
-                1f to MaterialTheme.colors.background.copy(alpha = .52f))))
+            when {
+                artBackdrop -> key(cover) { CoverBackdrop(cover, Modifier.matchParentSize()) }
+                solid != null -> Box(Modifier.matchParentSize().background(solid).testTag("player-solid"))
+                backdrop.source == BackgroundSource.COVER ->
+                    Wallpaper(model.themeImages, settings.background(pack), !light, Modifier.matchParentSize())
+            }
             BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 val availableWidth = maxWidth
                 val availableHeight = maxHeight
@@ -411,7 +472,7 @@ private fun PlayerIdentity(song: QueueSong, source: String, colors: PlayerPalett
     visible: Boolean, audible: Boolean) {
     val style = LocalStyleSettings.current.visual
     val minimal = style.playerLayout == PlayerLayout.MINIMAL
-    Box(Modifier.fillMaxWidth()) {
+    Box(Modifier.fillMaxWidth().playerBacking(colors.backing)) {
         if (visible && style.spectrumEnabled) key(song.entryId) {
             SpectrumBackdrop(audible, style.spectrumStyle, style.spectrumOpacity, colors.ink, colors.accent, Modifier.matchParentSize())
         }
@@ -440,7 +501,7 @@ private fun PlayerIdentity(song: QueueSong, source: String, colors: PlayerPalett
 private fun PlayerNav(colors: PlayerPalette, pager: PagerState?, compact: Boolean, gutter: Dp, back: () -> Unit,
     share: () -> Unit, header: @Composable () -> Unit, switchPage: (Int) -> Unit) {
     Row(Modifier.widthIn(max = if (pager == null) 1100.dp else 560.dp).fillMaxWidth().heightIn(min = if (compact) 44.dp else 52.dp)
-        .padding(horizontal = gutter),
+        .padding(horizontal = gutter).playerBacking(colors.backing),
         verticalAlignment = Alignment.CenterVertically) {
         GlyphButton(Glyph.Forward, stringResource(R.string.close_player), back,
             modifier = Modifier.rotate(180f).testTag("close-full-player"), tint = colors.ink)
@@ -482,14 +543,20 @@ private fun LyricsPane(model: MainViewModel, song: QueueSong, lyrics: LyricSheet
     val pack = if (dark) app.semplice.player.data.ThemePack.DARK else app.semplice.player.data.ThemePack.LIGHT
     androidx.compose.runtime.CompositionLocalProvider(LocalStylePage provides page) {
         Box(modifier.fillMaxWidth()) {
-            val background = style.background(pack, page)
-            val separate = !style.visual.globalWallpaper &&
-                (background != style.background(pack, app.semplice.player.data.StylePage.PLAYER) ||
-                    "$page/$pack" in style.visual.wallpapers)
-            if (separate) Wallpaper(model.themeImages, background, dark, Modifier.matchParentSize())
-            // A bright lyrics page over a dark cover needs the foreground of its own theme.
-            val ink = if (separate) MaterialTheme.colors.onBackground.copy(alpha = .74f) else palette.secondary
-            val accent = if (separate) readableGlyph(palette.accent, !dark, style.visual.contrastMode) else palette.accent
+            val lyricsBackground = style.snapshot().resolvePage(page, pack)
+            val separate = !lyricsBackground.inherited
+            if (separate) Wallpaper(model.themeImages, lyricsBackground.wallpaper, dark, Modifier.matchParentSize())
+            val photo = if (separate) photoInk(model.themeImages, lyricsBackground.wallpaper,
+                MaterialTheme.colors.background) else null
+            val ink = when {
+                !separate -> palette.secondary
+                photo != null -> if (photo.light) Color.Black else Color.White
+                else -> MaterialTheme.colors.onBackground.copy(alpha = .74f)
+            }
+            val accent = if (separate) readableGlyph(palette.accent, photo?.light ?: !dark,
+                style.visual.contrastMode) else palette.accent
+            val backing = if (separate) photo?.backing ?: Color.Transparent else palette.backing
+            if (backing != Color.Transparent) Box(Modifier.matchParentSize().playerBacking(backing))
             key(song.entryId) {
                 LyricPanel(model, song.id, song.title, lyrics, position, ink, accent, pick, seek)
             }
@@ -533,7 +600,7 @@ private fun PlayerSeek(playback: PlaybackClient, id: String, duration: Long, clo
     val style = LocalStyleSettings.current.visual
     val seekStyle = style.seekStyle
     val label = stringResource(R.string.seek)
-    Box(Modifier.fillMaxWidth()) {
+    Box(Modifier.fillMaxWidth().playerBacking(colors.backing)) {
         Canvas(Modifier.matchParentSize()) {
             val fraction = if (duration > 0) displayed.toFloat() / duration else 0f
             val y = size.height / 2
@@ -601,7 +668,7 @@ private fun PlayerSeek(playback: PlaybackClient, id: String, duration: Long, clo
 
 @Composable
 private fun PlayerTransport(playback: PlaybackClient, now: NowPlaying, colors: PlayerPalette, size: Dp, hideMode: Boolean, queue: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().playerBacking(colors.backing), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         if (!hideMode) ModeButton(playback, now, colors.secondary, colors.accent)
         GlyphButton(Glyph.Previous, stringResource(R.string.previous), playback::previous, tint = colors.ink)
         androidx.compose.material.IconButton(playback::toggle,

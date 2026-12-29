@@ -131,10 +131,12 @@ data class ThemeAppearance(
     val corners: CornerChoice = CornerChoice.STANDARD,
     val visual: VisualStyle = VisualStyle(inlineShortcuts = false, cards = CardTuning(material = SurfaceMaterial.SOLID)),
 ) {
-    val files get() = setOfNotNull(lightBackground?.asset, darkBackground?.asset) +
-        (listOf(visual.chinese, visual.english, visual.numbers) + visual.typeOverrides.values.flatMap { listOfNotNull(it.english, it.chinese) })
-            .filter { it.endsWith(".font") } + visual.wallpapers.values.mapNotNull { it.asset } + setOfNotNull(visual.banner.custom)
+    val files get() = setOfNotNull(lightBackground?.asset, darkBackground?.asset) + visual.assetFiles
 }
+
+private val VisualStyle.assetFiles get() =
+    (listOf(chinese, english, numbers) + typeOverrides.values.flatMap { listOfNotNull(it.english, it.chinese) })
+        .filter { it.endsWith(".font") } + wallpapers.values.mapNotNull { it.asset } + setOfNotNull(banner.custom)
 
 @Serializable
 data class ThemePreset(val id: String, val name: String, val style: ThemeAppearance)
@@ -198,7 +200,8 @@ data class AppSettings(
     val material get() = visual.material ?: if (glass) SurfaceMaterial.LIQUID else SurfaceMaterial.SOLID
     val visibleLibraryCategories get() = libraryOrder.filterNot { it in hiddenLibraryCategories }.ifEmpty { libraryOrder.take(1) }
     fun background(pack: ThemePack, page: StylePage = StylePage.GLOBAL): ThemeBackground? =
-        (if (visual.globalWallpaper || page == StylePage.GLOBAL) null else visual.wallpapers["$page/$pack"])
+        if (page == StylePage.PLAYER || page == StylePage.LYRICS) snapshot().resolvePage(page, pack).wallpaper
+        else (if (visual.globalWallpaper || page == StylePage.GLOBAL) null else visual.wallpapers["$page/$pack"])
             ?: if (pack == ThemePack.LIGHT) lightBackground else darkBackground
     fun effectiveTheme(systemDark: Boolean) = when (theme) {
         ThemeMode.LIGHT -> ThemePack.LIGHT
@@ -235,8 +238,8 @@ internal object LibraryCategoriesMigration : DataMigration<Preferences> {
     }
 }
 
-class SettingsRepository(context: Context) {
-    private val store = context.settingsStore
+class SettingsRepository internal constructor(private val store: androidx.datastore.core.DataStore<Preferences>) {
+    constructor(context: Context) : this(context.settingsStore)
     private val glassKey = booleanPreferencesKey("glass")
     private val dynamicKey = booleanPreferencesKey("dynamic_color")
     private val themeKey = stringPreferencesKey("theme_mode")
@@ -342,6 +345,23 @@ class SettingsRepository(context: Context) {
         val value = decode(temp)
         return value.snapshot().files + value.themePresets.flatMap { it.style.files }
     }
+
+    // Deleting files needs a complete snapshot. The UI may show defaults on read errors
+    // or skip a broken preset, either of which can hide a reference to a live asset.
+    internal suspend fun storedAppearanceFiles(): Set<String> {
+        val values = store.data.first()
+        return buildSet {
+            for (key in listOf(lightBackgroundKey, darkBackgroundKey)) {
+                val raw = values[key] ?: continue
+                requireNotNull(decodeBackground(raw)).asset?.let { add(it) }
+            }
+            values[visualKey]?.let { addAll(themeJson.decodeFromString<VisualStyle>(it).assetFiles) }
+            values[presetsKey]?.let { raw ->
+                themeJson.decodeFromString<List<ThemePreset>>(raw).forEach { addAll(it.style.files) }
+            }
+        }
+    }
+
     internal suspend fun restoreValues(data: Map<String, String>, profiles: String, locale: String?, effects: String? = null, associations: String? = null, userPreferences: String? = null) {
         store.edit {
             putBackup(it, data); it[pendingProfiles] = profiles
@@ -386,7 +406,7 @@ class SettingsRepository(context: Context) {
         fontPercent = (values[scaleKey] ?: 100).coerceIn(80, 150),
         corners = CornerChoice.entries.firstOrNull { it.name == values[cornersKey] } ?: CornerChoice.STANDARD,
         themePresets = decodePresets(values[presetsKey]),
-        visual = (values[visualKey]?.let { runCatching { themeJson.decodeFromString<VisualStyle>(it) }.getOrNull() } ?: epsilonVisual).normalizedCoverStyle().let {
+        visual = (values[visualKey]?.let { runCatching { themeJson.decodeFromString<VisualStyle>(it) }.getOrNull() } ?: epsilonVisual).normalizedCoverStyle().withPlayerDefaults().let {
             if (it.material == null && values[glassKey] == false) it.copy(material = SurfaceMaterial.SOLID) else it
         },
         hiddenLyricSources = (values[hiddenLyricsKey] ?: "QQ").split(',').filter(String::isNotEmpty).toSet(),
@@ -442,10 +462,29 @@ class SettingsRepository(context: Context) {
     suspend fun setStartupUpdates(value: Boolean) { store.edit { it[startupUpdatesKey] = value } }
     suspend fun setHistoryShortcut(value: Boolean) { store.edit { it[historyShortcutKey] = value } }
     suspend fun setDownloadsShortcut(value: Boolean) { store.edit { it[downloadsShortcutKey] = value } }
+    internal suspend fun commitPage(page: StylePage, expected: PageEdit, edit: PageEdit) {
+        store.edit { values ->
+            val current = decode(values).snapshot()
+            check(current.editPage(page) == expected) { "Page changed during editing" }
+            val next = edit.applyTo(current, page)
+            values[visualKey] = themeJson.encodeToString(next.visual)
+            if (page == StylePage.GLOBAL) {
+                next.lightBackground?.let { values[lightBackgroundKey] = it.encoded() } ?: values.remove(lightBackgroundKey)
+                next.darkBackground?.let { values[darkBackgroundKey] = it.encoded() } ?: values.remove(darkBackgroundKey)
+            }
+        }
+    }
+
     internal suspend fun setBackground(pack: ThemePack, value: ThemeBackground?, page: StylePage = StylePage.GLOBAL) {
         if (page != StylePage.GLOBAL) {
-            editVisual { style -> style.copy(wallpapers = if (value == null) style.wallpapers - "$page/$pack"
-                else style.wallpapers + ("$page/$pack" to value)) }
+            editVisual { style ->
+                val selected = if (page != StylePage.PLAYER) style.playerBackgrounds
+                    else style.playerBackgrounds + (pack.name to PlayerBackground(
+                        if (value == null) BackgroundSource.GLOBAL else BackgroundSource.CUSTOM,
+                        style.playerBackgrounds[pack.name]?.color))
+                style.copy(playerBackgrounds = selected, wallpapers = if (value == null) style.wallpapers - "$page/$pack"
+                    else style.wallpapers + ("$page/$pack" to value))
+            }
             return
         }
         store.edit {
@@ -479,19 +518,18 @@ class SettingsRepository(context: Context) {
         }
     }
     private fun decodePresets(raw: String?): List<ThemePreset> = raw?.let {
+        runCatching { themeJson.parseToJsonElement(it).jsonArray }.getOrNull()
+    }.orEmpty().mapNotNull { encoded ->
         runCatching {
-            val rows = themeJson.parseToJsonElement(it).jsonArray
-            rows.map { encoded ->
-                val row = themeJson.decodeFromJsonElement(ThemePreset.serializer(), encoded)
-                val saved = encoded.jsonObject["style"]?.jsonObject?.get("visual")?.jsonObject
-                val style = row.style.visual.normalizedCoverStyle()
-                row.copy(style = row.style.copy(visual = style.copy(
-                    inlineShortcuts = if (saved?.containsKey("inlineShortcuts") == true) style.inlineShortcuts else false,
-                    cards = if (saved?.get("cards")?.jsonObject?.containsKey("material") == true) style.cards
-                        else style.cards.copy(material = SurfaceMaterial.SOLID))))
-            }
+            val row = themeJson.decodeFromJsonElement(ThemePreset.serializer(), encoded)
+            val saved = encoded.jsonObject["style"]?.jsonObject?.get("visual")?.jsonObject
+            val style = row.style.visual.normalizedCoverStyle().withPlayerDefaults()
+            row.copy(style = row.style.copy(visual = style.copy(
+                inlineShortcuts = if (saved?.containsKey("inlineShortcuts") == true) style.inlineShortcuts else false,
+                cards = if (saved?.get("cards")?.jsonObject?.containsKey("material") == true) style.cards
+                    else style.cards.copy(material = SurfaceMaterial.SOLID))))
         }.getOrNull()
-    }.orEmpty().distinctBy(ThemePreset::id).map { row ->
+    }.distinctBy(ThemePreset::id).map { row ->
         val style = row.style
         row.copy(style = style.copy(
             lightBackground = style.lightBackground?.let { decodeBackground(it.encoded()) },
