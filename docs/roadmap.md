@@ -1,6 +1,6 @@
 # 开发进度
 
-[v1.0.3（24）](releases/v1.0.3.md) 仅本地签名归档，供试用面板、播放背景和主题图册。GitHub 已发布的 [v1.0.2-beta（23）](https://github.com/hair-0/Semplice/releases/tag/v1.0.2-beta) 恢复了普通歌单，改进了歌词、图片、试听和下载流程。
+[v1.0.3-alpha（25）](releases/v1.0.3-alpha.md) 为预发布版，供试用面板、播放背景和主题图册。GitHub 已发布的 [v1.0.2-beta（23）](https://github.com/hair-0/Semplice/releases/tag/v1.0.2-beta) 恢复了普通歌单，改进了歌词、图片、试听和下载流程。
 
 | 功能 | 入口 | 验证重点 |
 | --- | --- | --- |
@@ -23,4 +23,4 @@
 - 对比真实 VPN 分流、移动数据和 Wi-Fi 切换时的检索与更新续传。
 - 检查外置存储卡、不同厂商的文档选择器和只读媒体提供方。
 
-[v1.0.3 验证记录](verification-v1.0.3.md) · [beta 验证记录](verification-v1.0.2-beta.md) · [更新日志](../CHANGELOG.md) · [返回项目首页](../README.md)
+[v1.0.3-alpha 验证记录](verification-v1.0.3-alpha.md) · [beta 验证记录](verification-v1.0.2-beta.md) · [更新日志](../CHANGELOG.md) · [返回项目首页](../README.md)

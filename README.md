@@ -4,11 +4,11 @@
 <p align="center"><img src="docs/images/semplice.svg" alt="Semplice · Android 本地音乐播放器" width="100%"></p>
 
 <p align="center"><strong>选一个音乐文件夹，放一张唱片。离线听歌，跟着歌词唱，收藏喜欢的歌。</strong></p>
-<p align="center">Android 10+　·　v1.0.3 本地试用版　·　GPL-3.0-only</p>
+<p align="center">Android 10+　·　v1.0.3-alpha 预发布版　·　GPL-3.0-only</p>
 <p align="center">
-  <a href="https://github.com/hair-0/Semplice/releases/tag/v1.0.2-beta"><b>下载 v1.0.2-beta APK</b></a>　·
+  <a href="https://github.com/hair-0/Semplice/releases/tag/v1.0.3-alpha"><b>下载 v1.0.3-alpha APK</b></a>　·
   <a href="plugins/README.md">内置插件</a>　·　
-  <a href="docs/releases/v1.0.3.md">v1.0.3 试用指南</a>　·
+  <a href="docs/releases/v1.0.3-alpha.md">v1.0.3-alpha 试用指南</a>　·
   <a href="sdk/README.md">编写插件</a>　·　
   <a href="CHANGELOG.md">更新日志</a>　·　
   <a href="README.en.md">English</a>
@@ -20,23 +20,23 @@
   <a href="docs/images/v1/lyrics.png"><img src="docs/images/v1/lyrics.png" alt="同步歌词" width="31%"></a>
 </p>
 
-> **升级前请先导出曲库备份。** 从 v1.0.2（21）直接覆盖安装 beta（23）或 v1.0.3（24）可保留普通歌单、排序、收藏和封面。请跳过 alpha（22）。如果已经打开过 alpha，升级后可在「设置 → 配置备份 → 歌单交换」选择「仅从备份恢复歌单」。没有旧曲库备份或歌单文件时，无法找回 alpha 已删除的记录。智能歌单、每日推荐和保存的队列继续下线。[查看升级与恢复步骤](docs/releases/v1.0.2-beta.md)
+> **升级前请先导出曲库备份。** 从 v1.0.2（21）直接覆盖安装 v1.0.2-beta（23）或 v1.0.3-alpha（25）可保留普通歌单、排序、收藏和封面。请跳过 v1.0.2-alpha（22）。如果已经打开过 v1.0.2-alpha，升级后可在「设置 → 配置备份 → 歌单交换」选择「仅从备份恢复歌单」。没有旧曲库备份或歌单文件时，无法找回 v1.0.2-alpha 已删除的记录。智能歌单、每日推荐和保存的队列继续下线。[查看升级与恢复步骤](docs/releases/v1.0.2-beta.md)
 
 ## 第一次听歌
 
-**v1.0.3 仅本地试用，未推送或发布。** 五个签名 APK 和源码归档在项目根目录的 `releases/v1.0.3/`。多数手机选 `Semplice-1.0.3-arm64-v8a.apk`，通用包为 `Semplice-1.0.3.apk`。Git 克隆不含本地归档，打包步骤见[构建说明](docs/build.md#发布)。
+多数手机选 `Semplice-1.0.3-alpha-arm64-v8a.apk`，不确定架构时用通用包 `Semplice-1.0.3-alpha.apk`。[构建说明](docs/build.md#发布)
 
-1. 安装本地试用包，或从 [GitHub 下载已发布的 v1.0.2-beta](https://github.com/hair-0/Semplice/releases/tag/v1.0.2-beta)。不确定手机架构时选通用包。
+1. 从 [GitHub 下载已发布的 v1.0.3-alpha](https://github.com/hair-0/Semplice/releases/tag/v1.0.3-alpha)。不确定手机架构时选通用包。
 2. 在「歌曲」点「本机曲库」，添加单曲或选择音乐文件夹。你也可以在「设置 → 权限管理 → 音乐文件夹」管理目录。
 3. 点歌，再点底部播放栏。轻触封面打开「封面显示模式」，选择黑胶或静态封面。在「播放」调整倍速、音量和定时，在「歌词」导入 LRC、校准时间或打开桌面歌词。
 
 **本地播放无需登录或授权插件。** 换机前可在设置中导出备份。请单独复制音频文件，妥善保管未加密的备份。
 
-## 试用 v1.0.3 的外观设置
+## 试用 v1.0.3-alpha 的外观设置
 
 - 「更多」菜单透出背后的文字时，打开「设置 → 外观与主题 → 播放器和导航 → 弹出面板」，预览并调高不透明度或磨砂强度。磨砂不可用时面板至少 96% 不透明。
 - 在播放详情点封面，选「播放背景」。经典、沉浸、极简共用同一组设置，浅色和深色可分别选择跟随全局、当前封面、自定义背景或纯色。
-- 在「设置 → 外观与主题」点「主题预设」浏览所有页面，或点「分页面外观」单独编辑。切换统一背景和修改单页都需点「应用」确认。[查看图册和编辑步骤](docs/releases/v1.0.3.md)
+- 在「设置 → 外观与主题」点「主题预设」浏览所有页面，或点「分页面外观」单独编辑。切换统一背景和修改单页都需点「应用」确认。[查看图册和编辑步骤](docs/releases/v1.0.3-alpha.md)
 - 选中气泡用白字和白图标，按住变透明时改用强调色。音乐库的两层分类栏各有胶囊外框，长按钮的边框更完整。
 
 ## 管理曲库与播放
@@ -94,7 +94,7 @@ flowchart LR
     H --> D["探索 · 原生界面"]
 ```
 
-[独立构建与测试](docs/build.md) · [参与开发](CONTRIBUTING.md) · [v1.0.3 验证记录](docs/verification-v1.0.3.md) · [beta 验证记录](docs/verification-v1.0.2-beta.md) · [安全反馈](SECURITY.md)
+[独立构建与测试](docs/build.md) · [参与开发](CONTRIBUTING.md) · [v1.0.3-alpha 验证记录](docs/verification-v1.0.3-alpha.md) · [beta 验证记录](docs/verification-v1.0.2-beta.md) · [安全反馈](SECURITY.md)
 
 </details>
 

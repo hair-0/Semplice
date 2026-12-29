@@ -1,6 +1,6 @@
 # 独立构建 Semplice
 
-当前源码为 [v1.0.3（24）](releases/v1.0.3.md)，仅本地签名归档，未推送或发布。GitHub 已发布的预发布版为 [v1.0.2-beta（23）](https://github.com/hair-0/Semplice/releases/tag/v1.0.2-beta)。构建 v1.0.3 请使用本地工作区或对应源码 ZIP。
+当前源码为 [v1.0.3-alpha（25）](releases/v1.0.3-alpha.md)。从 [GitHub 预发布页](https://github.com/hair-0/Semplice/releases/tag/v1.0.3-alpha) 下载 APK 或对应源码 ZIP。
 
 首次构建需要网络下载 Gradle 和依赖。使用 JDK 17、Android SDK Platform 37.0、Build Tools 36.0.0，并通过 `ANDROID_HOME` 或 `local.properties` 指定 SDK 路径。最低系统为 Android 10。
 
@@ -143,7 +143,7 @@ adb shell am instrument -w -e class app.semplice.player.ThemeAlbumDeviceTest,app
 adb shell am instrument -w -e class app.semplice.player.PageEditorDeviceTest "$runner"
 ```
 
-另按[外观设置指南](releases/v1.0.3.md)在真机上对比浅色和深色、系统磨砂开启和不可用时的可读性。核对切换统一背景时的预览、取消及确认操作，再检查重启后的页面背景。测试范围见 [v1.0.3 验证记录](verification-v1.0.3.md)。
+另按[外观设置指南](releases/v1.0.3-alpha.md)在真机上对比浅色和深色、系统磨砂开启和不可用时的可读性。核对切换统一背景时的预览、取消及确认操作，再检查重启后的页面背景。测试范围见 [v1.0.3-alpha 验证记录](verification-v1.0.3-alpha.md)。
 
 ### 验证文件授权和音频写回
 
@@ -196,7 +196,7 @@ adb shell rmdir "/sdcard/Documents/Semplice-QA-$nonce"
 
 | 版本 | 通用安装包 | 多数 Android 手机 |
 | --- | --- | --- |
-| **v1.0.3（仅本地）** | `releases/v1.0.3/Semplice-1.0.3.apk` | `releases/v1.0.3/Semplice-1.0.3-arm64-v8a.apk` |
+| **v1.0.3-alpha（预发布）** | `releases/v1.0.3-alpha/Semplice-1.0.3-alpha.apk` | `releases/v1.0.3-alpha/Semplice-1.0.3-alpha-arm64-v8a.apk` |
 | v1.0.2-beta | `releases/v1.0.2-beta/Semplice-1.0.2-beta.apk` | `releases/v1.0.2-beta/Semplice-1.0.2-beta-arm64-v8a.apk` |
 | v1.0.2-alpha | `releases/v1.0.2-alpha/Semplice-1.0.2-alpha.apk` | `releases/v1.0.2-alpha/Semplice-1.0.2-alpha-arm64-v8a.apk` |
 | v1.0.2 | `releases/v1.0.2/Semplice-1.0.2.apk` | `releases/v1.0.2/Semplice-1.0.2-arm64-v8a.apk` |
@@ -228,8 +228,8 @@ python3 tools/sign_release_apks.py --build \
 仅检查文件传输是否完整时用第一条命令。在保留对应 Git 标签的仓库中用第二条命令完整复验。两种检查均不需要私钥，也不会更改归档。
 
 ```sh
-(cd releases/v1.0.3 && sha256sum --check SHA256SUMS)
-python3 -B tools/sign_release_apks.py --verify releases/v1.0.3 \
+(cd releases/v1.0.3-alpha && sha256sum --check SHA256SUMS)
+python3 -B tools/sign_release_apks.py --verify releases/v1.0.3-alpha \
   --build-tools "$ANDROID_HOME/build-tools/36.0.0"
 ```
 
@@ -239,7 +239,7 @@ python3 -B tools/sign_release_apks.py --verify releases/v1.0.3 \
 
 ### 检查正式版覆盖升级
 
-在无个人数据的专用模拟器上，用通用包或同架构安装包。每条升级路线都从独立的旧版环境开始。先安装旧包并打开「探索」，完成下表的准备，再用同一签名的 v1.0.3 覆盖安装。请勿卸载或清除存储。**有真实数据的设备请跳过 alpha。** 在空白模拟器单独检查已经迁移过的 alpha 如何恢复歌单功能。详见[歌单迁移说明](releases/v1.0.2-beta.md)。
+在无个人数据的专用模拟器上，用通用包或同架构安装包。每条升级路线都从独立的旧版环境开始。先安装旧包并打开「探索」，完成下表的准备，再用同一签名的 v1.0.3-alpha 覆盖安装。请勿卸载或清除存储。**有真实数据的设备请跳过 v1.0.2-alpha。** 在空白模拟器单独检查已经迁移过的 v1.0.2-alpha 如何恢复歌单功能。详见[歌单迁移说明](releases/v1.0.2-beta.md)。
 
 | 起始版本 | 升级前 | 升级后 |
 | --- | --- | --- |
@@ -256,7 +256,7 @@ python3 -B tools/sign_release_apks.py --verify releases/v1.0.3 \
 adb -s "$serial" shell dumpsys package app.semplice.player | grep -E 'versionName=|versionCode=|firstInstallTime=|lastUpdateTime='
 ```
 
-确认版本为 1.0.3（24），首次安装时间未变。检查更新时不得提示回退到旧版。再打开「插件管理」查看完整安装清单和开关。停用的插件也应出现在管理页。打开「曲库健康检查」，初次授权时默认全选，取消后未授权，再进入仍需确认。
+确认版本为 1.0.3-alpha（25），首次安装时间未变。检查更新时不得提示回退到旧版。再打开「插件管理」查看完整安装清单和开关。停用的插件也应出现在管理页。打开「曲库健康检查」，初次授权时默认全选，取消后未授权，再进入仍需确认。
 
 ## 代码位置
 
