@@ -4,11 +4,11 @@
 <p align="center"><img src="docs/images/semplice.svg" alt="Semplice · Android 本地音乐播放器" width="100%"></p>
 
 <p align="center"><strong>选一个音乐文件夹，放一张唱片。离线听歌，跟着歌词唱，收藏喜欢的歌。</strong></p>
-<p align="center">Android 10+　·　v1.0.3-beta 本地试用版　·　GPL-3.0-only</p>
+<p align="center">Android 10+　·　v1.0.3-beta 预发布版　·　GPL-3.0-only</p>
 <p align="center">
-  <a href="https://github.com/hair-0/Semplice/releases/tag/v1.0.3-alpha"><b>下载 v1.0.3-alpha APK</b></a>　·
+  <a href="https://github.com/hair-0/Semplice/releases/tag/v1.0.3-beta"><b>下载 v1.0.3-beta APK</b></a>　·
   <a href="plugins/README.md">内置插件</a>　·　
-  <a href="docs/releases/v1.0.3-alpha.md">v1.0.3-alpha 试用指南</a>　·
+  <a href="docs/releases/v1.0.3-beta.md">v1.0.3-beta 试用指南</a>　·
   <a href="sdk/README.md">编写插件</a>　·　
   <a href="CHANGELOG.md">更新日志</a>　·　
   <a href="README.en.md">English</a>
@@ -22,18 +22,18 @@
 
 > **升级前请先导出曲库备份。** 从 v1.0.2（21）直接覆盖安装 v1.0.2-beta（23）或 v1.0.3-alpha（25）可保留普通歌单、排序、收藏和封面。请跳过 v1.0.2-alpha（22）。如果已经打开过 v1.0.2-alpha，升级后可在「设置 → 配置备份 → 歌单交换」选择「仅从备份恢复歌单」。没有旧曲库备份或歌单文件时，无法找回 v1.0.2-alpha 已删除的记录。智能歌单、每日推荐和保存的队列继续下线。[查看升级与恢复步骤](docs/releases/v1.0.2-beta.md)
 
-## v1.0.3-beta 本地试用
+## v1.0.3-beta 预发布版
 
-本地安装序号为 26，GitHub 预发布包仍为 alpha（25）。大多数手机可覆盖安装 `releases/v1.0.3-beta/Semplice-1.0.3-beta-arm64-v8a.apk`。详见[写回文件和改名指南](docs/releases/v1.0.3-beta.md)与[验证记录](docs/verification-v1.0.3-beta.md)。
+安装序号 26，可从 alpha（25）直接覆盖升级。详见[写回文件和改名指南](docs/releases/v1.0.3-beta.md)与[验证记录](docs/verification-v1.0.3-beta.md)。
 
 - 「歌曲元数据」将应用内修改、内嵌标签和系统媒体库分开显示。需要改文件名时，开启「同步修改文件名」，检查预览后再点「写回音频文件」。同名 LRC 可另行勾选。
 - 播放页的照片可延伸至歌词和控件后方。当前封面不可用时使用主题纯色，保留背景选择。歌单子分类用强调色下划线标记，探索分类字号增大。
 
 ## 第一次听歌
 
-多数手机选 `Semplice-1.0.3-alpha-arm64-v8a.apk`，不确定架构时用通用包 `Semplice-1.0.3-alpha.apk`。[构建说明](docs/build.md#发布)
+多数手机选 `Semplice-1.0.3-beta-arm64-v8a.apk`，不确定架构时用通用包 `Semplice-1.0.3-beta.apk`。[构建说明](docs/build.md#发布)
 
-1. 从 [GitHub 下载已发布的 v1.0.3-alpha](https://github.com/hair-0/Semplice/releases/tag/v1.0.3-alpha)。不确定手机架构时选通用包。
+1. 从 [GitHub 下载已发布的 v1.0.3-beta](https://github.com/hair-0/Semplice/releases/tag/v1.0.3-beta)。不确定手机架构时选通用包。
 2. 在「歌曲」点「本机曲库」，添加单曲或选择音乐文件夹。你也可以在「设置 → 权限管理 → 音乐文件夹」管理目录。
 3. 点歌，再点底部播放栏。轻触封面打开「封面显示模式」，选择黑胶或静态封面。在「播放」调整倍速、音量和定时，在「歌词」导入 LRC、校准时间或打开桌面歌词。
 
@@ -101,7 +101,7 @@ flowchart LR
     H --> D["探索 · 原生界面"]
 ```
 
-[独立构建与测试](docs/build.md) · [参与开发](CONTRIBUTING.md) · [v1.0.3-alpha 验证记录](docs/verification-v1.0.3-alpha.md) · [beta 验证记录](docs/verification-v1.0.2-beta.md) · [安全反馈](SECURITY.md)
+[独立构建与测试](docs/build.md) · [参与开发](CONTRIBUTING.md) · [v1.0.3-alpha 验证记录](docs/verification-v1.0.3-alpha.md) · [v1.0.3-beta 验证记录](docs/verification-v1.0.3-beta.md) · [安全反馈](SECURITY.md)
 
 </details>
 

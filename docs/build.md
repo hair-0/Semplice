@@ -1,6 +1,6 @@
 # 独立构建 Semplice
 
-当前源码为 [v1.0.3-beta（26）](releases/v1.0.3-beta.md)，仅在本地归档。[本轮验证与设备测试](verification-v1.0.3-beta.md)。公开预发布版为 [v1.0.3-alpha（25）](releases/v1.0.3-alpha.md)。从 [GitHub 预发布页](https://github.com/hair-0/Semplice/releases/tag/v1.0.3-alpha) 下载 APK 或对应源码 ZIP。
+当前源码为 [v1.0.3-beta（26）](releases/v1.0.3-beta.md)。[本轮验证与设备测试](verification-v1.0.3-beta.md)。从 [GitHub 预发布页](https://github.com/hair-0/Semplice/releases/tag/v1.0.3-beta) 下载 APK 或对应源码 ZIP。
 
 首次构建需要网络下载 Gradle 和依赖。使用 JDK 17、Android SDK Platform 37.0、Build Tools 36.0.0，并通过 `ANDROID_HOME` 或 `local.properties` 指定 SDK 路径。最低系统为 Android 10。
 
@@ -221,7 +221,7 @@ adb shell rmdir "/sdcard/Documents/Semplice-QA-$nonce"
 
 | 版本 | 通用安装包 | 多数 Android 手机 |
 | --- | --- | --- |
-| **v1.0.3-beta（本地试用）** | `releases/v1.0.3-beta/Semplice-1.0.3-beta.apk` | `releases/v1.0.3-beta/Semplice-1.0.3-beta-arm64-v8a.apk` |
+| **v1.0.3-beta（预发布）** | `releases/v1.0.3-beta/Semplice-1.0.3-beta.apk` | `releases/v1.0.3-beta/Semplice-1.0.3-beta-arm64-v8a.apk` |
 | **v1.0.3-alpha（预发布）** | `releases/v1.0.3-alpha/Semplice-1.0.3-alpha.apk` | `releases/v1.0.3-alpha/Semplice-1.0.3-alpha-arm64-v8a.apk` |
 | v1.0.2-beta | `releases/v1.0.2-beta/Semplice-1.0.2-beta.apk` | `releases/v1.0.2-beta/Semplice-1.0.2-beta-arm64-v8a.apk` |
 | v1.0.2-alpha | `releases/v1.0.2-alpha/Semplice-1.0.2-alpha.apk` | `releases/v1.0.2-alpha/Semplice-1.0.2-alpha-arm64-v8a.apk` |

@@ -1,6 +1,6 @@
 # v1.0.3-beta 验证记录
 
-安装序号 26，本地试用。公开版本仍为 [v1.0.3-alpha](https://github.com/hair-0/Semplice/releases/tag/v1.0.3-alpha)。参见[试用与排查](releases/v1.0.3-beta.md)、[构建和独立复验步骤](build.md)。
+安装序号 26，[GitHub 预发布版](https://github.com/hair-0/Semplice/releases/tag/v1.0.3-beta)。参见[试用与排查](releases/v1.0.3-beta.md)、[构建和独立复验步骤](build.md)。
 
 ## 构建与插件
 

@@ -4,11 +4,11 @@
 <p align="center"><img src="docs/images/semplice.svg" alt="Semplice · Local music for Android" width="100%"></p>
 
 <p align="center"><strong>Pick a folder and put on a record. Listen offline, follow the lyrics and build your own collection.</strong></p>
-<p align="center">Android 10+　·　v1.0.3-beta local trial　·　GPL-3.0-only</p>
+<p align="center">Android 10+　·　v1.0.3-beta prerelease　·　GPL-3.0-only</p>
 <p align="center">
-  <a href="https://github.com/hair-0/Semplice/releases/tag/v1.0.3-alpha"><b>Download v1.0.3-alpha APK</b></a> ·
+  <a href="https://github.com/hair-0/Semplice/releases/tag/v1.0.3-beta"><b>Download v1.0.3-beta APK</b></a> ·
   <a href="plugins/README.en.md">Built-in plugins</a> ·
-  <a href="docs/releases/v1.0.3-alpha.md">v1.0.3-alpha guide (中文)</a> ·
+  <a href="docs/releases/v1.0.3-beta.md">v1.0.3-beta guide (中文)</a> ·
   <a href="sdk/README.en.md">Build a plugin</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="README.md">简体中文</a>
@@ -22,18 +22,18 @@
 
 > **Export a library backup before updating.** Install v1.0.2-beta (23) or v1.0.3-alpha (25) directly over v1.0.2 (21) to keep regular playlists, their order, stars and artwork. Skip v1.0.2-alpha (22). If you have already opened v1.0.2-alpha, upgrade and go to **Settings → Configuration backup → Exchange playlists → Restore only playlists from ZIP**. Recovery of deleted lists requires an earlier library backup or playlist file. Smart playlists, daily recommendations and named queues remain retired. [Upgrade guide in Chinese](docs/releases/v1.0.2-beta.md)
 
-## Local v1.0.3-beta trial
+## v1.0.3-beta prerelease
 
-This checkout targets build 26. The public GitHub prerelease remains alpha (25). For most phones, install `releases/v1.0.3-beta/Semplice-1.0.3-beta-arm64-v8a.apk` over your existing installation. See the [trial guide](docs/releases/v1.0.3-beta.md) and [verification record](docs/verification-v1.0.3-beta.md) in Chinese.
+Build 26 installs over alpha (25) without an uninstall. See the [file editing guide](docs/releases/v1.0.3-beta.md) and [test results](docs/verification-v1.0.3-beta.md) in Chinese.
 
 - Compare local edits, embedded tags and the system media index. Enable **Also rename the file** to preview a new name before writing tags. A matching LRC can be renamed separately.
 - Photos remain visible behind playback controls and lyrics. A missing cover falls back to the theme color until artwork is available. Playlist subcategories use an accent underline. Explore has larger category labels.
 
 ## Play your first song
 
-Most phones use `Semplice-1.0.3-alpha-arm64-v8a.apk`. For other devices, use the universal `Semplice-1.0.3-alpha.apk`. [Build instructions](docs/build.md#发布)
+Most phones use `Semplice-1.0.3-beta-arm64-v8a.apk`. For other devices, use the universal `Semplice-1.0.3-beta.apk`. [Build instructions](docs/build.md#发布)
 
-1. [Download the published v1.0.3-alpha](https://github.com/hair-0/Semplice/releases/tag/v1.0.3-alpha). If unsure, choose the universal build.
+1. [Download the published v1.0.3-beta](https://github.com/hair-0/Semplice/releases/tag/v1.0.3-beta). If unsure, choose the universal build.
 2. In Songs, tap the local library count and select a file or a music folder. Manage your folders under Settings → Permissions.
 3. Play a track and tap the mini player. Tap the cover to open **Cover display** and choose still artwork or vinyl. Open Playback for volume, speed and the sleep timer. Open Lyrics to import LRC files, adjust timing or display lyrics over other apps.
 
@@ -103,7 +103,7 @@ flowchart LR
     H --> D["Native Explore screens"]
 ```
 
-[Build and test](docs/build.md) · [Contribute](CONTRIBUTING.md) · [v1.0.3-alpha verification](docs/verification-v1.0.3-alpha.md) · [Beta verification](docs/verification-v1.0.2-beta.md) · [Security](SECURITY.md)
+[Build and test](docs/build.md) · [Contribute](CONTRIBUTING.md) · [v1.0.3-alpha verification](docs/verification-v1.0.3-alpha.md) · [v1.0.3-beta verification](docs/verification-v1.0.3-beta.md) · [Security](SECURITY.md)
 
 </details>
 
