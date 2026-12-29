@@ -11,6 +11,7 @@ import app.semplice.player.ai.AiFailure
 import app.semplice.player.ai.AiIssue
 import app.semplice.player.design.Labels
 import app.semplice.player.library.Track
+import app.semplice.player.playback.SidecarIssue
 import app.semplice.player.playback.LyricBaseline
 import app.semplice.player.playback.LyricLine
 import app.semplice.player.playback.LyricsChanged
@@ -65,6 +66,9 @@ class OnlineLyricsDeviceTest {
         try {
             val bilingual = rows.map { it.copy(translation = "QA " + it.timeMs) }
             // The boolean describes the companion file. Verify local persistence independently.
+            val attempted = lyrics.saveDraftResult(id, bilingual, localOnly = false)
+            assertFalse(attempted.mirrored)
+            assertEquals(SidecarIssue.ACCESS, attempted.issue)
             assertFalse(lyrics.saveDraft(id, bilingual, localOnly = false))
             val loaded = LyricsStore(app).load(id, null)
             assertEquals(bilingual, loaded.lines)

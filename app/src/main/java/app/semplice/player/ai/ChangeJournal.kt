@@ -83,9 +83,13 @@ internal class ChangeJournal(private val model: MainViewModel) {
     suspend fun clear() = lock.withLock { records.clearChanges() }
 
     private suspend fun snapshot(id: String, title: String, kind: String, includeSidecar: Boolean = true): SavedEdit {
-        if (kind == "METADATA") return db.withTransaction {
-            val track = model.library.track(id)
-            SavedEdit(track?.uri, track?.tags(), db.library().overrideFor(id), db.organizing().recordingDetailsNow(id))
+        if (kind == "METADATA" || kind == "METADATA_COVER") {
+            val info = db.withTransaction {
+                val track = model.library.track(id)
+                SavedEdit(track?.uri, track?.tags(), db.library().overrideFor(id), db.organizing().recordingDetailsNow(id))
+            }
+            return if (kind == "METADATA") info else info.copy(picture = model.covers.coverBytes(id)?.encoded(),
+                fallback = model.covers.coverBytes(id, true)?.encoded())
         }
         val uri = model.library.track(id)?.uri
         return when (kind) {
@@ -126,7 +130,11 @@ internal class ChangeJournal(private val model: MainViewModel) {
                     val seq = records.record(record)
                     records.write(parts(seq, payload))
                     task?.step?.let { n ->
-                        db.features().step(batch, n)?.let { step -> db.features().saveStep(step.copy(state = "done")) }
+                        db.features().step(batch, n)?.let { step ->
+                            val issue = (outcome as? LyricSaveResult)?.issue
+                            db.features().saveStep(step.copy(state = if (issue == null) "done" else "partial",
+                                problem = issue?.name.orEmpty()))
+                        }
                     }
                     prune()
                 }
@@ -201,10 +209,19 @@ internal class ChangeJournal(private val model: MainViewModel) {
                 }
                 withContext(NonCancellable + Dispatchers.IO) {
                     when (row.kind) {
-                        "METADATA" -> {
+                        "METADATA", "METADATA_COVER" -> {
                             fun SavedEdit.metadata() = LibraryRepository.MetadataSnapshot(
                                 requireNotNull(uri), requireNotNull(tags), override, details)
-                            model.library.restoreMetadata(id, live.metadata(), old.metadata()) { records.delete(row.seq) }
+                            suspend fun restoreTags() {
+                                model.library.restoreMetadata(id, live.metadata(), old.metadata()) { records.delete(row.seq) }
+                            }
+                            if (row.kind == "METADATA") restoreTags() else model.covers.editCover(id) {
+                                check(snapshot(id, row.title, row.kind).hash() == row.afterHash)
+                                if (old.picture == null) model.covers.clearOverride(id)
+                                else model.covers.setOverride(id, old.picture.bytes64())
+                                model.covers.updateSource(id, old.fallback?.bytes64())
+                                restoreTags()
+                            }
                             return@withContext
                         }
                         "LYRICS" -> model.lyrics.restoreCopy(id, requireNotNull(old.lyrics), requireNotNull(live.lyrics), data.lyricDocument)

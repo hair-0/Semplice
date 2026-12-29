@@ -61,6 +61,11 @@ internal class TagAudit : kotlin.coroutines.AbstractCoroutineContextElement(Key)
     }
 }
 
+internal data class FileCommit(
+    val id: String, val tags: TrackTags, val fields: Set<String>?, val sourceUri: String?,
+    val year: Int?, val number: Int?, val coverStamp: Long?, val size: Long, val before: TrackTags? = null,
+)
+
 internal data class FileTagInfo(val name: String, val format: String, val size: Long, val canWriteFormat: Boolean, val recovery: Boolean)
 internal enum class TagWriteFailure { UNSUPPORTED, WRONG_FILE, FILE_CHANGED, WRITE_FAILED, RECOVERY, SPACE, VERIFY }
 internal class TagWriteException(val failure: TagWriteFailure, cause: Throwable? = null) : IOException(failure.name, cause)
@@ -90,7 +95,16 @@ internal class FileTags(
 ) {
     private val resolver: ContentResolver get() = context.contentResolver
     private val lock = Mutex()
-    var onCommitted: (suspend (String, TrackTags, Set<String>?) -> Unit)? = null
+    var onCommitted: (suspend (FileCommit) -> Unit)? = null
+
+    suspend fun read(track: Track): EmbeddedMetadata = withContext(Dispatchers.IO) {
+        resolver.readEmbedded(track.uri.toUri())
+    }
+
+    private suspend fun finish(state: PendingWrite, size: Long) {
+        onCommitted?.invoke(FileCommit(requireNotNull(state.id), requireNotNull(state.tags), state.fields,
+            state.sourceUri, state.year, state.number, state.coverStamp, size, state.before))
+    }
 
     internal suspend fun pictureStamp(track: Track): String? = withContext(Dispatchers.IO) {
         try {
@@ -110,7 +124,7 @@ internal class FileTags(
                 try {
                     val hash = digest(pending.target.toUri())
                     if (hash == pending.candidateHash) {
-                        onCommitted?.invoke(pending.id, pending.tags, pending.fields)
+                        finish(pending, File(dir, "edited.${pending.ext}").length())
                         marker.delete(); dir.deleteRecursively()
                     } else if (hash == pending.originalHash) { marker.delete(); dir.deleteRecursively() }
                 } catch (e: kotlinx.coroutines.CancellationException) { throw e }
@@ -166,6 +180,8 @@ internal class FileTags(
         return key == track.documentUri?.let { writeIdentity(it.toUri()) }
     }
 
+    internal suspend fun <T> exclusive(block: suspend () -> T): T = lock.withLock { block() }
+
     internal data class Access(val uri: Uri, val writable: Boolean)
 
     suspend fun writeAccess(track: Track, tree: Uri?): Access = withContext(Dispatchers.IO) {
@@ -193,7 +209,8 @@ internal class FileTags(
     }
 
     suspend fun write(track: Track, target: Uri, tags: TrackTags, year: Int? = null, trackNumber: Int? = null, cover: ByteArray? = null,
-        textFields: Set<String>? = null, replaceArtwork: String? = null, revert: SavedFileTags? = null, holdPlayback: suspend () -> Unit) =
+        textFields: Set<String>? = null, replaceArtwork: String? = null, revert: SavedFileTags? = null, expected: EmbeddedMetadata? = null, coverStamp: Long? = null,
+        holdPlayback: suspend () -> Unit) =
         withContext(Dispatchers.IO) {
             lock.withLock {
                 if (!sameFile(track, target)) throw TagWriteException(TagWriteFailure.WRONG_FILE)
@@ -215,19 +232,25 @@ internal class FileTags(
                 try {
                     journal.write(PendingWrite(ext, "", "", preparing = true, target = target.toString()))
                     val originalHash = copySource(target, original, size)
+                    if (expected != null && readFile(original) != expected) throw TagWriteException(TagWriteFailure.FILE_CHANGED)
                     if (revert != null && originalHash != revert.writtenHash) throw TagWriteException(TagWriteFailure.FILE_CHANGED)
                     original.copyTo(candidate, overwrite = true)
-                    updateCandidate(candidate, tags, year, trackNumber, cover, textFields, replaceArtwork, revert)
+                    val diskFields = if (expected != null && textFields != null) expected.differs(tags, textFields) else textFields
+                    updateCandidate(candidate, tags, year, trackNumber, cover, diskFields, replaceArtwork, revert)
+                    // Recovery of a partially replaced file depends on both workspace files surviving.
+                    java.io.RandomAccessFile(candidate, "rw").use { it.fd.sync() }
+                    val checked = readFile(candidate)
                     val candidateHash = candidate.inputStream().use { it.sha256() }
                     currentCoroutineContext()[TagAudit]?.capture(original,
-                        (textFields ?: setOf("TITLE", "ARTIST", "ALBUM")) +
+                        (diskFields ?: setOf("TITLE", "ARTIST", "ALBUM")) +
                             listOfNotNull(year?.let { "DATE" }, trackNumber?.let { "TRACKNUMBER" }),
                         cover != null, originalHash, candidateHash)
                     currentCoroutineContext().ensureActive()
                     withContext(NonCancellable) {
                         holdPlayback()
                         val pending = PendingWrite(ext, originalHash, candidateHash, target = target.toString(),
-                            id = track.id, tags = tags, fields = textFields)
+                            id = track.id, tags = tags, fields = textFields, sourceUri = track.uri, year = year,
+                            number = trackNumber, coverStamp = coverStamp, before = track.tags())
                         journal.write(pending)
                         var touched = false
                         var completed = false
@@ -236,8 +259,10 @@ internal class FileTags(
                             replace(target, candidate, originalHash) { touched = true }
                             completed = true
                             afterWrite()
-                            if (digest(target) != candidateHash) throw TagWriteException(TagWriteFailure.VERIFY)
-                        } catch (failure: Exception) {
+                            if (digest(target) != candidateHash || resolver.readEmbedded(target) != checked)
+                                throw TagWriteException(TagWriteFailure.VERIFY)
+                        } catch (failure: Throwable) {
+                            if (failure !is Exception && failure !is LinkageError) throw failure
                             if (!touched) {
                                 journal.delete()
                                 throw failure
@@ -252,15 +277,16 @@ internal class FileTags(
                                 throw TagWriteException(problem, failure).also { it.addSuppressed(recovery) }
                             }
                             if (failure is TagWriteException) throw failure
-                            throw TagWriteException(TagWriteFailure.WRITE_FAILED, failure)
+                            throw TagWriteException(if (failure.noSpace()) TagWriteFailure.SPACE else TagWriteFailure.WRITE_FAILED, failure)
                         }
                         try {
-                            onCommitted?.invoke(track.id, tags, textFields)
+                            finish(pending, candidate.length())
                         } catch (failure: Exception) {
                             // The file is already committed. Leave the journal for reconciliation on startup.
                             throw TagWriteException(TagWriteFailure.RECOVERY, failure)
                         }
                         journal.delete()
+                        candidateHash
                     }
                 } finally {
                     val preparation = runCatching { Json.decodeFromString<PendingWrite>(journal.openRead().bufferedReader().use { it.readText() }).preparing }.getOrDefault(false)
@@ -375,6 +401,11 @@ internal class FileTags(
         }
     }
 
+    private fun readFile(file: File): EmbeddedMetadata {
+        val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        return embeddedMetadata(fd)
+    }
+
     private fun updateCandidate(file: File, tags: TrackTags, year: Int?, trackNumber: Int?, cover: ByteArray?, textFields: Set<String>?,
         replaceArtwork: String?, revert: SavedFileTags?) {
         fun read() = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).let {
@@ -471,14 +502,15 @@ internal class FileTags(
     }
 
     private fun open(uri: Uri) = resolver.openInputStream(uri) ?: throw FileNotFoundException("No readable descriptor")
-    private fun digest(uri: Uri) = open(uri).use { it.sha256() }
+    internal fun digest(uri: Uri) = open(uri).use { it.sha256() }
     private fun directory(track: Track) = File(context.filesDir, "tag-writes/" +
         MessageDigest.getInstance("SHA-256").digest(track.id.toByteArray()).toHexString())
     private fun journal(track: Track) = AtomicFile(File(directory(track), "pending.json"))
 
     @Serializable
     private data class PendingWrite(val ext: String, val originalHash: String, val candidateHash: String, val preparing: Boolean = false, val target: String? = null, val id: String? = null,
-        val tags: TrackTags? = null, val fields: Set<String>? = null)
+        val tags: TrackTags? = null, val fields: Set<String>? = null, val sourceUri: String? = null,
+        val year: Int? = null, val number: Int? = null, val coverStamp: Long? = null, val before: TrackTags? = null)
 
     private fun AtomicFile.write(pending: PendingWrite) {
         val encoded = Json.encodeToString(pending).toByteArray()

@@ -17,6 +17,7 @@ import app.semplice.player.library.FileTags
 import app.semplice.player.library.FolderGrants
 import app.semplice.player.library.externalTreeChildId
 import app.semplice.player.library.OriginalBackups
+import app.semplice.player.playback.SidecarIssue
 import app.semplice.player.playback.LyricAudit
 import app.semplice.player.playback.LyricLine
 import app.semplice.player.playback.LyricsChanged
@@ -213,6 +214,15 @@ class BackupFolderDeviceTest {
             store.restoreCopy(id, localEdit.before, localEdit.after)
             assertArrayEquals(portableLyrics(other), read(empty))
 
+            // A backup failure must preserve both the user's external copy and the app draft.
+            val offline = LyricsStore(context, documentFor = { audio }, backup = { _, _ -> throw java.io.IOException() })
+            val failed = offline.saveDraftResult(id, rows, localOnly = false)
+            assertFalse(failed.mirrored)
+            assertEquals(SidecarIssue.BACKUP, failed.issue)
+            assertEquals(rows, store.load(id, audio).lines)
+            assertArrayEquals(portableLyrics(other), read(empty))
+            store.clear(id)
+
             // Simulate a second editor saving during backup.
             val racing = LyricsStore(context, documentFor = { audio }, backup = { uri, original ->
                 backups.sidecar(uri, original)
@@ -228,7 +238,13 @@ class BackupFolderDeviceTest {
             val first = read(export)
             assertFalse(store.exportVersion(id, other, "en", "Different"))
             assertFalse(store.exportVersion(id, other, "en", "Different", export))
+            assertFalse(store.exportCopy(export, other))
             assertArrayEquals(first, read(export))
+            assertTrue(DocumentsContract.deleteDocument(resolver, export))
+            val copy = requireNotNull(DocumentsContract.createDocument(resolver, folder, "application/octet-stream", "fixture.en.lrc"))
+            assertTrue(store.exportCopy(copy, other))
+            assertArrayEquals(portableLyrics(other), read(copy))
+            assertArrayEquals(sample, read(audio))
         } finally {
             store.clear(id)
             children(tree).filter { (name, uri) ->

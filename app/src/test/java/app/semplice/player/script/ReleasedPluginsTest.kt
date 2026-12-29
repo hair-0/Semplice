@@ -21,6 +21,10 @@ class ReleasedPluginsTest {
         verifyUpgrade(File(path, "v1.0.2/Semplice-1.0.2.apk"), "1.0.2")
         val alpha = File(path, "v1.0.2-alpha/Semplice-1.0.2-alpha.apk")
         if (alpha.isFile) verifyUpgrade(alpha, "1.0.3")
+        for (tag in listOf("1.0.2-beta", "1.0.3-alpha")) {
+            val previous = File(path, "v$tag/Semplice-$tag.apk")
+            if (previous.isFile) verifyUpgrade(previous, "1.0.4")
+        }
         // Build 19 was a candidate. Its filename is now used by the five-plugin release.
         System.getenv("SEMPLICE_TEST_BUILD_19_APK")?.takeIf { it.isNotBlank() }?.let {
             verifyUpgrade(File(it), "1.0.1")
@@ -30,11 +34,12 @@ class ReleasedPluginsTest {
     private suspend fun verifyUpgrade(apk: File, plugins: String) {
         for (removeStatistics in listOf(false, true)) {
             val root = temporary.newFolder()
-            val ids = if (plugins in setOf("1.0.2", "1.0.3")) BUNDLED_PLUGIN_IDS else BUNDLED_PLUGIN_IDS - "library-health"
+            val ids = if (plugins in setOf("1.0.2", "1.0.3", "1.0.4")) BUNDLED_PLUGIN_IDS else BUNDLED_PLUGIN_IDS - "library-health"
             val previous = ids.associateWith {
                 when {
                     it == "library-health" -> "1.0.0"
-                    it == "ai-statistics" && plugins == "1.0.3" -> "1.0.2"
+                    it == "ai-statistics" && plugins in setOf("1.0.3", "1.0.4") -> "1.0.2"
+                    plugins == "1.0.4" && it != "ai-library" -> "1.0.3"
                     else -> plugins
                 }
             }

@@ -15,7 +15,7 @@
     <string name="metadata_file_scope">写回会修改其他播放器读取到的文件标签。</string>
     <string name="metadata_unwritable">此文件不可安全写回，仍可仅在 Semplice 保存。</string>
     <string name="metadata_choose_original">请选择同一音频文件以授权写入。</string>
-    <string name="metadata_saved">元数据已保存。</string>
+    <string name="metadata_saved">已写入并回读核对文件标签。</string>
     <string name="metadata_write_denied">未授予文件写入权限，已保留编辑草稿。</string>
     <string name="metadata_write_failed">文件未修改，或原件已恢复。</string>
     <string name="metadata_recovery_needed">上次写回未完成，原件已保留。恢复时会核对文件，如有其他修改会停止。</string>
@@ -44,4 +44,28 @@
     <string name="metadata_write_pending">请先完成上一次授权。</string>
     <string name="metadata_default_file">默认写回音频文件，也可单独选择仅在 Semplice 保存。</string>
     <string name="metadata_default_local">默认仅在 Semplice 保存。若想让其他播放器读到修改，可选择写回音频文件。</string>
+    <string name="metadata_local_done">仅保存在 Semplice，音频文件未改动。</string>
+    <string name="metadata_reset_done">已清除应用内的标签修改。</string>
+    <string name="metadata_unchanged">本次没有需要写入的标签。</string>
+    <string name="metadata_no_edit">本次仅核对文件，不修改内嵌标签。</string>
+    <string name="metadata_pending">系统媒体库尚未同步，其他播放器可能暂时显示旧值。</string>
+    <string name="metadata_embedded">内嵌标签（标题 / 艺人 / 专辑）</string>
+    <string name="metadata_index">系统媒体库</string>
+    <string name="metadata_no_read">无法读取内嵌标签，请核对文件和访问权限。</string>
+    <string name="metadata_refresh">重新读取文件</string>
+    <string name="metadata_reload">放弃草稿，重新载入</string>
+    <string name="metadata_rename">同步修改文件名</string>
+    <string name="metadata_name_unchanged">文件名保持不变。</string>
+    <string name="metadata_title_artist">标题 - 艺人</string>
+    <string name="metadata_artist_title">艺人 - 标题</string>
+    <string name="metadata_custom">自定义文件名</string>
+    <string name="metadata_rename_lrc">同步修改同名 LRC</string>
+    <string name="metadata_lrc_folder">仅处理同目录唯一同名的歌词，需授权所在文件夹。</string>
+    <string name="metadata_name_warning">改名可能影响其他应用按路径保存的歌单。先核对标签，再改名，遇到重名时不覆盖。</string>
+    <string name="metadata_collision">名称冲突或歌词不唯一，未改名。</string>
+    <string name="metadata_rename_denied">未获得改名授权，文件名保持不变。</string>
+    <string name="metadata_rename_failed">文件名未更改。请检查目录权限及是否支持改名。</string>
+    <string name="metadata_check_name">无法核实改名结果，请在文件管理器核对并重新扫描。</string>
+    <string name="metadata_renamed">已修改并核对文件名。</string>
+    <string name="metadata_lrc_failed">音频已改名，同名 LRC 改名未能确认，请核对歌词文件。</string>
 </resources>

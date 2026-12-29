@@ -80,7 +80,8 @@ interface DownloadDao {
     @Query("DELETE FROM downloads WHERE token = :token")
     suspend fun deleteRecord(token: String)
 
-    @Query("DELETE FROM downloads WHERE stage IN ('COMPLETE', 'FAILED', 'CANCELLED')")
+    // A failed or cancelled task with an unresolved URI may already have reached MediaStore.
+    @Query("DELETE FROM downloads WHERE stage='COMPLETE' OR (stage IN ('FAILED', 'CANCELLED') AND pendingUri IS NULL)")
     suspend fun clearHistory()
 
     @Query("SELECT COUNT(*) FROM downloads WHERE stage IN ('COMPLETE', 'FAILED', 'CANCELLED')")

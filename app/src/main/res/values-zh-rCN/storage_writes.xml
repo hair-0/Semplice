@@ -1,0 +1,15 @@
+<resources>
+    <string name="export_mismatch">导出文件与原内容不一致。请检查空间，换个位置重新导出。</string>
+    <string name="export_unconfirmed">已发送文件，但无法读回确认。请检查保存位置或换个目录导出。</string>
+    <string name="sidecar_grant">授权音乐文件夹</string>
+    <string name="sidecar_grant_hint">选择音频所在的文件夹以保存同名 LRC。下载根目录无法授权时，可使用子文件夹或另存。</string>
+    <string name="sidecar_access">歌词已存入应用。同名 LRC 未写入，请重新授权音乐文件夹。</string>
+    <string name="sidecar_ambiguous">歌词已存入应用。存在同名音频或歌词，未覆盖文件，请检查重名或另存。</string>
+    <string name="sidecar_backup">歌词已存入应用。已有 LRC 未能备份，请检查备份目录和剩余空间后重试。</string>
+    <string name="sidecar_failed">歌词已存入应用。同名 LRC 写入或校验失败，请检查文件和空间后重试。</string>
+    <string name="sidecar_large">歌词已存入应用。LRC 内容过大或原件无法读取，未覆盖原件。</string>
+    <string name="sidecar_confirmed">歌词已保存到应用和同名 LRC，并已校验。</string>
+    <string name="sidecar_save_copy">另存 LRC</string>
+    <string name="sidecar_cannot_replace">目标文件已有内容，请选择新文件另存。</string>
+    <string name="sidecar_new">保存到同名 LRC</string>
+</resources>

@@ -2,10 +2,6 @@ package app.semplice.player.design
 
 import app.semplice.player.data.ShareMode
 import app.semplice.player.data.BackgroundSource
-import app.semplice.player.data.BackgroundKind
-import app.semplice.player.data.ThemeBackground
-import app.semplice.player.data.ThemeImages
-import androidx.compose.ui.graphics.compositeOver
 import app.semplice.player.data.resolvePage
 import app.semplice.player.data.ThemePack
 import app.semplice.player.data.StylePage
@@ -102,7 +98,11 @@ import androidx.media3.common.Player
 import app.semplice.player.MainViewModel
 import app.semplice.player.R
 import app.semplice.player.data.softwareBlur
+import app.semplice.player.library.CoverCache
 import app.semplice.player.library.Track
+import app.semplice.player.plugins.onlineMediaId
+import app.semplice.player.script.ScriptRegistry
+import kotlinx.coroutines.CancellationException
 import app.semplice.player.playback.LyricSheet
 import app.semplice.player.playback.NowPlaying
 import app.semplice.player.playback.PlaybackClient
@@ -113,37 +113,11 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal data class PlayerPalette(val ink: Color, val secondary: Color, val accent: Color,
-    val backing: Color = Color.Transparent)
-
-internal fun Modifier.playerBacking(color: Color) =
-    if (color == Color.Transparent) this else background(color, RoundedCornerShape(16.dp))
-
-// Choose foregrounds from the visible photo, without changing the photo itself.
-// If a photo contains both extremes, protect only the controls and text.
-internal data class PhotoInk(val light: Boolean, val backing: Color, val worst: Float)
-
-@Composable
-internal fun photoInk(images: ThemeImages, background: ThemeBackground?, base: Color): PhotoInk? {
-    if (background == null || background.kind != BackgroundKind.IMAGE || background.visibility == 0) return null
-    val draft = LocalDraftId.current
-    val sample = key(draft, background.file) {
-        produceState<app.semplice.player.data.WallpaperImage?>(null) {
-            value = images.load(background.copy(blur = 0), thumbnail = true, draftId = draft)
-        }.value
-    } ?: return null
-    val opacity = background.visibility / 100f
-    fun luma(pixel: Int): Float {
-        val c = Color(pixel)
-        return c.copy(alpha = c.alpha * opacity).compositeOver(base).luminance()
-    }
-    val dark = luma(sample.darkest)
-    val light = luma(sample.lightest)
-    return when {
-        dark >= .175f -> PhotoInk(true, Color.Transparent, dark)
-        light <= .183f -> PhotoInk(false, Color.Transparent, light)
-        base.luminance() > .179f -> PhotoInk(true, Color.White.copy(alpha = .66f), .38f)
-        else -> PhotoInk(false, Color.Black.copy(alpha = .66f), .1f)
+internal data class PlayerPalette(val ink: Color, val secondary: Color, val accent: Color) {
+    fun forRegion(light: Boolean?): PlayerPalette {
+        if (light == null || light == (ink == Color.Black)) return this
+        val contrast = if (light) Color.Black else Color.White
+        return PlayerPalette(contrast, contrast, contrast)
     }
 }
 
@@ -175,18 +149,20 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
     val immersive = appearance.playerLayout == PlayerLayout.IMMERSIVE
     val minimal = appearance.playerLayout == PlayerLayout.MINIMAL
     val artBackdrop = cover != null && backdrop.source == BackgroundSource.COVER
-    val solid = if (backdrop.source == BackgroundSource.SOLID)
-        backdrop.solid?.let(::Color) ?: MaterialTheme.colors.background else null
-    val photo = photoInk(model.themeImages,
-        if (!artBackdrop && backdrop.source == BackgroundSource.COVER) settings.background(pack) else backdrop.wallpaper,
-        MaterialTheme.colors.background)
+    // A delayed or absent cover must not change the chosen source or reveal the global photo.
+    val solid = when {
+        backdrop.source == BackgroundSource.SOLID -> backdrop.solid?.let(::Color) ?: MaterialTheme.colors.background
+        backdrop.source == BackgroundSource.COVER && cover == null -> MaterialTheme.colors.background
+        else -> null
+    }
+    val photo = photoInk(model.themeImages, backdrop.wallpaper, MaterialTheme.colors.background)
     val lightSurface = when {
         photo != null -> photo.light
         artBackdrop -> false
         solid != null -> solid.luminance() > .179f
         else -> light
     }
-    SideEffect { updateSystemBars(context, lightSurface) }
+    SideEffect { updateSystemBars(context, photo?.topLight ?: lightSurface) }
     val ink = when {
         artBackdrop -> Color(0xFFF7F5F2)
         lightSurface -> Color.Black
@@ -196,8 +172,9 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
     val worst = photo?.worst ?: solid?.luminance()
     val sampled = if (worst == null || contrastRatio(accent.luminance(), worst) >= 4.5f &&
         (accent.luminance() < worst) == lightSurface) accent else ink
-    val palette = PlayerPalette(ink, if (worst == null) ink.copy(alpha = .74f) else ink, sampled,
-        photo?.backing ?: Color.Transparent)
+    val palette = PlayerPalette(ink, if (worst == null) ink.copy(alpha = .74f) else ink, sampled)
+    val navigation = palette.forRegion(photo?.topLight)
+    val controls = palette.forRegion(photo?.bottomLight)
     val media = remember(song.id, song.sourcePart, settings) { settings.playerSource(song) }
     val source = stringResource(media?.entry?.id?.label ?:
         if (song.id.startsWith("plugin:")) R.string.zeta_stream else R.string.player_local_source)
@@ -303,12 +280,12 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
         allowWallpaperMotion()
     val playing = now.showPause && !now.buffering && !now.error
     val installControls: @Composable (Dp, Boolean) -> Unit = { size, hideMode ->
-        PlayerTransport(model.playback, now, palette, size, hideMode) { onQueue() }
+        PlayerTransport(model.playback, now, controls, size, hideMode) { onQueue() }
     }
     var preview by remember(song.entryId) { mutableStateOf<Long?>(null) }
     LaunchedEffect(pager.currentPage) { preview = null }
     val tools: @Composable () -> Unit = {
-        PlayerTools(model, now, song, palette, local = track != null, online = media?.download == true,
+        PlayerTools(model, now, song, controls, local = track != null, online = media?.download == true,
             starred = song.id in favoriteIds, imported = lyrics.imported,
             aiEnabled = aiEnabled, lyricReady = loadedLyrics != null, hasLyrics = lyrics.lines.isNotEmpty(),
             addPlaylist = { addPlaylist = true }, locate = { locateSong(song.id) },
@@ -318,13 +295,15 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
             changeCover = chooseCover, lyricAction = openEditor,
             onlineLyrics = if (useLyrics) ({ lookup = true }) else null)
     }
-    CompositionLocalProvider(LocalLyricPreview provides { preview = it }, LocalDecorativeAccent provides sampled) {
+    CompositionLocalProvider(LocalLyricPreview provides { preview = it }, LocalDecorativeAccent provides sampled,
+        LocalPlayerPhotoHalo provides (photo?.mixed == true)) {
         Box(Modifier.fillMaxSize().testTag("full-player")) {
             when {
-                artBackdrop -> key(cover) { CoverBackdrop(cover, Modifier.matchParentSize()) }
-                solid != null -> Box(Modifier.matchParentSize().background(solid).testTag("player-solid"))
-                backdrop.source == BackgroundSource.COVER ->
-                    Wallpaper(model.themeImages, settings.background(pack), !light, Modifier.matchParentSize())
+                artBackdrop -> key(cover) {
+                    CoverBackdrop(cover, Modifier.matchParentSize().testTag("player-artwork-background"))
+                }
+                solid != null -> Box(Modifier.matchParentSize().background(solid).testTag(
+                    if (backdrop.source == BackgroundSource.COVER) "player-cover-fallback" else "player-solid"))
             }
             BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 val availableWidth = maxWidth
@@ -338,9 +317,9 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
                 val gutter = if (compact) 12.dp else 16.dp
                 Column(Modifier.fillMaxSize(),
                     horizontalAlignment = Alignment.CenterHorizontally) {
-                    PlayerNav(palette, if (wide) null else pager, compact, gutter, onClose, share,
+                    PlayerNav(navigation, if (wide) null else pager, compact, gutter, onClose, share,
                         header = {
-                            if (shortLandscape) PlayerIdentity(song, source, palette, true, movement, playing && now.volume > 0f)
+                            if (shortLandscape) PlayerIdentity(song, source, navigation, true, movement, playing && now.volume > 0f)
                         },
                         switchPage = { page -> scope.launch {
                             if (animatePages) pager.animateScrollToPage(page, animationSpec = pagerSpring())
@@ -352,10 +331,10 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
                             Column(Modifier.weight(1f).fillMaxHeight()) {
                                 CoverSquare(configureCover, song.entryId, cover, ink, movement, playing, position, duration,
                                     Modifier.fillMaxWidth().weight(1f), wide = true)
-                                PlayerSeek(model.playback, song.entryId, duration, position, palette, preview)
+                                PlayerSeek(model.playback, song.entryId, duration, position, controls, preview)
                             }
                             Column(Modifier.weight(1.15f).fillMaxHeight().testTag("player-controls")) {
-                                if (!shortLandscape) PlayerIdentity(song, source, palette, true, movement, playing && now.volume > 0f)
+                                if (!shortLandscape) PlayerIdentity(song, source, navigation, true, movement, playing && now.volume > 0f)
                                 LyricsPane(model, song, lyrics, position, palette, chooseLyrics, { model.playback.seekTo(it) }, Modifier.weight(1f))
                                 if (!shortLandscape) tools()
                                 installControls(if (availableHeight < 315.dp) 48.dp else 56.dp, availableWidth < 545.dp)
@@ -375,7 +354,7 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
                                     val visible = movement && pager.currentPage == 0
                                     CoverSquare(configureCover, song.entryId, cover, ink, visible, playing, position, duration, Modifier.fillMaxWidth().weight(1f))
                                     Box(Modifier.padding(horizontal = if (immersive) gutter else 0.dp)) {
-                                        PlayerIdentity(song, source, palette, compact, visible, playing && now.volume > 0f)
+                                        PlayerIdentity(song, source, controls, compact, visible, playing && now.volume > 0f)
                                     }
                                 } else {
                                     if (immersive && !compact) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
@@ -383,7 +362,7 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
                                         PlayerCoverPresentation(configureCover, song.entryId, cover, ink, movement, playing, position, duration,
                                             Modifier.size(48.dp).testTag("lyrics-cover"))
                                         Spacer(Modifier.width(12.dp))
-                                        PlayerIdentity(song, source, palette, true, false, false)
+                                        PlayerIdentity(song, source, navigation, true, false, false)
                                     }
                                     LyricsPane(model, song, lyrics, position, palette, chooseLyrics, { model.playback.seekTo(it) },
                                         Modifier.weight(1f).padding(horizontal = if (immersive) (gutter - 8.dp) else 0.dp))
@@ -395,7 +374,7 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
                             Box(Modifier.padding(horizontal = gutter)) { tools() }
                             Column(Modifier.padding(horizontal = gutter)) {
                                 if (now.error) PlayerErrorMessage(media, now.problem, model.playback::retry)
-                                PlayerSeek(model.playback, song.entryId, duration, position, palette, preview)
+                                PlayerSeek(model.playback, song.entryId, duration, position, controls, preview)
                                 Spacer(Modifier.height(if (compact) 4.dp else 12.dp))
                                 installControls(if (compact) 56.dp else 64.dp, availableWidth < 284.dp)
                             }
@@ -420,16 +399,47 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
 @Composable
 internal fun playerArtwork(model: MainViewModel, song: QueueSong, track: Track?, pixels: Int = 640): Bitmap? {
     val local = track?.takeIf { it.id == song.id }
-    val revision by remember(song.id) { model.covers.revision(song.id) }.collectAsStateWithLifecycle(0L)
+    val provider = remember(song.id) { onlineMediaId(song.id)?.providerId }
+    val digest = if (provider != null) {
+        val packages by ScriptRegistry.packages.collectAsStateWithLifecycle()
+        packages.firstOrNull { it.manifest.id == provider && it.readyToRun && "network" in it.permissions }?.digest
+    } else null
     val settings = LocalStyleSettings.current
-    val artwork = remember(song.id, song.artwork, settings) {
-        song.artwork?.takeIf { settings.playerSource(song) != null }
+    val artwork = remember(song.id, song.artwork, song.sourcePart, digest, settings) {
+        song.artwork?.takeIf { digest != null && settings.playerSource(song) != null }
     }
-    return key(song.id, artwork, local?.uri, local?.dateModified, local?.size, revision, pixels) {
-        val cover by produceState<Bitmap?>(null) {
-            value = local?.let { model.covers.load(it, pixels) } ?: artwork?.let { model.biliArtwork.load(it) }
-        }
-        cover
+    if (local == null && artwork == null) return null
+    val owner = LocalLifecycleOwner.current
+    val revision = key(song.id) {
+        remember { model.covers.revision(song.id) }.collectAsStateWithLifecycle(0L).value
+    }
+    // A different entry, permission grant or file must never show the previous request's bitmap.
+    return key(song.id, song.entryId, artwork, digest, local?.uri, local?.documentUri, local?.available,
+        local?.dateModified, local?.size, revision, pixels) {
+        produceState<Bitmap?>(null, owner) {
+            owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                if (value != null) return@repeatOnLifecycle
+                // One bounded retry for transient errors. A readable, untagged file only
+                // needs another probe after a revision, an explicit Apply, or a resume.
+                for (attempt in 0..1) {
+                    val result = try {
+                        when {
+                            local != null && pixels >= 640 -> model.covers.loadPlayer(local, pixels)
+                            local != null -> CoverCache.Read(model.covers.load(local, pixels))
+                            artwork != null -> withContext(Dispatchers.IO) {
+                                val bitmap = model.biliArtwork.load(artwork)
+                                CoverCache.Read(bitmap, retryable = bitmap == null)
+                            }
+                            else -> CoverCache.Read(null)
+                        }
+                    } catch (cancel: CancellationException) { throw cancel }
+                    catch (_: Exception) { CoverCache.Read(null, retryable = true) }
+                    value = result.bitmap
+                    if (!result.retryable || attempt > 0 || pixels < 640) break
+                    delay(1_500)
+                }
+            }
+        }.value
     }
 }
 
@@ -472,7 +482,7 @@ private fun PlayerIdentity(song: QueueSong, source: String, colors: PlayerPalett
     visible: Boolean, audible: Boolean) {
     val style = LocalStyleSettings.current.visual
     val minimal = style.playerLayout == PlayerLayout.MINIMAL
-    Box(Modifier.fillMaxWidth().playerBacking(colors.backing)) {
+    Box(Modifier.fillMaxWidth().testTag("player-heading")) {
         if (visible && style.spectrumEnabled) key(song.entryId) {
             SpectrumBackdrop(audible, style.spectrumStyle, style.spectrumOpacity, colors.ink, colors.accent, Modifier.matchParentSize())
         }
@@ -501,7 +511,7 @@ private fun PlayerIdentity(song: QueueSong, source: String, colors: PlayerPalett
 private fun PlayerNav(colors: PlayerPalette, pager: PagerState?, compact: Boolean, gutter: Dp, back: () -> Unit,
     share: () -> Unit, header: @Composable () -> Unit, switchPage: (Int) -> Unit) {
     Row(Modifier.widthIn(max = if (pager == null) 1100.dp else 560.dp).fillMaxWidth().heightIn(min = if (compact) 44.dp else 52.dp)
-        .padding(horizontal = gutter).playerBacking(colors.backing),
+        .padding(horizontal = gutter).testTag("player-nav"),
         verticalAlignment = Alignment.CenterVertically) {
         GlyphButton(Glyph.Forward, stringResource(R.string.close_player), back,
             modifier = Modifier.rotate(180f).testTag("close-full-player"), tint = colors.ink)
@@ -542,7 +552,7 @@ private fun LyricsPane(model: MainViewModel, song: QueueSong, lyrics: LyricSheet
     val dark = !MaterialTheme.colors.isLight
     val pack = if (dark) app.semplice.player.data.ThemePack.DARK else app.semplice.player.data.ThemePack.LIGHT
     androidx.compose.runtime.CompositionLocalProvider(LocalStylePage provides page) {
-        Box(modifier.fillMaxWidth()) {
+        Box(modifier.fillMaxWidth().testTag("player-lyrics-pane")) {
             val lyricsBackground = style.snapshot().resolvePage(page, pack)
             val separate = !lyricsBackground.inherited
             if (separate) Wallpaper(model.themeImages, lyricsBackground.wallpaper, dark, Modifier.matchParentSize())
@@ -555,10 +565,11 @@ private fun LyricsPane(model: MainViewModel, song: QueueSong, lyrics: LyricSheet
             }
             val accent = if (separate) readableGlyph(palette.accent, photo?.light ?: !dark,
                 style.visual.contrastMode) else palette.accent
-            val backing = if (separate) photo?.backing ?: Color.Transparent else palette.backing
-            if (backing != Color.Transparent) Box(Modifier.matchParentSize().playerBacking(backing))
-            key(song.entryId) {
-                LyricPanel(model, song.id, song.title, lyrics, position, ink, accent, pick, seek)
+            val halo = if (separate) photo?.mixed == true else LocalPlayerPhotoHalo.current
+            CompositionLocalProvider(LocalPlayerPhotoHalo provides halo) {
+                key(song.entryId) {
+                    LyricPanel(model, song.id, song.title, lyrics, position, ink, accent, pick, seek)
+                }
             }
         }
     }
@@ -600,7 +611,8 @@ private fun PlayerSeek(playback: PlaybackClient, id: String, duration: Long, clo
     val style = LocalStyleSettings.current.visual
     val seekStyle = style.seekStyle
     val label = stringResource(R.string.seek)
-    Box(Modifier.fillMaxWidth().playerBacking(colors.backing)) {
+    val halo = LocalPlayerPhotoHalo.current
+    Box(Modifier.fillMaxWidth().testTag("player-seek-container")) {
         Canvas(Modifier.matchParentSize()) {
             val fraction = if (duration > 0) displayed.toFloat() / duration else 0f
             val y = size.height / 2
@@ -609,8 +621,12 @@ private fun PlayerSeek(playback: PlaybackClient, id: String, duration: Long, clo
             val end = Offset((size.width - cap).coerceAtLeast(cap), y)
             val cursor = Offset(start.x + (end.x - start.x) * fraction, y)
             val stroke = style.seekThickness.dp.toPx()
+            if (halo) {
+                val edge = if (colors.ink == Color.Black) Color.White else Color.Black
+                drawLine(edge.copy(alpha = .48f), start, end, stroke + 1.5.dp.toPx(), StrokeCap.Round)
+            }
             if (cursor.x < end.x) {
-                drawLine(colors.ink.copy(alpha = .34f), cursor, end, strokeWidth = stroke, cap = StrokeCap.Round)
+                drawLine(colors.ink.copy(alpha = if (halo) .54f else .34f), cursor, end, strokeWidth = stroke, cap = StrokeCap.Round)
             }
             if (displayed > 0 && seekStyle == 2) {
                 val path = androidx.compose.ui.graphics.Path().apply {
@@ -668,7 +684,7 @@ private fun PlayerSeek(playback: PlaybackClient, id: String, duration: Long, clo
 
 @Composable
 private fun PlayerTransport(playback: PlaybackClient, now: NowPlaying, colors: PlayerPalette, size: Dp, hideMode: Boolean, queue: () -> Unit) {
-    Row(Modifier.fillMaxWidth().playerBacking(colors.backing), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().testTag("player-transport"), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         if (!hideMode) ModeButton(playback, now, colors.secondary, colors.accent)
         GlyphButton(Glyph.Previous, stringResource(R.string.previous), playback::previous, tint = colors.ink)
         androidx.compose.material.IconButton(playback::toggle,

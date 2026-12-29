@@ -4,7 +4,7 @@
 <p align="center"><img src="docs/images/semplice.svg" alt="Semplice · Local music for Android" width="100%"></p>
 
 <p align="center"><strong>Pick a folder and put on a record. Listen offline, follow the lyrics and build your own collection.</strong></p>
-<p align="center">Android 10+　·　v1.0.3-alpha prerelease　·　GPL-3.0-only</p>
+<p align="center">Android 10+　·　v1.0.3-beta local trial　·　GPL-3.0-only</p>
 <p align="center">
   <a href="https://github.com/hair-0/Semplice/releases/tag/v1.0.3-alpha"><b>Download v1.0.3-alpha APK</b></a> ·
   <a href="plugins/README.en.md">Built-in plugins</a> ·
@@ -21,6 +21,13 @@
 </p>
 
 > **Export a library backup before updating.** Install v1.0.2-beta (23) or v1.0.3-alpha (25) directly over v1.0.2 (21) to keep regular playlists, their order, stars and artwork. Skip v1.0.2-alpha (22). If you have already opened v1.0.2-alpha, upgrade and go to **Settings → Configuration backup → Exchange playlists → Restore only playlists from ZIP**. Recovery of deleted lists requires an earlier library backup or playlist file. Smart playlists, daily recommendations and named queues remain retired. [Upgrade guide in Chinese](docs/releases/v1.0.2-beta.md)
+
+## Local v1.0.3-beta trial
+
+This checkout targets build 26. The public GitHub prerelease remains alpha (25). For most phones, install `releases/v1.0.3-beta/Semplice-1.0.3-beta-arm64-v8a.apk` over your existing installation. See the [trial guide](docs/releases/v1.0.3-beta.md) and [verification record](docs/verification-v1.0.3-beta.md) in Chinese.
+
+- Compare local edits, embedded tags and the system media index. Enable **Also rename the file** to preview a new name before writing tags. A matching LRC can be renamed separately.
+- Photos remain visible behind playback controls and lyrics. A missing cover falls back to the theme color until artwork is available. Playlist subcategories use an accent underline. Explore has larger category labels.
 
 ## Play your first song
 
@@ -54,8 +61,8 @@ Most phones use `Semplice-1.0.3-alpha-arm64-v8a.apk`. For other devices, use the
 
 Use the view button at the top right to switch between list and card layouts. Semplice remembers your choice. The player includes five [signed plugins](plugins/README.en.md).
 
-- **AI library** 1.0.4 compares releases by source and lets you retry an artwork preview. Saving reuses the verified preview image.
-- **Batch workspace** 1.0.3 can resume or undo reviewed steps. **Listening statistics** 1.0.3 and **AI statistics** 1.0.2 support period comparisons, interactive charts and report sharing.
+- **AI library** 1.0.5 compares releases by source and lets you retry an artwork preview. Saving reuses the verified preview image.
+- **Batch workspace** 1.0.4 can resume or undo reviewed steps. **Listening statistics** 1.0.3 and **AI statistics** 1.0.2 support period comparisons, interactive charts and report sharing.
 - **Library health** 1.0.0 flags missing tags, artwork, lyrics, inaccessible files and possible duplicates. Compare filenames, folders, lengths and audio quality before making changes. The scan never deletes tracks. Open **Music folders** to add a folder or renew access.
 
 **Each plugin starts enabled with no access.** Open it to review its signature, domains and permissions. Clear any preselected permissions you do not want and save, or cancel to decide later. Grant AI library access to your library and models before using its batch steps. Each statistics plugin starts recording only after you grant access, subject to your recording preferences.

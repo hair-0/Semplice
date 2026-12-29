@@ -283,7 +283,7 @@ class PackageStoreTest {
         val empty = launchStore()
         assertTrue(empty.installed.value.isEmpty())
         assertTrue(reads.isEmpty())
-        val reimport = empty.preview(assets.resolve("plugins/ai-library-1.0.4.zip").readBytes())
+        val reimport = empty.preview(assets.resolve("plugins/ai-library-1.0.5.zip").readBytes())
         empty.install(reimport, setOf("storage"))
         assertEquals("metadata", empty.readValue(id, "mode"))
         assertEquals(id, launchStore().installed.value.single().manifest.id)

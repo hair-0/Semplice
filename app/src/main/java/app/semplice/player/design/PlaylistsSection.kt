@@ -53,7 +53,7 @@ internal fun PlaylistsSection(model: MainViewModel, bottom: Dp, starred: Boolean
         verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) {
             BubbleTabs(listOf(stringResource(R.string.local_playlists), stringResource(R.string.starred_playlists)),
-                if (starred) 1 else 0, framed = true,
+                if (starred) 1 else 0, appearance = TabAppearance.PLAYLIST,
                 itemTag = { if (it == 0) "playlist-local-tab" else "playlist-starred-tab" }
             ) { selectStarred(it == 1) }
         }

@@ -70,8 +70,9 @@ private fun SongLanguagePanel(model: app.semplice.player.ExtensionHost, id: Stri
             try {
                 if (model.exportSongLanguage(id, title, Json.decodeFromString<SongTextMode>(requested), uri)) {
                     model.showMessage(R.string.lyric_exported)
-                } else error = R.string.player_lyrics_failed
+                } else error = R.string.sidecar_cannot_replace
             } catch (cancel: CancellationException) { throw cancel }
+            catch (failure: app.semplice.player.data.ExportCheckException) { error = failure.messageId }
             catch (_: Exception) { error = R.string.player_lyrics_failed }
             finally { writing = false }
         }

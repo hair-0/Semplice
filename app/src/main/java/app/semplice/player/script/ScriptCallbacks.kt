@@ -201,6 +201,16 @@ internal class ScriptCallbacks(
                     track.asScriptItem().forEach { (k,v)->put(k,v) }
                     put("hasCover",cover)
                     if (preview != null) put("previewId", previews.remember(preview))
+                    if (preview != null && preview.lyrics == null && p.signed && id == "ai-library") {
+                        val local = db.library().overrideFor(key)
+                        if (local != null || details != null) {
+                            val file = try { graph.fileTags.read(track) }
+                            catch (cancel: CancellationException) { throw cancel }
+                            catch (_: Exception) { null }
+                            catch (_: LinkageError) { null }
+                            put("pendingTags", Json.encodeToJsonElement(pendingTagNames(track.tags(), local, details, file)))
+                        }
+                    }
                     details?.releaseYear?.let { put("year",it) }
                     details?.trackNumber?.let { put("trackNumber",it) }
                 }
@@ -291,6 +301,11 @@ internal class ScriptCallbacks(
                 else previews.observedLyrics(key)?.check(before)
                 val text=a.str("text")
                 val lines = when {
+                    a["mirrorCurrent"] == JsonPrimitive(true) -> {
+                        require(p.signed && id == "batch-workspace" && a.str("batch").isNotBlank() &&
+                            preview?.lyrics != null && a.str("writeBack") == "true" && text.isEmpty() && "translations" !in a)
+                        before.lines
+                    }
                     "translations" in a -> {
                         require(preview?.lyrics != null && text.isEmpty() && a.str("translation").isEmpty())
                         translatedDraft(before.lines, a.array("translations"))
@@ -311,21 +326,23 @@ internal class ScriptCallbacks(
                 if (preview != null) validate(preview)
                 else if (track != null && !track.sameContentAs(model.library.track(key))) changedPreview()
                 valid("lyrics")
-                val mirrored = try {
-                    if (stream != null) {
-                        model.saveLyricDraft(stream, lines, before, notify = !receipt)
-                        false
-                    } else model.saveReviewedLyrics(key, lines, before, localOnly = !write, notify = !receipt)
+                val saved = try {
+                    if (stream != null) model.saveLyricDraft(stream, lines, before, notify = !receipt)
+                    else model.saveReviewedLyricsResult(key, lines, before, localOnly = !write, notify = !receipt)
                 } catch (_: LyricsChanged) { changedPreview() }
                 catch (failure: AiFailure) { throw failure }
                 catch (_: java.io.IOException) { error("SAVE_FAILED") }
                 previews.committed(key)
                 if (stream != null) streamReview = null
                 // Legacy callers expect boolean success even for local-only saves.
-                if (!receipt) JsonPrimitive(true) else buildJsonObject {
+                if (!receipt) JsonPrimitive(!write || saved.mirrored) else buildJsonObject {
                     put("id", key)
                     put("rows", lines.size)
-                    put("location", if (mirrored) "app+sidecar" else "app")
+                    put("location", if (saved.mirrored) "app+sidecar" else "app")
+                    saved.issue?.let {
+                        put("sidecarIssue", it.name)
+                        put("message", model.applicationContext.getString(it.messageId))
+                    }
                 }
             }
             "ai.configure" -> { withContext(Dispatchers.Main){configure()};JsonPrimitive(true) }
@@ -357,7 +374,7 @@ internal class ScriptCallbacks(
                 else {
                     val record = requireNotNull(db.features().task(key))
                     val changes = db.aiRecords().batch(record.id)
-                    val completed = db.features().steps(key).count { it.state == "done" }
+                    val completed = db.features().steps(key).count { it.state == "done" || it.state == "partial" }
                     if (changes.any { it.kind == "LYRICS" }) valid("lyrics")
                     val files = changes.count { it.file }
                     if (changes.isNotEmpty()) {
@@ -477,27 +494,47 @@ internal class ScriptCallbacks(
         validate(preview)
         val old = preview.track
         val tags = proposedTags(old.tags(), a)
-        val year=a.str("year").toIntOrNull()?.takeIf { it in 1..9999 }
-        val number=a.str("trackNumber").toIntOrNull()?.takeIf { it in 1..9999 }
+        val write = a.str("writeBack") == "true"
+        val hasTagInput = listOf("title", "artist", "album", "year", "trackNumber").any { a.str(it).isNotBlank() }
+        val file = if (write && hasTagInput) try { graph.fileTags.read(old) }
+        catch (cancel: CancellationException) { throw cancel }
+        catch (denied: SecurityException) { throw MetadataWriteFailure(R.string.metadata_write_denied, denied) }
+        catch (missing: java.io.FileNotFoundException) { throw MetadataWriteFailure(R.string.metadata_missing_file, missing) }
+        catch (failure: Exception) { throw MetadataWriteFailure(R.string.metadata_unwritable, failure) }
+        catch (failure: LinkageError) { throw MetadataWriteFailure(R.string.metadata_unwritable, failure) }
+        else null
+        val fields = if (file == null) changedTextFields(old.tags(), tags)
+            else proposedFileFields(old.tags(), tags, db.library().overrideFor(key), file, a)
+        val oldYear = if (file != null) file.year() else preview.details?.releaseYear
+        val oldNumber = if (file != null) file.number() else preview.details?.trackNumber
+        val year = a.str("year").toIntOrNull()?.takeIf { it in 1..9999 && it != oldYear }
+        val number = a.str("trackNumber").toIntOrNull()?.takeIf { it in 1..9999 && it != oldNumber }
         val target = if (a.str("artwork").isNotBlank()) {
             val now = model.coverTarget(key)
             if (preview.cover != null && preview.cover != now) changedPreview()
             now
         } else null
         val bytes=target?.let {pickImage(a.str("artwork"))}
-        val write=a.str("writeBack")=="true"
-        val fields = changedTextFields(old.tags(), tags)
         val diff = buildList {
             fun show(label: String, from: String?, to: String) {
                 add("$label  ${from?.takeIf { it.isNotBlank() } ?: "–"} → $to")
             }
-            if ("TITLE" in fields) show(t("歌名", "Title"), old.title, tags.title)
-            if ("ARTIST" in fields) show(t("艺人", "Artist"), old.artist, tags.artist)
-            if ("ALBUM" in fields) show(t("专辑", "Album"), old.album, tags.album)
-            if (year != null) show(t("年份", "Year"), preview.details?.releaseYear?.toString(), year.toString())
-            if (number != null) show(t("曲序", "Track number"), preview.details?.trackNumber?.toString(), number.toString())
+            if ("TITLE" in fields) show(t("歌名", "Title"), file?.values?.get("TITLE")?.joinToString("; ") ?: if (file != null) "" else old.title, tags.title)
+            if ("ARTIST" in fields) show(t("艺人", "Artist"), file?.values?.get("ARTIST")?.joinToString("; ") ?: if (file != null) "" else old.artist, tags.artist)
+            if ("ALBUM" in fields) show(t("专辑", "Album"), file?.values?.get("ALBUM")?.joinToString("; ") ?: if (file != null) "" else old.album, tags.album)
+            if (year != null) show(t("年份", "Year"), file?.first("DATE") ?: oldYear?.toString(), year.toString())
+            if (number != null) show(t("曲序", "Track number"), file?.first("TRACKNUMBER") ?: oldNumber?.toString(), number.toString())
         }
         val hasMetadata = diff.isNotEmpty()
+        fun receipt(changed: Boolean): JsonElement = if (a["receipt"] != JsonPrimitive(true)) JsonPrimitive(true)
+            else buildJsonObject {
+                put("changed", changed)
+                put("location", if (write) "file" else "app")
+            }
+        if (!hasMetadata && bytes == null) {
+            previews.committed(key)
+            return receipt(false)
+        }
         if (write && hasMetadata && !model.aiEnabled.value) {
             withContext(Dispatchers.Main) { progress(t(
                 "写入标签需要启用 AI 曲库工具。也可选择仅在应用中保存。",
@@ -513,7 +550,10 @@ internal class ScriptCallbacks(
         if (hasMetadata) {
             if (model.aiEnabled.value) {
                 val choice=MusicCandidate(tags, old.durationMs,p.manifest.name,AiChange.Metadata(tags,year,number))
-                model.applyAiChange(old, choice, write, grant, textFields = fields, validate = { validate(preview) })
+                val combined = write && bytes != null
+                model.applyReviewedAiChange(old, choice, write, grant, textFields = fields,
+                    validate = { validate(preview) }, expectedFile = file,
+                    replacement = target.takeIf { combined }, image = bytes.takeIf { combined })
             } else {
                 check(!write)
                 model.changeJournal.record(key,old.title,"METADATA",id) {
@@ -524,18 +564,13 @@ internal class ScriptCallbacks(
                 }
             }
         }
-        if(bytes!=null) {
-            val current = if (write && hasMetadata) {
-                // Tagging can rewrite the container but must not replace a newer cover.
-                model.coverTarget(key).also {
-                    if (it.revision != target.revision || it.uri != target.uri) changedPreview()
-                }
-            } else target
+        if (bytes != null && !(write && hasMetadata)) {
+            val current = requireNotNull(target)
             model.changeJournal.record(key,old.title,"COVER",id) {
                 model.savePickedCover(current,bytes,write,grant,automatic=p.signed && id=="batch-workspace") {valid("library")}
             }
         }
         previews.committed(key)
-        return JsonPrimitive(true)
+        return receipt(true)
     }
 }

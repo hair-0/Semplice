@@ -17,6 +17,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.SystemClock
 import android.util.LruCache
 import android.util.Size
 import kotlinx.coroutines.Dispatchers
@@ -32,7 +33,7 @@ class CoverCache(private val context: Context) {
     private val images = object : LruCache<String, Bitmap>(memoryBudget) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
     }
-    private val misses = LruCache<String, Boolean>(512)
+    private val misses = LruCache<String, Long>(512)
     private val writers = Array(32) { Mutex() }
     private val decoders = Array(16) { Mutex() }
 
@@ -158,45 +159,56 @@ class CoverCache(private val context: Context) {
         BitmapFactory.decodeFile(path, options)?.also { images.put(key, it) }
     }
 
-    suspend fun load(track: Track, sizePx: Int): Bitmap? =
-        decoders[track.id.hashCode() and 15].withLock { loadOnce(track, sizePx) }
+    internal data class Read(val bitmap: Bitmap?, val retryable: Boolean = false)
 
-    private suspend fun loadOnce(track: Track, sizePx: Int): Bitmap? {
-        loadOverride(track.id, sizePx)?.let { return it }
+    suspend fun load(track: Track, sizePx: Int): Bitmap? =
+        decoders[track.id.hashCode() and 15].withLock { loadOnce(track, sizePx, player = false).bitmap }
+
+    // Never let a list thumbnail miss (e.g. a temporarily unavailable provider) suppress
+    // a full player read. The player separately bounds retries and observes cover revisions.
+    internal suspend fun loadPlayer(track: Track, sizePx: Int): Read =
+        decoders[track.id.hashCode() and 15].withLock { loadOnce(track, sizePx, player = true) }
+
+    private suspend fun loadOnce(track: Track, sizePx: Int, player: Boolean): Read {
+        loadOverride(track.id, sizePx)?.let { return Read(it) }
         val size = sizePx.coerceIn(64, 640)
-        val key = track.id + ":" + track.uri + ":" + track.dateModified + ":" + track.size + ":" + size + ":" + imageVersion(track.id)
-        images.get(key)?.let { return it }
-        if (misses.get(key) == true) return null
+        val key = "${track.id}:${track.uri}:${track.documentUri}:${track.dateModified}:${track.size}:$size:${imageVersion(track.id)}"
+        images.get(key)?.let { return Read(it) }
+        if (!player && (misses.get(key) ?: 0L) > SystemClock.elapsedRealtime()) return Read(null)
         return withContext(io) {
-            images.get(key)?.let { return@withContext it }
-            if (misses.get(key) == true) return@withContext null
             val uri = Uri.parse(track.uri)
             fun thumbnail() = if (track.volume != null && track.documentUri != track.uri) {
                 runCatching { context.contentResolver.loadThumbnail(uri, Size(size, size), null) }.getOrNull()
             } else null
             val source = sourceFile(track.id)
-            val cover = if (track.ownedByApp || source.isFile) {
-                embedded(uri, size, useTagLib = true) ?: source.takeIf { it.isFile }?.let {
-                    runCatching { decode(AtomicFile(it).readFully(), size) }.getOrNull()
-                } ?: thumbnail()
-            } else embedded(uri, size) ?: thumbnail()
-            if (cover == null) misses.put(key, true) else images.put(key, cover)
-            cover
+            val preferTags = track.ownedByApp || source.isFile
+            var failed = false
+            fun embedded(): Bitmap? = try {
+                retrieve(uri)?.let { bytes -> decode(bytes, size).also { if (it == null) failed = true } }
+            } catch (_: Exception) {
+                failed = true
+                null
+            }
+            val picture = if (preferTags) taggedPicture(uri, size) ?: embedded()
+                else embedded() ?: if (player) taggedPicture(uri, size) else null
+            val cover = picture ?: source.takeIf { it.isFile }?.let {
+                runCatching { decode(AtomicFile(it).readFully(), size) }.getOrNull().also { if (it == null) failed = true }
+            } ?: thumbnail()
+            if (cover == null) misses.put(key, SystemClock.elapsedRealtime() + if (failed) 2_000L else 60_000L)
+            else {
+                misses.remove(key)
+                images.put(key, cover)
+            }
+            Read(cover, retryable = cover == null && failed)
         }
     }
 
-    private fun embedded(uri: Uri, size: Int, useTagLib: Boolean = false): Bitmap? {
-        if (useTagLib) {
-            val artwork = runCatching {
-                val fd = requireNotNull(context.contentResolver.openFileDescriptor(uri, "r"))
-                val pictures = com.kyant.taglib.TagLib.getPictures(fd.detachFd()).orEmpty()
-                (pictures.firstOrNull { it.pictureType.equals("Front Cover", true) } ?: pictures.firstOrNull())
-                    ?.data?.let { decode(it, size) }
-            }.getOrNull()
-            if (artwork != null) return artwork
-        }
-        return runCatching { retrieve(uri)?.let { decode(it, size) } }.getOrNull()
-    }
+    private fun taggedPicture(uri: Uri, size: Int): Bitmap? = runCatching {
+        val fd = requireNotNull(context.contentResolver.openFileDescriptor(uri, "r"))
+        val pictures = com.kyant.taglib.TagLib.getPictures(fd.detachFd()).orEmpty()
+        (pictures.firstOrNull { it.pictureType.equals("Front Cover", true) } ?: pictures.firstOrNull())
+            ?.data?.let { decode(it, size) }
+    }.getOrNull()
 
     private fun retrieve(uri: Uri): ByteArray? {
         val reader = MediaMetadataRetriever()

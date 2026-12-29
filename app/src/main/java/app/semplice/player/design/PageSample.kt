@@ -80,8 +80,8 @@ internal fun PageSample(images: ThemeImages, style: ThemeAppearance, page: Style
                     }
                 }
                 // Scale the layout inside the illustration only. Page labels and tap targets stay full size.
-                CompositionLocalProvider(LocalDensity provides sampleDensity) {
-                    PageIllustration(page, style.visual, small, photo?.backing ?: Color.Transparent)
+                CompositionLocalProvider(LocalDensity provides sampleDensity, LocalPlayerPhotoHalo provides (photo?.mixed == true)) {
+                    PageIllustration(page, style.visual, small)
                 }
             }
         }
@@ -93,16 +93,14 @@ private fun coverWash(): Brush = Brush.linearGradient(listOf(
     Color(0xFF443D69), lerp(LocalDecorativeAccent.current, Color(0xFF101224), .58f), Color(0xFF101224)))
 
 @Composable
-private fun PageIllustration(page: StylePage, visual: VisualStyle, small: Boolean, backing: Color) {
+private fun PageIllustration(page: StylePage, visual: VisualStyle, small: Boolean) {
     val ink = LocalContentColor.current
     val accent = LocalDecorativeAccent.current
     val t = labels()
-    val backed = if (backing == Color.Transparent) Modifier else
-        Modifier.playerBacking(backing).padding(horizontal = 8.dp, vertical = 3.dp)
     Column(Modifier.fillMaxSize().clearAndSetSemantics {}.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween) {
         ScriptText(if (page == StylePage.GLOBAL) "Semplice" else stringResource(page.label),
-            Modifier.align(Alignment.Start).then(backed), maxLines = 1, style = MaterialTheme.typography.h6,
+            Modifier.align(Alignment.Start), maxLines = 1, style = MaterialTheme.typography.h6,
             overflow = TextOverflow.Ellipsis)
         when (page) {
             StylePage.GLOBAL -> {
@@ -127,16 +125,16 @@ private fun PageIllustration(page: StylePage, visual: VisualStyle, small: Boolea
                     if (visual.vinylCover) Box(Modifier.fillMaxSize().border(20.dp, Color.Black.copy(.7f), CircleShape))
                     GlyphIcon(Glyph.Music, tint = Color.White)
                 }
-                ScriptText("Aria", backed, maxLines = 1, style = MaterialTheme.typography.subtitle1)
-                Box(Modifier.fillMaxWidth().then(backed).height(visual.seekThickness.dp).background(ink.copy(.25f), CircleShape)) {
+                ScriptText("Aria", maxLines = 1, style = MaterialTheme.typography.subtitle1)
+                Box(Modifier.fillMaxWidth().height(visual.seekThickness.dp).background(ink.copy(.25f), CircleShape)) {
                     Box(Modifier.fillMaxWidth(.35f).fillMaxHeight().background(ink, CircleShape))
                 }
-                Row(Modifier.fillMaxWidth().then(backed), horizontalArrangement = Arrangement.SpaceEvenly) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     for (glyph in listOf(Glyph.Previous, Glyph.Play, Glyph.Next)) GlyphIcon(glyph, tint = ink)
                 }
             }
             StylePage.LYRICS -> {
-                Column(Modifier.fillMaxWidth().then(backed), horizontalAlignment = Alignment.CenterHorizontally,
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     ScriptText("微光", style = MaterialTheme.typography.h5, maxLines = 1)
                     CompositionLocalProvider(LocalLyricRole provides TextRole.TRANSLATION) {
@@ -146,7 +144,7 @@ private fun PageIllustration(page: StylePage, visual: VisualStyle, small: Boolea
                         ScriptText("wēi guāng", style = MaterialTheme.typography.caption, maxLines = 1)
                     }
                 }
-                Box(backed) { GlyphIcon(Glyph.Play, tint = ink) }
+                GlyphIcon(Glyph.Play, tint = ink)
             }
             else -> {
                 val rows = when (page) {

@@ -186,11 +186,7 @@ internal class LibraryArchive(private val context: Context, private val config: 
                 ensureActive()
                 // Never truncate the selected destination while building or checking an export.
                 phase.value = ArchiveProgress(ArchivePhase.FINISH)
-                withContext(NonCancellable) {
-                    requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { destination ->
-                        temp.inputStream().use { check(it.copyChecked(destination, LIBRARY_LIMIT) == temp.length()) }
-                    }
-                }
+                context.publishExport(uri, temp)
             } finally {
                 temp.delete()
             }
@@ -344,15 +340,18 @@ internal class LibraryArchive(private val context: Context, private val config: 
         val songs = library.playlistTracksForQueue(playlist, order).filter { it.available && !it.id.startsWith("plugin:") }
         require(songs.isNotEmpty())
         fun String.safe() = replace('\n', ' ').replace('\r', ' ')
-        requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).bufferedWriter().use { out ->
-            out.appendLine("#EXTM3U")
-            for (song in songs) {
-                ensureActive()
-                val name = graph.fileTags.info(song).name.safe()
-                val label = if (song.artist.isBlank()) song.title else song.artist + " - " + song.title
-                out.appendLine("#EXTINF:${song.durationMs / 1000},${label.safe()}")
-                // Export a portable relative name. Never expose private content URIs.
-                out.appendLine("./" + name.substringAfterLast('/'))
+        context.stageExport(uri, limit = 8 * MIB) { stream ->
+            stream.bufferedWriter().use { out ->
+                out.appendLine("#EXTM3U")
+                for (song in songs) {
+                    ensureActive()
+                    val name = graph.fileTags.info(song).name.safe().substringAfterLast('/')
+                    require(name.isNotBlank() && name != "." && name != "..")
+                    val label = if (song.artist.isBlank()) song.title else song.artist + " - " + song.title
+                    out.appendLine("#EXTINF:${song.durationMs / 1000},${label.safe()}")
+                    // Export a portable relative name. Never expose private content URIs.
+                    out.appendLine("./$name")
+                }
             }
         }
     }

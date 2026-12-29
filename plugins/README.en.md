@@ -9,13 +9,13 @@
 
 [简体中文](README.md) · [Player](../README.en.md) · [Development](docs/development.md) · [Changes](CHANGELOG.md)
 
-Semplice 1.0.2-beta includes five signed plugins. On first use, clear unwanted permissions and confirm your selection. Closing the prompt grants no access. Local playback works without granting access.
+Semplice 1.0.3-beta includes five signed plugins. On first use, clear unwanted permissions and confirm your selection. Closing the prompt grants no access. Local playback works without granting access.
 
 | Plugin | What you can do | Version |
 | --- | --- | --- |
 | [Library health](extensions/library-health/) | Find missing information, inaccessible files and possible duplicates on this device | 1.0.0 |
-| [AI library](extensions/ai-library/) | Review the current track or choose another, compare editions, retry artwork previews and edit lyrics | 1.0.4 |
-| [Batch workspace](extensions/batch-workspace/) | Edit steps, select tracks, review the queue and resume interrupted work | 1.0.3 |
+| [AI library](extensions/ai-library/) | Review the current track or choose another, compare editions, retry artwork previews and edit lyrics | 1.0.5 |
+| [Batch workspace](extensions/batch-workspace/) | Edit steps, select tracks, review the queue and resume interrupted work | 1.0.4 |
 | [Listening statistics](extensions/listening-statistics/) | Explore time, plays, trends, track and artist shares and a year of listening activity | 1.0.3 |
 | [AI statistics](extensions/ai-statistics/) | Track calls, failures, tokens and known costs, set a budget and review changes | 1.0.2 |
 

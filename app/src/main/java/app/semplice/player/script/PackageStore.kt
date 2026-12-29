@@ -31,8 +31,8 @@ import kotlinx.serialization.json.Json
 internal data class BundledRelease(val version: String, val previous: Set<String> = emptySet())
 
 internal val BUNDLED_RELEASES = mapOf(
-    "ai-library" to BundledRelease("1.0.4", setOf("e2e2ae827142ef147828015a073de31a733b3ac5651a7146b6f2f6b8f514e21a", "c9cd03e22ba1c82fcbe79136718e873139e2d2c910f7135c25e94f9e121e78c5", "30acde3f329cf0e73db66cda5972c60f8680f2e298b74952463e0024e6f76ef8", "ec424cf66ef304e57a7390ced14962e3eb29d8fa49e33328999d0ae9ba113545")),
-    "batch-workspace" to BundledRelease("1.0.3", setOf("c9bb37247a01d60838b494ee86e0a9f116ecfcd1e1cc5e0a9a30f478a72aa6fc", "b7beba88d6564b999aa7110f0e1055283fcc2fd9473c0580061279983b847827", "6f1a844f70756bef385d196470f72f1fe39fb896346214eee29a7738922c48d2")),
+    "ai-library" to BundledRelease("1.0.5", setOf("9883d33625089538b5f40d951d61c73836af8710ef34f9e39c2037bb79594211", "e2e2ae827142ef147828015a073de31a733b3ac5651a7146b6f2f6b8f514e21a", "c9cd03e22ba1c82fcbe79136718e873139e2d2c910f7135c25e94f9e121e78c5", "30acde3f329cf0e73db66cda5972c60f8680f2e298b74952463e0024e6f76ef8", "ec424cf66ef304e57a7390ced14962e3eb29d8fa49e33328999d0ae9ba113545")),
+    "batch-workspace" to BundledRelease("1.0.4", setOf("54c3f06efd0656851eb752bb93e7e7c0e709e16b79b01ef8753d3dccab8d0952", "c9bb37247a01d60838b494ee86e0a9f116ecfcd1e1cc5e0a9a30f478a72aa6fc", "b7beba88d6564b999aa7110f0e1055283fcc2fd9473c0580061279983b847827", "6f1a844f70756bef385d196470f72f1fe39fb896346214eee29a7738922c48d2")),
     "listening-statistics" to BundledRelease("1.0.3", setOf("ef1ecc6489d9f9ae21c2756a565afaddb8e262a87636882c689520a9d85f2c65", "d006dc4f6ca6201f1aef51716c1cb94e1db8f66f4a6e7a346c41ec48860216fa", "995723ab60585f8da89ece7b7e1d1ffe6f9ef948ce93092cd11707ce01b7f5c9")),
     "ai-statistics" to BundledRelease("1.0.2", setOf("bc005bb8f2ba510d8ce6be6ec40a875dbc30c7e0e10513f249f5e1a7c2cc5e23", "9607f7be59c885010f49dda01252c0a2e67d0f0d9ff803e514bf68b2a79bb79f")),
     "library-health" to BundledRelease("1.0.0"),
@@ -40,7 +40,10 @@ internal val BUNDLED_RELEASES = mapOf(
 internal const val RETIRED_PLUGIN_ID = "music-database"
 internal val BUNDLED_PLUGIN_IDS = BUNDLED_RELEASES.keys
 internal val PluginManifest.bundledUi: Boolean
-    get() = id in BUNDLED_PLUGIN_IDS && (version == BUNDLED_RELEASES[id]?.version || id != "library-health" && version in setOf("1.0.0", "1.0.1", "1.0.2"))
+    get() = id in BUNDLED_PLUGIN_IDS && (version == BUNDLED_RELEASES[id]?.version ||
+        id != "library-health" && version in setOf("1.0.0", "1.0.1", "1.0.2") ||
+        id == "ai-library" && version in setOf("1.0.3", "1.0.4") ||
+        id == "batch-workspace" && version == "1.0.3")
 internal val BATCH_PROVIDERS = setOf("online-lyrics", "ai-library")
 
 internal class PackagePreview internal constructor(

@@ -103,7 +103,13 @@ internal class ThemeImages(private val context: Context, private val settings: S
         withContext(Dispatchers.IO + NonCancellable) {
             edits.withLock {
                 val prior = references(settings.settings.first())
-                val staged = setOfNotNull(edit.light?.asset, edit.dark?.asset)
+                // An old inactive custom file can have disappeared. It must not prevent
+                // switching to cover/global/solid. Always verify new imports and active files.
+                val staged = ThemePack.entries.mapNotNull { pack ->
+                    val asset = edit.image(pack)?.asset ?: return@mapNotNull null
+                    asset.takeIf { page != StylePage.PLAYER || edit.player[pack.name]?.source == BackgroundSource.CUSTOM ||
+                        it != before.image(pack)?.asset }
+                }.toSet()
                 val added = mutableSetOf<String>()
                 try {
                     for (name in staged) {

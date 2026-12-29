@@ -123,7 +123,9 @@ class LibraryRepository(
                 fun readableAlias(uri: Uri) = readableMedia.getOrPut(uri) { index.isDocumentReadable(uri) }
                 val changes = known.mapNotNull { track ->
                     val original = Uri.parse(track.uri)
-                    val direct = track.documentUri?.takeIf { it in directGrants && readableAlias(Uri.parse(it)) }?.let(Uri::parse)?.takeUnless {
+                    val direct = track.documentUri?.let(Uri::parse)?.takeIf {
+                        (it.toString() in directGrants || treeKey(it) in grants) && readableAlias(it)
+                    }?.takeUnless {
                         rules.blocks(track.folder, it.authority, listOfNotNull(documentId(it)), it)
                     }
                     val folderDocument = refs[track.id].orEmpty().firstNotNullOfOrNull { ref ->
@@ -269,7 +271,11 @@ class LibraryRepository(
         var target: Uri? = null
         folderGrants.authorizeMusic(tree, requireWrite = true) {
             target = grantedTreeDocument(id, tree)
-            target != null
+            val track = dao.track(id)
+            if (target == null || track == null || !context.sempliceGraph.fileTags.sameFile(track, requireNotNull(target))) {
+                target = null
+                false
+            } else true
         }
         target
     }
@@ -321,8 +327,13 @@ class LibraryRepository(
     internal suspend fun saveMetadata(id: String, tags: TrackTags?, written: Boolean = false, writtenFields: Set<String>? = null): Track? =
         storeMetadata(id, tags, written, writtenFields)
 
+    internal suspend fun commitFile(state: FileCommit) {
+        checkNotNull(storeMetadata(state.id, state.tags, true, state.fields, commit = state))
+    }
+
     private suspend fun storeMetadata(id: String, tags: TrackTags?, written: Boolean, writtenFields: Set<String>?,
-        expected: Track? = null, previous: RecordingDetails? = null, details: RecordingDetails? = null): Track? =
+        expected: Track? = null, previous: RecordingDetails? = null, details: RecordingDetails? = null,
+        commit: FileCommit? = null): Track? =
         withContext(Dispatchers.IO) {
             scanLock.withLock {
                 db.withTransaction {
@@ -333,7 +344,19 @@ class LibraryRepository(
                         organization.saveRecordingDetails(requireNotNull(details))
                         if (tags == old.tags()) return@withTransaction old
                     }
-                    if (written && writtenFields?.isEmpty() == true) return@withTransaction old
+                    if (commit != null) {
+                        check(commit.sourceUri == null || old.uri == commit.sourceUri)
+                        if (commit.year != null || commit.number != null) {
+                            val prior = organization.recordingDetailsNow(id)
+                            organization.saveRecordingDetails(RecordingDetails(id,
+                                commit.year ?: prior?.releaseYear, commit.number ?: prior?.trackNumber, prior?.source ?: "file"))
+                        }
+                    }
+                    val updated = commit?.size?.takeIf { it > 0 }?.let { old.copy(size = it) } ?: old
+                    if (written && writtenFields?.isEmpty() == true) {
+                        if (updated != old) dao.upsertTracks(listOf(updated))
+                        return@withTransaction updated
+                    }
                     val saved = dao.overrideFor(id)
                     val original = saved?.originalTags() ?: old.tags()
                     if (tags == null) {
@@ -341,6 +364,12 @@ class LibraryRepository(
                         else dao.removeOverride(id)
                         organization.deleteRecordingDetails(id)
                     }
+                    // Recovery can run after a newer local edit. Advance its file baseline without
+                    // clearing a newer display value or silently turning it into a disk edit.
+                    val newer = commit?.before?.fields()?.filter { (key, before) ->
+                        val current = old.tags().fields()[key]
+                        before != current && tags?.fields()?.get(key) != current
+                    }?.keys.orEmpty()
                     val next = if (tags == null) original else tags.normalized().let { normal ->
                         // Never trim, truncate or override fields not approved in a partial edit.
                         fun use(field: String, source: String, incoming: String, cleaned: String) = when {
@@ -355,6 +384,7 @@ class LibraryRepository(
                         require(edit.title.isNotBlank())
                         fun wrote(field: String) = written && (writtenFields == null || field in writtenFields)
                         fun localOverride(field: String, value: String, current: String, base: String, prior: String?) = when {
+                            field in newer -> current
                             written -> if (wrote(field)) null else prior
                             expected == null -> value
                             value == current -> prior
@@ -370,7 +400,11 @@ class LibraryRepository(
                                 written || saved?.fileBacked == true)))
                         }
                     }
-                    old.withTags(next).also { dao.upsertTracks(listOf(it)) }
+                    val visible = if (newer.isEmpty()) next else TrackTags(
+                        if ("TITLE" in newer) old.title else next.title,
+                        if ("ARTIST" in newer) old.artist else next.artist,
+                        if ("ALBUM" in newer) old.album else next.album)
+                    updated.withTags(visible).also { dao.upsertTracks(listOf(it)) }
                 }
             }
         }.also { changed -> if (changed != null) mutableMetadataChanges.emit(changed) }
@@ -618,9 +652,52 @@ class LibraryRepository(
             dao.markUnavailable(current.id)
         }
     }
+    // A scan must never observe an intermediate state with two identities for a renamed document.
+    internal suspend fun renameSource(track: Track, tree: Uri?, move: suspend () -> Uri): Track = scanLock.withLock {
+        check(track.sameContentAs(dao.track(track.id)))
+        val refs = dao.refsFor(listOf(track.id))
+        val media = Uri.parse(track.uri).authority == MediaStore.AUTHORITY
+        if (!media || !track.ownedByApp && track.documentUri != null) {
+            check(tree != null && treeKey(tree) in treeReadGrants())
+        }
+        val moved = move()
+        if (media && refs.isEmpty() && track.documentUri == null) return@withLock track
+        val document = if (moved.authority == MediaStore.AUTHORITY)
+            requireNotNull(MediaStore.getDocumentUri(context, moved)) else moved
+        val newId = DocumentsContract.getDocumentId(document)
+        fun remap(old: Uri): Uri {
+            if (old.authority != document.authority) return document
+            if (!DocumentsContract.isTreeUri(old)) return document
+            val child = if (document.authority == EXTERNAL_STORAGE_DOCUMENTS)
+                externalTreeChildId(DocumentsContract.getTreeDocumentId(old), newId) ?: error("Outside granted tree")
+                else newId
+            return DocumentsContract.buildDocumentUriUsingTree(old, child)
+        }
+        val next = track.copy(uri = if (media) track.uri else document.toString(),
+            documentUri = when {
+                track.documentUri == null && refs.isNotEmpty() -> null
+                tree != null -> remap(tree).toString()
+                else -> null
+            })
+        db.withTransaction {
+            val replacements = refs.map { ref ->
+                val uri = remap(Uri.parse(ref.documentUri))
+                val key = requireNotNull(documentKey(uri))
+                check(dao.refByDocument(key)?.trackId.let { it == null || it == track.id })
+                ref.copy(documentUri = uri.toString(), documentKey = key)
+            }
+            dao.clearDocumentRefs(track.id)
+            if (replacements.isNotEmpty()) dao.saveFolderAudio(replacements)
+            dao.upsertTracks(listOf(next))
+        }
+        next
+    }.also { if (it != track) mutableMetadataChanges.emit(it) }
+
     internal suspend fun deletedFile(track: Track) = withContext(Dispatchers.IO) {
         scanLock.withLock {
             db.withTransaction {
+                val live = dao.track(track.id) ?: return@withTransaction
+                check(live.uri == track.uri && live.documentUri == track.documentUri)
                 dao.markUnavailable(track.id)
                 dao.clearDocumentRefs(track.id)
                 dao.clearPlaylistRefs(track.id)

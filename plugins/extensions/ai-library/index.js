@@ -450,10 +450,15 @@ async function catalog(i) {
 // Older hosts do not return a preview handle.
 const targetFor=(track,mode)=>({id:track.id,mode,...(track.previewId?{previewId:track.previewId}:{})});
 
+const pending=(track,key)=>Array.isArray(track.pendingTags)&&track.pendingTags.includes(key);
+const awaitingFile=i=>local(i,"已保存在应用内，待写回","Saved in app, pending file write");
 function saveChoices(i,params) {
   const localSave=action(local(i,"仅在 Semplice 保存","Save in Semplice"),"save",params);
   const fileSave=action(local(i,"写回音频文件","Write to audio file"),"save",{...params,writeBack:true});
-  const choices=i.features?.defaultTagWrite?[fileSave,localSave]:[localSave,fileSave];
+  const track=i.data.track;
+  const pendingOnly=["title","artist","album","year","trackNumber","artwork"].every(k=>
+    !params[k] || (track[k]===params[k] && pending(track,k)));
+  const choices=pendingOnly?[fileSave]:i.features?.defaultTagWrite?[fileSave,localSave]:[localSave,fileSave];
   choices[0].kind="primary";
   return choices;
 }
@@ -471,7 +476,7 @@ function merge(i) {
     const seen=new Set(), indexes=[];
     for (let index=0;index<items.length;index++) {
       const value=items[index][field];
-      if (!value || value===track[field] || seen.has(value)) continue;
+      if (!value || (value===track[field] && !pending(track,field)) || seen.has(value)) continue;
       seen.add(value);indexes.push(index);
     }
     if (!indexes.length) continue;
@@ -485,7 +490,7 @@ function merge(i) {
     const value=field==="artwork"?from?.album:chosen;
     rows.push({...action(local(i,...label)+"  "+(selected+1)+" / "+indexes.length,"merge",
       {track,items,picks:{...picks,[field]:next}}),image:field==="artwork"?chosen:undefined,
-      subtitle:chosen?[value,from.source,confidence(i,track,from).detail].filter(Boolean).join(" · "):local(i,"保留原值","Keep original")});
+      subtitle:chosen?[value,chosen===track[field]&&pending(track,field)?awaitingFile(i):"",from.source,confidence(i,track,from).detail].filter(Boolean).join(" · "):local(i,"保留原值","Keep original")});
   }
   const count=Object.keys(params).length;
   if (rows.length) rows.unshift(selectRow(i,"merge",{track,items,picks:count===rows.length?none:all},count,rows.length));
@@ -515,12 +520,12 @@ async function compare(i) {
     const skip=i.data.skip??[];
     const eligible=[];
     for (const [k,v] of Object.entries(changes)) {
-      if (track[k]===v || !v) continue;
+      if (!v || (track[k]===v && !pending(track,k))) continue;
       eligible.push(k);
       const checked=!skip.includes(k);
       if (checked) approved[k]=v;
       rows.push({checkState:checked?"all":"none",...action(labels[k],"compare",{track,task,item,skip:checked?[...skip,k]:skip.filter(t=>t!==k)}),
-        subtitle:(track[k]||"–")+" → "+v});
+        subtitle:track[k]===v?v+" · "+awaitingFile(i):(track[k]||"–")+" → "+v});
     }
     const count=Object.keys(approved).length;
     if (eligible.length) rows.unshift(selectRow(i,"compare",{track,task,item,skip:count===eligible.length?eligible:[]},count,eligible.length));
@@ -542,10 +547,18 @@ function preview(i,{text,translations}) {
 }
 async function save(i) {
   const {mode,...params}=i.data;
-  const saved=params.text||params.translations?await semplice.lyrics.propose(params):await semplice.library.propose(params);
+  const lyrics=!!(params.text||params.translations);
+  if (params.writeBack) params.receipt=true;
+  const saved=lyrics?await semplice.lyrics.propose(params):await semplice.library.propose(params);
   if (saved===false) throw Error("SAVE_FAILED");
   const task=Object.hasOwn(tasks,mode)?mode:"metadata";
-  return {title:local(i,"修改已保存","Changes saved"),saved:true,rows:[],
+  const partial=lyrics && params.writeBack && saved?.location==="app";
+  const title=partial?local(i,"歌词仅保存在应用内","Lyrics saved in app only"):
+    saved?.changed===false?local(i,"所选字段已一致","Selected fields already match"):
+    saved?.location==="file"?local(i,"已写回音频文件","Audio file updated"):
+    saved?.location==="app+sidecar"?local(i,"已保存并写入同名 LRC","Saved in app and to LRC"):
+    local(i,"修改已保存","Changes saved");
+  return {title,saved:!partial,message:partial?saved.message||local(i,"未能写入同名 LRC。","Could not write the LRC file."):"",rows:[],
     actions:[{...action(local(i,"继续整理这首歌","Continue with this track"),"prepare",{track:{id:params.id},task}),kind:"primary"},
       action(local(i,"选择下一首歌","Choose another track"),"choose",{task})]};
 }

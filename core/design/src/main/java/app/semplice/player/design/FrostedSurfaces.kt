@@ -130,7 +130,7 @@ internal fun WindowPanel(blur: Boolean, shape: RoundedCornerShape, modifier: Mod
         .border(1.dp, Brush.linearGradient(listOf(edge, edge.copy(alpha = .10f),
             edge.copy(alpha = .09f), edge)), shape)
     CompositionLocalProvider(LocalPageLayers provides detachedLayers, LocalWallpaperLayers provides detachedLayers,
-        LocalContentColor provides colors.onSurface) {
+        LocalPlayerPhotoHalo provides false, LocalContentColor provides colors.onSurface) {
         Column(modifier.clip(shape).then(material), content = content)
     }
 }

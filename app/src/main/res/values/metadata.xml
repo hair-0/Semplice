@@ -15,7 +15,7 @@
     <string name="metadata_file_scope">Writing changes the file tags seen by other players.</string>
     <string name="metadata_unwritable">This file cannot be written safely. You can still save the edit in Semplice.</string>
     <string name="metadata_choose_original">Select the same audio file to allow writing.</string>
-    <string name="metadata_saved">Metadata saved.</string>
+    <string name="metadata_saved">Embedded tags written and verified.</string>
     <string name="metadata_write_denied">Write access was not granted. Your edits are still here.</string>
     <string name="metadata_write_failed">The file was not changed or the original was restored.</string>
     <string name="metadata_recovery_needed">A previous write was interrupted. The original is available. Recovery stops if the file contains other changes.</string>
@@ -44,4 +44,28 @@
     <string name="metadata_write_pending">Finish the current permission request first.</string>
     <string name="metadata_default_file">By default, edits update the audio file. You can also save this change in Semplice only.</string>
     <string name="metadata_default_local">By default, edits stay in Semplice. Write to the audio file to share the changes with other players.</string>
+    <string name="metadata_local_done">Saved only in Semplice. Audio file unchanged.</string>
+    <string name="metadata_reset_done">Local tag edits cleared.</string>
+    <string name="metadata_unchanged">No tag changes needed.</string>
+    <string name="metadata_no_edit">Check this file without changing its tags.</string>
+    <string name="metadata_pending">The system media index is still updating. Other players may show old tags.</string>
+    <string name="metadata_embedded">Embedded tags (title / artist / album)</string>
+    <string name="metadata_index">System media index</string>
+    <string name="metadata_no_read">Cannot read the tags. Check the file and its permissions.</string>
+    <string name="metadata_refresh">Read file again</string>
+    <string name="metadata_reload">Discard draft and reload</string>
+    <string name="metadata_rename">Also rename the file</string>
+    <string name="metadata_name_unchanged">File name unchanged.</string>
+    <string name="metadata_title_artist">Title - artist</string>
+    <string name="metadata_artist_title">Artist - title</string>
+    <string name="metadata_custom">Custom name</string>
+    <string name="metadata_rename_lrc">Rename matching LRC</string>
+    <string name="metadata_lrc_folder">Needs folder access. Only a unique matching LRC in the same folder will be renamed.</string>
+    <string name="metadata_name_warning">Other apps may lose playlist links. Tags are verified first. Existing files will not be overwritten.</string>
+    <string name="metadata_collision">Name conflict or ambiguous lyrics. File not renamed.</string>
+    <string name="metadata_rename_denied">Permission declined. File name unchanged.</string>
+    <string name="metadata_rename_failed">File not renamed. Check folder access and rename support.</string>
+    <string name="metadata_check_name">Could not verify the file name. Check it in Files and rescan.</string>
+    <string name="metadata_renamed">File renamed and verified.</string>
+    <string name="metadata_lrc_failed">Audio renamed. Check the matching LRC, whose rename could not be verified.</string>
 </resources>

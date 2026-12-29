@@ -85,6 +85,31 @@ class AppearanceRecoveryDeviceTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun missingPreviousImageDoesNotBlockCoverOrSilentlyValidateABrokenNewImage() = runBlocking {
+        val store = FaultStore()
+        val settings = SettingsRepository(store)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val images = ThemeImages(context, settings)
+        val page = StylePage.PLAYER
+        val pack = ThemePack.LIGHT
+        val missing = ThemeBackground(UUID.randomUUID().toString().replace("-", "") + ".png")
+        settings.setBackground(pack, missing, page)
+        val before = settings.settings.first().snapshot().editPage(page)
+        val selected = before.withSource(pack, BackgroundSource.COVER)
+        val id = UUID.randomUUID().toString()
+        try {
+            images.applyDraft(id, page, before, selected)
+            val reopened = SettingsRepository(store).settings.first().snapshot()
+            assertEquals(selected, reopened.editPage(page))
+            assertEquals(BackgroundSource.COVER, reopened.resolvePage(page, pack).source)
+            assertNull(reopened.resolvePage(page, pack).wallpaper)
+            val custom = selected.withSource(pack, BackgroundSource.CUSTOM)
+            val failure = runCatching { images.applyDraft(id, page, selected, custom) }.exceptionOrNull()
+            assertTrue(failure is MissingDraftImage)
+            assertTrue(images.hasApplied(page, selected))
+        } finally { images.discardDraft(id) }
+    }
+
     @Test fun malformedPresetDoesNotHideOrOverwriteItsNeighborsOnTheNextEdit() = runBlocking {
         val store = FaultStore()
         val settings = SettingsRepository(store)

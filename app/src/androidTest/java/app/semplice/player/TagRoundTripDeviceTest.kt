@@ -1,6 +1,7 @@
 package app.semplice.player
 
 import android.graphics.Bitmap
+import androidx.test.platform.app.InstrumentationRegistry
 import app.semplice.player.library.FileTags
 import app.semplice.player.library.TagWriteException
 import app.semplice.player.library.TagWriteFailure
@@ -55,6 +56,16 @@ class TagRoundTripDeviceTest : PlaybackDeviceFixture() {
         assertEquals(tags.artist, props["ARTIST"]?.firstOrNull())
         assertEquals(tags.album, props["ALBUM"]?.firstOrNull())
         assertFalse(writer.info(track).recovery)
+        // Opt in for an independent desktop reader. Only the synthetic fixtures are exported.
+        if (InstrumentationRegistry.getArguments().getString("qaExport") == "1") {
+            val directory = context.cacheDir.resolve("qa-tags")
+            check(directory.isDirectory || directory.mkdirs())
+            val output = directory.resolve("verified." + type.extension)
+            requireNotNull(context.contentResolver.openInputStream(uri)).use { src ->
+                output.outputStream().use { src.copyTo(it) }
+            }
+            directory.resolve("cover.jpg").writeBytes(blue)
+        }
     }
 
     @Test fun mp3() = roundTrip(AudioType.MP3)

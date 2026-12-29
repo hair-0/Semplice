@@ -1,6 +1,6 @@
 # 独立构建 Semplice
 
-当前源码为 [v1.0.3-alpha（25）](releases/v1.0.3-alpha.md)。从 [GitHub 预发布页](https://github.com/hair-0/Semplice/releases/tag/v1.0.3-alpha) 下载 APK 或对应源码 ZIP。
+当前源码为 [v1.0.3-beta（26）](releases/v1.0.3-beta.md)，仅在本地归档。[本轮验证与设备测试](verification-v1.0.3-beta.md)。公开预发布版为 [v1.0.3-alpha（25）](releases/v1.0.3-alpha.md)。从 [GitHub 预发布页](https://github.com/hair-0/Semplice/releases/tag/v1.0.3-alpha) 下载 APK 或对应源码 ZIP。
 
 首次构建需要网络下载 Gradle 和依赖。使用 JDK 17、Android SDK Platform 37.0、Build Tools 36.0.0，并通过 `ANDROID_HOME` 或 `local.properties` 指定 SDK 路径。最低系统为 Android 10。
 
@@ -26,7 +26,7 @@ python3 tools/check_apk_libraries.py app/build/outputs/apk/debug/app-debug.apk
 python3 tools/check_apk_resources.py --aapt2 "$ANDROID_HOME/build-tools/36.0.0/aapt2" app/build/outputs/apk/debug/app-debug.apk
 ```
 
-本机保留了 v1.0.1 和 v1.0.2 正式通用 APK 时，可额外运行[旧插件升级测试](../app/src/test/java/app/semplice/player/script/ReleasedPluginsTest.kt)。目录中如有 v1.0.2-alpha 的通用 APK，也会检查该版本中 AI 曲库工具从 1.0.3 升至 1.0.4 的路径。测试只读打开旧 APK，在临时目录分别模拟已授权和已卸载的插件升级、回退与重启。没有设置环境变量时会跳过这一项。用 `--rerun` 避免复用没有旧包时的测试结果。如果另有构建 19 的候选 APK，可将 `SEMPLICE_TEST_BUILD_19_APK` 指向它的绝对路径，额外验证四个 1.0.1 版插件的迁移。请勿将这个变量指向构建 21 的同名正式包。
+本机保留了 v1.0.1 和 v1.0.2 正式通用 APK 时，可额外运行[旧插件升级测试](../app/src/test/java/app/semplice/player/script/ReleasedPluginsTest.kt)。若目录中还有 v1.0.2-alpha、v1.0.2-beta 或 v1.0.3-alpha 通用 APK，也会验证各版插件升级至 AI 曲库工具 1.0.5 和批量操作台 1.0.4 的路径。测试只读打开旧 APK，在临时目录分别模拟已授权和已卸载的插件升级、回退与重启。没有设置环境变量时会跳过这一项。用 `--rerun` 避免复用没有旧包时的测试结果。如果另有构建 19 的候选 APK，可将 `SEMPLICE_TEST_BUILD_19_APK` 指向它的绝对路径，额外验证四个 1.0.1 版插件的迁移。请勿将这个变量指向构建 21 的同名正式包。
 
 ```sh
 SEMPLICE_TEST_RELEASES="$PWD/releases" ./gradlew :app:testDebugUnitTest --rerun
@@ -145,6 +145,25 @@ adb shell am instrument -w -e class app.semplice.player.PageEditorDeviceTest "$r
 
 另按[外观设置指南](releases/v1.0.3-alpha.md)在真机上对比浅色和深色、系统磨砂开启和不可用时的可读性。核对切换统一背景时的预览、取消及确认操作，再检查重启后的页面背景。测试范围见 [v1.0.3-alpha 验证记录](verification-v1.0.3-alpha.md)。
 
+### 独立核对内嵌标签与封面
+
+使用没有个人数据的模拟器，安装调试包及 Android 测试包。下列脚本只导出 `TagRoundTripDeviceTest` 创建的六个合成样本和一张纯色 JPEG。请在运行前确认 `adb devices` 只列出测试机，或设定 `ANDROID_SERIAL`。独立读取使用 Mutagen，不会增加播放器依赖。
+
+```sh
+work=$(mktemp -d)
+python3 -m venv "$work/env"
+"$work/env/bin/python" -m pip install mutagen==1.47.0
+adb shell am instrument -w -e qaExport 1 \
+  -e class app.semplice.player.TagRoundTripDeviceTest \
+  app.semplice.player.test/androidx.test.runner.AndroidJUnitRunner
+for name in verified.mp3 verified.flac verified.m4a verified.ogg verified.opus verified.wav cover.jpg; do
+  adb exec-out run-as app.semplice.player cat "cache/qa-tags/$name" > "$work/$name"
+done
+"$work/env/bin/python" tools/verify_written_audio.py "$work"
+```
+
+应看到六项通过。检查文件格式、时长、标题、艺人、专辑及替换封面的原始字节。此脚本不会验证系统索引或第三方播放器缓存。另运行 `MetadataWriteDeviceTest` 复核原文件、系统重扫、名称冲突和写入恢复，运行 `MetadataEditorDeviceTest` 验证界面操作。播放背景的合成像素与来源切换由 `PlayerBackgroundDeviceTest` 检查。
+
 ### 验证文件授权和音频写回
 
 仅使用无个人数据的测试模拟器。在安装调试 APK 时加 `-g` 授予媒体读取权限。`TagRoundTripDeviceTest` 使用应用自己创建的 MP3、M4A、FLAC、Ogg Vorbis、Opus 和 WAV，验证标签写回、封面替换和过期预览拒绝，不需要备份目录。`AudioConsentDeviceTest` 则要求先由另一个所有者放置全新测试文件。以下命令从仓库根目录运行。
@@ -152,10 +171,16 @@ adb shell am instrument -w -e class app.semplice.player.PageEditorDeviceTest "$r
 ```sh
 nonce=$(openssl rand -hex 6)
 for n in 1 2 3; do
-  file="/sdcard/Music/Semplice-QA-$nonce-$n.mp3"
+  file="/storage/emulated/0/Music/Semplice-QA-$nonce-$n.mp3"
   adb push app/src/androidTest/assets/audio/qa.mp3 "$file"
   adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file://$file"
 done
+adb shell "content query --uri content://media/external_primary/audio/media --projection _display_name:is_pending:duration --where \"_display_name LIKE 'Semplice-QA-$nonce-%'\""
+```
+
+在主用户的模拟器上，广播扫描使用实际存储路径。若用了 `/sdcard` 别名，可能出现 ADB 能看到文件而应用查不到的情况。等三个测试文件都显示 `is_pending=0` 且时长大于零，再用同一终端执行下列命令。
+
+```sh
 adb shell am instrument -w -e qaAudioConsent "$nonce" -e class app.semplice.player.AudioConsentDeviceTest app.semplice.player.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
@@ -196,6 +221,7 @@ adb shell rmdir "/sdcard/Documents/Semplice-QA-$nonce"
 
 | 版本 | 通用安装包 | 多数 Android 手机 |
 | --- | --- | --- |
+| **v1.0.3-beta（本地试用）** | `releases/v1.0.3-beta/Semplice-1.0.3-beta.apk` | `releases/v1.0.3-beta/Semplice-1.0.3-beta-arm64-v8a.apk` |
 | **v1.0.3-alpha（预发布）** | `releases/v1.0.3-alpha/Semplice-1.0.3-alpha.apk` | `releases/v1.0.3-alpha/Semplice-1.0.3-alpha-arm64-v8a.apk` |
 | v1.0.2-beta | `releases/v1.0.2-beta/Semplice-1.0.2-beta.apk` | `releases/v1.0.2-beta/Semplice-1.0.2-beta-arm64-v8a.apk` |
 | v1.0.2-alpha | `releases/v1.0.2-alpha/Semplice-1.0.2-alpha.apk` | `releases/v1.0.2-alpha/Semplice-1.0.2-alpha-arm64-v8a.apk` |
@@ -228,8 +254,8 @@ python3 tools/sign_release_apks.py --build \
 仅检查文件传输是否完整时用第一条命令。在保留对应 Git 标签的仓库中用第二条命令完整复验。两种检查均不需要私钥，也不会更改归档。
 
 ```sh
-(cd releases/v1.0.3-alpha && sha256sum --check SHA256SUMS)
-python3 -B tools/sign_release_apks.py --verify releases/v1.0.3-alpha \
+(cd releases/v1.0.3-beta && sha256sum --check SHA256SUMS)
+python3 -B tools/sign_release_apks.py --verify releases/v1.0.3-beta \
   --build-tools "$ANDROID_HOME/build-tools/36.0.0"
 ```
 
@@ -239,7 +265,7 @@ python3 -B tools/sign_release_apks.py --verify releases/v1.0.3-alpha \
 
 ### 检查正式版覆盖升级
 
-在无个人数据的专用模拟器上，用通用包或同架构安装包。每条升级路线都从独立的旧版环境开始。先安装旧包并打开「探索」，完成下表的准备，再用同一签名的 v1.0.3-alpha 覆盖安装。请勿卸载或清除存储。**有真实数据的设备请跳过 v1.0.2-alpha。** 在空白模拟器单独检查已经迁移过的 v1.0.2-alpha 如何恢复歌单功能。详见[歌单迁移说明](releases/v1.0.2-beta.md)。
+在无个人数据的专用模拟器上，用通用包或同架构安装包。每条升级路线都从独立的旧版环境开始。先安装旧包并打开「探索」，完成下表的准备，再用同一签名的 v1.0.3-beta 覆盖安装。请勿卸载或清除存储。**有真实数据的设备请跳过 v1.0.2-alpha。** 在空白模拟器单独检查已经迁移过的 v1.0.2-alpha 如何恢复歌单功能。详见[歌单迁移说明](releases/v1.0.2-beta.md)。
 
 | 起始版本 | 升级前 | 升级后 |
 | --- | --- | --- |
@@ -256,7 +282,7 @@ python3 -B tools/sign_release_apks.py --verify releases/v1.0.3-alpha \
 adb -s "$serial" shell dumpsys package app.semplice.player | grep -E 'versionName=|versionCode=|firstInstallTime=|lastUpdateTime='
 ```
 
-确认版本为 1.0.3-alpha（25），首次安装时间未变。检查更新时不得提示回退到旧版。再打开「插件管理」查看完整安装清单和开关。停用的插件也应出现在管理页。打开「曲库健康检查」，初次授权时默认全选，取消后未授权，再进入仍需确认。
+确认版本为 1.0.3-beta（26），首次安装时间未变。检查更新时不得提示回退到旧版。再打开「插件管理」查看完整安装清单和开关。停用的插件也应出现在管理页。打开「曲库健康检查」，初次授权时默认全选，取消后未授权，再进入仍需确认。
 
 ## 代码位置
 

@@ -20,6 +20,8 @@ declare namespace Semplice {
     {id: string; previewId: string; translations: string[]; writeBack?: boolean};
   interface LyricReceipt {
     id: string; rows: number; location: "app" | "app+sidecar";
+    sidecarIssue?: "ACCESS" | "AMBIGUOUS" | "BACKUP" | "UNREADABLE" | "WRITE";
+    message?: string;
   }
   interface Media {
     providerId: string; sourceId: string; trackId: string; title: string; artist: string;
@@ -133,6 +135,7 @@ declare namespace Semplice {
       filterMissing(input: {missing: "metadata" | "lyrics"; query?: string; limit?: number; offset?: number}):
         Promise<{items: Track[]; offset: number; total: number}>;
       get(input: {id: string; preview?: "tags" | "artwork" | "lyrics"}): Promise<Track>;
+      propose(input: Metadata & {receipt: true}): Promise<boolean | {changed: boolean; location: "app" | "file"}>;
       propose(input: Metadata): Promise<boolean>;
       portrait(input: {artist: string; artwork: string; credit?: string}): Promise<boolean>;
     };

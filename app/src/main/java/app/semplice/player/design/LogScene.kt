@@ -15,6 +15,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.semplice.player.R
+import app.semplice.player.data.ExportCheckException
+import app.semplice.player.data.stageExport
 import app.semplice.player.data.LocalLog
 import app.semplice.player.data.LogEntry
 import kotlinx.coroutines.CancellationException
@@ -67,12 +69,16 @@ internal fun LogScene(log: LocalLog, bottom: Dp, onFailure: () -> Unit) {
                 // Export exactly the rows selected before opening the system picker.
                 val rows = requireNotNull(snapshot)
                 withContext(Dispatchers.IO) {
-                    requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).bufferedWriter().use { out ->
-                        for (row in rows) out.appendLine(row.line())
+                    context.stageExport(uri) { stream ->
+                        stream.bufferedWriter().use { out ->
+                            for (row in rows) out.appendLine(row.line())
+                        }
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: ExportCheckException) {
+                android.widget.Toast.makeText(context, e.messageId, android.widget.Toast.LENGTH_LONG).show()
             } catch (_: Exception) {
                 onFailure()
             } finally { busy = false }

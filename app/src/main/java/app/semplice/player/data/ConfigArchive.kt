@@ -88,9 +88,20 @@ internal class ConfigArchive(private val context: Context, private val settings:
                 }
             }
             require(temp.length() in 1..maxArchiveBytes)
-            requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { out ->
-                temp.inputStream().use { it.copyBoundedTo(out, maxArchiveBytes) }
+            ZipFile(temp).use { zip ->
+                check(zip.size() == 1 + assets.size)
+                check(zip.getInputStream(requireNotNull(zip.getEntry("manifest.json"))).use {
+                    it.matchesExport(manifest.size.toLong(), MessageDigest.getInstance("SHA-256").digest(manifest))
+                })
+                for ((name, hash) in assets) {
+                    ensureActive()
+                    val entry = requireNotNull(zip.getEntry("assets/$name"))
+                    check(entry.size in 0..maxAssetBytes && zip.getInputStream(entry).use {
+                        it.matchesExport(entry.size, hash.hexToByteArray())
+                    })
+                }
             }
+            context.publishExport(uri, temp)
         } finally { temp.delete() }
     } }
 

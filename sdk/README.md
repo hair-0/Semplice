@@ -109,6 +109,7 @@ python3 sdk/test_pack.py
 
 - `input.features?.lyricRows` 为真时，使用 `preview: "lyrics"` 取得预览标识，再调用 `semplice.lyrics.get({id, format: "sourceRows"})` 读取原文数组。用 `semplice.lyrics.propose({id, previewId, translations})` 提交等长的单行译文数组，保留原文和时间信息。预览过期、数量不符或某行为空时，播放器会拒绝保存。
 - 在播放器 v1.0.2-beta 及以后，若 `input.features?.lyricReceipts` 为真，给 `lyrics.propose` 传入 `receipt:true` 可在保存并回读成功后得到 `{id, rows, location}`。其中 `rows` 为保存的歌词行数，`location` 为 `"app"`（仅限应用）或 `"app+sidecar"`（同时保存同名 LRC）。即使请求了 `writeBack:true`，也请根据实际返回位置提示用户。未请求回执时仍返回布尔值。
+- 自 v1.0.3-beta 起，若歌词已保存在应用内但未能写入同名 LRC，回执可带有 `sidecarIssue` 和本地化的 `message`。请保留已保存的草稿，让用户单独重试文件写入。向 `library.propose` 传入 `receipt:true` 可获得 `{changed, location}`。位置为 `"app"` 或 `"file"`，已一致的字段返回 `changed:false`。较早的宿主仍返回布尔值。
 - `input.features?.filterMissing` 为真时，可调用 `semplice.library.filterMissing({missing: "metadata", query: "", offset: 0, limit: 100})`。筛选缺少歌词的歌曲用 `"lyrics"`，同时需要歌词权限。返回的 `items` 最多 100 条。下一次将返回的 `offset` 原样传回，直到达到 `total`。每次调用最多检查约 20 秒，空页也可能还有后续结果。切换条件时从头开始。
 - `input.features?.statsPeriods` 为真时，统计汇总支持 `days: 90` 和 `days: 365`，也可用 `period` 选择 `week`、`month`、`year` 或 `custom`。自定义范围需要 `from` 和 `to`，格式为 `YYYY-MM-DD`，含首尾两天，上限 366 天，截止日期不能超过今天。周从周一开始。自然周期比较上期同一进度，滚动和自定义范围比较紧邻的等长区间。读取 `previous` 和 `yearAgo` 前请判断是否存在。
 - 插件 API 仍为 1.0.0。分时数据、扫描任务、批量恢复、版本检索和报告分享由宿主限制给对应的内置签名插件。其他插件可使用上述公开方法。扩展能力标志不会跳过权限检查。

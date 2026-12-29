@@ -45,6 +45,7 @@ import app.semplice.player.library.WrongFolder
 import app.semplice.player.playback.PlaybackClient
 import app.semplice.player.playback.HistoryEntry
 import app.semplice.player.playback.LyricLine
+import app.semplice.player.playback.LyricSaveResult
 import app.semplice.player.playback.QueueSong
 import app.semplice.player.library.SongFiles
 import app.semplice.player.library.RestoreState
@@ -154,8 +155,6 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
             cover = image, textFields = emptySet(), replaceArtwork = target.takeUnless { automatic }?.artwork,
             validate = { checkedTrack() })
         withContext(NonCancellable) {
-            covers.clearOverride(track.id)
-            covers.updateSource(track.id, null)
             try { library.refreshEmbeddedCover(track) } catch (_: Exception) { diagnostics.event("cover", "rescan") }
         }
         AiApplied.FILE
@@ -164,14 +163,22 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
     override suspend fun applyAiChange(original: Track, candidate: MusicCandidate, writeBack: Boolean,
         authorize: suspend (WriteRequest) -> WriteGrant?,
         coverBytes: (suspend (String) -> ByteArray)?, textFields: Set<String>?,
-        validate: suspend () -> Unit, replacement: CoverTarget?): AiApplied {
+        validate: suspend () -> Unit, replacement: CoverTarget?): AiApplied =
+        applyReviewedAiChange(original, candidate, writeBack, authorize, coverBytes, textFields, validate, replacement)
+
+    internal suspend fun applyReviewedAiChange(original: Track, candidate: MusicCandidate, writeBack: Boolean,
+        authorize: suspend (WriteRequest) -> WriteGrant?,
+        coverBytes: (suspend (String) -> ByteArray)? = null, textFields: Set<String>?,
+        validate: suspend () -> Unit, replacement: CoverTarget?,
+        expectedFile: app.semplice.player.library.EmbeddedMetadata? = null, image: ByteArray? = null): AiApplied {
+        require(image == null || writeBack && candidate.change is AiChange.Metadata && replacement != null)
         if (!aiEnabled.value) throw AiFailure(AiIssue.DISABLED)
         val current = library.availableByIds(listOf(original.id))[original.id] ?: throw AiFailure(AiIssue.CHANGED)
         if (original.title != current.title || original.artist != current.artist ||
             original.album != current.album || original.durationMs != current.durationMs ||
             original.uri != current.uri) throw AiFailure(AiIssue.CHANGED)
         val kind = when (candidate.change) {
-            is AiChange.Metadata -> "METADATA"
+            is AiChange.Metadata -> if (image != null) "METADATA_COVER" else "METADATA"
             is AiChange.Lyrics -> "LYRICS"
             is AiChange.Cover -> "COVER"
         }
@@ -200,13 +207,20 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
                 val details = app.semplice.player.data.RecordingDetails(current.id, change.releaseYear ?: previous?.releaseYear,
                     change.trackNumber ?: previous?.trackNumber, candidate.source)
                 if (writeBack) {
-                    writeMetadata(current, change.tags, authorize, year = change.releaseYear, trackNumber = change.trackNumber,
-                        textFields = textFields, validate = {
-                            if (!aiEnabled.value) throw AiFailure(AiIssue.DISABLED)
-                            validate()
-                            if (dao.recordingDetailsNow(current.id) != previous) throw AiFailure(AiIssue.CHANGED)
-                        })
-                    dao.saveRecordingDetails(details)
+                    suspend fun commit() {
+                        if (image != null && replacement?.artwork == null)
+                            throw MetadataWriteFailure(R.string.metadata_unwritable)
+                        writeMetadata(current, change.tags, authorize, year = change.releaseYear, trackNumber = change.trackNumber,
+                            textFields = textFields, cover = image, replaceArtwork = replacement?.artwork,
+                            expectedFile = expectedFile, validate = {
+                                if (!aiEnabled.value) throw AiFailure(AiIssue.DISABLED)
+                                validate()
+                                if (dao.recordingDetailsNow(current.id) != previous ||
+                                    image != null && replacement != coverTarget(current.id)) throw AiFailure(AiIssue.CHANGED)
+                            })
+                    }
+                    // FileTags verifies the candidate, then commits the tags and image as one file.
+                    if (image == null) commit() else covers.editCover(current.id) { commit() }
                 } else {
                     if (!aiEnabled.value) throw AiFailure(AiIssue.DISABLED)
                     validate()
@@ -441,16 +455,17 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
         lyrics.clear(id)
     }
     internal suspend fun saveLyricDraft(song: QueueSong, draft: List<LyricLine>, baseline: app.semplice.player.playback.LyricBaseline,
-        writeBack: Boolean = false, notify: Boolean = true) {
+        writeBack: Boolean = false, notify: Boolean = true): LyricSaveResult {
         if (playback.now.value.song?.entryId != song.entryId) throw AiFailure(AiIssue.CHANGED)
         if (draft.map { it.timeMs } != baseline.lines.map { it.timeMs }) {
             languages.equivalents(song.id, song.title, baseline.lines, TextLanguage.CHINESE)
             if (playback.now.value.song?.entryId != song.entryId) throw AiFailure(AiIssue.CHANGED)
         }
         val saved = changeJournal.record(song.id, song.title, "LYRICS", "Editor") {
-            lyrics.saveDraft(song.id, draft, baseline, localOnly = !writeBack || song.id.startsWith("plugin:"))
+            lyrics.saveDraftResult(song.id, draft, baseline, localOnly = !writeBack || song.id.startsWith("plugin:"))
         }
-        if (notify && !saved) showMessage(R.string.lyrics_app_only)
+        if (notify) showMessage(saved.messageId)
+        return saved
     }
 
     override suspend fun findTrackLyrics(track: Track): List<LyricLine>? = findTrackLyricMatch(track)?.lines
@@ -491,13 +506,18 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
         localOnly: Boolean): Boolean = saveReviewedLyrics(id, lines, baseline, localOnly, notify = true)
 
     internal suspend fun saveReviewedLyrics(id: String, lines: List<LyricLine>, baseline: app.semplice.player.playback.LyricBaseline?,
-        localOnly: Boolean, notify: Boolean): Boolean {
-        check(library.track(id)?.available == true)
-        val portable = changeJournal.record(id, library.track(id)?.title.orEmpty(), "LYRICS", "Lyrics") {
-            lyrics.saveDraft(id, lines, baseline, localOnly)
+        localOnly: Boolean, notify: Boolean): Boolean =
+        saveReviewedLyricsResult(id, lines, baseline, localOnly, notify).mirrored
+
+    internal suspend fun saveReviewedLyricsResult(id: String, lines: List<LyricLine>, baseline: app.semplice.player.playback.LyricBaseline?,
+        localOnly: Boolean, notify: Boolean): LyricSaveResult {
+        val track = library.track(id)
+        check(track?.available == true)
+        val result = changeJournal.record(id, track.title, "LYRICS", "Lyrics") {
+            lyrics.saveDraftResult(id, lines, baseline, localOnly)
         }
-        if (notify && !portable) showMessage(R.string.lyrics_app_only)
-        return portable
+        if (notify) showMessage(result.messageId)
+        return result
     }
 
     override suspend fun transcribeTrack(track: Track, destination: String) = aiTools.transcribe(getApplication<Application>(), track, destination)
@@ -561,8 +581,8 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
             showMessage(R.string.metadata_empty_title)
             return
         }
-        library.saveMetadata(id, tags)
-        showMessage(R.string.metadata_saved)
+        checkNotNull(library.saveMetadata(id, tags))
+        showMessage(if (tags == null) R.string.metadata_reset_done else R.string.metadata_local_done)
     }
 
     internal fun favoriteQueue(items: List<QueueSong>) = runAction {
@@ -719,7 +739,14 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
     fun setAlphabet(value: Boolean) = runAction { graph.settings.setAlphabet(value) }
     fun setShareMode(value: app.semplice.player.data.ShareMode) = runAction { graph.settings.setShareMode(value) }
     internal suspend fun clearAudioCache() = graph.publicAudio.clearCache()
-    internal fun exportConfig(uri: Uri, plugins: Boolean = false) = runAction { graph.archive.export(uri, plugins); showMessage(R.string.backup_ok) }
+    internal fun exportConfig(uri: Uri, plugins: Boolean = false) = runAction {
+        try {
+            graph.archive.export(uri, plugins)
+            showMessage(R.string.backup_ok)
+        } catch (e: app.semplice.player.data.ExportCheckException) {
+            showMessage(e.messageId)
+        }
+    }
     internal fun restoreConfig(uri: Uri, plugins: Boolean = false) = runAction { graph.archive.restore(uri, plugins); graph.launcherIcons.reconcile(); showMessage(R.string.restore_ok) }
     internal val songFiles = SongFiles(getApplication<Application>(), library)
     internal fun hideTrack(track: Track) = runAction { library.hideTrack(track) }

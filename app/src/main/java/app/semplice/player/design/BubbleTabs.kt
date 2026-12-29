@@ -19,6 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onPlaced
@@ -87,12 +89,17 @@ internal fun tabRows(widths: List<Int>, available: Int): List<IntRange> {
     return rows
 }
 
+internal enum class TabAppearance { PILL, PLAYLIST, DISCOVER }
+
 @Composable
 internal fun BubbleTabs(labels: List<String>, selected: Int, enabled: Boolean = true,
-                        itemTag: ((Int) -> String)? = null, framed: Boolean = false, onSelect: (Int) -> Unit) {
+                        itemTag: ((Int) -> String)? = null, framed: Boolean = false,
+                        appearance: TabAppearance = TabAppearance.PILL, onSelect: (Int) -> Unit) {
     if (labels.isEmpty()) return
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
-    val type = MaterialTheme.typography.button.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+    val button = MaterialTheme.typography.button
+    val type = button.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+        fontSize = if (appearance == TabAppearance.DISCOVER) button.fontSize * (16f / 14f) else button.fontSize)
     val density = LocalDensity.current
     val widths = remember(measurer, labels, type, density) {
         labels.map { text ->
@@ -111,7 +118,7 @@ internal fun BubbleTabs(labels: List<String>, selected: Int, enabled: Boolean = 
             .padding(horizontal = inset) else Modifier
         Column(frame, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             for (indices in rows) key(indices) {
-                TabStrip(labels, widths, indices, available, selected, enabled, itemTag, onSelect)
+                TabStrip(labels, widths, indices, available, selected, enabled, itemTag, appearance, type.fontSize, onSelect)
             }
         }
     }
@@ -119,8 +126,11 @@ internal fun BubbleTabs(labels: List<String>, selected: Int, enabled: Boolean = 
 
 @Composable
 private fun TabStrip(labels: List<String>, widths: List<Int>, indices: IntRange, available: Int, selected: Int,
-                     enabled: Boolean, itemTag: ((Int) -> String)?, onSelect: (Int) -> Unit) {
+                     enabled: Boolean, itemTag: ((Int) -> String)?, appearance: TabAppearance,
+                     fontSize: androidx.compose.ui.unit.TextUnit, onSelect: (Int) -> Unit) {
     val rects = remember(labels, indices, available, widths) { mutableStateMapOf<Int, SegmentBounds>() }
+    val underline = appearance == TabAppearance.PLAYLIST
+    val textWidths = remember(rects) { mutableStateMapOf<Int, Int>() }
     val ordered by remember(rects) { derivedStateOf { rects.values.sortedBy { it.left } } }
     val style = LocalStyleSettings.current.visual
     val animated = style.pageMotion && LocalRenderPolicy.current.animations
@@ -200,20 +210,35 @@ private fun TabStrip(labels: List<String>, widths: List<Int>, indices: IntRange,
         if (indicator != null) {
             val spec = if (animated && active == null)
                 spring<Int>(dampingRatio = .87f, stiffness = 620f) else snap()
-            val x = animateIntAsState(indicator.left, spec, label = "tab x")
-            val width = animateIntAsState(indicator.width, spec, label = "tab width")
-            // Measure against the actual row. Custom fonts may omit lineHeight or express it in em.
-            Box(Modifier.matchParentSize().padding(vertical = 4.dp).wrapContentWidth(AbsoluteAlignment.Left)
-                .absoluteOffset { IntOffset(x.value, 0) }
-                .width(with(density) { width.value.coerceAtLeast(1).toDp() })
-                .graphicsLayer {
-                    if (animated && active != null) {
-                        scaleX = 1.02f + .048f * abs(active.speed)
-                        scaleY = 1.04f + .044f * active.force - .05f * abs(active.speed)
-                    }
-                }.then(if (active == null) Modifier.background(fill, CircleShape)
-                    else Modifier.liquidRim(CircleShape, strong = true)
-                        .border(1.dp, accent.copy(alpha = .58f), CircleShape)))
+            if (underline) {
+                // Use the actual label width, including per-page type tweaks and fallback fonts.
+                val target = textWidths[current]?.coerceAtMost(indicator.width) ?: 0
+                val center = animateIntAsState(indicator.center.roundToInt(), spec, label = "underline center")
+                val line = animateIntAsState(target, spec, label = "underline width")
+                Box(Modifier.matchParentSize().padding(bottom = 5.dp).wrapContentSize(AbsoluteAlignment.BottomLeft)
+                    .absoluteOffset { IntOffset(center.value - line.value / 2, 0) }
+                    .width(with(density) { line.value.coerceIn(0, available).toDp() }).height(2.dp)
+                    .background(accent, CircleShape).testTag("playlist-underline"))
+            } else {
+                val x = animateIntAsState(indicator.left, spec, label = "tab x")
+                val width = animateIntAsState(indicator.width, spec, label = "tab width")
+                // Measure against the actual row. Custom fonts may omit lineHeight or express it in em.
+                Box(Modifier.matchParentSize().padding(vertical = 4.dp).wrapContentWidth(AbsoluteAlignment.Left)
+                    .absoluteOffset { IntOffset(x.value, 0) }
+                    .width(with(density) { width.value.coerceAtLeast(1).toDp() })
+                    .graphicsLayer {
+                        if (animated && active != null) {
+                            scaleX = 1.02f + .048f * abs(active.speed)
+                            scaleY = 1.04f + .044f * active.force - .05f * abs(active.speed)
+                        }
+                    }.then(when {
+                        active != null -> Modifier.liquidRim(CircleShape, strong = true)
+                            .border(1.dp, accent.copy(alpha = .58f), CircleShape)
+                        appearance == TabAppearance.DISCOVER -> Modifier.background(fill, CircleShape)
+                            .border(1.dp, lerp(fill, Color.White, .47f), CircleShape)
+                        else -> Modifier.background(fill, CircleShape)
+                    }))
+            }
         }
         val spare = (available - indices.sumOf { widths[it] }).coerceAtLeast(0).toFloat() / indices.count()
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).then(drag)) {
@@ -222,14 +247,15 @@ private fun TabStrip(labels: List<String>, widths: List<Int>, indices: IntRange,
                 Box(Modifier.weight(widths[index] + spare).fillMaxHeight().heightIn(min = 48.dp).onPlaced {
                     val bounds = SegmentBounds(index, it.positionInParent().x.roundToInt(), it.size.width)
                     if (rects[index] != bounds) rects[index] = bounds
-                }.then(tagged).clip(CircleShape).glassTab(index == selected, enabled) {
+                }.then(tagged).then(if (underline) Modifier else Modifier.clip(CircleShape)).glassTab(index == selected, enabled) {
                     if (index != selected) onSelect(index)
                 }.padding(horizontal = 5.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
-                    ScriptText(labels[index], style = MaterialTheme.typography.button,
+                    ScriptText(labels[index], style = MaterialTheme.typography.button, fontSize = fontSize,
+                        modifier = if (underline) Modifier.onSizeChanged { textWidths[index] = it.width } else Modifier,
                         fontWeight = if (current == index) androidx.compose.ui.text.font.FontWeight.SemiBold else null,
                         color = when {
                             index != current -> MaterialTheme.colors.onSurface
-                            active != null -> accent
+                            underline || active != null -> accent
                             else -> Color.White
                         },
                         wallpaperShadow = index != current,

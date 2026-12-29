@@ -46,6 +46,7 @@ internal class LibraryTransfer(
                 throw cancel
             } catch (e: Exception) {
                 message(when (e) {
+                    is ExportCheckException -> e.messageId
                     is IllegalStateException -> if (e.message == "stale") R.string.archive_track_changed else R.string.action_failed
                     is ArchiveSpaceException -> R.string.archive_low_space
                     is ArchiveSizeException -> R.string.archive_size_limit
@@ -102,15 +103,17 @@ internal class LibraryTransfer(
         val value = mutable.value
         val preview = requireNotNull(value.preview)
         withContext(Dispatchers.IO) {
-            requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).bufferedWriter().use { out ->
-                preview.matches.forEachIndexed { index, row ->
-                    ensureActive()
-                    if (!row.certain && row.original.id !in value.choices) {
-                        val old = row.original
-                        val text = listOf(old.tags.title, old.tags.artist, old.tags.album, old.name)
-                            .filter(String::isNotBlank).joinToString(" · ")
-                            .map { if (it.isISOControl()) ' ' else it }.joinToString("")
-                        out.appendLine("${index + 1}. $text")
+            context.stageExport(uri) { stream ->
+                stream.bufferedWriter().use { out ->
+                    preview.matches.forEachIndexed { index, row ->
+                        ensureActive()
+                        if (!row.certain && row.original.id !in value.choices) {
+                            val old = row.original
+                            val text = listOf(old.tags.title, old.tags.artist, old.tags.album, old.name)
+                                .filter(String::isNotBlank).joinToString(" · ")
+                                .map { if (it.isISOControl()) ' ' else it }.joinToString("")
+                            out.appendLine("${index + 1}. $text")
+                        }
                     }
                 }
             }

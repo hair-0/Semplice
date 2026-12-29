@@ -141,6 +141,49 @@ class CollectionDeviceTest {
         }
     }
 
+    @Test fun partialSidecarIsDurableAndOnlyAnExplicitMirrorCanRetry(): Unit = runBlocking {
+        val db = database()
+        try {
+            val tasks = BatchTasks(db)
+            val job = buildJsonObject {
+                putJsonArray("ids") { add("one") }
+                putJsonArray("tasks") { add("format") }
+                put("sidecar", true); put("song", 0); put("step", 0)
+            }
+            val batch = tasks.handle(buildJsonObject {
+                put("op", "create"); put("title", "test"); put("job", job)
+            }).jsonPrimitive.content
+            val input = buildJsonObject {
+                put("batch", batch); put("id", "one"); put("ordinal", 0)
+                put("writeBack", true); put("receipt", true)
+            }
+            tasks.write(input, "lyrics.propose") {
+                buildJsonObject { put("location", "app"); put("sidecarIssue", "ACCESS") }
+            }
+            tasks.handle(buildJsonObject { put("op", "fail"); put("id", batch); put("ordinal", 0) })
+            assertEquals("partial", db.features().step(batch, 0)?.state)
+            assertEquals("ACCESS", db.features().step(batch, 0)?.problem)
+            val recreated = BatchTasks(db)
+            var calls = 0
+            assertTrue(runCatching {
+                recreated.write(input, "lyrics.propose") { calls++; JsonPrimitive(true) }
+            }.isFailure)
+            val retry = JsonObject(input + ("mirrorCurrent" to JsonPrimitive(true)))
+            assertTrue(runCatching {
+                recreated.write(retry, "lyrics.propose") { error("user cancelled") }
+            }.isFailure)
+            assertEquals("partial", db.features().step(batch, 0)?.state)
+            repeat(2) {
+                recreated.write(retry, "lyrics.propose") {
+                    calls++
+                    buildJsonObject { put("location", "app+sidecar") }
+                }
+            }
+            assertEquals(1, calls)
+            assertEquals("done", db.features().step(batch, 0)?.state)
+        } finally { db.close() }
+    }
+
     @Test fun batchWriteIsIdempotentAcrossHostRecreation(): Unit = runBlocking {
         val db = database()
         try {

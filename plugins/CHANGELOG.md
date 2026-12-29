@@ -1,5 +1,9 @@
 # 更新记录
 
+## 随 Semplice v1.0.3-beta 提供
+
+[AI 曲库工具 v1.0.5](extensions/ai-library/CHANGELOG.md) 支持把已保存在应用内的选择写回音频。合并写回的标签和封面可以一同撤销。[批量操作台 v1.0.4](extensions/batch-workspace/CHANGELOG.md) 会保留未写入同名 LRC 的步骤，可单独重试写文件。两个插件均沿用原有权限。
+
 ## 随 Semplice v1.0.2-alpha 提供
 
 AI 曲库工具、批量操作台和听歌统计升至 1.0.3。曲库工具和批量操作台支持全选与部分选中，核对写回方式后再执行。听歌统计不再需要曲库权限。曲库健康检查保持 1.0.0，AI 统计保持 1.0.2。

@@ -154,13 +154,15 @@ async function review(i) {
   const plugins=await semplice.events.plugins({});
   const ready=plugins.includes(provider(task));
   const state=job.batch && await taskOp("status",stepArgs(job));
+  const partial=state==="partial";
   const uncertain=state==="writing" || state==="review";
   let track;
   try {track=await semplice.library.get({id});} catch (_) {}
   const rows=[{title:track?.title||local(i,"歌曲不可用","Track unavailable"),subtitle:track?.artist,bar:cursor(job)/(job.tasks.length*job.ids.length)}];
   const data={id,task,batch:job.batch,ordinal:cursor(job)};
   const actions=[action(local(i,"跳过","Skip"),"skip",data)];
-  if (ready && track && state!=="writing") actions.unshift(action(
+  if (partial && track) actions.unshift(action(local(i,"仅重试写入同名 LRC","Retry LRC only"),"run",{...data,mirrorCurrent:true}));
+  else if (ready && track && state!=="writing") actions.unshift(action(
     state==="failed"||uncertain?local(i,"重新预览","Preview again"):local(i,"执行","Run"),"run",data));
   if (job.batch) actions.push(action(local(i,"暂停","Pause"),"pause",{batch:job.batch}));
   const candidate=i.data?.candidate;
@@ -169,7 +171,8 @@ async function review(i) {
     if (task==="metadata" || task==="cover")
       actions.push(action(local(i,"手动核对此版本","Review this version"),"run",{...data,candidate,previewId:i.data.previewId}));
   }
-  const problem=!ready?local(i,"请启用 ","Enable ")+provider(task):i.data?.error||"";
+  const problem=partial?(i.data?.error||local(i,"歌词已保存在应用内，同名 LRC 尚未写入。","Lyrics saved in app. The LRC file was not written.")):
+    !ready?local(i,"请启用 ","Enable ")+provider(task):i.data?.error||"";
   return {title:progress(job)+" · "+title(i,task),rows,actions,
     message:(uncertain?local(i,"上次写入中断。请检查已保存内容，避免重复。","Interrupted write. Check saved content before continuing.")+"\n":"")+problem};
 }
@@ -182,9 +185,11 @@ async function run(i) {
   current(job,i);
   for (let n=0;inProgress(job) && n<40;n++) {
     const task=job.tasks[job.step],id=job.ids[job.song],plugin=provider(task);
-    if (!(await semplice.events.plugins({})).includes(plugin)) break;
+    const mirror=n===0 && i.data.mirrorCurrent===true;
+    if (!mirror && !(await semplice.events.plugins({})).includes(plugin)) break;
     if (job.batch) {
-      if (await taskOp("status",stepArgs(job))==="writing") break;
+      const state=await taskOp("status",stepArgs(job));
+      if (state==="writing" || (state==="partial")!==mirror) break;
       await checkpoint(job,"running");
     }
     let candidate,previewId,notice;
@@ -197,7 +202,7 @@ async function run(i) {
       if (task==="cover" && track.hasCover!==false) await advance(job,false);
       else {
         const chosen=n===0 && i.data.candidate;
-        const result=chosen?manualProposal(task,chosen):
+        const result=mirror?{}:chosen?manualProposal(task,chosen):
           await semplice.events.call({id:plugin,method:"process",input:{track,lang:i.lang,task}});
         if (result?.error) {
           candidate=result.review;
@@ -207,11 +212,17 @@ async function run(i) {
         const writeBack=["metadata","cover"].includes(task)?job.writeBack:(job.sidecar??job.writeBack);
         const target={id,...(previewId?{previewId}:{}),writeBack:writeBack===true,...(job.batch?{batch:job.batch,ordinal:cursor(job)}:{})};
         let saved;
-        if (task==="language" && previewId && Array.isArray(result?.translations)) saved=await semplice.lyrics.propose({...target,translations:result.translations});
+        if (writeBack && !["metadata","cover"].includes(task)) target.receipt=true;
+        if (mirror) saved=await semplice.lyrics.propose({...target,mirrorCurrent:true});
+        else if (task==="language" && previewId && Array.isArray(result?.translations)) saved=await semplice.lyrics.propose({...target,translations:result.translations});
         else if (result?.text) saved=await semplice.lyrics.propose({...target,text:result.text,translation:result.translation||""});
-        else if (result?.artwork || result?.title || result?.artist || result?.album)
+        else if (result?.artwork || result?.title || result?.artist || result?.album || result?.year || result?.trackNumber)
           saved=await semplice.library.propose({...result,...target});
         else throw Error("NO_MATCH");
+        if (target.receipt && saved?.location==="app") {
+          notice=saved.message||local(i,"歌词已保存在应用内，同名 LRC 尚未写入。","Lyrics saved in app. The LRC file was not written.");
+          throw Error("PARTIAL");
+        }
         if (saved===false) throw Error("SAVE_FAILED");
         await advance(job,true);
       }
@@ -225,7 +236,7 @@ async function run(i) {
       }
       return review({...i,data:{error,candidate,previewId}});
     }
-    if (job.manual || i.data.candidate) break;
+    if (job.manual || i.data.candidate || i.data.mirrorCurrent) break;
   }
   return review({...i,data:{}});
 }

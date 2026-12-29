@@ -7,7 +7,11 @@ import androidx.compose.material.IconButton
 import androidx.compose.material.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -117,7 +121,18 @@ internal enum class Glyph(@DrawableRes val image: Int) {
 
 @Composable
 internal fun GlyphIcon(glyph: Glyph, description: String? = null, tint: Color = LocalContentColor.current, size: Dp = 24.dp) {
-    Icon(painterResource(glyph.image), description, Modifier.size(size), tint)
+    val painter = painterResource(glyph.image)
+    val shape = Modifier.size(size)
+    val ink = if (LocalPlayerPhotoHalo.current && tint != Color.Unspecified) {
+        val halo = if (tint.luminance() > .179f) Color.Black else Color.White
+        val filter = ColorFilter.tint(halo.copy(alpha = .48f * tint.alpha))
+        shape.drawBehind {
+            val shift = .8.dp.toPx()
+            translate(shift, shift) { with(painter) { draw(this@drawBehind.size, colorFilter = filter) } }
+            translate(-shift, -shift) { with(painter) { draw(this@drawBehind.size, colorFilter = filter) } }
+        }
+    } else shape
+    Icon(painter, description, ink, tint)
 }
 
 @Composable

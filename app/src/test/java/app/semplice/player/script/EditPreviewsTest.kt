@@ -3,6 +3,8 @@ package app.semplice.player.script
 import app.semplice.player.ai.AiFailure
 import app.semplice.player.ai.AiIssue
 import app.semplice.player.data.RecordingDetails
+import app.semplice.player.library.EmbeddedMetadata
+import app.semplice.player.library.MetadataOverride
 import app.semplice.player.library.Track
 import app.semplice.player.library.TrackTags
 import app.semplice.player.playback.LyricBaseline
@@ -25,6 +27,22 @@ class EditPreviewsTest {
 
     private fun changed(action: () -> Unit) {
         assertEquals(AiIssue.CHANGED, assertThrows(AiFailure::class.java) { action() }.issue)
+    }
+
+    @Test fun appOnlyTagsArePendingEvenWhenTheCandidateStillMatchesRoom() {
+        val file = EmbeddedMetadata(mapOf("TITLE" to listOf("Before"), "ARTIST" to listOf("A", "B"),
+            "DATE" to listOf("1988-04-11"), "TRACKNUMBER" to listOf("03/14")))
+        val local = MetadataOverride(song.id, "Changed", "A; B", "Unsaved", "Before", "A", "", false)
+        val displayed = TrackTags("Changed", "A; B", "Unsaved")
+        assertEquals(listOf("title", "album"), pendingTagNames(displayed, local, recording, file))
+        val request = buildJsonObject { put("title", "Changed"); put("artist", "A; B") }
+        assertEquals(setOf("TITLE"), proposedFileFields(displayed, displayed, local, file, request))
+        assertEquals(setOf("TITLE"), proposedFileFields(displayed, displayed.copy(title = "Review"), local, file, request))
+        assertEquals(emptySet<String>(), proposedFileFields(displayed, displayed, null, file, request))
+        assertEquals(listOf("year", "trackNumber"), pendingTagNames(displayed, null,
+            recording.copy(releaseYear = 2025, trackNumber = 1), file))
+        assertEquals(1988, file.year())
+        assertEquals(3, file.number())
     }
 
     @Test fun browsingOtherPagesCannotSubstituteTheSongOrRecordingBehindAnEarlierChoice() {

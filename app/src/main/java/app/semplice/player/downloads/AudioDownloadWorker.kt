@@ -197,8 +197,22 @@ private suspend fun transferAudio(
             graph.downloads.serializePublication {
                 if (!alreadyPublished && !authorized()) throw PluginFailure(PluginIssue.DISABLED)
                 if (dao.finish(token) == 0) throw DownloadSuperseded()
-                if (!alreadyPublished) audio.publish(uri)
-                val track = graph.library.indexPublished(uri)
+                if (!alreadyPublished) storageStep { audio.publish(uri) }
+                // Some providers expose the indexed row only after the IS_PENDING update returns.
+                // Never resend the update or restart a network transfer after a successful publish.
+                val track = storageStep {
+                    var indexed: app.semplice.player.library.Track? = null
+                    for (wait in listOf(0L, 120L, 450L)) {
+                        kotlinx.coroutines.delay(wait)
+                        if (audio.ownedDownloadState(uri) != SharedAudioState.PUBLISHED) continue
+                        try {
+                            indexed = graph.library.indexPublished(uri)
+                            break
+                        } catch (cancel: CancellationException) { throw cancel }
+                        catch (_: IllegalStateException) { /* media index still loading */ }
+                    }
+                    indexed ?: throw DownloadFailure(DownloadError.STORAGE)
+                }
                 val publication = task.publication(track.id, embedded)
                 graph.db.withTransaction {
                     dao.complete(token, track.id, bytes.takeIf { it > 0 } ?: track.size)
@@ -214,7 +228,9 @@ private suspend fun transferAudio(
 
     try {
         destination?.let { previous ->
-            if (audio.ownedDownloadState(previous) == SharedAudioState.PUBLISHED) {
+            val state = audio.ownedDownloadState(previous)
+            if (state == SharedAudioState.UNAVAILABLE) throw DownloadFailure(DownloadError.STORAGE)
+            if (state == SharedAudioState.PUBLISHED) {
                 // The process may have died after publishing but before updating the database.
                 commit(previous, 0, alreadyPublished = true)
                 return@withContext Result.success()
@@ -241,7 +257,7 @@ private suspend fun transferAudio(
             currentCoroutineContext().ensureActive()
             val uri = graph.downloads.serializePublication {
                 if (!dao.isTransferring(token)) throw DownloadSuperseded()
-                audio.reserve(task, actualType).also { reserved ->
+                storageStep { audio.reserve(task, actualType) }.also { reserved ->
                     destination = reserved
                     if (dao.reserve(token, reserved.toString()) == 0) throw DownloadSuperseded()
                 }
@@ -251,6 +267,7 @@ private suspend fun transferAudio(
             val reportBodyProgress = source !in setOf("plugin:youtube", BILI_DOWNLOAD_SOURCE) &&
                 response.request.tag(CommonsRecording::class.java) == null
             if (reportBodyProgress) dao.progress(token, received, expected)
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
             body.byteStream().use { stream ->
                 audio.open(uri).buffered().use { output ->
                     val buffer = ByteArray(64 * 1024)
@@ -259,9 +276,11 @@ private suspend fun transferAudio(
                         if (!authorized()) throw PluginFailure(PluginIssue.DISABLED)
                         val read = stream.read(buffer)
                         if (read == -1) break
+                        if (read == 0) throw DownloadFailure(DownloadError.TRANSFER)
                         received += read
                         if (received > MAX_AUDIO_BYTES) throw DownloadFailure(DownloadError.FILE_LIMIT)
                         output.write(buffer, 0, read)
+                        digest.update(buffer, 0, read)
                         val now = SystemClock.elapsedRealtime()
                         if (reportBodyProgress && now - lastProgress >= 250) {
                             dao.progress(token, received, expected)
@@ -271,10 +290,12 @@ private suspend fun transferAudio(
                 }
             }
             if (received == 0L || (expected >= 0 && received != expected)) throw DownloadFailure(DownloadError.TRANSFER)
+            currentCoroutineContext().ensureActive()
+            audio.verifyCopy(uri, received, digest.digest())
             audio.validate(uri)
             var embedded = false
             if (plugin) {
-                if (actualType == AudioType.WEBM) audio.prepareOpus(uri, task)
+                if (actualType == AudioType.WEBM) storageStep { audio.prepareOpus(uri, task) }
                 val artwork = if (task.sourceCover) try {
                     app.semplice.player.plugins.onlineMediaId("$source:$trackId")?.let {
                         graph.sourcePicture(it, task.artwork, refresh = false)
@@ -282,7 +303,7 @@ private suspend fun transferAudio(
                 } catch (cancel: CancellationException) { throw cancel }
                 catch (_: Exception) { null } else null
                 val credit = response.request.tag(CommonsRecording::class.java)?.attribution
-                embedded = audio.embed(uri, task, artwork, credit)
+                embedded = storageStep { audio.embed(uri, task, artwork, credit) }
                 audio.validate(uri)
             }
             commit(uri, if (plugin) 0 else received, embedded = embedded)

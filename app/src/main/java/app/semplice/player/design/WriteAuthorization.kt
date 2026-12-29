@@ -121,19 +121,35 @@ private fun DocumentAuthorization(model: ExtensionHost, pending: PendingWrite, r
         val data = it.data?.takeIf { _ -> it.resultCode == Activity.RESULT_OK }
         receive(data?.data, false, data?.flags ?: 0)
     }
+    val downloadRoot = track.folder.trim('/').equals("Download", ignoreCase = true) &&
+        android.os.Build.VERSION.SDK_INT >= 30
+    fun chooseFile() {
+        choosing = false
+        pending.launch {
+            single.launch(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*")
+                .putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, Uri.parse(track.documentUri ?: track.uri))
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION))
+        }
+    }
+    val initial by androidx.compose.runtime.produceState<Uri?>(null, track.uri) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { app.semplice.player.library.SongFiles(context, model.library).folder(track.id).directory }.getOrNull()
+        }
+    }
+    if (downloadRoot && !request.directoryOnly) {
+        LaunchedEffect(pending) { chooseFile() }
+        return
+    }
     if (choosing) GlassAlert({ pending.answer.complete(null) },
         title = { Text(stringResource(R.string.metadata_grant_folder)) },
         text = { Text(stringResource(R.string.metadata_grant_hint) + "\n" + track.title) },
         confirmButton = { PillAction({
             choosing = false
-            pending.launch { folder.launch(null) }
+            pending.launch { folder.launch(initial) }
         }) { Text(stringResource(R.string.metadata_grant_folder)) } },
-        dismissButton = { SmallAction({
-            choosing = false
-            pending.launch {
-                single.launch(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*")
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION))
-            }
-        }) { Text(stringResource(R.string.metadata_single_file)) } })
+        dismissButton = {
+            if (request.directoryOnly) SmallAction({ pending.answer.complete(null) }) { Text(stringResource(R.string.cancel)) }
+            else SmallAction(::chooseFile) { Text(stringResource(R.string.metadata_single_file)) }
+        })
 }

@@ -188,14 +188,17 @@ class PlaybackService : MediaLibraryService() {
         favorites.bind(session)
         scope.launch {
             graph.library.metadataChanges.collect { track ->
-                // Update the authoritative player timeline with its original
-                // LocalConfiguration intact, including while no UI is attached.
+                // Keep playback options. A renamed SAF document can have a new URI even with a stable track ID.
                 for (index in 0 until player.mediaItemCount) {
                     val item = player.getMediaItemAt(index)
                     if (item.mediaId != track.id) continue
                     val tags = item.mediaMetadata.buildUpon().setTitle(track.title).setArtist(track.artist)
                         .setAlbumTitle(track.album).build()
-                    player.replaceMediaItem(index, item.buildUpon().setMediaMetadata(tags).build().withDisplayTitle(graph.languages, track.title))
+                    val replacement = item.buildUpon().setMediaMetadata(tags)
+                    val uri = item.localConfiguration?.uri
+                    if (uri?.scheme == "content" && track.uri.startsWith("content://") && uri.toString() != track.uri)
+                        replacement.setUri(track.uri)
+                    player.replaceMediaItem(index, replacement.build().withDisplayTitle(graph.languages, track.title))
                 }
             }
         }

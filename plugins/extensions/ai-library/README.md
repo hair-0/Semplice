@@ -2,9 +2,11 @@
 
 # AI 曲库工具
 
-[内置签名包 v1.0.3](../../../app/src/main/assets/plugins/ai-library-1.0.3.zip) · Semplice API 1.x · [安装与更新](../../README.md) · [更新记录](CHANGELOG.md)
+[内置签名包 v1.0.5](../../../app/src/main/assets/plugins/ai-library-1.0.5.zip) · Semplice API 1.x · [安装与更新](../../README.md) · [更新记录](CHANGELOG.md)
 
 比对歌曲信息和封面，听写、校时、翻译歌词。
+
+先在应用内保存的字段可继续勾选写回原文件。合并歌名和封面时只写一次音频，保留未勾选字段并支持整体撤销。歌词旁置文件未写入时会标明仅保存在应用内。
 
 ## 比较不同发行版本的专辑封面
 

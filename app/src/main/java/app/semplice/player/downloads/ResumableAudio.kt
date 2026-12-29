@@ -55,9 +55,6 @@ internal class ResumableAudio(directory: File, token: String,
     private val info = File(directory, "$key.validator")
     fun discard() { part.delete(); info.delete() }
 
-    private inline fun <T> storage(action: () -> T): T =
-        try { action() } catch (_: IOException) { throw DownloadFailure(DownloadError.STORAGE) }
-
     suspend fun fetch(client: OkHttpClient, request: Request, report: suspend (Long, Long) -> Unit): Response {
         val format = if (allowedBiliMedia(request.url)) {
             // Retain a stable resource identity, never a signed query or an expiring CDN hostname.
@@ -114,7 +111,7 @@ internal class ResumableAudio(directory: File, token: String,
                     total = range?.total ?: length
                     tag = incoming
                     if (total > MAX_AUDIO_BYTES) throw DownloadFailure(DownloadError.FILE_LIMIT)
-                    storage {
+                    storageStep {
                         if (part.parentFile?.let { !it.isDirectory && !it.mkdirs() && !it.isDirectory } == true) throw IOException()
                         if (format != null && tag != null && total > 0) info.writeText("$format\n$tag\n$total\n$mime")
                     }
@@ -122,15 +119,16 @@ internal class ResumableAudio(directory: File, token: String,
                 if (range != null && range.end + 1 < total && tag == null) throw DownloadFailure(DownloadError.SOURCE_PROTOCOL)
                 var received = start
                 val stream = response.body.byteStream()
-                storage { java.io.FileOutputStream(part, start > 0) }.use { output ->
+                storageStep { DownloadSink(java.io.FileOutputStream(part, start > 0)) }.use { output ->
                     while (true) {
                         currentCoroutineContext().ensureActive()
                         val n = stream.read(scratch)
                         if (n == -1) break
+                        if (n == 0) throw DownloadFailure(DownloadError.TRANSFER)
                         received += n
                         if (received > MAX_AUDIO_BYTES) throw DownloadFailure(DownloadError.FILE_LIMIT)
                         if (range != null && received > range.end + 1) throw DownloadFailure(DownloadError.SOURCE_PROTOCOL)
-                        storage { output.write(scratch, 0, n) }
+                        output.write(scratch, 0, n)
                         val now = clock()
                         if (now - last >= 250) { report(received, total); last = now }
                     }
@@ -140,10 +138,10 @@ internal class ResumableAudio(directory: File, token: String,
                 finished = total < 0 || received == total
             }
             if (finished) {
-                if (mime.isEmpty() || mime == "application/octet-stream") mime = containerMime(part)
+                if (mime.isEmpty() || mime == "application/octet-stream") mime = storageStep { containerMime(part) }
                 report(part.length(), part.length())
                 return Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
-                    .header("Content-Type", mime).body(part.source().buffer().asResponseBody(mime.toMediaTypeOrNull(), part.length())).build()
+                    .header("Content-Type", mime).body(storageStep { part.source().buffer().asResponseBody(mime.toMediaTypeOrNull(), part.length()) }).build()
             }
         }
         throw DownloadFailure(DownloadError.SOURCE_PROTOCOL)

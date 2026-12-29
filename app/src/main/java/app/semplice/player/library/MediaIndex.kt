@@ -134,7 +134,11 @@ internal class MediaIndex(private val context: Context) {
         if (indexed != null) return indexed.copy(
             uri = if (hasAudioPermission() || indexed.ownedByApp) indexed.uri else uri.toString(),
             documentUri = uri.toString(),
-        )
+        ).let { result ->
+            // The system row may still describe the previous version of a freshly edited file.
+            if (tags.take(3).all { it == null }) result else result.withTags(TrackTags(
+                clean(tags[0]).ifBlank { result.title }, clean(tags[1]), clean(tags[2])))
+        }
         val fallbackTitle = displayName?.substringBeforeLast('.')?.takeIf(String::isNotBlank) ?: "Audio"
         val key = if (volume != null && rowId != null) mediaId(volume, rowId)
             else "doc:" + MessageDigest.getInstance("SHA-256")

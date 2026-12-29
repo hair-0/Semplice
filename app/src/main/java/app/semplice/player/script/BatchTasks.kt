@@ -83,7 +83,7 @@ internal class BatchTasks(private val db: SempliceDatabase) {
             "skip", "fail" -> {
                 require(ordinal in 0 until ids.size * tasks.size)
                 val state = dao.step(id, ordinal)?.state
-                if (state != "done" && (op == "skip" || state !in setOf("writing", "review"))) {
+                if (state != "done" && (op == "skip" || state !in setOf("writing", "review", "partial"))) {
                     dao.saveStep(TaskStep(id, ordinal, ids[ordinal / tasks.size].jsonPrimitive.content,
                         tasks[ordinal % tasks.size].jsonPrimitive.content, if (op == "skip") "skipped" else "failed",
                         input.str("problem").take(120)))
@@ -119,23 +119,33 @@ internal class BatchTasks(private val db: SempliceDatabase) {
             }
             val previous = dao.step(id, n)
             if (previous?.state == "done") return@withTransaction null
+            // After an app-only commit, resume by copying the reviewed draft. Never
+            // generate a replacement just because the sidecar write needs another try.
+            val mirror = input["mirrorCurrent"] == JsonPrimitive(true)
+            check(mirror == (previous?.state == "partial"))
+            if (mirror) require(!tags && destination == JsonPrimitive(true))
             check(previous?.state != "skipped")
             check(previous?.state != "writing")
             TaskStep(id, n, track, tasks[n % tasks.size].jsonPrimitive.content, "writing").also { dao.saveStep(it) }
         } ?: return JsonPrimitive(true)
         try {
             val result = withContext(EditBatch(id, n)) { block() }
-            check(result != JsonPrimitive(false)) { "Save declined" }
+            val partial = method == "lyrics.propose" && input.str("writeBack") == "true" &&
+                (result == JsonPrimitive(false) || result is JsonObject && result.str("location") == "app")
+            check(partial || result != JsonPrimitive(false)) { "Save declined" }
             withContext(NonCancellable) {
                 db.withTransaction {
-                    if (dao.step(id, n)?.state == "writing") dao.saveStep(step.copy(state = "done"))
+                    if (dao.step(id, n)?.state == "writing") dao.saveStep(step.copy(
+                        state = if (partial) "partial" else "done",
+                        problem = (result as? JsonObject)?.str("sidecarIssue").orEmpty()))
                 }
             }
             return result
         } catch (failure: Exception) {
             withContext(NonCancellable) {
                 db.withTransaction {
-                    if (dao.step(id, n)?.state == "writing") dao.saveStep(step.copy(state = "review"))
+                    if (dao.step(id, n)?.state == "writing") dao.saveStep(step.copy(
+                        state = if (input["mirrorCurrent"] == JsonPrimitive(true)) "partial" else "review"))
                 }
             }
             throw failure

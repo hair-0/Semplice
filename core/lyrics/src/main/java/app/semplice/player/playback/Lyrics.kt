@@ -1,6 +1,8 @@
 package app.semplice.player.playback
 
 import android.content.Context
+import app.semplice.player.R
+import app.semplice.player.data.stageExport
 import app.semplice.player.library.OriginalBackups
 import app.semplice.player.library.FolderGrants
 import app.semplice.player.library.documentKey
@@ -138,6 +140,20 @@ private fun parseBytes(bytes: ByteArray): List<LyricLine> {
 }
 
 internal data class LyricBaseline(val lines: List<LyricLine>, val sidecar: String?)
+internal enum class SidecarIssue(val messageId: Int) {
+    ACCESS(R.string.sidecar_access),
+    AMBIGUOUS(R.string.sidecar_ambiguous),
+    BACKUP(R.string.sidecar_backup),
+    UNREADABLE(R.string.sidecar_large),
+    WRITE(R.string.sidecar_failed),
+}
+
+internal data class LyricSaveResult(val mirrored: Boolean, val issue: SidecarIssue? = null) {
+    val messageId get() = issue?.messageId ?: if (mirrored) R.string.sidecar_confirmed else R.string.lyrics_app_only
+}
+
+private class SidecarFailure(val issue: SidecarIssue, cause: Throwable? = null) : IOException(cause)
+
 internal class LyricsChanged : IOException("Lyrics changed since preview")
 private const val UNREADABLE_SIDECAR = "unreadable"
 
@@ -266,8 +282,8 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
     // Keep unreadable and missing files distinct so a failed read never permits overwriting.
     suspend fun reviewStamp(document: Uri?): String? = try {
         sidecarStamp(document)
-    } catch (_: IOException) { UNREADABLE_SIDECAR }
-    catch (_: SecurityException) { UNREADABLE_SIDECAR }
+    } catch (cancel: CancellationException) { throw cancel }
+    catch (_: Exception) { UNREADABLE_SIDECAR }
 
     suspend fun import(id: String, source: Uri) = withContext(Dispatchers.IO) {
         val bytes = resolver.openInputStream(source)?.use(::readBounded) ?: throw IOException("Cannot open LRC")
@@ -279,6 +295,9 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
     }
 
     suspend fun saveDraft(id: String, lines: List<LyricLine>, baseline: LyricBaseline? = null,
+        localOnly: Boolean = true) = saveDraftResult(id, lines, baseline, localOnly).mirrored
+
+    suspend fun saveDraftResult(id: String, lines: List<LyricLine>, baseline: LyricBaseline? = null,
         localOnly: Boolean = true) = withContext(Dispatchers.IO) {
         store(id, encodeLyricDraft(lines), lines, baseline, localOnly)
     }
@@ -286,31 +305,15 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
     private suspend fun save(id: String, bytes: ByteArray): Boolean {
         val lines = parseBytes(bytes)
         if (bytes.size > MAX_LRC || lines.isEmpty()) throw IOException("No lyrics")
-        return store(id, bytes, lines)
+        return store(id, bytes, lines).mirrored
     }
 
     private suspend fun store(id: String, original: ByteArray, lines: List<LyricLine>, baseline: LyricBaseline? = null,
-        localOnly: Boolean = true): Boolean = writes.withLock {
+        localOnly: Boolean = true): LyricSaveResult = writes.withLock {
         val audit = currentCoroutineContext()[LyricAudit]?.takeIf { it.id == id }
         val doc = if (localOnly && baseline == null) null else documentFor(id)
         if (baseline != null && (readSheet(id, doc, checkSidecar = true).lines != baseline.lines ||
                 reviewStamp(doc) != baseline.sidecar)) throw LyricsChanged()
-        val portable = portableLyrics(lines)
-        val sibling = if (localOnly || doc == null || baseline?.sidecar == UNREADABLE_SIDECAR ||
-            portable.size > MAX_LRC) null else try {
-            val target = lyricVersions(doc, listOf(null), writing = true, create = baseline?.sidecar == null).singleOrNull()
-            target?.let { file ->
-                resolver.openInputStream(file.uri)?.use(::readBounded)?.takeUnless { file.created && it.isNotEmpty() }
-                    ?.let { bytes -> file to bytes }
-            }
-        } catch (cancel: CancellationException) { throw cancel }
-        catch (_: Exception) { null }
-        if (baseline != null && sibling != null) {
-            val previous = sibling.second
-            val digest = MessageDigest.getInstance("SHA-256").digest(previous).toHexString()
-            if (baseline.sidecar != digest && !(baseline.sidecar == null && previous.isEmpty())) throw LyricsChanged()
-        }
-
         // Keep the previous in-app copy available until the final conflict check against the provider.
         val manual = file(id)
         val before = if (manual.baseFile.exists())
@@ -327,19 +330,40 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
             if (before == null) manual.delete() else write(id, before)
             throw failure
         }
-        val mirrored = if (sibling == null) false else {
-            val (destination, previous) = sibling
+        // Resolve/create the companion only after the in-app copy has passed verification.
+        val portable = if (localOnly) byteArrayOf() else portableLyrics(lines)
+        var written: Pair<LyricTarget, ByteArray>? = null
+        val result = if (localOnly) LyricSaveResult(false) else try {
+            if (doc == null || !DocumentsContract.isTreeUri(doc)) throw SidecarFailure(SidecarIssue.ACCESS)
+            if (baseline?.sidecar == UNREADABLE_SIDECAR || portable.size > MAX_LRC)
+                throw SidecarFailure(SidecarIssue.UNREADABLE)
+            val file = lyricVersions(doc, listOf(null), writing = true, create = baseline?.sidecar == null)
+                .singleOrNull() ?: throw SidecarFailure(SidecarIssue.ACCESS)
             try {
-                if (!previous.contentEquals(portable)) replaceSidecar(destination.uri, previous, portable)
-                true
-            } catch (changed: LyricsChanged) {
-                if (before == null) manual.delete() else write(id, before)
-                throw changed
-            } catch (cancel: CancellationException) { throw cancel }
-            catch (_: Exception) { false }
-        }
+                val previous = resolver.openInputStream(file.uri)?.use(::readBounded)
+                    ?: throw SidecarFailure(SidecarIssue.UNREADABLE)
+                if (file.created && previous.isNotEmpty()) throw LyricsChanged()
+                if (baseline != null) {
+                    val digest = MessageDigest.getInstance("SHA-256").digest(previous).toHexString()
+                    if (baseline.sidecar != digest && !(baseline.sidecar == null && previous.isEmpty())) throw LyricsChanged()
+                }
+                if (!previous.contentEquals(portable)) {
+                    replaceSidecar(file.uri, previous, portable)
+                    written = file to previous
+                }
+                LyricSaveResult(true)
+            } catch (failure: Exception) {
+                if (file.created) discardEmpty(file.uri)
+                throw failure
+            }
+        } catch (changed: LyricsChanged) {
+            if (before == null) manual.delete() else write(id, before)
+            throw changed
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (failure: SidecarFailure) { LyricSaveResult(false, failure.issue) }
+        catch (_: SecurityException) { LyricSaveResult(false, SidecarIssue.ACCESS) }
+        catch (_: Exception) { LyricSaveResult(false, SidecarIssue.WRITE) }
         if (audit != null) {
-            val written = sibling?.takeIf { mirrored && !it.second.contentEquals(portable) }
             audit.edit = LyricAudit.Edit(
                 LyricCopy(before?.let(::bytes64), written?.takeUnless { it.first.created }?.second?.let(::bytes64)),
                 LyricCopy(bytes64(original), written?.let { bytes64(portable) }),
@@ -347,7 +371,7 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
             )
         }
         changed(id)
-        mirrored
+        result
     }
 
     suspend fun companionLanguage(id: String, target: TextLanguage): Pair<String, List<LyricLine>>? = withContext(Dispatchers.IO) {
@@ -379,16 +403,44 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
         val bytes = "[ti:$safeTitle]\n".encodeToByteArray() + portableLyrics(lines)
         require(bytes.size <= MAX_LRC)
         writes.withLock {
-            val doc = if (fallback == null) documentFor(id) else null
-            // A repeated export must go through CreateDocument rather than replace an existing edition.
-            val out = fallback ?: doc?.let {
-                lyricVersions(it, listOf(suffix), writing = true, create = true).singleOrNull()?.takeIf { file -> file.created }?.uri
-            } ?: return@withLock false
-            val previous = resolver.openInputStream(out)?.use(::readBounded) ?: return@withLock false
-            if (previous.isNotEmpty()) return@withLock false
-            replaceSidecar(out, previous, bytes)
-            changed(id)
-            true
+            if (fallback != null) return@withLock writeNewCopy(fallback, bytes)
+            // A repeated export or missing folder permission should open CreateDocument.
+            try {
+                val doc = documentFor(id) ?: return@withLock false
+                val target = lyricVersions(doc, listOf(suffix), writing = true, create = true)
+                    .singleOrNull()?.takeIf { it.created } ?: return@withLock false
+                try {
+                    if (!writeNewCopy(target.uri, bytes)) return@withLock false
+                    changed(id)
+                    true
+                } catch (failure: Exception) {
+                    discardEmpty(target.uri)
+                    throw failure
+                }
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { false }
+        }
+    }
+
+    suspend fun exportCopy(uri: Uri, lines: List<LyricLine>): Boolean = withContext(Dispatchers.IO) {
+        require(validLyricDraft(lines))
+        val portable = portableLyrics(lines)
+        require(portable.size <= MAX_LRC)
+        writes.withLock { writeNewCopy(uri, portable) }
+    }
+
+    private suspend fun writeNewCopy(uri: Uri, bytes: ByteArray): Boolean {
+        val first = resolver.openInputStream(uri)?.use { it.read() } ?: throw IOException("Cannot check destination")
+        if (first != -1) return false
+        app.stageExport(uri) { it.write(bytes) }
+        return true
+    }
+
+    // Only called for a fresh document ID returned by createDocument in this operation.
+    private fun discardEmpty(uri: Uri) {
+        runCatching {
+            if (resolver.openInputStream(uri)?.use { it.read() } == -1)
+                DocumentsContract.deleteDocument(resolver, uri)
         }
     }
 
@@ -425,7 +477,9 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
         if (marker.baseFile.exists()) recoverSidecar(marker)
         if (resolver.openInputStream(uri)?.use(::readBounded)?.contentEquals(before) != true) throw LyricsChanged()
         if (before.isNotEmpty()) {
-            backup(uri, before)
+            try { backup(uri, before) }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (failure: Exception) { throw SidecarFailure(SidecarIssue.BACKUP, failure) }
             if (resolver.openInputStream(uri)?.use(::readBounded)?.contentEquals(before) != true) throw LyricsChanged()
         }
         currentCoroutineContext().ensureActive()
@@ -507,22 +561,29 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
         val targets = suffixes.map { suffix -> stem + (suffix?.let { ".$it" } ?: "") + ".lrc" }
         val siblings = DocumentsContract.buildChildDocumentsUriUsingTree(doc, parent)
         val found = mutableMapOf<Int, Uri>()
+        val priorIds = if (create) hashSetOf<String>() else null
         resolver.query(siblings, arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE),
             null, null, null)?.use { cursor ->
             val key = cursor.getColumnIndexOrThrow(Document.COLUMN_DOCUMENT_ID)
             val label = cursor.getColumnIndexOrThrow(Document.COLUMN_DISPLAY_NAME)
+            if (writing && (cursor.extras.getBoolean(DocumentsContract.EXTRA_LOADING) ||
+                    cursor.extras.containsKey(DocumentsContract.EXTRA_ERROR))) throw IOException("Incomplete folder")
             while (cursor.moveToNext()) {
                 val sibling = cursor.getString(label).orEmpty()
-                if (writing && cursor.getString(key) != id && cursor.getString(2).orEmpty().startsWith("audio/") &&
-                    sibling.substringBeforeLast('.').equals(stem, ignoreCase = true)) return emptyList()
+                val other = cursor.getString(key)
+                if (writing && (other.isNullOrBlank() || sibling.isBlank())) throw IOException("Incomplete folder entry")
+                if (other == null) continue
+                priorIds?.add(other)
+                if (writing && other != id && cursor.getString(2).orEmpty().startsWith("audio/") &&
+                    sibling.substringBeforeLast('.').equals(stem, ignoreCase = true))
+                    throw SidecarFailure(SidecarIssue.AMBIGUOUS)
                 if (!sibling.endsWith(".lrc", ignoreCase = true)) continue
                 val index = targets.indexOfFirst { sibling.equals(it, ignoreCase = true) }
                 if (index < 0) continue
                 if (index in found) {
-                    if (writing) return emptyList()
+                    if (writing) throw SidecarFailure(SidecarIssue.AMBIGUOUS)
                     continue
                 }
-                val other = cursor.getString(key) ?: continue
                 if (other == id || cursor.getString(2) == Document.MIME_TYPE_DIR) return emptyList()
                 found[index] = DocumentsContract.buildDocumentUriUsingTree(doc, other)
                 if (!writing && found.size == targets.size) break
@@ -532,9 +593,13 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
             val uri = DocumentsContract.createDocument(resolver, DocumentsContract.buildDocumentUriUsingTree(doc, parent),
                 "application/octet-stream", targets.single()) ?: return emptyList()
             if (treeKey(uri) != treeKey(doc) || documentKey(uri) == null || documentKey(uri) == documentKey(doc)) return emptyList()
+            if (DocumentsContract.getDocumentId(uri) in requireNotNull(priorIds)) throw SidecarFailure(SidecarIssue.AMBIGUOUS)
             val label = resolver.query(uri, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)
                 ?.use { if (it.moveToFirst()) it.getString(0) else null }
-            if (!targets.single().equals(label, ignoreCase = true)) return emptyList()
+            if (!targets.single().equals(label, ignoreCase = true)) {
+                discardEmpty(uri)
+                throw SidecarFailure(SidecarIssue.AMBIGUOUS)
+            }
             return listOf(LyricTarget(suffixes.single(), uri, created = true))
         }
         return suffixes.mapIndexedNotNull { index, suffix -> found[index]?.let { LyricTarget(suffix, it) } }

@@ -1,0 +1,15 @@
+<resources>
+    <string name="export_mismatch">The exported file differs from the source. Check storage and export to another location.</string>
+    <string name="export_unconfirmed">File sent but it could not be read back. Check the destination or export elsewhere.</string>
+    <string name="sidecar_grant">Grant music folder access</string>
+    <string name="sidecar_grant_hint">Select the audio folder for matching LRC files. If the Downloads root is unavailable, use a subfolder or save a copy.</string>
+    <string name="sidecar_access">Saved in Semplice. Grant music folder access again to write the matching LRC.</string>
+    <string name="sidecar_ambiguous">Saved in Semplice. Multiple matching songs or lyrics found. Resolve duplicates or save a copy.</string>
+    <string name="sidecar_backup">Saved in Semplice. Could not back up the existing LRC. Check the backup folder and available space, then retry.</string>
+    <string name="sidecar_failed">Saved in Semplice. Could not write or verify the LRC. Check the file and available space, then retry.</string>
+    <string name="sidecar_large">Saved in Semplice. The LRC is too large or unreadable. The original was left in place.</string>
+    <string name="sidecar_confirmed">Saved in Semplice and verified the matching LRC.</string>
+    <string name="sidecar_save_copy">Save LRC copy</string>
+    <string name="sidecar_cannot_replace">The destination already has content. Choose a new file.</string>
+    <string name="sidecar_new">Save matching LRC</string>
+</resources>

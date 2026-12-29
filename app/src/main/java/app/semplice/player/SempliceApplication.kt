@@ -110,10 +110,18 @@ class AppGraph(private val app: Application) {
     val library = LibraryRepository(app, db)
     internal val health by lazy { LibraryHealth(app, this, scope) }
     internal val originalBackups = OriginalBackups(app)
-    internal val fileTags = FileTags(app, originalBackups::audio).also { tags ->
-        tags.onCommitted = { id, value, fields -> library.saveMetadata(id, value, written = true, writtenFields = fields) }
-    }
     val covers = CoverCache(app)
+    internal val fileTags = FileTags(app, originalBackups::audio).also { tags ->
+        tags.onCommitted = { state ->
+            library.commitFile(state)
+            // On restart finish the file commit, but never remove a more recent local image.
+            if (state.coverStamp != null && covers.localStamp(state.id) == state.coverStamp) {
+                covers.clearOverride(state.id)
+                covers.updateSource(state.id, null)
+            }
+            covers.invalidate(state.id)
+        }
+    }
     internal val effects by lazy { SessionAudioEffects(app) }
     internal val sleep = SleepTimer(app)
     internal val insights = LocalInsights(app, db)

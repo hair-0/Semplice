@@ -29,6 +29,7 @@ import app.semplice.player.design.PillAction
 import app.semplice.player.design.ScriptText
 import app.semplice.player.design.SempliceTheme
 import app.semplice.player.design.Tab
+import app.semplice.player.design.TabAppearance
 import app.semplice.player.library.LibraryCategory
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
@@ -142,6 +143,75 @@ class BubbleTabsDeviceTest {
         }
         assertTrue("Expected white type over the darkened yellow fill", ink)
         assertTrue(pixels[pixels.width / 5, pixels.height / 2].luminance() in 0.16f..0.19f)
+    }
+
+    @Test fun playlistsUseAnAccentLineAndTextWithNoFillEvenWhenDragged() {
+        var selected by mutableIntStateOf(0)
+        val accent = Color(0xff174fad)
+        ui.setContent {
+            SempliceTheme(AppSettings(theme = ThemeMode.LIGHT), false) {
+                CompositionLocalProvider(LocalDecorativeAccent provides accent) {
+                    Box(Modifier.width(260.dp).background(Color.White)) {
+                        BubbleTabs(listOf("本地歌单", "收藏歌单"), selected,
+                            itemTag = { "list-$it" }, appearance = TabAppearance.PLAYLIST) { selected = it }
+                    }
+                }
+            }
+        }
+        fun check(index: Int) {
+            val tab = ui.onNodeWithTag("list-$index").assertIsSelected()
+            val bounds = tab.fetchSemanticsNode().boundsInRoot
+            val line = ui.onNodeWithTag("playlist-underline").assertHeightIsEqualTo(2.dp)
+                .fetchSemanticsNode().boundsInRoot
+            assertEquals(bounds.center.x, line.center.x, 2f)
+            assertTrue(line.width in (bounds.width * .18f)..(bounds.width * .9f))
+            val pixels = tab.captureToImage().toPixelMap()
+            val middle = pixels.height / 2
+            assertTrue(pixels[6, middle].luminance() > .97f)
+            assertTrue((pixels.width / 4 until pixels.width * 3 / 4).any { x ->
+                (middle - 5..middle + 5).any { y -> pixels[x, y].blue > pixels[x, y].red + .25f }
+            })
+            assertTrue((pixels.height * 4 / 5 until pixels.height).any { y ->
+                pixels[pixels.width / 2, y].luminance() < .2f
+            })
+        }
+        ui.onNodeWithTag("bubble-tab-frame").assertDoesNotExist()
+        check(0)
+        ui.onNodeWithTag("bubble-tabs").performTouchInput { swipeRight() }
+        check(1)
+        ui.onNodeWithTag("bubble-tabs").performTouchInput {
+            down(Offset(width * .8f, centerY))
+            moveTo(Offset(width * .25f, centerY))
+            cancel()
+        }
+        check(1)
+    }
+
+    @Test fun exploreUsesLargerLabelsAndAContinuousRimWithoutChangingOtherGroups() {
+        val labels = listOf("全部", "曲库", "统计", "外部")
+        ui.setContent {
+            SempliceTheme(AppSettings(theme = ThemeMode.LIGHT, fontPercent = 100), false) {
+                CompositionLocalProvider(LocalDecorativeAccent provides Color(0xff174fad)) {
+                    Column(Modifier.width(232.dp).background(Color.White)) {
+                        BubbleTabs(labels, 0, itemTag = { "discover-$it" }, appearance = TabAppearance.DISCOVER) {}
+                        BubbleTabs(listOf("Normal", "Other"), 0) {}
+                    }
+                }
+            }
+        }
+        fun size(label: String) = mutableListOf<TextLayoutResult>().also { results ->
+            ui.onNodeWithText(label, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+        }.single().layoutInput.style.fontSize.value
+        assertEquals(16f, size("全部"), .05f)
+        assertEquals(14f, size("Normal"), .05f)
+        val tabs = labels.indices.map { ui.onNodeWithTag("discover-$it").assertIsDisplayed() }
+        assertEquals(1, tabs.map { it.fetchSemanticsNode().boundsInRoot.top }.distinct().size)
+        val pixels = tabs.first().captureToImage().toPixelMap()
+        for (x in pixels.width * 2 / 5..pixels.width * 3 / 5) {
+            val border = (0 until pixels.height / 4).first { y -> pixels[x, y].luminance() < .93f }
+            assertTrue(pixels[x, border].luminance() > pixels[x, pixels.height / 4].luminance() + .05f)
+        }
     }
 
     @Test fun bottomBarKeepsWhiteGlyphAndLabelUntilTheFingerClearsThePill() {

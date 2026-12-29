@@ -442,7 +442,10 @@ function batchJournal() {
     if(op==="load")return record && {...structuredClone(record.job),batch:id};
     if(op==="save") {record.job=structuredClone(job);record.state=state;return true;}
     if(op==="status") return steps.get(key)||"";
-    if(op==="skip" || op==="fail") {steps.set(key,op==="skip"?"skipped":"failed");return true;}
+    if(op==="skip" || op==="fail") {
+      if (op==="skip" || steps.get(key)!=="partial") steps.set(key,op==="skip"?"skipped":"failed");
+      return true;
+    }
     if(op==="delete") return records.delete(id);
     if(op==="undo") return {count:1,conflicts:2,missing:3};
     throw Error("Unexpected "+op);
@@ -451,6 +454,10 @@ function batchJournal() {
   const services={library:{...library,get:async({preview})=>preview?{...track,previewId:"ref"+(++previews)}:track,propose:async input=>{
     writes.push(input);
     steps.set(input.batch+":"+input.ordinal,"done");
+  }},lyrics:{propose:async input=>{
+    writes.push(input);
+    steps.set(input.batch+":"+input.ordinal,input.mirrorCurrent?"done":"partial");
+    return input.mirrorCurrent?{location:"app+sidecar"}:{location:"app",sidecarIssue:"ACCESS"};
   }},events:{plugins:async()=>[batch,ai],progress:async()=>{},task,call:async input=>{calls.push(input);return result;}}};
   const {plugin,values}=load(batch,services);
   const call=(method,data)=>plugin[method]({features:{tasks:true},data});
@@ -885,4 +892,66 @@ test("Cover lookup keeps the selected album and skips confirmed missing fronts",
   const page=await plugin.catalog({data:{track,task:"cover"}});
   assert.deepEqual(Array.from(page.rows,r=>r.image),[same]);
   assert.equal(page.actions[0].data.artwork,same);
+});
+
+test("Pending app-only fields remain selectable without adding unselected tags to a file write",async()=>{
+  const writes=[];
+  const {plugin}=load(ai,{library:{...library,propose:async input=>{
+    writes.push(input);return {location:"file",changed:true};
+  }}});
+  const pending={...track,previewId:"staged",pendingTags:["title","album"]};
+  const item={...track,source:"Fixture"};
+  const page=await plugin.compare({data:{track:pending,task:"metadata",item}});
+  assert.equal(page.rows.length,3);
+  assert.equal(page.actions.length,1);
+  assert.equal(page.actions[0].data.writeBack,true);
+  assert.match(page.rows[1].subtitle,/待写回/);
+  const changed=await plugin.compare(page.rows.find(row=>row.data.skip.length===1 && row.data.skip[0]==="album"));
+  const result=await plugin.save(changed.actions[0]);
+  assert.equal(result.saved,true);
+  assert.match(result.title,/已写回/);
+  assert.equal(writes[0].title,track.title);
+  assert.equal(writes[0].album,undefined);
+  assert.equal(writes[0].artist,undefined);
+  assert.equal(writes[0].previewId,"staged");
+  const merge=plugin.merge({data:{track:pending,items:[{...item,artwork:"https://example.org/cover.png"}]}});
+  const file=merge.actions.find(a=>a.data.writeBack).data;
+  assert.equal(file.title,track.title);
+  assert.equal(file.artist,undefined);
+  assert.equal(file.album,track.album);
+  assert.equal(file.artwork,"https://example.org/cover.png");
+});
+
+test("A failed lyric mirror reports app-only storage instead of a file success",async()=>{
+  let request;
+  const {plugin}=load(ai,{lyrics:{propose:async input=>{
+    request=input;return {location:"app",sidecarIssue:"ACCESS",message:"Check folder access"};
+  }}});
+  const output=await plugin.save({lang:"en",data:{mode:"format",id:track.id,writeBack:true,text:"[00:01.00]Cue"}});
+  assert.equal(request.receipt,true);
+  assert.equal(output.saved,false);
+  assert.match(output.title,/in app only/);
+  assert.equal(output.message,"Check folder access");
+});
+
+test("A batch resumes an interrupted sidecar by copying the saved draft, without another provider call",async()=>{
+  const {call,records,steps,writes,calls,values,setResult}=batchJournal();
+  setResult({text:"[00:01.00]Cue"});
+  const first=await call("start",{ids:["1"],tasks:["format"],manual:true,sidecar:true});
+  const partial=await call("run",first.actions[0].data);
+  assert.equal(records.get("batch0").job.ok,0);
+  assert.equal(records.get("batch0").job.song,0);
+  assert.equal(writes[0].receipt,true);
+  assert.equal(steps.get("batch0:0"),"partial");
+  assert.match(partial.message,/LRC/);
+  const resumed=await call("review",{});
+  assert.equal(resumed.actions[0].data.mirrorCurrent,true);
+  await call("run",resumed.actions[0].data);
+  assert.equal(values.get("job").batch,"batch0");
+  assert.equal(calls.length,1);
+  assert.equal(writes.length,2);
+  assert.equal(writes[1].mirrorCurrent,true);
+  assert.equal(writes[1].text,undefined);
+  assert.equal(records.get("batch0").job.ok,1);
+  assert.equal(steps.get("batch0:0"),"done");
 });

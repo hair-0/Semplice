@@ -33,6 +33,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.semplice.player.R
+import app.semplice.player.data.ExportCheckException
+import app.semplice.player.data.stageExport
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import kotlinx.coroutines.*
@@ -96,12 +98,13 @@ internal fun PersonalIconDialog(close: () -> Unit) {
                 val source = image ?: withContext(Dispatchers.IO) { readPersonalIcon(context, Uri.parse(requireNotNull(uri))) }
                 withContext(Dispatchers.IO) {
                     val icon = croppedIcon(source, crop, 1024)
-                    try { checkNotNull(context.contentResolver.openOutputStream(dest,"wt")).use {
+                    try { context.stageExport(dest) {
                         check(icon.compress(Bitmap.CompressFormat.PNG, 100, it))
                     } } finally { icon.recycle() }
                 }
                 Toast.makeText(context, R.string.eps_icon_done, Toast.LENGTH_SHORT).show()
             } catch (e: CancellationException) { throw e }
+            catch (e: ExportCheckException) { Toast.makeText(context, e.messageId, Toast.LENGTH_LONG).show() }
             catch (_: Exception) { error() }
         }
     }

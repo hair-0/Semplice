@@ -1,5 +1,7 @@
 package app.semplice.player.design
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.foundation.layout.FlowRow
@@ -106,13 +108,46 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
     LaunchedEffect(song.entryId) {
         try {
             val doc = model.library.grantedTreeDocument(song.id)
-            val stamp = model.lyrics.sidecarStamp(doc)
+            val stamp = model.lyrics.reviewStamp(doc)
             baseline = LyricBaseline(sheet.lines, stamp)
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { error = R.string.lyric_changed }
     }
+    var retrySidecar by remember(song.entryId) { mutableStateOf(false) }
+    val grantFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) scope.launch {
+            saving = true
+            try {
+                val before = requireNotNull(baseline)
+                val doc = model.library.grantWriteFolder(song.id, uri) ?: throw SecurityException()
+                // The newly granted folder may expose an existing LRC. Never silently overwrite it.
+                val stamp = model.lyrics.sidecarStamp(doc)
+                if (model.lyrics.load(song.id, doc).lines != before.lines) throw LyricsChanged()
+                baseline = before.copy(sidecar = stamp)
+                error = null
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: LyricsChanged) { error = R.string.lyric_changed }
+            catch (_: Exception) { error = R.string.sidecar_grant_hint }
+            finally { saving = false }
+        }
+    }
     var whole by remember(song.entryId) { mutableStateOf(false) }
     var offset by remember(song.entryId) { mutableLongStateOf(0L) }
+    val saveCopy = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) scope.launch {
+            saving = true
+            try {
+                val draft = rows.map { it.line.shifted(offset) }
+                if (model.lyrics.exportCopy(uri, draft)) {
+                    error = null
+                    model.showMessage(R.string.lyric_exported)
+                } else error = R.string.sidecar_cannot_replace
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (failure: app.semplice.player.data.ExportCheckException) { error = failure.messageId }
+            catch (_: Exception) { error = R.string.player_lyrics_failed }
+            finally { saving = false }
+        }
+    }
     var previousOffset by remember(song.entryId) { mutableLongStateOf(0L) }
     var loopA by remember(song.entryId) { mutableStateOf<Long?>(null) }
     var loopB by remember(song.entryId) { mutableStateOf<Long?>(null) }
@@ -378,7 +413,20 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
                 }
                 if (!song.id.startsWith("plugin:")) {
                     SwitchRow(stringResource(R.string.lyric_write_sidecar), null, writeBack, !locked, "lyric-write-sidecar") { writeBack = it }
-                    if (writeBack) OriginalBackupFolder(!locked)
+                    if (writeBack && baseline?.sidecar != null) OriginalBackupFolder(!locked)
+                    if (writeBack && retrySidecar) {
+                        Text(stringResource(R.string.sidecar_grant_hint), style = MaterialTheme.typography.caption)
+                        FlowRow {
+                            SmallAction({ grantFolder.launch(null) }, enabled = !locked) {
+                                Text(stringResource(R.string.sidecar_grant))
+                            }
+                            SmallAction({
+                                if (validLyricDraft(rows.map { it.line.shifted(offset) }))
+                                    saveCopy.launch(song.title.take(100).replace('/', '_') + ".lrc")
+                                else error = R.string.lyric_invalid_draft
+                            }, enabled = !locked) { Text(stringResource(R.string.sidecar_save_copy)) }
+                        }
+                    }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
@@ -396,8 +444,16 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
                                 saving = true
                                 scope.launch {
                                     try {
-                                        model.saveLyricDraft(song, draft, requireNotNull(baseline), writeBack)
-                                        close()
+                                        val before = requireNotNull(baseline)
+                                        val result = model.saveLyricDraft(song, draft, before, writeBack, notify = false)
+                                        if (writeBack && !result.mirrored) {
+                                            baseline = before.copy(lines = draft)
+                                            retrySidecar = true
+                                            error = result.messageId
+                                        } else {
+                                            model.showMessage(result.messageId)
+                                            close()
+                                        }
                                     } catch (e: CancellationException) {
                                         throw e
                                     } catch (_: LyricsChanged) {
@@ -409,7 +465,13 @@ internal fun LyricsEditor(model: MainViewModel, now: NowPlaying, song: QueueSong
                                     }
                                 }
                             }
-                        }, enabled = !locked && baseline != null, modifier = Modifier.testTag("lyric-save")) { Text(stringResource(if (writeBack) R.string.original_backup_confirm else R.string.save)) }
+                        }, enabled = !locked && baseline != null, modifier = Modifier.testTag("lyric-save")) {
+                            Text(stringResource(when {
+                                !writeBack -> R.string.save
+                                baseline?.sidecar == null -> R.string.sidecar_new
+                                else -> R.string.original_backup_confirm
+                            }))
+                        }
                     }
                 }
             }

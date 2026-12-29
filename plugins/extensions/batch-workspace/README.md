@@ -2,9 +2,11 @@
 
 # 批量操作台
 
-[内置签名包 v1.0.3](../../../app/src/main/assets/plugins/batch-workspace-1.0.3.zip) · Semplice API 1.x · [安装与更新](../../README.md) · [更新记录](CHANGELOG.md)
+[内置签名包 v1.0.4](../../../app/src/main/assets/plugins/batch-workspace-1.0.4.zip) · Semplice API 1.x · [安装与更新](../../README.md) · [更新记录](CHANGELOG.md)
 
 按顺序处理多首歌，保留任务进度，支持逐项审核。
+
+同名 LRC 写入失败时保留应用内歌词，任务停在该步，重新打开仍可仅重试写入，不重复调用模型。批量写回会核对原文件内嵌标签。
 
 ## 按顺序处理多首歌曲
 

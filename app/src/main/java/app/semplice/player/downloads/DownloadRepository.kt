@@ -40,11 +40,11 @@ class DownloadRepository(private val context: Context, private val db: SempliceD
 
     internal suspend fun enqueue(item: CatalogItem) = withContext(Dispatchers.IO) {
         gate.withLock {
-            if (published(item.sourceId, item.id) != null) return@withLock
+            if (published(item.sourceId, item.id, requireAccess = true) != null) return@withLock
             val previous = dao.get(item.sourceId, item.id)
             if (previous != null && previous.state in active) return@withLock
             if (previous?.state == DownloadStage.COMPLETE && previous.pendingUri != null &&
-                runCatching { audio.state(Uri.parse(previous.pendingUri)) }.getOrNull() == SharedAudioState.PUBLISHED
+                isPublished(previous.pendingUri, requireAccess = true)
             ) return@withLock
             schedule(
                 DownloadTask(
@@ -60,11 +60,11 @@ class DownloadRepository(private val context: Context, private val db: SempliceD
         gate.withLock {
             val key = track.id.downloadKey()
             val source = "plugin:" + track.id.providerId
-            if (published(source, key) != null) return@withLock MediaSubmission.SAVED
+            if (published(source, key, requireAccess = true) != null) return@withLock MediaSubmission.SAVED
             val previous = dao.get(source, key)
             if (previous != null && previous.state in active) return@withLock MediaSubmission.ACTIVE
             if (previous?.state == DownloadStage.COMPLETE && previous.pendingUri != null &&
-                runCatching { audio.ownedDownloadState(Uri.parse(previous.pendingUri)) }.getOrNull() == SharedAudioState.PUBLISHED
+                isPublished(previous.pendingUri, requireAccess = true)
             ) return@withLock MediaSubmission.SAVED
             val prefs = context.sempliceGraph.settings.settings.first()
             schedule(DownloadTask(source, key, track.title, track.artist, track.sourceUrl.toString(),
@@ -156,20 +156,23 @@ class DownloadRepository(private val context: Context, private val db: SempliceD
             }
         }
         for (task in dao.pendingPublication()) {
-            val uri = Uri.parse(task.pendingUri)
-            when (audio.ownedDownloadState(uri)) {
-                SharedAudioState.PUBLISHED -> {
-                    val track = library.indexPublished(uri)
-                    db.withTransaction {
-                        dao.recoverPublished(task.token, track.id, track.size)
-                        db.organizing().savePublished(task.publication(track.id))
+            attemptRetirement {
+                val uri = Uri.parse(task.pendingUri)
+                when (audio.ownedDownloadState(uri)) {
+                    SharedAudioState.PUBLISHED -> {
+                        val track = library.indexPublished(uri)
+                        db.withTransaction {
+                            dao.recoverPublished(task.token, track.id, track.size)
+                            db.organizing().savePublished(task.publication(track.id))
+                        }
+                        attemptRetirement { CoverRepairWorker.schedule(context, task.publication(track.id)) }
                     }
-                    attemptRetirement { CoverRepairWorker.schedule(context, task.publication(track.id)) }
-                }
-                SharedAudioState.MISSING -> dao.forgetMissing(task.token)
-                SharedAudioState.PENDING -> if (task.state in setOf(DownloadStage.FAILED, DownloadStage.CANCELLED)) {
-                    audio.deleteOwnedPendingDownload(uri)
-                    dao.forgetMissing(task.token)
+                    SharedAudioState.UNAVAILABLE -> Unit // Keep the URI to reconcile on the next foreground entry.
+                    SharedAudioState.MISSING -> dao.forgetMissing(task.token)
+                    SharedAudioState.PENDING -> if (task.state in setOf(DownloadStage.FAILED, DownloadStage.CANCELLED)) {
+                        audio.deleteOwnedPendingDownload(uri)
+                        dao.forgetMissing(task.token)
+                    }
                 }
             }
         }
@@ -181,7 +184,7 @@ class DownloadRepository(private val context: Context, private val db: SempliceD
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w("SempliceDownloads", "Legacy download cleanup will retry on the next foreground entry", e)
+            Log.w("SempliceDownloads", "Download cleanup will retry on the next foreground entry", e)
         }
     }
 
@@ -215,17 +218,23 @@ class DownloadRepository(private val context: Context, private val db: SempliceD
             ResumableAudio(java.io.File(context.cacheDir, "stream-parts"), task.token).discard()
             val current = dao.get(task.sourceId, task.trackId)
             work.cancelUniqueWork(downloadWorkName(task.sourceId, task.trackId)).result.get()
-            current?.pendingUri?.let { runCatching { audio.deletePending(Uri.parse(it)) } }
+            current?.pendingUri?.let { runCatching { audio.deleteOwnedPendingDownload(Uri.parse(it)) } }
             Unit
         }
     }
 
     internal suspend fun <T> serializePublication(block: suspend () -> T): T = gate.withLock { block() }
 
-    internal suspend fun published(source: String, id: String): String? {
+    private fun isPublished(uri: String, requireAccess: Boolean): Boolean {
+        val state = audio.ownedDownloadState(Uri.parse(uri))
+        if (requireAccess && state == SharedAudioState.UNAVAILABLE) throw DownloadFailure(DownloadError.STORAGE)
+        return state == SharedAudioState.PUBLISHED
+    }
+
+    internal suspend fun published(source: String, id: String, requireAccess: Boolean = false): String? {
         val key = db.organizing().publishedTrack(source, id) ?: return null
         val track = db.library().track(key) ?: return null
-        return key.takeIf { runCatching { audio.ownedDownloadState(Uri.parse(track.uri)) }.getOrNull() == SharedAudioState.PUBLISHED }
+        return key.takeIf { isPublished(track.uri, requireAccess) }
     }
 
     internal suspend fun clearHistory() = withContext(Dispatchers.IO) {
@@ -251,7 +260,8 @@ class DownloadRepository(private val context: Context, private val db: SempliceD
                             attemptRetirement { CoverRepairWorker.schedule(context, published) }
                         }
                         SharedAudioState.PENDING -> audio.deleteOwnedPendingDownload(uri)
-                        else -> Unit
+                        SharedAudioState.UNAVAILABLE -> throw DownloadFailure(DownloadError.STORAGE)
+                        SharedAudioState.MISSING -> Unit
                     }
                 }
                 dao.deleteRecord(current.token)

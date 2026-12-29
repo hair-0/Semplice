@@ -27,6 +27,8 @@ import app.semplice.player.data.TextRole
 import app.semplice.player.R
 import app.semplice.player.data.fontFile
 
+// Only the full player and its illustration opt in, and only for high-variance photos.
+internal val LocalPlayerPhotoHalo = androidx.compose.runtime.compositionLocalOf { false }
 internal val LocalLyricRole = androidx.compose.runtime.compositionLocalOf { TextRole.LYRICS }
 internal val LocalChineseFont = staticCompositionLocalOf<FontFamily?> { null }
 internal val LocalWenKai = androidx.compose.runtime.compositionLocalOf<FontFamily> { FontFamily.Default }
@@ -130,10 +132,11 @@ internal fun ScriptText(text: String, modifier: Modifier = Modifier, color: Colo
     val background = if (wallpaperShadow && page != StylePage.PLAYER && page != StylePage.LYRICS)
         settings.background(pack, page) else null
     val resolved = if (english == null) style else style.copy(fontFamily = english)
-    val readable = if (background?.kind == BackgroundKind.IMAGE && background.visibility > 0 && resolved.shadow == null) {
+    val playerHalo = wallpaperShadow && (page == StylePage.PLAYER || page == StylePage.LYRICS) && LocalPlayerPhotoHalo.current
+    val readable = if (resolved.shadow == null && (playerHalo || background?.kind == BackgroundKind.IMAGE && background.visibility > 0)) {
         val ink = if (color != Color.Unspecified) color else androidx.compose.material.LocalContentColor.current
         val halo = if (ink.luminance() > .179f) Color.Black else Color.White
-        resolved.copy(shadow = Shadow(halo.copy(alpha = .92f), blurRadius = with(androidx.compose.ui.platform.LocalDensity.current) { 2f * density }))
+        resolved.copy(shadow = Shadow(halo.copy(alpha = if (playerHalo) .74f else .92f), blurRadius = with(androidx.compose.ui.platform.LocalDensity.current) { 2f * density }))
     } else resolved
     MaterialText(annotated, modifier, color = color, onTextLayout = onTextLayout,
         fontSize = if (choice != null && baseSize.isSp) baseSize * (choice.englishSize / 100f) else fontSize,

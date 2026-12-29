@@ -70,7 +70,7 @@ internal fun PlayerTools(model: MainViewModel, now: NowPlaying, song: QueueSong,
     val timer = sleepStatus(deadline)
     val alarmLabel = alarm?.let { stringResource(R.string.zeta_alarm_label, alarmText(it.hour, it.minute)) }
 
-    BoxWithConstraints(Modifier.fillMaxWidth().playerBacking(colors.backing).testTag("player-tool-row")) {
+    BoxWithConstraints(Modifier.fillMaxWidth().testTag("player-tool-row")) {
         val columns = (maxWidth / 48.dp).toInt().coerceAtLeast(1)
         FlowRow(Modifier.fillMaxWidth(), maxItemsInEachRow = columns) {
             if (online) PlayerToolButton(Glyph.Download, stringResource(R.string.player_tool_download),

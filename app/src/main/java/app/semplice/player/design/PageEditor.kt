@@ -65,13 +65,21 @@ internal fun PageEditor(model: MainViewModel, settings: AppSettings, page: Style
     }
     val invalid = ThemePack.entries.firstOrNull {
         val raw = if (it == ThemePack.LIGHT) lightInput else darkInput
-        raw != null && parseSolidColor(raw) == null
+        edit.player[it.name]?.source == BackgroundSource.SOLID && raw != null && parseSolidColor(raw) == null
+    }
+    val currentPack = if (MaterialTheme.colors.isLight) ThemePack.LIGHT else ThemePack.DARK
+    fun applied() {
+        if (page == StylePage.PLAYER && edit.player[currentPack.name]?.source == BackgroundSource.COVER &&
+            (before == edit || before.player[currentPack.name]?.source != BackgroundSource.COVER)) {
+            model.playback.now.value.song?.let { model.covers.invalidate(it.id) }
+        }
+        close()
     }
     // If a configuration change interrupted the UI after a durable commit, reopen
     // only when the write did not land. The store lock waits out any in-flight copy.
     LaunchedEffect(id) {
         if (submitted) {
-            if (images.hasApplied(page, edit)) close()
+            if (images.hasApplied(page, edit)) applied()
             else { submitted = false; processing = false }
         }
     }
@@ -236,10 +244,12 @@ internal fun PageEditor(model: MainViewModel, settings: AppSettings, page: Style
                                 ScriptText(stringResource(R.string.cancel))
                             }
                             PrimaryAction(t("应用", "Apply"), !busy && ready, Modifier.weight(1f).testTag("page-apply")) {
-                                if (edit == before) discard() else performEdit {
+                                performEdit {
                                     submitted = true
-                                    images.applyDraft(id, page, before, edit)
-                                    close()
+                                    if (edit == before) images.discardDraft(id)
+                                    else images.applyDraft(id, page, before, edit)
+                                    if (page == StylePage.PLAYER) check(images.hasApplied(page, edit))
+                                    applied()
                                 }
                             }
                         }
