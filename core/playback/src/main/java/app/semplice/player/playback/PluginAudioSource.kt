@@ -18,11 +18,16 @@ import app.semplice.player.plugins.PluginFailure
 import app.semplice.player.plugins.PluginIssue
 import app.semplice.player.plugins.PluginTrack
 import app.semplice.player.plugins.PluginTrackId
+import app.semplice.player.plugins.BILI_ID
+import app.semplice.player.plugins.YOUTUBE_ID
 import app.semplice.player.plugins.sourceTrackId
 import app.semplice.player.plugins.mimeType
 import app.semplice.player.plugins.downloadKey
+import app.semplice.player.plugins.expiredMedia
+import app.semplice.player.plugins.mediaDenial
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl
 
 internal const val PLUGIN_SCHEME = "semplice-plugin"
 
@@ -50,8 +55,8 @@ internal fun PluginTrack.asMediaItem(): MediaItem {
 internal fun needsUserRetry(error: Throwable): Boolean =
     generateSequence(error) { it.cause }.take(10).any { cause ->
         when (cause) {
-            is PluginFailure -> cause.issue != PluginIssue.NETWORK
-            is HttpDataSource.InvalidResponseCodeException -> cause.responseCode in setOf(401, 403, 412, 429)
+            is PluginFailure -> cause.issue !in setOf(PluginIssue.NETWORK, PluginIssue.TIMEOUT)
+            is HttpDataSource.InvalidResponseCodeException -> mediaDenial(cause.responseCode) != null
             else -> false
         }
     }
@@ -63,6 +68,24 @@ internal class PluginLoadPolicy : DefaultLoadErrorHandlingPolicy() {
         else super.getRetryDelayMsFor(loadErrorInfo)
 }
 
+/** A byte offset belongs to the rendition opened earlier, even if a resolver now ranks others first. */
+internal fun PluginAudio.resumeCandidates(previous: PluginAudio): List<HttpUrl> {
+    if (revision != previous.revision || providerId != previous.providerId || localAudio != null) return emptyList()
+    val original = previous.urls.singleOrNull() ?: return emptyList()
+    return urls.filter { candidate ->
+        when (providerId) {
+            BILI_ID -> original.encodedPath == candidate.encodedPath
+            YOUTUBE_ID -> {
+                val itag = original.queryParameterValues("itag").singleOrNull()?.toIntOrNull()
+                itag != null && itag > 0 && listOf("itag", "lmt", "clen", "mime", "xtags").all { key ->
+                    original.queryParameterValues(key) == candidate.queryParameterValues(key)
+                }
+            }
+            else -> original == candidate
+        }
+    }
+}
+
 /** Runs on Media3's loader. It never hands a CDN URL to a controller or persists it. */
 @OptIn(UnstableApi::class)
 internal class PluginAudioSource(
@@ -71,6 +94,7 @@ internal class PluginAudioSource(
     private val allowed: (PluginAudio) -> Boolean,
     private val resolve: suspend (PluginTrackId) -> PluginAudio,
 ) : DataSource {
+    private class StaleAddress : IOException()
     private val listeners = mutableListOf<TransferListener>()
     private var http: DataSource? = null
     private var local: androidx.media3.datasource.FileDataSource? = null
@@ -92,51 +116,71 @@ internal class PluginAudioSource(
             cached = null
         }
         val audio = previous ?: runBlocking { resolve(id) }
-        cached = id to audio
-        val length = try {
+        val (length, selected) = try {
             openAudio(dataSpec, audio)
-        } catch (error: HttpDataSource.InvalidResponseCodeException) {
-            if (error.responseCode !in listOf(401, 403, 410) || (previous == null && id.providerId != "youtube")) throw error
+        } catch (_: StaleAddress) {
             val renewed = runBlocking { resolve(id) }
-            cached = id to renewed
-            openAudio(dataSpec, renewed)
+            // A first request may already have an offset, without any earlier successful open.
+            val resume = previous?.takeIf { dataSpec.position > 0 }
+            try { openAudio(dataSpec, renewed, resume) } catch (_: StaleAddress) {
+                throw PluginFailure(PluginIssue.UNAVAILABLE)
+            }
         }
+        cached = id to selected
         opened = dataSpec.uri
         return length
     }
 
-    private fun openAudio(spec: DataSpec, audio: PluginAudio): Long {
+    private fun openAudio(spec: DataSpec, audio: PluginAudio, resume: PluginAudio? = null): Pair<Long, PluginAudio> {
         if (!allowed(audio)) {
             audio.localAudio?.delete()
             throw PluginFailure(PluginIssue.DISABLED)
         }
+        val urls = if (resume == null) audio.urls else audio.resumeCandidates(resume)
+        if (resume != null && urls.isEmpty()) {
+            audio.localAudio?.delete()
+            throw PluginFailure(PluginIssue.UNAVAILABLE)
+        }
         audio.localAudio?.let { file ->
             val cache = androidx.media3.datasource.FileDataSource()
             listeners.forEach(cache::addTransferListener)
+            val size = try {
+                cache.open(spec.withUri(Uri.fromFile(file)))
+            } catch (failure: IOException) {
+                runCatching { cache.close() }
+                if (cached?.second?.localAudio != file) file.delete()
+                throw failure
+            }
             local = cache
-            return cache.open(spec.withUri(Uri.fromFile(file)))
+            return size to audio
         }
-        val client = httpFor(audio)
+        val client = httpFor(audio.copy(urls = urls))
         listeners.forEach(client::addTransferListener)
-        http = client
         val headers = if (audio.referer.isEmpty()) spec.httpRequestHeaders else
             spec.httpRequestHeaders + ("Referer" to audio.referer)
         var last: IOException? = null
-        for (url in audio.urls.take(3)) {
+        var stale = false
+        for (url in urls.take(3)) {
+            if (expiredMedia(url)) { stale = true; continue }
             try {
-                return client.open(spec.withUri(Uri.parse(url.toString())).withRequestHeaders(headers))
+                val size = client.open(spec.withUri(Uri.parse(url.toString())).withRequestHeaders(headers))
+                http = client
+                return size to audio.copy(urls = listOf(url))
             } catch (error: IOException) {
                 runCatching { client.close() }
-                if (error is HttpDataSource.InvalidResponseCodeException && error.responseCode in setOf(401, 403) &&
-                    app.semplice.player.plugins.youtubeMedia(url) && !app.semplice.player.plugins.expiredYoutubeMedia(url)) {
-                    throw PluginFailure(PluginIssue.RESTRICTED)
+                if (Thread.currentThread().isInterrupted || error is PluginFailure) throw error
+                if (error is HttpDataSource.InvalidResponseCodeException) {
+                    val code = error.responseCode
+                    if (code in setOf(404, 410) || (code in setOf(401, 403) && expiredMedia(url))) {
+                        stale = true
+                        continue
+                    }
+                    mediaDenial(code)?.let { throw PluginFailure(it) }
                 }
-                if (Thread.currentThread().isInterrupted ||
-                    (error is HttpDataSource.InvalidResponseCodeException && error.responseCode in setOf(412, 429))
-                ) throw error
                 last = error
             }
         }
+        if (stale) throw StaleAddress()
         throw last ?: PluginFailure(PluginIssue.UNAVAILABLE)
     }
 

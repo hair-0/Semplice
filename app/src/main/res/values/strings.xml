@@ -91,7 +91,7 @@
     <string name="clear_history">Clear history</string>
     <string name="online_lyrics">Online lyrics</string>
     <string name="row_long_press">Long-press item actions</string>
-    <string name="row_long_press_hint">Hold a song or queue entry to edit it.</string>
+    <string name="row_long_press_hint">Hold a song, playlist or queue entry to edit it.</string>
     <string name="english_font">English typeface</string>
     <string name="chinese_font">Chinese typeface</string>
     <string name="number_font">Track number typeface</string>
@@ -171,4 +171,21 @@
         <item quantity="other">Remove %1$d items from the current queue? Audio files will be kept.</item>
     </plurals>
     <string name="queue_clear_confirm">Clear the queue and stop playback? Audio files will be kept.</string>
+    <string name="empty_playlist">This playlist is empty</string>
+    <string name="empty_playlists">No playlists yet</string>
+    <string name="empty_playlists_detail">Create a playlist and add songs from your library.</string>
+    <string name="shuffle">Shuffle</string>
+    <string name="add_to_playlist">Add to playlist</string>
+    <string name="remove_from_playlist">Remove from playlist</string>
+    <string name="new_playlist">New playlist</string>
+    <string name="rename_playlist">Rename playlist</string>
+    <string name="delete_playlist">Delete playlist</string>
+    <string name="delete_playlist_body">The playlist is removed. Audio files stay on your device.</string>
+    <string name="local_playlists">Local playlists</string>
+    <string name="starred_playlists">Starred playlists</string>
+    <string name="empty_starred_playlists">No starred playlists</string>
+    <string name="empty_starred_playlists_hint">Star a local playlist to see it here.</string>
+    <string name="star_playlist">Star playlist</string>
+    <string name="unstar_playlist">Unstar playlist</string>
+    <string name="batch_playlist_result">Added %1$d · already present %2$d</string>
 </resources>

@@ -49,6 +49,7 @@ internal fun LibraryScene(
     onGroup: (TrackFilter, String, String) -> Unit,
 ) {
     var editingCategories by rememberSaveable { mutableStateOf(false) }
+    var starredPlaylists by rememberSaveable { mutableStateOf(false) }
     var onlineFavorites by rememberSaveable { mutableStateOf(false) }
     val preferences by model.settings.collectAsStateWithLifecycle()
     val visible = preferences.visibleLibraryCategories
@@ -75,6 +76,9 @@ internal fun LibraryScene(
     sections.SaveableStateProvider(current.name + ":" + grid) {
         androidx.compose.runtime.CompositionLocalProvider(LocalCollectionGrid provides grid,
             LocalLibraryZoom provides LibraryZoomTarget(model, current.name + if (grid) ":grid" else ":list")) { when (current) {
+            LibraryCategory.PLAYLISTS -> PlaylistsSection(model, bottom, starredPlaylists, { starredPlaylists = it }) { id, title ->
+                onGroup(TrackFilter.PLAYLIST, id.toString(), title)
+            }
             LibraryCategory.FAVORITES -> {
                 val scope = if (onlineFavorites) "favorites:online" else TrackSelection(TrackFilter.FAVORITES).scope
                 val order = trackListOrder(model, scope) ?: return@CompositionLocalProvider
@@ -85,17 +89,18 @@ internal fun LibraryScene(
                     OnlineFavorite::key, OnlineFavorite::title)
                 Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp)
                     .selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
-                    ChoicePill(stringResource(R.string.local_favorites_tab), !onlineFavorites, { onlineFavorites = false },
-                        Modifier.weight(1f).testTag("favorite-local-tab"))
-                    ChoicePill(stringResource(R.string.online_favorites_tab), onlineFavorites, { onlineFavorites = true },
-                        Modifier.weight(1f).testTag("favorite-online-tab"))
+                    Box(Modifier.weight(1f)) {
+                        BubbleTabs(listOf(stringResource(R.string.local_favorites_tab), stringResource(R.string.online_favorites_tab)),
+                            if (onlineFavorites) 1 else 0, itemTag = { if (it == 0) "favorite-local-tab" else "favorite-online-tab" }
+                        ) { onlineFavorites = it == 1 }
+                    }
                     ListOrderButton(model, scope, order) {
                         if (onlineFavorites) ordered.entries.map { OrderRow(it.key, it.title) }
                         else model.library.queueTracks(selection).map { OrderRow(it.id, it.title) }
                     }
                 }
                 if (onlineFavorites) OnlineFavoritesList(model, ordered.entries, ranks, scope, bottom, ordered.alphabet)
-                else SongList(model, selection, playingId, bottom, R.string.empty_favorites, R.string.empty_favorites_detail)
+                else SongList(model, selection, playingId, bottom, R.string.empty_favorites, R.string.empty_favorites_detail, allowPlaylistActions = true)
             }
             LibraryCategory.DOWNLOADS -> DownloadsScene(model, bottom)
             else -> GroupList(model, current.group, bottom, onGroup)
@@ -246,13 +251,17 @@ internal fun trackListOrder(model: MainViewModel, scope: String, fallback: Track
 internal fun GroupDetailScene(
     model: MainViewModel, group: TrackFilter, key: String, title: String, now: String?, bottom: Dp, onBack: () -> Unit,
 ) {
+    if (group == TrackFilter.PLAYLIST) {
+        PlaylistDetailScene(model, key.toLong(), title, now, bottom, onBack)
+        return
+    }
     val scope = TrackSelection(group, key).scope
     val order = trackListOrder(model, scope) ?: return
     val selection = TrackSelection(group, key, order = order)
     TopLine(groupTitle(group, key, title), onBack) {
         ListOrderButton(model, scope, order) { model.library.queueTracks(selection).map { OrderRow(it.id, it.title) } }
     }
-    SongList(model, selection, now, bottom, R.string.empty_library)
+    SongList(model, selection, now, bottom, R.string.empty_library, allowPlaylistActions = true)
 }
 
 internal val LibraryCategory.label: Int get() = when (this) {
@@ -260,6 +269,7 @@ internal val LibraryCategory.label: Int get() = when (this) {
     LibraryCategory.ARTISTS -> R.string.category_artists
     LibraryCategory.FOLDERS -> R.string.category_folders
     LibraryCategory.FAVORITES -> R.string.category_favorites
+    LibraryCategory.PLAYLISTS -> R.string.category_playlists
     LibraryCategory.DOWNLOADS -> R.string.category_downloads
 }
 private val LibraryCategory.group: TrackFilter get() = when (this) {

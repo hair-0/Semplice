@@ -1,8 +1,8 @@
 # 独立构建 Semplice
 
-播放器只有一个发行版本。检出主仓库即可完成构建，首次构建需要网络下载 Gradle 和依赖。使用 JDK 17、Android SDK Platform 37.0、Build Tools 36.0.0，并通过 `ANDROID_HOME` 或 `local.properties` 指定 SDK 路径。最低系统为 Android 10。
+当前预发布版为 v1.0.2-beta，安装序号 23。播放器使用同一套发行配置。检出主仓库即可完成构建，首次构建需要网络下载 Gradle 和依赖。使用 JDK 17、Android SDK Platform 37.0、Build Tools 36.0.0，并通过 `ANDROID_HOME` 或 `local.properties` 指定 SDK 路径。最低系统为 Android 10。
 
-本次发行环境额外安装了 [NDK r28c](https://developer.android.com/build/releases/agp-9-4-0-release-notes)（`ndk;28.2.13676358`）。Android Gradle 插件用它去除原生库中不参与运行的符号。只使用预编译依赖时也能在没有 NDK 的环境构建，此时部分安装包可能略大。要复核同等体积，请在首次发行构建前安装该版本。
+需要压缩原生库时可安装 [NDK r28c](https://developer.android.com/build/releases/agp-9-4-0-release-notes)（`ndk;28.2.13676358`）。Android Gradle 插件用它去除原生库中不参与运行的符号。只使用预编译依赖时也能在没有 NDK 的环境构建，此时部分安装包可能略大。要复核同等体积，请在首次发行构建前安装该版本。
 
 ## 构建与验证
 
@@ -24,7 +24,7 @@ python3 tools/check_apk_libraries.py app/build/outputs/apk/debug/app-debug.apk
 python3 tools/check_apk_resources.py --aapt2 "$ANDROID_HOME/build-tools/36.0.0/aapt2" app/build/outputs/apk/debug/app-debug.apk
 ```
 
-本机保留了 v1.0.1 和 v1.0.2 正式通用 APK 时，可额外运行[旧插件升级测试](../app/src/test/java/app/semplice/player/script/ReleasedPluginsTest.kt)。它只读打开旧 APK，在临时目录分别模拟已授权和已卸载的插件升级、回退与重启。没有设置环境变量时会跳过这一项。用 `--rerun` 避免复用没有旧包时的测试结果。如果另有构建 19 的候选 APK，可将 `SEMPLICE_TEST_BUILD_19_APK` 指向它的绝对路径，额外验证四个 1.0.1 版插件的迁移。请勿将这个变量指向构建 21 的同名正式包。
+本机保留了 v1.0.1 和 v1.0.2 正式通用 APK 时，可额外运行[旧插件升级测试](../app/src/test/java/app/semplice/player/script/ReleasedPluginsTest.kt)。目录中如有 v1.0.2-alpha 的通用 APK，也会检查该版本中 AI 曲库工具从 1.0.3 升至 1.0.4 的路径。测试只读打开旧 APK，在临时目录分别模拟已授权和已卸载的插件升级、回退与重启。没有设置环境变量时会跳过这一项。用 `--rerun` 避免复用没有旧包时的测试结果。如果另有构建 19 的候选 APK，可将 `SEMPLICE_TEST_BUILD_19_APK` 指向它的绝对路径，额外验证四个 1.0.1 版插件的迁移。请勿将这个变量指向构建 21 的同名正式包。
 
 ```sh
 SEMPLICE_TEST_RELEASES="$PWD/releases" ./gradlew :app:testDebugUnitTest --rerun
@@ -49,7 +49,31 @@ adb install -r -t app/build/outputs/apk/debug/app-debug.apk
 adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb shell am instrument -w -e class app.semplice.player.script.EngineDeviceTest,app.semplice.player.script.PackageDeviceTest,app.semplice.player.script.StatisticsDeviceTest,app.semplice.player.UpdatePipelineTest,app.semplice.player.UpdateOverlayTest,app.semplice.player.PluginChartTest,app.semplice.player.BubbleTabsDeviceTest app.semplice.player.test/androidx.test.runner.AndroidJUnitRunner
 adb shell am instrument -w -e class app.semplice.player.LibraryUpgradeTest,app.semplice.player.LibrarySectionsTest,app.semplice.player.ArchiveTransferDeviceTest,app.semplice.player.CollectionDeviceTest app.semplice.player.test/androidx.test.runner.AndroidJUnitRunner
+adb shell am instrument -w -e class app.semplice.player.PlaylistArchiveDeviceTest,app.semplice.player.PlaylistUiDeviceTest app.semplice.player.test/androidx.test.runner.AndroidJUnitRunner
 ```
+
+歌单测试同时覆盖从 Room 11 直接升级到 13 和从 12 重建歌单表的路径。前者检查顺序、收藏和封面，后者检查新歌单不会误用旧图片。另核对曲库 ZIP 的歌单单独恢复、重复导入、M3U 交换及列表页面重建。
+
+以下命令验证应用内歌词保存、封面预览复用和下载任务。使用测试包的合成音频、生成的图片和本机 HTTPS 服务，无需访问外部音频或歌词来源。
+
+```sh
+runner=app.semplice.player.test/androidx.test.runner.AndroidJUnitRunner
+adb shell am instrument -w -e class 'app.semplice.player.script.OnlineLyricsDeviceTest#appOnlySaveSurvivesMissingFolderAndStaleBilingualPreview,app.semplice.player.script.ArtworkImportDeviceTest' "$runner"
+adb shell am instrument -w -e class 'app.semplice.player.PluginMediaDeviceTest#playbackRefreshesOnceSeeksAndStopsOnRevocation,app.semplice.player.PluginMediaDeviceTest#bothPluginWorkersRetryMirrorsPublishOnceAndPlayWithoutServer' "$runner"
+```
+
+可选的签名插件测试只在专用空白模拟器上运行，使用有权访问的外部插件原包。公开构建和默认测试无需这些 ZIP。将 `LYRICS_ZIP` 指向签名歌词插件 1.0.3 的完整路径。下列步骤将测试包的 `qa.wav` 与原创时间轴用作同名示例。第一轮在隔离脚本进程中模拟来源响应并确认导入，保留测试曲目。强制停止后另起进程，离线核对磁盘中的歌词与时间点并清理测试记录。检查测试报告中是否有跳过的用例。
+
+```sh
+runner=app.semplice.player.test/androidx.test.runner.AndroidJUnitRunner
+adb shell run-as app.semplice.player mkdir -p cache/qa-input
+adb shell -T 'run-as app.semplice.player sh -c "cat > cache/qa-input/online-lyrics-1.0.3.zip"' < "$LYRICS_ZIP"
+adb shell am instrument -w -e lyricRestart save -e class 'app.semplice.player.script.OnlineLyricsDeviceTest#signedLookupPreviewImportAndReload' "$runner"
+adb shell am force-stop app.semplice.player
+adb shell am instrument -w -e lyricRestart verify -e class 'app.semplice.player.script.OnlineLyricsDeviceTest#coldStartReadsConfirmedLyricsOffline' "$runner"
+```
+
+若另有两个签名音源插件 1.0.3，按原文件名放入同一测试目录，再运行 `PluginMediaDeviceTest#releaseScriptsResolveMirrorsAndAssembleOneSyntheticSegment`。三个外部插件同时备有 1.0.1、1.0.2 和 1.0.3 时，将九个 ZIP 放入该目录，运行 `script.ExternalSearchDeviceTest#signedSearchUpgradesRunInsideTheIsolatedEngine` 核对跨版本升级、权限、分页和重试。检查完成后弃用该模拟器快照。模拟响应只能验证客户端逻辑，实际分流、原站访问及设备压感需分别验证。测试范围见[本版验证记录](verification-v1.0.2-beta.md)。
 
 使用以下命令检查均衡器、输出设备切换和设置恢复。系统不提供可控均衡器时，第一条命令中的硬件曲线测试会跳过。第二条会通过播放界面检查能否调节选中的频段，或者显示对应的不可用提示。
 
@@ -91,9 +115,9 @@ adb shell am instrument -w -e class 'app.semplice.player.PlayerSmokeTest#bundled
 adb shell am instrument -w -e showcase true -e pluginsOnly true -e class app.semplice.player.EpsilonShowcaseTest app.semplice.player.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-在同样的空白模拟器上，可为第二条命令增加 `-e chartDemo true`，用临时曲目信息和封面检查选歌、搜索与返回操作，并用模拟收听和调用记录检查趋势、占比和活动日历。另会检查插件滚动区域是否与底栏重叠，分别记录统计首页及柱状图、折线图、环形图和日历。增加 `-e pillDemo true` 还会截取长按、拖动和取消后的底栏，核对取消手势后当前标签不变。观察气泡形变时，将专用模拟器的动画时长缩放设为 1 倍，启用页面动效并关闭省电模式。系统禁用动画时播放器会主动减少形变。测试收尾时会清理生成的记录和封面。可用 `-e showcaseLanguage zh-CN` 或 `-e showcaseLanguage en` 指定演示语言。
+在同样的空白模拟器上，可为第二条命令增加 `-e chartDemo true`，用临时曲目信息和封面检查选歌、搜索与返回操作，并用模拟收听和调用记录检查趋势、占比和活动日历。另会检查插件内容是否延伸到悬浮底栏下方，分别记录统计首页及柱状图、折线图、环形图和日历。增加 `-e pillDemo true` 还会截取长按、拖动和取消后的底栏，核对取消手势后当前标签不变。观察气泡形变时，将专用模拟器的动画时长缩放设为 1 倍，启用页面动效并关闭省电模式。系统禁用动画时播放器会主动减少形变。测试收尾时会清理生成的记录和封面。可用 `-e showcaseLanguage zh-CN` 或 `-e showcaseLanguage en` 指定演示语言。
 
-如果只检查导航和弹窗，可在没有授权插件、尚未添加音频的专用模拟器上单独运行以下测试。`emptyHost` 会跳过歌曲示例和插件授权。导航用例还会把分页宽度降至 0 再恢复，核对原选区并通过无障碍操作和横滑切换页面。弹窗测试在相反颜色的背景上分别检查两种主题，并读取弹窗自己的像素，核对阅读区域的遮挡与文字对比度。
+如果只检查导航和弹窗，可在没有授权插件、尚未添加音频的专用模拟器上单独运行以下测试。`emptyHost` 会跳过歌曲示例和插件授权。导航用例还会把分页宽度降至 0 再恢复，核对原选区并通过无障碍操作和横滑切换页面。弹窗测试在相反颜色的背景上分别检查两种主题，并读取弹窗自己的像素，核对各类弹窗的背景和文字对比度。
 
 ```sh
 adb shell am instrument -w -e showcase true -e emptyHost true -e pillDemo true -e showcaseLanguage zh-CN -e class app.semplice.player.EpsilonShowcaseTest app.semplice.player.test/androidx.test.runner.AndroidJUnitRunner
@@ -157,7 +181,8 @@ adb shell rmdir "/sdcard/Documents/Semplice-QA-$nonce"
 
 | 版本 | 通用安装包 | 多数 Android 手机 |
 | --- | --- | --- |
-| **v1.0.2-alpha** | `releases/v1.0.2-alpha/Semplice-1.0.2-alpha.apk` | `releases/v1.0.2-alpha/Semplice-1.0.2-alpha-arm64-v8a.apk` |
+| **v1.0.2-beta** | `releases/v1.0.2-beta/Semplice-1.0.2-beta.apk` | `releases/v1.0.2-beta/Semplice-1.0.2-beta-arm64-v8a.apk` |
+| v1.0.2-alpha | `releases/v1.0.2-alpha/Semplice-1.0.2-alpha.apk` | `releases/v1.0.2-alpha/Semplice-1.0.2-alpha-arm64-v8a.apk` |
 | v1.0.2 | `releases/v1.0.2/Semplice-1.0.2.apk` | `releases/v1.0.2/Semplice-1.0.2-arm64-v8a.apk` |
 | v1.0.1 | `releases/v1.0.1/Semplice-1.0.1.apk` | `releases/v1.0.1/Semplice-1.0.1-arm64-v8a.apk` |
 | v1.0.0 | `releases/v1.0.0/Semplice-1.0.0.apk` | `releases/v1.0.0/Semplice-1.0.0-arm64-v8a.apk` |
@@ -187,8 +212,8 @@ python3 tools/sign_release_apks.py --build \
 仅检查文件传输是否完整时用第一条命令。在保留对应 Git 标签的仓库中用第二条命令完整复验。两种检查均不需要私钥，也不会更改归档。
 
 ```sh
-(cd releases/v1.0.2-alpha && sha256sum --check SHA256SUMS)
-python3 -B tools/sign_release_apks.py --verify releases/v1.0.2-alpha \
+(cd releases/v1.0.2-beta && sha256sum --check SHA256SUMS)
+python3 -B tools/sign_release_apks.py --verify releases/v1.0.2-beta \
   --build-tools "$ANDROID_HOME/build-tools/36.0.0"
 ```
 
@@ -198,14 +223,15 @@ python3 -B tools/sign_release_apks.py --verify releases/v1.0.2-alpha \
 
 ### 检查正式版覆盖升级
 
-在无个人数据的专用模拟器上，用通用包或同架构安装包。每条升级路线都从独立的旧版环境开始。先安装旧包并打开「探索」，完成下表的准备，再用同一签名的 v1.0.2-alpha 覆盖安装。请勿卸载或清除存储。升级会永久删除四项已移除功能的本地记录，详见[迁移说明](releases/v1.0.2-alpha.md)。
+在无个人数据的专用模拟器上，用通用包或同架构安装包。每条升级路线都从独立的旧版环境开始。先安装旧包并打开「探索」，完成下表的准备，再用同一签名的 v1.0.2-beta 覆盖安装。请勿卸载或清除存储。**有真实数据的设备请跳过 alpha。** 在空白模拟器单独检查已经迁移过的 alpha 如何恢复歌单功能。详见[迁移说明](releases/v1.0.2-beta.md)。
 
 | 起始版本 | 升级前 | 升级后 |
 | --- | --- | --- |
 | v1.0.0（17） | 保持未安装插件 | 五个入口均启用，首次使用需确认权限 |
 | v1.0.1（18） | 确认有四个 1.0.0 插件，将其中一个卸载 | 剩余三个更新至[随包版本](../plugins/README.md)，已卸载项缺席，新增曲库健康检查 |
 | 早期候选包（19，可选） | 听歌统计只允许读取统计，停用批量操作台，卸载 AI 统计并保留配置 | 旧授权保留，听歌统计不再需要曲库权限。批量操作台保持停用，AI 统计没有重新安装 |
-| v1.0.2（21） | 建立测试歌单、收藏、当前队列及命名队列，调整分类顺序 | 收藏和当前队列保留。已删除的分类、入口、列表与命名队列不再出现。其余可见分类保持用户顺序 |
+| v1.0.2（21） | 新建普通歌单并收藏，手动排序，换封面，导出包含图片的曲库 ZIP。创建当前队列、智能歌单和命名队列 | 直接升级至 23，核对普通歌单、收藏、排序、封面及当前队列。智能歌单、每日推荐、保存的队列不再出现 |
+| v1.0.2-alpha（22） | 在另一台专用模拟器上打开 alpha，待 Room 12 初始化完成。另备上一行的测试 ZIP 及相同音频 | 先验证可创建、收藏、编辑新歌单，再从「歌单交换」单独恢复旧 ZIP。核对匹配结果、封面和顺序，重复导入时应跳过相同歌单 |
 
 升级前后各记录一次系统安装信息。在连接了多台设备的环境中，将 `$serial` 设为专用测试设备的序列号。
 
@@ -213,7 +239,7 @@ python3 -B tools/sign_release_apks.py --verify releases/v1.0.2-alpha \
 adb -s "$serial" shell dumpsys package app.semplice.player | grep -E 'versionName=|versionCode=|firstInstallTime=|lastUpdateTime='
 ```
 
-确认版本为 1.0.2-alpha（22），首次安装时间未变。再打开「插件管理」查看完整安装清单和开关。停用的插件也应出现在管理页。打开「曲库健康检查」，初次授权时默认全选，取消后未授权，再进入仍需确认。
+确认版本为 1.0.2-beta（23），首次安装时间未变。检查更新时不得提示回退到安装序号 21 的正式版。再打开「插件管理」查看完整安装清单和开关。停用的插件也应出现在管理页。打开「曲库健康检查」，初次授权时默认全选，取消后未授权，再进入仍需确认。
 
 ## 代码位置
 
@@ -222,7 +248,7 @@ adb -s "$serial" shell dumpsys package app.semplice.player | grep -E 'versionNam
 | `core/` | 本地播放、曲库、歌词和共享界面 |
 | `extension-api/` | 播放器内部使用的 Kotlin 接口 |
 | `extension-host/` | 插件管理、授权和兼容旧数据的适配层 |
-| [曲库页面](../app/src/main/java/app/semplice/player/design/LibraryScenes.kt) | 专辑、艺人、文件夹和收藏的入口 |
+| [曲库页面](../app/src/main/java/app/semplice/player/design/LibraryScenes.kt) | 专辑、歌单、艺人、文件夹和收藏的入口 |
 | [歌曲页](../app/src/main/java/app/semplice/player/design/SongsScene.kt) | 本地检索、语言筛选和批量选择 |
 | [歌曲列表](../app/src/main/java/app/semplice/player/design/SongList.kt) | 分页、字母定位、列表行和重试 |
 | [音频写回](../app/src/main/java/app/semplice/player/AudioWrite.kt) | 核对曲目、系统授权、逐首写回与错误处理 |

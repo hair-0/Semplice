@@ -19,6 +19,8 @@ class ReleasedPluginsTest {
         val released = File(requireNotNull(path), "v1.0.1/Semplice-1.0.1.apk")
         verifyUpgrade(released, "1.0.0")
         verifyUpgrade(File(path, "v1.0.2/Semplice-1.0.2.apk"), "1.0.2")
+        val alpha = File(path, "v1.0.2-alpha/Semplice-1.0.2-alpha.apk")
+        if (alpha.isFile) verifyUpgrade(alpha, "1.0.3")
         // Build 19 was a candidate. Its filename is now used by the five-plugin release.
         System.getenv("SEMPLICE_TEST_BUILD_19_APK")?.takeIf { it.isNotBlank() }?.let {
             verifyUpgrade(File(it), "1.0.1")
@@ -28,8 +30,14 @@ class ReleasedPluginsTest {
     private suspend fun verifyUpgrade(apk: File, plugins: String) {
         for (removeStatistics in listOf(false, true)) {
             val root = temporary.newFolder()
-            val ids = if (plugins == "1.0.2") BUNDLED_PLUGIN_IDS else BUNDLED_PLUGIN_IDS - "library-health"
-            val previous = ids.associateWith { if (it == "library-health") "1.0.0" else plugins }
+            val ids = if (plugins in setOf("1.0.2", "1.0.3")) BUNDLED_PLUGIN_IDS else BUNDLED_PLUGIN_IDS - "library-health"
+            val previous = ids.associateWith {
+                when {
+                    it == "library-health" -> "1.0.0"
+                    it == "ai-statistics" && plugins == "1.0.3" -> "1.0.2"
+                    else -> plugins
+                }
+            }
             val old = ZipFile(apk).use { archive ->
                 PackageStore(root, PLUGIN_PUBLIC_KEY,
                     bundledAssets = { name -> archive.getInputStream(requireNotNull(archive.getEntry("assets/$name"))) },

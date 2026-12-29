@@ -60,7 +60,9 @@ class LibraryUpgradeTest {
 
     @Test fun preservesVersionTenWhenInstallingHealthTables() = checkUpgrade(10)
 
-    @Test fun removesVersionElevenCollectionsWhileKeepingResumeFavoritesAndHours() = checkUpgrade(11)
+    @Test fun preservesVersionElevenPlaylistsWhileRetiringSmartListsAndSavedQueues() = checkUpgrade(11)
+
+    @Test fun alphaRebuildsEmptyPlaylistTablesAndPreservesExistingFavorites() = checkUpgrade(12)
 
     private fun checkUpgrade(version: Int) = runBlocking(Dispatchers.IO) {
         val name = "semplice-qa-${UUID.randomUUID()}.db"
@@ -88,15 +90,17 @@ class LibraryUpgradeTest {
                 VALUES ('legacy-auto','content://media/external_primary/audio/media/123',0,'Notification tone','','',
                     '','','Notifications',1000,5,6,90,1)""")
             legacy.execSQL("INSERT INTO favorites (trackId) VALUES ('media:external_primary:9'), ('legacy-auto')")
-            legacy.execSQL("INSERT INTO playlists (id,name) VALUES (3,'Old mix')")
-            legacy.execSQL("INSERT INTO playlist_entries (playlistId,trackId,position) VALUES (3,'media:external_primary:9',0)")
+            if (version < 12) {
+                legacy.execSQL("INSERT INTO playlists (id,name) VALUES (3,'Old mix')")
+                legacy.execSQL("INSERT INTO playlist_entries (playlistId,trackId,position) VALUES (3,'media:external_primary:9',0)")
+                legacy.execSQL("INSERT INTO playlist_entries (playlistId,trackId,position) VALUES (3,'legacy-auto',1)")
+            }
             legacy.execSQL("""INSERT INTO playback_resume (id,queueJson,`index`,positionMs,shuffle,repeatMode)
                 VALUES (0,'["media:external_primary:9"]',0,3456,0,0)""")
             legacy.execSQL("""INSERT INTO downloads
                 (sourceId,trackId,title,artist,url,mimeType,token,stage,trackKey,received,total,updatedAt)
                 VALUES ('legacy','file','Download','','https://example.invalid/x','audio/mp4','qa','COMPLETE',
                     'media:external_primary:9',90,90,7)""")
-            legacy.execSQL("INSERT INTO playlist_entries (playlistId,trackId,position) VALUES (3,'legacy-auto',1)")
             if (version >= 2) {
                 legacy.execSQL("UPDATE tracks SET titleSort='QING TIAN',artistSort='ZHOU JIE LUN'")
                 legacy.execSQL("""INSERT INTO music_folders(uri,name,lastScan,hasAccess)
@@ -117,6 +121,7 @@ class LibraryUpgradeTest {
                 legacy.execSQL("INSERT INTO smart_rules VALUES ('a','Rule','','','',0,0,0,0,0)")
                 legacy.execSQL("INSERT INTO queue_sets VALUES ('q','Queue',0,10,0,0,8)")
                 legacy.execSQL("INSERT INTO queue_members VALUES ('q',0,'legacy-auto',0,'Song','','')")
+                legacy.execSQL("INSERT INTO starred_playlists VALUES (3)")
                 legacy.execSQL("INSERT INTO listening_hours VALUES (4,6,1200)")
                 legacy.execSQL("INSERT INTO list_modes VALUES ('track:PLAYLIST:3','CUSTOM'), ('favorites:online','TITLE')")
                 legacy.execSQL("INSERT INTO list_ranks VALUES ('playlists:local','3',1,1)")
@@ -135,25 +140,45 @@ class LibraryUpgradeTest {
         oldCover.writeText("old cover")
         val keptCover = app.semplice.player.library.customCoverFile(isolated, "media:external_primary:9")
         keptCover.writeText("kept")
-        val removal = app.semplice.player.data.RemovedCollections(isolated)
-        val upgraded = Room.databaseBuilder(context, SempliceDatabase::class.java, name)
-            .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration, RecordingDetailsMigration, WorkflowMigration, app.semplice.player.data.ReliabilityMigration, app.semplice.player.data.InfoMigration, app.semplice.player.data.LanguageMigration, app.semplice.player.data.EpsilonMigration, app.semplice.player.data.LibraryFeaturesMigration, removal.migration).addCallback(removal).build()
+        java.io.File(isolated.noBackupFilesDir, "retired-list-covers").writeText("3\n")
+        val upgraded = Room.databaseBuilder(isolated, SempliceDatabase::class.java, name)
+            .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration, RecordingDetailsMigration, WorkflowMigration, app.semplice.player.data.ReliabilityMigration, app.semplice.player.data.InfoMigration, app.semplice.player.data.LanguageMigration, app.semplice.player.data.EpsilonMigration, app.semplice.player.data.LibraryFeaturesMigration,
+                app.semplice.player.data.PreservePlaylistsMigration, app.semplice.player.data.RestorePlaylistTablesMigration).build()
         try {
             val key = "media:external_primary:9"
             assertTrue(upgraded.info().manual().isEmpty())
-            assertFalse(oldCover.exists())
+            assertEquals("old cover", oldCover.readText())
             assertEquals("kept", keptCover.readText())
             val sql = upgraded.openHelper.readableDatabase
             sql.query("SELECT name FROM sqlite_master WHERE type='table' AND name IN " +
-                "('queue_sets','queue_members','playlists','playlist_entries','starred_playlists','smart_rules')").use {
+                "('queue_sets','queue_members','smart_rules')").use {
                 assertEquals(0, it.count)
             }
+            assertEquals(13, sql.version)
+            val lists = upgraded.library()
+            if (version == 12) {
+                assertTrue(lists.playlists().first().isEmpty())
+                val newId = lists.createPlaylist(app.semplice.player.library.Playlist(name = "Beta"))
+                assertTrue(newId > Int.MAX_VALUE)
+                lists.addToPlaylist(app.semplice.player.library.PlaylistEntry(newId, key, 0))
+                lists.starPlaylist(app.semplice.player.library.StarredPlaylist(newId))
+                assertTrue(lists.playlists().first().single().starred)
+                assertEquals(key, lists.playlistTracksForQueue(newId).single().id)
+                lists.deletePlaylist(newId)
+                assertTrue(lists.playlistMemberIds(newId).first().isEmpty())
+                assertFalse(upgraded.aiRecords().playlistStarred(newId))
+            } else {
+                assertEquals(listOf(key, "legacy-auto"), upgraded.aiRecords().playlistSongs(3))
+                assertEquals(key, lists.playlistTracksForQueue(3).single().id)
+                assertEquals("Old mix", lists.playlists().first().single().name)
+                assertEquals(key, lists.playlists().first().single().coverTrackId)
+            }
             if (version == 11) {
+                assertTrue(lists.playlists().first().single().starred)
                 assertEquals(1200L, upgraded.features().elapsed(4,6))
-                assertTrue(upgraded.aiRecords().ranks().isEmpty())
-                assertEquals("favorites:online", upgraded.aiRecords().modes().single().scope)
-                assertTrue(upgraded.aiRecords().allChanges().isEmpty())
-                assertTrue(upgraded.aiRecords().data(1).isEmpty())
+                assertTrue(upgraded.aiRecords().ranks().single().pinned)
+                assertEquals(setOf("favorites:online", "track:PLAYLIST:3"), upgraded.aiRecords().modes().map { it.scope }.toSet())
+                assertEquals("ARCHIVED", upgraded.aiRecords().allChanges().single().kind)
             }
             assertTrue(upgraded.languages().known(listOf(key)).isEmpty())
             assertTrue(upgraded.workflows().items().first().isEmpty())

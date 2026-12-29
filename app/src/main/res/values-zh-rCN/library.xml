@@ -45,4 +45,23 @@
     <string name="library_pinch">双指缩放音乐库</string>
     <string name="library_pinch_detail">各个栏目分别记住列表和网格的显示密度</string>
     <string name="library_reset_zoom">重置音乐库显示密度</string>
+    <string name="category_playlists">歌单</string>
+    <string name="playlist_name">歌单名称</string>
+    <string name="playlist_created">歌单已创建</string>
+    <string name="playlist_added">已添加到歌单</string>
+    <string name="playlist_add_songs">添加歌曲</string>
+    <string name="playlist_filter_songs">搜索本机歌曲</string>
+    <string name="playlist_included">已在歌单中</string>
+    <string name="playlist_no_matching_songs">没有匹配的歌曲。</string>
+    <string name="playlist_manage">批量管理歌单</string>
+    <string name="playlist_header_style">歌单封面布局</string>
+    <string name="playlist_header_side">左图右文</string>
+    <string name="playlist_header_center">居中大图</string>
+    <string name="playlist_header_banner">全宽背景</string>
+    <string name="playlist_details">歌单详情</string>
+    <string name="playlist_play_all">全部播放</string>
+    <string name="search_playlist">搜索此歌单</string>
+    <plurals name="playlist_remove_batch">
+        <item quantity="other">确认从此歌单移出选中的 %1$d 首歌曲？本地音频和其他歌单都会保留。</item>
+    </plurals>
 </resources>

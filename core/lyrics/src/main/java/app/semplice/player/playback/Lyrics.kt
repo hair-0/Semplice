@@ -139,6 +139,7 @@ private fun parseBytes(bytes: ByteArray): List<LyricLine> {
 
 internal data class LyricBaseline(val lines: List<LyricLine>, val sidecar: String?)
 internal class LyricsChanged : IOException("Lyrics changed since preview")
+private const val UNREADABLE_SIDECAR = "unreadable"
 
 @Serializable internal data class LyricCopy(val local: String?, val sibling: String?)
 
@@ -208,7 +209,8 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
     private val resolver get() = app.contentResolver
     private val directory get() = File(app.filesDir, "track-lyrics")
 
-    suspend fun load(id: String, treeDocument: Uri?): LyricSheet = readSheet(id, treeDocument, checkSidecar = true)
+    suspend fun load(id: String, treeDocument: Uri?): LyricSheet =
+        writes.withLock { readSheet(id, treeDocument, checkSidecar = true) }
 
     fun newScanIndex() = LyricFolderIndex(resolver)
 
@@ -257,8 +259,15 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
         val uri = document?.let(::siblingLyrics) ?: return@withContext null
         resolver.openInputStream(uri)?.use { input ->
             MessageDigest.getInstance("SHA-256").digest(readBounded(input)).toHexString()
-        }
+        } ?: throw IOException("Cannot read companion lyrics")
     }
+
+    // A missing grant or oversized companion must not block importing in the app.
+    // Keep unreadable and missing files distinct so a failed read never permits overwriting.
+    suspend fun reviewStamp(document: Uri?): String? = try {
+        sidecarStamp(document)
+    } catch (_: IOException) { UNREADABLE_SIDECAR }
+    catch (_: SecurityException) { UNREADABLE_SIDECAR }
 
     suspend fun import(id: String, source: Uri) = withContext(Dispatchers.IO) {
         val bytes = resolver.openInputStream(source)?.use(::readBounded) ?: throw IOException("Cannot open LRC")
@@ -284,9 +293,11 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
         localOnly: Boolean = true): Boolean = writes.withLock {
         val audit = currentCoroutineContext()[LyricAudit]?.takeIf { it.id == id }
         val doc = if (localOnly && baseline == null) null else documentFor(id)
-        if (baseline != null && (load(id, doc).lines != baseline.lines || sidecarStamp(doc) != baseline.sidecar)) throw LyricsChanged()
+        if (baseline != null && (readSheet(id, doc, checkSidecar = true).lines != baseline.lines ||
+                reviewStamp(doc) != baseline.sidecar)) throw LyricsChanged()
         val portable = portableLyrics(lines)
-        val sibling = if (localOnly || doc == null || portable.size > MAX_LRC) null else try {
+        val sibling = if (localOnly || doc == null || baseline?.sidecar == UNREADABLE_SIDECAR ||
+            portable.size > MAX_LRC) null else try {
             val target = lyricVersions(doc, listOf(null), writing = true, create = baseline?.sidecar == null).singleOrNull()
             target?.let { file ->
                 resolver.openInputStream(file.uri)?.use(::readBounded)?.takeUnless { file.created && it.isNotEmpty() }
@@ -302,10 +313,20 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
 
         // Keep the previous in-app copy available until the final conflict check against the provider.
         val manual = file(id)
-        val before = if ((sibling != null || audit != null) && manual.baseFile.exists())
+        val before = if (manual.baseFile.exists())
             manual.openRead().use { readBounded(it, MAX_DRAFT) } else null
         currentCoroutineContext().ensureActive()
         write(id, original)
+        // AtomicFile.finishWrite can log a failed rename without throwing. Verify the
+        // actual file with the startup decoder before touching an LRC or notifying readers.
+        try {
+            val committed = manual.openRead().use { readBounded(it, MAX_DRAFT) }
+            if (!committed.contentEquals(original) || parseBytes(committed) != lines)
+                throw IOException("Lyric verification failed")
+        } catch (failure: Exception) {
+            if (before == null) manual.delete() else write(id, before)
+            throw failure
+        }
         val mirrored = if (sibling == null) false else {
             val (destination, previous) = sibling
             try {
@@ -450,6 +471,7 @@ internal class LyricsStore(private val app: Context, private val documentFor: su
         val output = file.startWrite()
         try {
             output.write(bytes)
+            output.fd.sync()
             file.finishWrite(output)
         } catch (e: Exception) {
             file.failWrite(output)

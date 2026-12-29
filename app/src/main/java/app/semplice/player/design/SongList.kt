@@ -67,7 +67,7 @@ internal fun LazyListState.waitForSongPage(refresh: LoadState, count: Int, jumpi
 @Composable
 internal fun SongList(
     model: MainViewModel, selection: TrackSelection, playingId: String?, bottom: Dp,
-    empty: Int, detail: Int? = null,
+    empty: Int, detail: Int? = null, playlistId: Long? = null, allowPlaylistActions: Boolean = false,
     alphabet: Map<String, Int> = emptyMap(), headerCount: Int = 0,
     selected: Set<String> = emptySet(), selectTrack: ((String) -> Unit)? = null, onCount: ((Int) -> Unit)? = null,
     locateRank: Int = -1, locateSongId: String? = null, finishLocate: () -> Unit = {},
@@ -154,7 +154,7 @@ internal fun SongList(
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(songs.itemCount, key = songs.itemKey { it.id }) { i ->
                     songs[i]?.let { track ->
-                        TrackRow(model, track, track.id in favorites, track.id == playingId,
+                        TrackRow(model, track, track.id in favorites, track.id == playingId, playlistId, allowPlaylistActions,
                             selection.scope, ranks[track.id]?.pinned == true, false, false, null, null,
                             songMetrics(zoom.height), located = false, tile = true) { model.play(track, selection) }
                     } ?: Box(Modifier.height(138.dp))
@@ -189,7 +189,7 @@ internal fun SongList(
                         Box(Modifier.fillMaxWidth().height((metrics.height + 1f).dp))
                         return@items
                     }
-                    TrackRow(model, track, track.id in favorites, track.id == playingId,
+                    TrackRow(model, track, track.id in favorites, track.id == playingId, playlistId, allowPlaylistActions,
                         selection.scope, ranks[track.id]?.pinned == true, track.id in selected, selectTrack != null,
                         if (!numbered) null else index + 1, rankStyle, metrics,
                         centering.highlight == "track:" + track.id) {
@@ -206,13 +206,15 @@ internal fun SongList(
 
 @Composable
 private fun TrackRow(
-    model: MainViewModel, track: Track, favored: Boolean, playing: Boolean,
-    scope: String, pinned: Boolean, checked: Boolean, selecting: Boolean,
+    model: MainViewModel, track: Track, favored: Boolean, playing: Boolean, playlistId: Long?,
+    allowPlaylistActions: Boolean, scope: String, pinned: Boolean, checked: Boolean, selecting: Boolean,
     number: Int?, rankStyle: SongRankStyle?, metrics: SongMetrics, located: Boolean, tile: Boolean = false, onPlay: () -> Unit,
 ) {
     var menu by remember(track.id) { mutableStateOf(false) }
     val edit = LocalEditTrack.current
     var fileActions by rememberSaveable(track.id) { mutableStateOf(false) }
+    var playlistPicker by rememberSaveable { mutableStateOf(false) }
+    var createPlaylist by rememberSaveable { mutableStateOf(false) }
     val color = MaterialTheme.colors
     val chooseCover = coverPicker(model, track.id)
     val more: @Composable () -> Unit = {
@@ -231,6 +233,12 @@ private fun TrackRow(
                 DropdownMenuItem({ menu = false; model.addToQueue(track, false) }) { Text(stringResource(R.string.add_to_queue)) }
                 if (!track.id.startsWith("plugin:")) DropdownMenuItem({ menu = false; fileActions = true }) {
                     Text(stringResource(R.string.track_actions))
+                }
+                if (allowPlaylistActions) DropdownMenuItem({ menu = false; playlistPicker = true }) {
+                    Text(stringResource(R.string.add_to_playlist))
+                }
+                if (playlistId != null) DropdownMenuItem({ menu = false; model.removeFromPlaylist(playlistId, track) }) {
+                    Text(stringResource(R.string.remove_from_playlist))
                 }
             }
         }
@@ -275,6 +283,15 @@ private fun TrackRow(
     }
 
     if (fileActions) SongFileDialog(model, track) { fileActions = false }
+    if (playlistPicker) {
+        val options by model.playlists.collectAsStateWithLifecycle()
+        PlaylistPicker(options.filterNot { it.id == playlistId }, { playlistPicker = false }, { playlistPicker = false; createPlaylist = true }) { id ->
+            model.addToPlaylist(id, track); playlistPicker = false
+        }
+    }
+    if (createPlaylist) InputDialog(stringResource(R.string.new_playlist), stringResource(R.string.playlist_name),
+        stringResource(R.string.save), onClose = { createPlaylist = false },
+        onSubmit = { model.createPlaylist(it, track.id); createPlaylist = false })
 }
 
 internal fun LazyListScope.pageLoadState(state: LoadState, retry: () -> Unit) {

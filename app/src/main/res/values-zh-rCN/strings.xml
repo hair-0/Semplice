@@ -90,7 +90,7 @@
     <string name="clear_history">清空历史</string>
     <string name="online_lyrics">在线歌词</string>
     <string name="row_long_press">长按项目菜单</string>
-    <string name="row_long_press_hint">长按歌曲或队列项目可编辑该项目。</string>
+    <string name="row_long_press_hint">长按歌曲、歌单或队列项目可编辑该项目。</string>
     <string name="english_font">英文字体</string>
     <string name="chinese_font">中文字体</string>
     <string name="number_font">曲目序号字体</string>
@@ -169,4 +169,21 @@
         <item quantity="other">从当前播放队列移除 %1$d 项？音频文件会保留。</item>
     </plurals>
     <string name="queue_clear_confirm">清空当前播放队列并停止播放？音频文件会保留。</string>
+    <string name="empty_playlist">这个歌单是空的</string>
+    <string name="empty_playlists">还没有歌单</string>
+    <string name="empty_playlists_detail">创建歌单后，从曲库添加歌曲。</string>
+    <string name="shuffle">随机播放</string>
+    <string name="add_to_playlist">添加到歌单</string>
+    <string name="remove_from_playlist">从歌单移除</string>
+    <string name="new_playlist">新建歌单</string>
+    <string name="rename_playlist">重命名歌单</string>
+    <string name="delete_playlist">删除歌单</string>
+    <string name="delete_playlist_body">只会移除歌单，不会删除设备上的音频。</string>
+    <string name="local_playlists">本地歌单</string>
+    <string name="starred_playlists">收藏歌单</string>
+    <string name="empty_starred_playlists">暂无收藏歌单</string>
+    <string name="empty_starred_playlists_hint">收藏本地歌单后会显示在这里。</string>
+    <string name="star_playlist">收藏歌单</string>
+    <string name="unstar_playlist">取消收藏歌单</string>
+    <string name="batch_playlist_result">已添加 %1$d 首 · 重复 %2$d 首</string>
 </resources>

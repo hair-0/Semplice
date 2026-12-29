@@ -7,6 +7,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.Shadow
+import app.semplice.player.data.BackgroundKind
+import app.semplice.player.data.ThemePack
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -120,11 +124,21 @@ internal fun ScriptText(text: String, modifier: Modifier = Modifier, color: Colo
         if (chinese == null && !hanSize.isSp) AnnotatedString(text) else styledScripts(text, chinese ?: FontFamily.Default, hanSize)
     }
     if (useWenKai && annotated.spanStyles.isNotEmpty()) RequestWenKai()
+    val settings = LocalStyleSettings.current
+    val pack = if (androidx.compose.material.MaterialTheme.colors.isLight) ThemePack.LIGHT else ThemePack.DARK
+    val background = settings.background(pack, page)
+    val resolved = if (english == null) style else style.copy(fontFamily = english)
+    val readable = if (background?.kind == BackgroundKind.IMAGE && background.visibility > 0 &&
+        page != StylePage.PLAYER && page != StylePage.LYRICS && resolved.shadow == null) {
+        val ink = if (color != Color.Unspecified) color else androidx.compose.material.LocalContentColor.current
+        val halo = if (ink.luminance() > .179f) Color.Black else Color.White
+        resolved.copy(shadow = Shadow(halo.copy(alpha = .92f), blurRadius = with(androidx.compose.ui.platform.LocalDensity.current) { 2f * density }))
+    } else resolved
     MaterialText(annotated, modifier, color = color, onTextLayout = onTextLayout,
         fontSize = if (choice != null && baseSize.isSp) baseSize * (choice.englishSize / 100f) else fontSize,
         fontWeight = layers.firstNotNullOfOrNull { it.weight }?.let { FontWeight(it.coerceIn(1, 1000)) } ?: fontWeight,
         textAlign = textAlign, lineHeight = lineHeight, overflow = overflow, maxLines = maxLines,
-        style = if (english == null) style else style.copy(fontFamily = english))
+        style = readable)
 }
 
 @Composable

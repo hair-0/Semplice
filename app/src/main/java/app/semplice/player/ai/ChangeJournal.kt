@@ -151,6 +151,7 @@ internal class ChangeJournal(private val model: MainViewModel) {
     }
 
     suspend fun preview(row: AiHistory): Pair<String, Boolean> = withContext(Dispatchers.IO) {
+        if (row.kind == "ARCHIVED") return@withContext row.title to false
         val data = payload(row.seq)
         val now = snapshot(row.track, row.title, row.kind, includeSidecar = data.ownsSidecar)
         val safe = (row.kind != "LYRICS" || !row.file || data.ownsSidecar) &&

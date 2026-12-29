@@ -13,6 +13,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ChromeDeltaTest {
+    @Test fun lensSpringsBackAcrossEquilibriumAndCanReverseWithoutRunawayMotion() {
+        var wave = app.semplice.player.design.PillRipple().kick(1f)
+        val first = wave.advance(20f)
+        assertTrue(first.offset < 0f)
+        assertTrue(first.advance(100f).offset > 0f)
+        assertTrue(first.kick(-2f).advance(30f).offset > first.offset)
+        repeat(120) { wave = wave.advance(8f) }
+        assertFalse(wave.moving)
+        assertFalse(first.advance(1000f).moving)
+    }
+
     @Test fun heldPillClearsBothEdgesOfTheScaledDockEvenAtSpeed() {
         for (dp in listOf(1f, 1.75f, 3f)) for (width in listOf(288, 360, 544)) {
             val h = 56f * dp

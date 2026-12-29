@@ -147,7 +147,7 @@ private val zetaVisual = epsilonVisual.copy(
     coverPresentation = CoverPresentation.VINYL, vinylSpectrum = true, spectrumStyle = SpectrumStyle.BARS,
     lyricsScale = 90, seekStyle = 2, lyricEffects = setOf("SMOOTH", "FADE", "SCALE", "WAVE", "KARAOKE"))
 private val zetaLibrary = listOf(LibraryCategory.ALBUMS, LibraryCategory.FAVORITES,
-    LibraryCategory.ARTISTS, LibraryCategory.FOLDERS, LibraryCategory.DOWNLOADS)
+    LibraryCategory.ARTISTS, LibraryCategory.FOLDERS, LibraryCategory.PLAYLISTS, LibraryCategory.DOWNLOADS)
 private val zetaExplore = listOf(DiscoverModule.BILIBILI, DiscoverModule.YOUTUBE, DiscoverModule.LYRICS,
     DiscoverModule.AI, DiscoverModule.BATCH, DiscoverModule.STATS, DiscoverModule.AI_STATS)
 
@@ -211,28 +211,18 @@ internal fun libraryOrder(raw: String?) =
     (raw.orEmpty().split(',').mapNotNull { name -> LibraryCategory.entries.firstOrNull { it.name == name } } +
         LibraryCategory.entries).distinct()
 
-/** Also runs on configuration import. Keep custom ordering, including when the
- * retired tab was the only visible category. Never reset unrelated appearance choices. */
+/** Older alpha configurations omit PLAYLISTS. Preserve custom ordering and
+ * hidden categories, and do not rewrite the user's wallpaper or theme presets. */
 internal object LibraryCategoriesMigration : DataMigration<Preferences> {
     private val order = stringPreferencesKey("library_category_order")
     private val hidden = stringPreferencesKey("library_hidden_categories")
     private val selected = stringPreferencesKey("library_default")
-    private val visual = stringPreferencesKey("visual_style")
-    private val presets = stringPreferencesKey("theme_presets")
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     override suspend fun shouldMigrate(currentData: Preferences) =
-        listOf(order, hidden, selected, visual, presets).any {
-            currentData[it]?.let { value -> "PLAYLIST" in value || "playlistHeader" in value } == true
-        }
+        currentData[order] != null && migrate(currentData) != currentData
 
     override suspend fun migrate(currentData: Preferences) = currentData.toMutablePreferences().apply { normalize(this) }
     override suspend fun cleanUp() = Unit
-
-    private fun VisualStyle.currentCategories() = copy(
-        gridLibrary = gridLibrary - "PLAYLISTS",
-        libraryDensities = libraryDensities.filterKeys { !it.startsWith("PLAYLISTS:") && it != "PLAYLISTS" },
-    )
 
     fun normalize(prefs: androidx.datastore.preferences.core.MutablePreferences) = with(prefs) {
         val ordered = libraryOrder(this[order])
@@ -241,18 +231,6 @@ internal object LibraryCategoriesMigration : DataMigration<Preferences> {
         this[order] = ordered.joinToString(",") { it.name }
         this[hidden] = ordered.filter { it.name in disabled && it != visible }.joinToString(",") { it.name }
         this[selected] = ordered.firstOrNull { it.name == this[selected] && it.name !in disabled }?.name ?: visible.name
-        this[visual]?.let { encoded ->
-            runCatching { json.decodeFromString<VisualStyle>(encoded) }.getOrNull()?.let {
-                this[visual] = json.encodeToString(it.currentCategories())
-            }
-        }
-        this[presets]?.let { encoded ->
-            runCatching { json.decodeFromString<List<ThemePreset>>(encoded) }.getOrNull()?.let { items ->
-                this[presets] = json.encodeToString(items.map { item ->
-                    item.copy(style = item.style.copy(visual = item.style.visual.currentCategories()))
-                })
-            }
-        }
         Unit
     }
 }

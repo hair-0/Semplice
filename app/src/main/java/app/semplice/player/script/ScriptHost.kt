@@ -36,6 +36,35 @@ internal fun catalogVariants(input: JsonObject): Map<String, String> = buildMap 
 
 internal class MissingPluginAccess(val grant: String) : IllegalStateException()
 
+/** One malformed response field must not mask other independently authorised mirrors. */
+internal fun mediaCandidates(values: JsonArray, domains: List<String>): List<HttpUrl> =
+    values.asSequence().take(32).mapNotNull { value ->
+        val raw = (value as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+        if (raw.length !in 9..16384 || raw.any { it.isWhitespace() || it == '\\' }) return@mapNotNull null
+        try { pluginNetworkUrl(raw, domains).takeIf { it.fragment == null } }
+        catch (_: IllegalArgumentException) { null }
+    }.distinct().take(3).toList()
+
+/** Only fixed reason codes may leave the isolated resolver. Never echo URLs or provider payloads. */
+internal fun mediaFailure(error: Exception): PluginIssue {
+    if (error is MissingPluginAccess) return PluginIssue.DISABLED
+    if (error is java.net.SocketTimeoutException) return PluginIssue.TIMEOUT
+    if (error is java.io.IOException) return PluginIssue.NETWORK
+    val reason = error.message.orEmpty().substringBefore('\n').substringAfter("Error: ").trim()
+    return when (reason) {
+        "VERIFY", "HTTP 412" -> PluginIssue.VERIFY
+        "LIMIT", "HTTP 429" -> PluginIssue.LIMIT
+        "LOGIN_REQUIRED", "AGE_CHECK_REQUIRED" -> PluginIssue.LOGIN
+        "REGION" -> PluginIssue.REGION
+        "RESTRICTED", "UNPLAYABLE", "HTTP 401", "HTTP 403", "HTTP 451" -> PluginIssue.RESTRICTED
+        "timeout", "Plugin execution timed out" -> PluginIssue.TIMEOUT
+        "dns", "tls", "connection", "address", "HTTP 408", "HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504" -> PluginIssue.NETWORK
+        "PROTOCOL", "WRONG_TRACK", "size", "redirect", "invalid" -> PluginIssue.PROTOCOL
+        "FILE_LIMIT" -> PluginIssue.FILE_LIMIT
+        else -> PluginIssue.UNAVAILABLE
+    }
+}
+
 internal fun bufferedMediaExtension(file: File): String {
     val prefix = java.io.DataInputStream(file.inputStream()).use { it.readInt() }
     return if (prefix == 0x1a45dfa3) "webm" else "m4a"
@@ -72,7 +101,9 @@ internal class ScriptHost(private val app: Context) {
     val engine by lazy { ScriptEngine(app) }
     private val catalogDelegate = lazy { CatalogTransport(app) }
     private val catalog by catalogDelegate
+    private val artwork = CatalogArtwork()
     fun clearCatalog() {
+        artwork.clear()
         if (catalogDelegate.isInitialized()) catalog.clear()
     }
     fun trimMemory() {
@@ -109,11 +140,24 @@ internal class ScriptHost(private val app: Context) {
     private fun entry(id: String) = store.installed.value.firstOrNull { it.manifest.id == id && it.readyToRun }
     fun allowedMedia(audio: PluginAudio, grant: String, url: HttpUrl? = null) =
         store.mediaAllowed(audio, grant, url)
+    fun mediaClient(audio: PluginAudio, grant: String): OkHttpClient {
+        val signed = entry(audio.providerId)?.let { it.signed && it.digest == audio.revision } == true
+        val scoped = signed && audio.urls.isNotEmpty() && audio.urls.all { publisherMedia(audio.providerId, it) }
+        val base = if (scoped) catalog.mediaClient(audio.providerId) else safeNetworkClient()
+        return biliMediaClient(base) { url ->
+            (!scoped || publisherMedia(audio.providerId, url)) && allowedMedia(audio, grant, url)
+        }
+    }
     suspend fun image(p: InstalledPlugin, url: String): ByteArray {
         check(store.allowed(p.manifest.id,p.digest,"network"))
         if (p.usesCatalog) {
             val target = pluginNetworkUrl(url, p.manifest.domains)
-            return catalog.image(target, p.manifest.domains) { store.allowed(p.manifest.id, p.digest, "network") }
+            val valid = { store.allowed(p.manifest.id, p.digest, "network") }
+            return withContext(Dispatchers.IO) {
+                artwork.load(p.digest, target, valid, { bytes ->
+                    decodeIcon(bytes, 128)?.let { it.recycle(); true } ?: false
+                }) { candidate -> catalog.image(candidate, p.manifest.domains, valid) }
+            }
         }
         return request(p, buildJsonObject { put("url",url) }, true).second
     }
@@ -126,7 +170,7 @@ internal class ScriptHost(private val app: Context) {
             else input.str("body").toByteArray()
         require(payload.size <= 2097152)
         val client = safeNetworkClient()
-        val lookup = !image && sourceLookup(p.manifest.id, p.signed, post, target)
+        val lookup = sourceLookup(p.manifest.id, p.signed, post, target)
         repeat(5) {
             check(store.allowed(p.manifest.id,p.digest,"network"))
             val builder = Request.Builder().url(target).header("User-Agent","Semplice/1.0 (Android; https://github.com/hair-0/Semplice)")
@@ -135,8 +179,12 @@ internal class ScriptHost(private val app: Context) {
                     builder.header(name,value.jsonPrimitive.content.take(2048))
             }
             val call = builder.method(post, if (post == "POST") payload.toRequestBody() else null).build()
-            if (lookup) return catalog.lookup(p.manifest.id, p.signed, call, p.manifest.domains) {
-                store.allowed(p.manifest.id, p.digest, "network")
+            if (lookup) {
+                val reply = catalog.lookup(p.manifest.id, p.signed, call, p.manifest.domains) {
+                    store.allowed(p.manifest.id, p.digest, "network")
+                }
+                if (image) require(reply.first.num("status") == 200L && reply.second.isNotEmpty())
+                return reply
             }
             val result = client.consume(call) { response ->
                 val bytes = response.body.byteStream().bounded(8 * 1024 * 1024)
@@ -171,13 +219,15 @@ internal class ScriptHost(private val app: Context) {
             job.cancel(CancellationException("Plugin changed"))
         }
         val calls = AtomicInteger()
+        var lastProgress = 0L
         val progressive = p.usesCatalog && method == "catalog" && input.str("progressive") == "true"
         var pending: Channel<JsonObject>? = null
         var searchJob: Job? = null
         var remaining = 0
         try {
             val code = store.source(id,p.digest)
-            val params = if (p.signed && p.manifest.bundledUi || "statistics" in p.manifest.permissions || "library" in p.permissions)
+            val params = if (p.signed && p.manifest.bundledUi || "statistics" in p.manifest.permissions ||
+                "library" in p.permissions || "lyrics" in p.permissions)
                 JsonObject(input + ("features" to buildJsonObject {
                 if (p.signed && id in setOf("batch-workspace", "ai-library")) {
                     put("defaultTagWrite", app.sempliceGraph.settings.settings.first().writeFileTags)
@@ -187,6 +237,7 @@ internal class ScriptHost(private val app: Context) {
                 put("filterMissing", "library" in p.permissions)
                 put("editPreviews", "library" in p.permissions)
                 put("lyricRows", "lyrics" in p.permissions && "library" in p.permissions)
+                put("lyricReceipts", "lyrics" in p.permissions)
                 put("catalog", p.usesCatalog)
                 put("progressive", progressive)
                 if (p.usesCatalog && method in setOf("catalog", "process", "compare", "recommend")) {
@@ -243,9 +294,16 @@ internal class ScriptHost(private val app: Context) {
                         JsonObject(info + ("body" to JsonPrimitive(body)))
                     }
                     "downloads.append" -> {
-                        check(method == "resolveAudio" && audio != null && audio.length() < 512L * 1024 * 1024)
+                        check(method == "resolveAudio" && audio != null)
                         val data = Base64.getDecoder().decode(arg.str("base64"))
+                        check(audio.length() + data.size <= 512L * 1024 * 1024) { "FILE_LIMIT" }
                         audio.appendBytes(data)
+                        val report = currentCoroutineContext()[AudioTransferProgress]
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (report != null && now - lastProgress >= 250L) {
+                            report.update(audio.length(), arg.num("total").takeIf { it in audio.length()..536870912L } ?: -1)
+                            lastProgress = now
+                        }
                         JsonPrimitive(data.size)
                     }
                     "events.plugins" -> JsonArray(store.installed.value.filter {
@@ -291,12 +349,12 @@ internal class ScriptHost(private val app: Context) {
                 check(tmp.renameTo(completed))
                 return PluginAudio(emptyList(), referer, completed, item.providerId, p.digest)
             }
-            val urls = result.array("urls").take(3).map { pluginNetworkUrl(it.jsonPrimitive.content,p.manifest.domains) }
-            require(urls.isNotEmpty())
+            val urls = mediaCandidates(result.array("urls"), p.manifest.domains)
+            if (urls.isEmpty()) throw PluginFailure(PluginIssue.PROTOCOL)
             return PluginAudio(urls, referer, providerId = item.providerId, revision = p.digest)
         } catch(e: CancellationException) { throw e }
         catch(e: PluginFailure) { throw e }
-        catch(_: Exception) { throw PluginFailure(PluginIssue.UNAVAILABLE) }
+        catch(e: Exception) { throw PluginFailure(mediaFailure(e)) }
         finally { tmp.delete() }
     }
 }

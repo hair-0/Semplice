@@ -27,6 +27,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+internal enum class MediaSubmission { REQUESTED, QUEUED, ACTIVE, SAVED }
+
 class DownloadRepository(private val context: Context, private val db: SempliceDatabase, private val library: LibraryRepository) {
     private val dao = db.downloads()
     private val work get() = WorkManager.getInstance(context)
@@ -54,20 +56,21 @@ class DownloadRepository(private val context: Context, private val db: SempliceD
         }
     }
 
-    internal suspend fun enqueue(track: PluginTrack) = withContext(Dispatchers.IO) {
+    internal suspend fun enqueue(track: PluginTrack): MediaSubmission = withContext(Dispatchers.IO) {
         gate.withLock {
             val key = track.id.downloadKey()
             val source = "plugin:" + track.id.providerId
-            if (published(source, key) != null) return@withLock
+            if (published(source, key) != null) return@withLock MediaSubmission.SAVED
             val previous = dao.get(source, key)
-            if (previous != null && previous.state in active) return@withLock
+            if (previous != null && previous.state in active) return@withLock MediaSubmission.ACTIVE
             if (previous?.state == DownloadStage.COMPLETE && previous.pendingUri != null &&
                 runCatching { audio.ownedDownloadState(Uri.parse(previous.pendingUri)) }.getOrNull() == SharedAudioState.PUBLISHED
-            ) return@withLock
+            ) return@withLock MediaSubmission.SAVED
             val prefs = context.sempliceGraph.settings.settings.first()
             schedule(DownloadTask(source, key, track.title, track.artist, track.sourceUrl.toString(),
                 "audio/mp4", UUID.randomUUID().toString(), updatedAt = System.currentTimeMillis(), sourceAuthor = prefs.downloadAuthor,
                 sourceCover = prefs.downloadCover, artwork = track.artwork?.toString(), pendingUri = previous?.pendingUri))
+            MediaSubmission.QUEUED
         }
     }
 
@@ -76,6 +79,7 @@ class DownloadRepository(private val context: Context, private val db: SempliceD
             for (task in dao.unfinishedSource(source)) {
                 if (dao.cancel(task.token) == 0) continue // An already committing file is local.
                 work.cancelUniqueWork(downloadWorkName(task.sourceId, task.trackId)).result.get()
+                ResumableAudio(java.io.File(context.cacheDir, "stream-parts"), task.token).discard()
                 task.pendingUri?.let { runCatching { audio.deleteOwnedPendingDownload(Uri.parse(it)) } }
             }
         }

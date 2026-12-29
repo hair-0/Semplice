@@ -8,7 +8,7 @@ plugins {
 
 val packageSeparateAbis = providers.gradleProperty("sempliceAbiApks").map { it.toBoolean() }.orElse(false)
 
-val playerVersion = "1.0.2-alpha"
+val playerVersion = "1.0.2-beta"
 
 android {
     namespace = "app.semplice.player"
@@ -19,7 +19,7 @@ android {
         minSdk = 29
         targetSdk = 36
         // Keep Android's install counter increasing independently of the displayed version.
-        versionCode = 22
+        versionCode = 23
         versionName = playerVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -34,6 +34,73 @@ class CollectionDeviceTest {
         } finally { database.close() }
     }
 
+    @Test fun largePlaylistKeepsDisplayedOrderAndRollsBackWhenTheLastPageChanged(): Unit = runBlocking {
+        val db = database()
+        try {
+            val library = LibraryRepository(context, db)
+            val tracks = List(1_035) { i ->
+                Track("local-$i", "content://sample/$i", title = "Song $i", artist = "Test", album = "Test")
+            }
+            db.library().upsertTracks(tracks)
+            val ids = tracks.map { it.id }.reversed()
+            val target = library.createSelectionPlaylist("Reviewed order", ids)
+            assertEquals(ids, db.aiRecords().playlistSongs(target))
+
+            suspend fun rejected(selection: List<String>) {
+                try {
+                    library.createSelectionPlaylist("Should roll back", selection)
+                    fail("A stale or duplicated result must not create a partial playlist")
+                } catch (_: PlaylistSelectionChanged) { }
+                assertEquals(listOf(target), db.library().playlists().first().map { it.id })
+                assertEquals(ids, db.aiRecords().playlistSongs(target))
+            }
+            rejected(ids + ids.first())
+            rejected(ids + "absent")
+            db.library().upsertTracks(listOf(tracks.first().copy(available = false)))
+            rejected(ids)
+        } finally { db.close() }
+    }
+
+    @Test fun playlistBatchesKeepOrderAndNeverPartiallyAddAStaleSelection(): Unit = runBlocking {
+        val db = database()
+        try {
+            val library = LibraryRepository(context, db)
+            val tracks = List(1_001) { Track("id-$it", "content://sample/$it", title = "Song $it") }
+            db.library().upsertTracks(tracks)
+            val selection = TrackSelection()
+            val ids = library.selectionIds(selection)
+            val list = library.createPlaylist("Batch")
+            assertEquals(ids.size to 0, library.addBatchToPlaylist(list, null, selection, ids.toSet()))
+            assertEquals(ids, db.aiRecords().playlistSongs(list))
+            assertEquals(0 to ids.size, library.addBatchToPlaylist(list, null, selection, ids.toSet()))
+            assertTrue(runCatching { library.addBatchToPlaylist(null, "Stale", selection, ids.toSet() + "gone") }.isFailure)
+            assertEquals(list, library.playlists.first().single().id)
+            library.removePlaylistMembers(list, ids.drop(2).toSet())
+            assertEquals(ids.take(2), db.aiRecords().playlistSongs(list))
+            library.setPlaylistStar(list, true)
+            library.managePlaylists(setOf(list), removeStarsOnly = true)
+            assertFalse(library.playlists.first().single().starred)
+            library.managePlaylists(setOf(list), removeStarsOnly = false)
+            assertTrue(db.aiRecords().playlistSongs(list).isEmpty())
+            assertEquals(ids.size, library.count.first())
+        } finally { db.close() }
+    }
+
+    @Test fun savingAPlayingOnlineSongDoesNotOverwriteAnExistingLibraryRow(): Unit = runBlocking {
+        val db = database()
+        try {
+            val library = LibraryRepository(context, db)
+            val original = Track("plugin:bilibili:BV1r7411p7R4:123", "content://local/123", title = "Edited",
+                artist = "Saved", durationMs = 90_000, size = 19_000, available = true)
+            db.library().upsertTracks(listOf(original))
+            val playing = app.semplice.player.playback.QueueSong(original.id, "Short", "", "")
+            val playlist = library.createPlaylist("Playing")
+            repeat(2) { library.savePlayingToPlaylist(playing, playlist, null) }
+            assertEquals(original, db.library().track(original.id))
+            assertEquals(listOf(original.id), db.aiRecords().playlistSongs(playlist))
+        } finally { db.close() }
+    }
+
     @Test fun hourlyOptInAndClearFenceQueuedSamplesWithoutChangingDays(): Unit = runBlocking {
         val db = database()
         val unique = "insights-test-" + UUID.randomUUID()

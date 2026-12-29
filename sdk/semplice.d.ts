@@ -16,6 +16,11 @@ declare namespace Semplice {
     /** Short-lived reference to what the user reviewed. Pass it back only to the matching proposal. */
     previewId?: string;
   }
+  type LyricProposal = {id: string; previewId?: string; text: string; translation?: string; writeBack?: boolean} |
+    {id: string; previewId: string; translations: string[]; writeBack?: boolean};
+  interface LyricReceipt {
+    id: string; rows: number; location: "app" | "app+sidecar";
+  }
   interface Media {
     providerId: string; sourceId: string; trackId: string; title: string; artist: string;
     album: string; durationMs: number; part: number; sourceUrl: string; artwork?: string;
@@ -34,6 +39,8 @@ declare namespace Semplice {
       editPreviews?: boolean;
       /** Get the original text and provide one translation per original row. */
       lyricRows?: boolean;
+      /** Request a verified storage receipt instead of the legacy boolean. */
+      lyricReceipts?: boolean;
     };
     /** JSON passed back from the selected row or action. */
     data: Record<string, any>; fields: Record<string, string>; selected?: string[];
@@ -116,6 +123,8 @@ declare namespace Semplice {
   interface Host {
     player: {
       current(): Promise<Track | null>;
+      /** v1.0.2-beta. This acknowledges the request before playback begins. */
+      play(input: Media & {receipt: true}): Promise<boolean | {state: "REQUESTED"}>;
       play(input: {id: string} | Media): Promise<boolean>;
     };
     library: {
@@ -130,17 +139,19 @@ declare namespace Semplice {
     lyrics: {
       get(input: {id: string}): Promise<string>;
       get(input: {id: string; format: "sourceRows"}): Promise<string[]>;
-      propose(input: {id: string; previewId?: string; text: string; translation?: string; writeBack?: boolean} |
-        {id: string; previewId: string; translations: string[]; writeBack?: boolean}): Promise<boolean>;
+      propose(input: LyricProposal & {receipt: true}): Promise<LyricReceipt>;
+      propose(input: LyricProposal & {receipt?: false}): Promise<boolean>;
     };
     network: {
       request(input: Request): Promise<Response>;
       wait(input: {ms: number}): Promise<null>;
     };
     downloads: {
+      /** v1.0.2-beta returns the queue state. Older hosts return a boolean. */
+      add(input: Media & {receipt: true}): Promise<boolean | {state: "QUEUED" | "ACTIVE" | "SAVED"}>;
       add(input: Media): Promise<boolean>;
       /** Available only in resolveAudio, using an output opened by the host. */
-      append(input: {base64: string}): Promise<number>;
+      append(input: {base64: string; total?: number}): Promise<number>;
     };
     storage: {
       get(input: {key: string}): Promise<JSONValue>;

@@ -7,7 +7,10 @@ import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 enum class DownloadStage { QUEUED, DOWNLOADING, FINISHING, COMPLETE, FAILED, CANCELLED }
-enum class DownloadError { SERVER, RATE_LIMITED, TRANSFER, INVALID_AUDIO, FILE_LIMIT, STORAGE, SOURCE_UNAVAILABLE, SOURCE_RESTRICTED, SOURCE_PROTOCOL, FILE_REMOVED }
+enum class DownloadError {
+    SERVER, RATE_LIMITED, TRANSFER, INVALID_AUDIO, FILE_LIMIT, STORAGE, SOURCE_UNAVAILABLE, SOURCE_RESTRICTED,
+    SOURCE_PROTOCOL, FILE_REMOVED, SOURCE_LOGIN, SOURCE_REGION, SOURCE_VERIFY, TIMEOUT
+}
 
 @Entity(tableName = "downloads", primaryKeys = ["sourceId", "trackId"])
 data class DownloadTask(

@@ -40,6 +40,12 @@ internal class ScriptCallbacks(
     private val db = graph.db
     private val profiles = model.aiTools.profiles
     private val previews = EditPreviews()
+    private data class StreamReview(val token: String, val entry: String, val id: String, val lyrics: LyricProof)
+    private var streamReview: StreamReview? = null
+    private fun currentStream(key: String): QueueSong {
+        check(p.signed && id == "online-lyrics" && onlineMediaId(key) != null)
+        return model.playback.now.value.song?.takeIf { it.id == key } ?: changedPreview()
+    }
     private fun valid(grant:String) {
         if (grant !in p.permissions) throw MissingPluginAccess(grant)
         check(host.store.allowed(id,p.digest,grant))
@@ -56,7 +62,7 @@ internal class ScriptCallbacks(
     }
     private suspend fun lyrics(key:String):LyricBaseline {
         val doc = model.library.grantedTreeDocument(key)
-        return LyricBaseline(model.lyrics.load(key,doc).lines,model.lyrics.sidecarStamp(doc))
+        return LyricBaseline(model.lyrics.load(key,doc).lines,model.lyrics.reviewStamp(doc))
     }
     private suspend fun pickImage(url:String):ByteArray {
         val owner = if (id=="batch-workspace" && p.signed) host.store.installed.value.first { it.availableToBatch && it.manifest.id=="ai-library" } else p
@@ -214,7 +220,11 @@ internal class ScriptCallbacks(
                     check((if(download) "download" else "stream") in p.manifest.capabilities)
                     val remote=a.mediaTrack(p.manifest)
                     if(download) ask(t("添加下载","Download"),remote.title+"\n"+remote.artist)
-                    withContext(Dispatchers.Main) { model.biliAction(remote,if(download) BiliAction.DOWNLOAD else BiliAction.PLAY) }
+                    valid(if (download) "downloads" else "player")
+                    val submission = withContext(Dispatchers.Main) {
+                        model.submitMedia(remote, if (download) BiliAction.DOWNLOAD else BiliAction.PLAY)
+                    }
+                    if (a.str("receipt") == "true") return buildJsonObject { put("state", submission.name) }
                 }
                 JsonPrimitive(true)
             }
@@ -242,6 +252,20 @@ internal class ScriptCallbacks(
             }
             "library.propose" -> propose(a,key)
             "lyrics.get" -> {
+                if (a.str("format") == "preview") {
+                    // Streams are not local library rows. Only the signed lyrics package
+                    // can review the currently playing entry, never an arbitrary stream.
+                    valid("library")
+                    val stream = currentStream(key)
+                    val review = StreamReview(java.util.UUID.randomUUID().toString(), stream.entryId, key, lyrics(key).proof())
+                    if (currentStream(key).entryId != stream.entryId) changedPreview()
+                    streamReview = review
+                    return buildJsonObject {
+                        put("id", key); put("title", stream.title); put("artist", stream.artist)
+                        put("album", stream.album); put("durationMs", model.playback.now.value.durationMs)
+                        put("previewId", review.token)
+                    }
+                }
                 local(key)
                 val loaded=lyrics(key)
                 previews.observe(key, loaded)
@@ -249,15 +273,21 @@ internal class ScriptCallbacks(
                 else JsonPrimitive(if (loaded.lines.isEmpty()) "" else portableLyrics(loaded.lines).decodeToString())
             }
             "lyrics.propose" -> {
-                val stream=if (onlineMediaId(key) != null) {
-                    check(p.signed && id == "online-lyrics")
-                    model.playback.now.value.song?.takeIf { it.id == key } ?: throw AiFailure(AiIssue.CHANGED)
-                } else null
-                val title=stream?.title ?: local(key).title
-                val preview = previews.find(a.str("previewId"), key)
+                val stream = if (onlineMediaId(key) != null) currentStream(key) else null
+                val track = if (stream == null) local(key) else null
+                val title = if (track == null) listOfNotNull(stream?.title, stream?.artist)
+                    else listOf(track.title, track.artist, track.album)
+                val target = title.filter(String::isNotBlank).joinToString(" · ")
+                val handle = a.str("previewId")
+                val receipt = a["receipt"] == JsonPrimitive(true)
+                val preview = if (stream == null) previews.find(handle, key) else null
                 if (preview != null) validate(preview)
                 val before = lyrics(key)
-                if (preview != null) (preview.lyrics ?: changedPreview()).check(before)
+                if (stream != null && handle.isNotEmpty()) {
+                    val review = streamReview?.takeIf { it.token == handle && it.id == key && it.entry == stream.entryId }
+                        ?: changedPreview()
+                    review.lyrics.check(before)
+                } else if (preview != null) (preview.lyrics ?: changedPreview()).check(before)
                 else previews.observedLyrics(key)?.check(before)
                 val text=a.str("text")
                 val lines = when {
@@ -268,22 +298,35 @@ internal class ScriptCallbacks(
                     a.str("translation").isBlank() -> parseLyrics(text)
                     else -> attachTranslatedRows(parseLyrics(text), parseLyrics(a.str("translation")))
                 }
-                require(validLyricDraft(lines) && lines.isNotEmpty())
+                require(validLyricDraft(lines)) { "INVALID_LYRICS" }
                 val write=stream==null && a.str("writeBack")=="true"
-                val label=if (stream==null) t("保存歌词","Save lyrics")
-                    else t("在线歌曲的歌词仅保存在应用内","Save streaming lyrics in the app only")
-                val review = if ("translations" in a) lines.joinToString("\n\n") { it.text + "\n" + it.translation }
-                    else listOf(text, a.str("translation")).filter(String::isNotBlank).joinToString("\n\n")
-                ask(label, title + "\n\n" + review)
-                if(write) ask(t("写入音频旁的歌词文件","Write a sidecar file"),title,backup=true)
+                val label = if (write) t("保存歌词", "Save lyrics")
+                    else t("将歌词保存在 Semplice 中", "Save lyrics in Semplice")
+                val review = lines.joinToString("\n") { line ->
+                    line.timeMs?.let { "[" + lrcStamp(it) + "] " }.orEmpty() +
+                        line.text + (line.translation?.let { "\n$it" } ?: "")
+                }
+                ask(label, target + "\n\n" + review)
+                if(write) ask(t("写入同名 LRC 文件","Write a matching LRC file"),target,backup=true)
                 if (preview != null) validate(preview)
+                else if (track != null && !track.sameContentAs(model.library.track(key))) changedPreview()
                 valid("lyrics")
-                try {
-                    if (stream!=null) model.saveLyricDraft(stream,lines,before)
-                    else model.saveTrackDraft(key,lines,before,localOnly=!write)
+                val mirrored = try {
+                    if (stream != null) {
+                        model.saveLyricDraft(stream, lines, before, notify = !receipt)
+                        false
+                    } else model.saveReviewedLyrics(key, lines, before, localOnly = !write, notify = !receipt)
                 } catch (_: LyricsChanged) { changedPreview() }
+                catch (failure: AiFailure) { throw failure }
+                catch (_: java.io.IOException) { error("SAVE_FAILED") }
                 previews.committed(key)
-                JsonPrimitive(true)
+                if (stream != null) streamReview = null
+                // Legacy callers expect boolean success even for local-only saves.
+                if (!receipt) JsonPrimitive(true) else buildJsonObject {
+                    put("id", key)
+                    put("rows", lines.size)
+                    put("location", if (mirrored) "app+sidecar" else "app")
+                }
             }
             "ai.configure" -> { withContext(Dispatchers.Main){configure()};JsonPrimitive(true) }
             "ai.generate" -> {

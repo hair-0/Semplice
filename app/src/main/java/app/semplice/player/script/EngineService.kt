@@ -197,7 +197,10 @@ private const val BOOTSTRAP = """
     decode(bytes = new Uint8Array()) {
       const view = ArrayBuffer.isView(bytes)
           ? new Int8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : new Int8Array(bytes);
-      return text(view);
+      // The native bridge consumes the backing ArrayBuffer. A field inside a
+      // larger binary packet must not include its neighbouring bytes.
+      if (!view.byteLength) return "";
+      return text(view.byteOffset === 0 && view.byteLength === view.buffer.byteLength ? view : view.slice());
     }
   };
   for (const key of ['__request', '__input', '__method', '__utf8', '__text', '__atob', '__btoa']) {

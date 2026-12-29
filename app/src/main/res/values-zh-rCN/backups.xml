@@ -15,12 +15,12 @@
     <string name="archive_low_space">本机临时空间不足，请腾出空间再试。</string>
     <string name="archive_no_access">无法访问所选文件，请重新选择文件和位置。</string>
     <string name="archive_size_limit">备份超过大小或数量限制。请分项导出，再分别恢复。</string>
-    <string name="archive_invalid">文件不完整或格式不兼容，请使用完整的 Semplice 备份。</string>
+    <string name="archive_invalid">文件不完整或格式不兼容，请使用完整的 Semplice 备份或 M3U 歌单。</string>
     <string name="archive_track_changed">歌曲已更改或移动，请重新匹配后再恢复。</string>
     <string name="epsilon_library_backup">换机与曲库备份</string>
     <string name="epsilon_library_transfer">请先在新设备上扫描已迁移的音频。ZIP 会包含歌曲索引及所选数据，不包含音频、API 密钥和文件夹授权。</string>
     <string name="epsilon_archive_config">设置、主题、插件和 AI 提示词</string>
-    <string name="epsilon_archive_lists">单曲收藏与排序</string>
+    <string name="epsilon_archive_lists">歌单、收藏和排序</string>
     <string name="epsilon_archive_meta">曲目信息修改和资料库关联</string>
     <string name="epsilon_archive_lyrics">歌词、译文与时间轴</string>
     <string name="epsilon_archive_art">自定义封面与头像</string>
@@ -29,8 +29,8 @@
     <string name="epsilon_archive_export">导出曲库备份</string>
     <string name="epsilon_archive_restore">预览曲库备份</string>
     <string name="epsilon_archive_preview">确认导入内容</string>
-    <string name="epsilon_archive_summary">已匹配 %1$d / %2$d 首</string>
-    <string name="epsilon_archive_notice">跳过未匹配的歌曲，原音频文件不变。</string>
+    <string name="epsilon_archive_summary">已匹配 %1$d / %2$d 首 · %3$d 个歌单 · %4$d 个重名</string>
+    <string name="epsilon_archive_notice">跳过未匹配的歌曲和相同的歌单。重名但内容不同的歌单自动改名，原音频文件不变。</string>
     <string name="epsilon_archive_warning">将覆盖设置、模型地址、提示词和资料库关联。请只导入可信的备份。</string>
     <string name="epsilon_archive_replace">覆盖已有的本地修改、歌词及图片</string>
     <string name="epsilon_archive_import">确认导入</string>
@@ -44,4 +44,9 @@
     <string name="backup_choose">选择本地歌曲</string>
     <string name="backup_skip">跳过此曲</string>
     <string name="backup_taken">已匹配到其他歌曲</string>
+    <string name="epsilon_archive_m3u">歌单交换</string>
+    <string name="epsilon_archive_list_hint">仅导出本地歌曲和相对文件名，建议与音频放在同一目录。导入只匹配已扫描歌曲，不会打开链接。</string>
+    <string name="epsilon_archive_playlist">导入 M3U / M3U8</string>
+    <string name="epsilon_archive_select">选择要导出的歌单</string>
+    <string name="backup_playlists">歌单 · %1$d</string>
 </resources>

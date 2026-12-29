@@ -313,7 +313,7 @@ class EpsilonShowcaseTest {
                 }
                 val viewport = ui.onNodeWithTag(done).fetchSemanticsNode().boundsInRoot
                 val strip = ui.onNodeWithTag("bottom-tab-strip").fetchSemanticsNode().boundsInRoot
-                check(viewport.bottom <= strip.top + 1f) { "Plugin $id overlaps the bottom bar" }
+                check(viewport.bottom >= strip.bottom - 1f) { "Plugin $id was cropped above the floating bar" }
                 capture("plugin-$id")
                 if (samples != null && id == "ai-library") checkLibraryPicker()
                 if (samples != null && id in setOf("listening-statistics", "ai-statistics")) {

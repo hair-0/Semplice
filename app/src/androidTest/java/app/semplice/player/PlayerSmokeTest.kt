@@ -75,11 +75,11 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class PlayerSmokeTest : PlayerSmokeFixture() {
-    private fun assertPageClearsControls() {
+    private fun assertPageBehindControls() {
         val page = compose.onNodeWithTag("page-viewport").fetchSemanticsNode().boundsInRoot
         val controls = compose.onNodeWithTag("bottom-chrome").fetchSemanticsNode().boundsInRoot
-        assertTrue("Content $page must clear the raised navigation pill $controls",
-            page.height > 0f && page.bottom < controls.top)
+        assertTrue("Content $page must extend behind floating controls $controls",
+            page.top < controls.top && page.bottom >= controls.bottom - 1f)
     }
 
     @Test fun bundledPluginsAskForAccessBeforeRunning() {
@@ -169,6 +169,8 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
 
     @Test fun recreatingExploreKeepsExternalFilterAndPausedTrack() {
         val store = graph.scripts.store
+        val views = context.getSharedPreferences("plugin-order", 0)
+        val priorView = views.getBoolean("cards", false)
         val pluginId = "example.restore-${java.util.UUID.randomUUID().toString().take(8)}"
         val sample = """
             // @semplice {"id":"$pluginId","name":"Restore","version":"1.0.0","author":"Test","description":"Local sample","apiVersion":"^1.0.0","capabilities":["explore"],"permissions":[]}
@@ -192,11 +194,15 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
             waitForTag(external)
             compose.onNodeWithTag(external).performClick().assertIsSelected()
             waitForTag("discover-$pluginId")
+            compose.onNodeWithTag("discover-view").performClick()
+            compose.waitForIdle()
+            assertEquals(!priorView, views.getBoolean("cards", false))
             repeat(2) {
                 compose.activityRule.scenario.recreate()
                 waitForTag("tab-Search")
                 compose.onNodeWithTag("tab-Search").assertIsSelected()
                 compose.onNodeWithTag(external).assertIsSelected()
+                assertEquals(!priorView, views.getBoolean("cards", false))
                 compose.onNodeWithTag("discover-$pluginId").assertIsDisplayed()
                 compose.onNodeWithTag("discover-ai-library").assertDoesNotExist()
                 waitForTag("open-full-player")
@@ -204,6 +210,7 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
                 assertTrue(onPlayerLooper { !player.playWhenReady })
             }
         } finally {
+            views.edit().putBoolean("cards", priorView).apply()
             runBlocking { store.remove(pluginId, clearData = true) }
         }
     }
@@ -298,7 +305,7 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
         val mini = compose.onNodeWithTag("mini-player")
         val empty = mini.captureToImage().toPixelMap()
         compose.runOnIdle { player.seekTo(duration * 3 / 4) }
-        fun colorAt(image: androidx.compose.ui.graphics.PixelMap) = image[image.width / 3, image.height - (image.height * .04f).toInt().coerceAtLeast(1)]
+        fun colorAt(image: androidx.compose.ui.graphics.PixelMap) = image[image.width / 3, image.height / 7]
         compose.waitUntil(8_000) { colorAt(mini.captureToImage().toPixelMap()) != colorAt(empty) }
         compose.onNodeWithTag("open-full-player").performClick()
         waitForTag("seek")
@@ -632,7 +639,7 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
             player.pause()
         }
         waitForTag("mini-queue")
-        assertPageClearsControls()
+        assertPageBehindControls()
         compose.onNodeWithTag("mini-queue").performClick()
         waitForTag("queue-mode")
         compose.onNodeWithTag("playback-mode-notice").assertDoesNotExist()
@@ -781,7 +788,7 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
             compose.onNodeWithTag("player-more").performClick()
             compose.onNodeWithTag("player-edit-lyrics").assertDoesNotExist()
             compose.onNodeWithTag("lyric-bilingual").assertDoesNotExist()
-            compose.onNodeWithTag("player-playlist").assertDoesNotExist()
+            compose.onNodeWithTag("player-playlist").assertIsDisplayed()
             compose.onNodeWithContentDescription(context.getString(R.string.back)).performClick()
             compose.onNodeWithTag("player-lyrics-tools").performClick()
             compose.onNodeWithTag("player-ai-transcribe").assertDoesNotExist()
@@ -1079,7 +1086,7 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
     @Test fun appUpdatesAreAnExplicitActionUnderAbout() {
         compose.onNodeWithTag("tab-Settings").performClick()
         compose.onNodeWithTag("settings-root").performScrollToNode(hasTestTag("settings-open-ABOUT"))
-        assertPageClearsControls()
+        assertPageBehindControls()
         val about = compose.onNodeWithTag("settings-open-ABOUT").assertIsDisplayed()
         assertTrue(about.fetchSemanticsNode().boundsInRoot.bottom <
             compose.onNodeWithTag("bottom-chrome").fetchSemanticsNode().boundsInRoot.top)

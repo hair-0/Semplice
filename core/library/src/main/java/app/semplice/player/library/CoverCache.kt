@@ -112,15 +112,28 @@ class CoverCache(private val context: Context) {
             val target = file(id)
             check(target.parentFile?.let { it.isDirectory || it.mkdirs() } == true)
             val atomic = AtomicFile(target)
+            val expected = MessageDigest.getInstance("SHA-256")
             val stream = atomic.startWrite()
             try {
-                if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)) throw IOException("Cover encoding failed")
+                val output = java.security.DigestOutputStream(stream, expected)
+                if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) throw IOException("Cover encoding failed")
+                output.flush()
                 atomic.finishWrite(stream)
-                changed(id)
             } catch (e: Exception) {
                 atomic.failWrite(stream)
                 throw e
+            } finally {
+                bitmap.recycle()
             }
+            // finishWrite can report rename errors only in system logs. Once the stream is
+            // committed, failWrite would risk deleting the committed file on older Android.
+            val actual = MessageDigest.getInstance("SHA-256")
+            java.security.DigestInputStream(atomic.openRead(), actual).use { input ->
+                val block = ByteArray(16384)
+                while (input.read(block) != -1) { /* hash the committed file */ }
+            }
+            if (!expected.digest().contentEquals(actual.digest())) throw IOException("Cover verification failed")
+            changed(id)
         }
     }
 

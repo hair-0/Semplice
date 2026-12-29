@@ -26,6 +26,19 @@ import org.junit.runner.RunWith
 class EngineDeviceTest {
     private val engine = ScriptEngine(InstrumentationRegistry.getInstrumentation().targetContext)
 
+    @Test fun textDecoderOnlyReadsTheSelectedBinaryField() = runBlocking {
+        val source = """
+            definePlugin({run() {
+              const decoder = new TextDecoder();
+              const bytes = new TextEncoder().encode('left|QaAudio0001|right');
+              return [decoder.decode(bytes.subarray(5, 16)), decoder.decode(bytes.subarray(0,4)),
+                decoder.decode(bytes.subarray(3,3)), decoder.decode(new DataView(bytes.buffer, 17, 5))];
+            }});
+        """.trimIndent()
+        val fields = engine.invoke(source, "run", "{}") { _, _ -> error("Unexpected call") }
+        assertEquals("""["QaAudio0001","left","","right"]""", fields)
+    }
+
     @Test fun isolationCodecAndLargeRpc() = runBlocking {
         val source = """
             definePlugin({async run(input) {

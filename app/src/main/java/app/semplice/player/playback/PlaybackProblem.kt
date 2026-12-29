@@ -1,8 +1,37 @@
 package app.semplice.player.playback
 
 import androidx.media3.common.PlaybackException
+import app.semplice.player.plugins.PluginFailure
+import app.semplice.player.plugins.PluginIssue
 
-enum class PlaybackProblem { ACCESS, MISSING, OFFLINE, SOURCE, FORMAT, OUTPUT, CONNECTION, OTHER }
+enum class PlaybackProblem {
+    ACCESS, MISSING, OFFLINE, SOURCE, FORMAT, OUTPUT, CONNECTION, OTHER,
+    LOGIN, VERIFY, REGION, RESTRICTED, RATE_LIMITED, PROTOCOL, UNAVAILABLE, TIMEOUT, FILE_LIMIT
+}
+
+/** MediaController can lose the concrete IOException type across Binder. Share only a local,
+ * timestamped category, never a URL, exception string or response body. */
+internal data class StreamFailure(val mediaId: String, val timestampMs: Long, val problem: PlaybackProblem)
+
+internal fun streamFailure(mediaId: String?, error: PlaybackException): StreamFailure? {
+    if (mediaId == null || !mediaId.startsWith("plugin:")) return null
+    val issue = generateSequence<Throwable>(error) { it.cause }.take(10)
+        .filterIsInstance<PluginFailure>().firstOrNull()?.issue ?: return null
+    val problem = when (issue) {
+        PluginIssue.LIMIT -> PlaybackProblem.RATE_LIMITED
+        PluginIssue.TIMEOUT -> PlaybackProblem.TIMEOUT
+        PluginIssue.VERIFY -> PlaybackProblem.VERIFY
+        PluginIssue.RESTRICTED -> PlaybackProblem.RESTRICTED
+        PluginIssue.LOGIN -> PlaybackProblem.LOGIN
+        PluginIssue.REGION -> PlaybackProblem.REGION
+        PluginIssue.PROTOCOL -> PlaybackProblem.PROTOCOL
+        PluginIssue.UNAVAILABLE -> PlaybackProblem.UNAVAILABLE
+        PluginIssue.NETWORK -> PlaybackProblem.OFFLINE
+        PluginIssue.FILE_LIMIT -> PlaybackProblem.FILE_LIMIT
+        else -> PlaybackProblem.SOURCE
+    }
+    return StreamFailure(mediaId, error.timestampMs, problem)
+}
 
 internal fun playbackProblem(code: Int, streaming: Boolean): PlaybackProblem = when (code) {
     PlaybackException.ERROR_CODE_IO_NO_PERMISSION, PlaybackException.ERROR_CODE_PERMISSION_DENIED ->

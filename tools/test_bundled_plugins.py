@@ -19,7 +19,7 @@ ASSETS = Path(__file__).resolve().parents[1] / "app/src/main/assets/plugins"
 class BundledPluginTests(unittest.TestCase):
     def setUp(self):
         self.files = {PREFIX + path.name: path.read_bytes() for path in ASSETS.iterdir()}
-        self.plugin = PREFIX + "ai-library-1.0.3.zip"
+        self.plugin = PREFIX + "ai-library-1.0.4.zip"
 
     def check(self, duplicate=None):
         buf = BytesIO()

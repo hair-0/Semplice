@@ -37,8 +37,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.ui.zIndex
-import com.kyant.backdrop.backdrops.layerBackdrop
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -199,12 +202,10 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, gravity: androi
     val shape = RoundedCornerShape(percent = 50)
     val decorative = LocalDecorativeAccent.current
     val exportedBar = if (glass) rememberLayerBackdrop() else null
-    // An independent tab layer gives the lens real icons and text to refract.
-    // Never record the lens into its own input or paint duplicate focus targets.
-    val tabsBackdrop = if (glass && !quality.efficient) rememberLayerBackdrop() else null
+    val accent = (bubble ?: decorative).copy(alpha = 1f)
+    val label = lerp(accent.onAccent(), accent, motion.clear)
     val pillBackdrop = if (pageBackdrop != null && exportedBar != null) {
-        if (tabsBackdrop == null) rememberCombinedBackdrop(pageBackdrop, exportedBar)
-        else rememberCombinedBackdrop(pageBackdrop, exportedBar, tabsBackdrop)
+        rememberCombinedBackdrop(pageBackdrop, exportedBar)
     } else null
     val body = if (pageBackdrop != null) Modifier.drawBackdrop(
         backdrop = pageBackdrop,
@@ -242,14 +243,14 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, gravity: androi
                 val scale = 1f + 12.dp.toPx() * motion.pressProgress / size.width.coerceAtLeast(1f)
                 scaleX = scale
                 scaleY = scale
-            }.then(body))
+            }.pressDent(motion).then(body))
         BoxWithConstraints(
             Modifier.fillMaxWidth().padding(4.dp)
                 .dragLiquidPill(motion, direction, latestCallback, tick)
                 .testTag("bottom-tab-strip"),
         ) {
             val segment = maxWidth / Tab.entries.size
-            Box(Modifier.matchParentSize().zIndex(if (tabsBackdrop != null) 1f else 0f)) {
+            Box(Modifier.matchParentSize()) {
                 val lensMaterial = if (pillBackdrop != null) Modifier.drawBackdrop(
                     backdrop = pillBackdrop,
                     shape = { shape },
@@ -315,15 +316,20 @@ private fun LiquidTabBar(selected: Tab, pageBackdrop: Backdrop?, gravity: androi
                 Box(
                     Modifier.offset {
                         val band = motion.panelOffset * 4.dp.toPx() * if (direction == LayoutDirection.Ltr) 1f else -1f
-                        IntOffset((segment.toPx() * motion.value + band).roundToInt(), 0)
-                    }.width(segment).fillMaxHeight().testTag("navigation-pill").then(lensMaterial),
+                        IntOffset((segment.toPx() * (motion.value + motion.drift * .105f) + band).roundToInt(), 0)
+                    }.width(segment).fillMaxHeight().testTag("navigation-pill")
+                        .graphicsLayer {
+                            rotationZ = motion.drift * 3.8f * if (direction == LayoutDirection.Ltr) 1f else -1f
+                        }.then(lensMaterial).drawBehind {
+                            drawRoundRect(accent.copy(alpha = 1f - motion.clear),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.minDimension / 2f))
+                        },
                 )
             }
-            val recordTabs = if (tabsBackdrop == null) Modifier else Modifier.layerBackdrop(tabsBackdrop)
-            Row(Modifier.fillMaxWidth().selectableGroup().then(recordTabs), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
                 Tab.entries.forEach { tab ->
                     val isSelected = tab == selected
-                    val tabInk = if (tab == visualTab) controlInk(decorative) else colors.onSurface
+                    val tabInk = if (tab == visualTab) label else colors.onSurface
                     Column(
                         Modifier.weight(1f).heightIn(min = 56.dp).clip(shape)
                             .glassTab(isSelected) { motion.followPage(); onTab(tab, true) }
@@ -371,7 +377,7 @@ private fun MiniPlayerFrame(backdrop: Backdrop?, gravity: androidx.compose.runti
         },
         shadow = null, onDrawSurface = {},
     )
-    val fill = LocalDecorativeAccent.current.copy(alpha = .78f)
+    val fill = LocalDecorativeAccent.current.copy(alpha = .27f)
     Surface(
         modifier = modifier.then(material),
         shape = shape,
@@ -380,11 +386,40 @@ private fun MiniPlayerFrame(backdrop: Backdrop?, gravity: androidx.compose.runti
         border = BorderStroke(1.dp, edge),
     ) {
         Box(Modifier.fillMaxWidth().clip(shape).graphicsLayer().drawBehind {
-            val thickness = 2.5.dp.toPx()
-            val inset = (size.height * .32f).coerceAtMost(size.width / 2f)
-            val length = (size.width - 2f * inset) * progress().coerceIn(0f, 1f)
-            if (length > 0f) drawLine(fill, Offset(inset, size.height - thickness),
-                Offset(inset + length, size.height - thickness), thickness, androidx.compose.ui.graphics.StrokeCap.Round)
+            val width = size.width * progress().coerceIn(0f, 1f)
+            val left = if (layoutDirection == LayoutDirection.Rtl) size.width - width else 0f
+            if (width > 0f) drawRect(fill, Offset(left, 0f), size.copy(width = width))
         }) { content() }
     }
+}
+
+internal fun Color.onAccent() = if (luminance() > .179f) Color.Black else Color.White
+
+/** Locally depress the glass edges, leaving the hit area and sharp labels intact. */
+private fun Modifier.pressDent(motion: DampedNavPill) = drawWithContent {
+    val touch = motion.contactPoint
+    if (touch == null || motion.compression < .001f) {
+        drawContent()
+        return@drawWithContent
+    }
+    val cx = size.width * touch.x.coerceIn(0f, 1f)
+    val half = size.height * .76f
+    val depth = 6.dp.toPx() * motion.compression
+    val top = depth * (1.5f - touch.y.coerceIn(0f, 1f))
+    val bottom = depth * (.5f + touch.y.coerceIn(0f, 1f))
+    val h = size.height
+    val mask = Path().apply {
+        moveTo(-half, 0f)
+        lineTo(cx - half, 0f)
+        cubicTo(cx - half * .45f, 0f, cx - half * .4f, top, cx, top)
+        cubicTo(cx + half * .4f, top, cx + half * .45f, 0f, cx + half, 0f)
+        lineTo(size.width + half, 0f)
+        lineTo(size.width + half, h)
+        lineTo(cx + half, h)
+        cubicTo(cx + half * .45f, h, cx + half * .4f, h - bottom, cx, h - bottom)
+        cubicTo(cx - half * .4f, h - bottom, cx - half * .45f, h, cx - half, h)
+        lineTo(-half, h)
+        close()
+    }
+    clipPath(mask) { this@drawWithContent.drawContent() }
 }

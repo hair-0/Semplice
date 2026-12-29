@@ -128,6 +128,12 @@ internal fun DownloadsScene(model: MainViewModel, bottom: Dp) {
                         DownloadError.SOURCE_UNAVAILABLE.name -> R.string.source_audio_missing
                         DownloadError.SOURCE_RESTRICTED.name -> R.string.source_audio_restricted
                         DownloadError.SOURCE_PROTOCOL.name -> R.string.source_audio_protocol
+                        DownloadError.SOURCE_LOGIN.name -> R.string.source_audio_login
+                        DownloadError.SOURCE_VERIFY.name -> R.string.source_audio_verify
+                        DownloadError.SOURCE_REGION.name -> R.string.source_audio_region
+                        DownloadError.TIMEOUT.name -> R.string.source_audio_timeout
+                        DownloadError.TRANSFER.name -> R.string.source_audio_transfer
+                        DownloadError.SERVER.name -> R.string.source_audio_server
                         else -> R.string.download_failed
                     }
                 }

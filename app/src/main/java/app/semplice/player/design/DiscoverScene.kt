@@ -4,6 +4,8 @@ import android.content.SharedPreferences
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -89,6 +91,8 @@ internal fun DiscoverScene(model: MainViewModel, bottom: Dp, open: (String) -> U
         val p = byId.getValue(id)
         p.inGroup(active) && (!finding || p.matchesPlugin(query))
     }
+    var cards by remember(model) { mutableStateOf(model.pluginOrder.getBoolean("cards", false)) }
+    val listState = rememberLazyListState()
     var editing by rememberSaveable { mutableStateOf(false) }
     if (editing && all.isNotEmpty()) {
         var order by remember(all) { mutableStateOf(all) }
@@ -110,84 +114,117 @@ internal fun DiscoverScene(model: MainViewModel, bottom: Dp, open: (String) -> U
         return
     }
     TopLine(stringResource(R.string.discover)) {
+        if (visible.isNotEmpty()) GlyphButton(if (cards) Glyph.ListView else Glyph.Grid,
+            if (cards) t("列表视图","List view") else t("卡片视图","Card view"), {
+                cards = !cards
+                model.pluginOrder.edit().putBoolean("cards", cards).apply()
+            }, Modifier.testTag("discover-view"))
         if (visible.isNotEmpty()) GlyphButton(Glyph.Plus,t("导入插件","Import plugin"),{model.pluginImport.show()},Modifier.testTag("discover-import"))
         if (all.isNotEmpty()) GlyphButton(Glyph.Edit,stringResource(R.string.discover_edit),{editing=true})
         if (records.any { "download" in it.manifest.capabilities })
             GlyphButton(Glyph.DownloadManager,stringResource(R.string.download_manager),downloads,Modifier.testTag("discover-downloads"))
         GlyphButton(Glyph.Puzzle,stringResource(R.string.plugin_management),plugins,Modifier.testTag("discover-plugins"))
     }
-    TrackedColumn(modifier=Modifier.testTag("discover-list"),contentPadding=PaddingValues(16.dp,16.dp,16.dp,bottom+16.dp)) {
-        if (visible.isEmpty()) item {
-            Column(Modifier.fillMaxWidth().glassCard().padding(22.dp), horizontalAlignment=Alignment.CenterHorizontally,
-                verticalArrangement=Arrangement.spacedBy(14.dp)) {
-                GlyphIcon(Glyph.Layers,size=46.dp,tint=LocalDecorativeAccent.current)
-                Text(if(all.isEmpty()) stringResource(R.string.zeta_local) else stringResource(R.string.discover_edit),
-                    style=MaterialTheme.typography.h5)
-                Text(if(all.isEmpty()) stringResource(R.string.zeta_local_hint)
-                    else stringResource(R.string.zeta_hidden),style=MaterialTheme.typography.body2)
-                PillAction({model.pluginImport.show()},Modifier.testTag("discover-import")) {
-                    GlyphIcon(Glyph.Plus); Spacer(Modifier.width(6.dp)); Text(t("导入插件","Import plugin"))
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            SettingRow(stringResource(R.string.plugin_management),null,Glyph.Puzzle,"explore-manage",onClick=plugins)
-            GuideLink()
-        }
-        if (visible.isNotEmpty()) item {
-            Column(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) {
-                        BubbleTabs(groups.map { category ->
-                            when (category) {
-                                PluginGroup.ALL -> t("全部","All")
-                                PluginGroup.LIBRARY -> t("曲库","Library")
-                                PluginGroup.REPORT -> t("统计","Reports")
-                                PluginGroup.EXTERNAL -> t("外部","External")
-                            }
-                        }, groups.indexOf(active), itemTag = { "discover-group-${groups[it].name}" }) { group = groups[it] }
-                    }
-                    GlyphButton(if (finding) Glyph.Close else Glyph.Search,
-                        if (finding) t("结束搜索","Close search") else t("搜索插件","Search plugins"), {
-                            finding = !finding
-                            query = ""
-                        }, Modifier.testTag("discover-search"))
-                }
-                if (finding) OutlinedTextField(query, { query = it.take(100) },
-                    Modifier.fillMaxWidth().testTag("discover-query"), singleLine = true,
-                    label = { Text(t("插件名称、作者或标识","Name, author or plugin ID")) })
-                if (choices.isEmpty()) {
-                    Text(t("没有匹配的插件","No matching plugins"), color = supportingColor())
-                    SmallAction({ query = ""; group = PluginGroup.ALL }) {
-                        Text(t("显示全部插件","Show all plugins"))
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val fontScale = LocalDensity.current.fontScale
+        val columns = if (cards) ((maxWidth.value - 20f) / (152f * fontScale.coerceAtLeast(1f))).toInt().coerceIn(1, 4) else 1
+        val rows = choices.chunked(columns)
+        TrackedColumn(state=listState, modifier=Modifier.testTag("discover-list"),contentPadding=PaddingValues(16.dp,16.dp,16.dp,bottom+16.dp)) {
+            if (visible.isEmpty()) item {
+                Column(Modifier.fillMaxWidth().glassCard().padding(22.dp), horizontalAlignment=Alignment.CenterHorizontally,
+                    verticalArrangement=Arrangement.spacedBy(14.dp)) {
+                    GlyphIcon(Glyph.Layers,size=46.dp,tint=LocalDecorativeAccent.current)
+                    Text(if(all.isEmpty()) stringResource(R.string.zeta_local) else stringResource(R.string.discover_edit),
+                        style=MaterialTheme.typography.h5)
+                    Text(if(all.isEmpty()) stringResource(R.string.zeta_local_hint)
+                        else stringResource(R.string.zeta_hidden),style=MaterialTheme.typography.body2)
+                    PillAction({model.pluginImport.show()},Modifier.testTag("discover-import")) {
+                        GlyphIcon(Glyph.Plus); Spacer(Modifier.width(6.dp)); Text(t("导入插件","Import plugin"))
                     }
                 }
+                Spacer(Modifier.height(12.dp))
+                SettingRow(stringResource(R.string.plugin_management),null,Glyph.Puzzle,"explore-manage",onClick=plugins)
+                GuideLink()
             }
-        }
-        items(choices,key={it}) { id ->
-            val p=byId.getValue(id)
-            Row(Modifier.fillMaxWidth().clickable {
-                if(p.enabled) open(id) else plugins()
-            }.testTag("discover-"+id).padding(horizontal = 2.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                PluginIcon(model,p)
-                Column(Modifier.weight(1f).padding(horizontal=12.dp)) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(Modifier.align(Alignment.CenterVertically), verticalAlignment = Alignment.CenterVertically) {
-                            if (p.pinned) {
-                                GlyphIcon(Glyph.Pin, size = 16.dp)
-                                Spacer(Modifier.width(5.dp))
+            if (visible.isNotEmpty()) item {
+                Column(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) {
+                            BubbleTabs(groups.map { category ->
+                                when (category) {
+                                    PluginGroup.ALL -> t("全部","All")
+                                    PluginGroup.LIBRARY -> t("曲库","Library")
+                                    PluginGroup.REPORT -> t("统计","Reports")
+                                    PluginGroup.EXTERNAL -> t("外部","External")
+                                }
+                            }, groups.indexOf(active), itemTag = { "discover-group-${groups[it].name}" }) { group = groups[it] }
+                        }
+                        GlyphButton(if (finding) Glyph.Close else Glyph.Search,
+                            if (finding) t("结束搜索","Close search") else t("搜索插件","Search plugins"), {
+                                finding = !finding
+                                query = ""
+                            }, Modifier.testTag("discover-search"))
+                    }
+                    if (finding) OutlinedTextField(query, { query = it.take(100) },
+                        Modifier.fillMaxWidth().testTag("discover-query"), singleLine = true,
+                        label = { Text(t("插件名称、作者或标识","Name, author or plugin ID")) })
+                    if (choices.isEmpty()) {
+                        Text(t("没有匹配的插件","No matching plugins"), color = supportingColor())
+                        SmallAction({ query = ""; group = PluginGroup.ALL }) {
+                            Text(t("显示全部插件","Show all plugins"))
+                        }
+                    }
+                }
+            }
+            items(rows, key = { it.first() }) { row ->
+                Row(Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    row.forEach { id ->
+                        val p = byId.getValue(id)
+                        val openPlugin = { if (p.enabled) open(id) else plugins() }
+                        if (cards) Column(
+                            Modifier.weight(1f).padding(bottom = 10.dp).glassCard()
+                                .clickable(onClick = openPlugin).testTag("discover-$id").padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                PluginIcon(model, p)
+                                Spacer(Modifier.weight(1f))
+                                if (p.pinned) GlyphIcon(Glyph.Pin, size = 16.dp)
                             }
                             Text(t.title(p.manifest), style = MaterialTheme.typography.subtitle1)
+                            if (p.enabled && p.pendingReview) Text(t("待确认权限", "Review access"),
+                                Modifier.testTag("discover-pending-$id"), color = LocalDecorativeAccent.current,
+                                style = MaterialTheme.typography.caption)
+                            Text(if (p.enabled) t.detail(p.manifest) else stringResource(R.string.zeta_off),
+                                color = supportingColor(), style = MaterialTheme.typography.body2)
+                        } else Row(Modifier.weight(1f).clickable(onClick = openPlugin)
+                            .testTag("discover-$id").padding(horizontal = 2.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            PluginIcon(model,p)
+                            Column(Modifier.weight(1f).padding(horizontal=12.dp)) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(Modifier.align(Alignment.CenterVertically), verticalAlignment = Alignment.CenterVertically) {
+                                        if (p.pinned) {
+                                            GlyphIcon(Glyph.Pin, size = 16.dp)
+                                            Spacer(Modifier.width(5.dp))
+                                        }
+                                        Text(t.title(p.manifest), style = MaterialTheme.typography.subtitle1)
+                                    }
+                                    if (p.enabled && p.pendingReview) Text(
+                                        t("待确认权限", "Review access"), Modifier.align(Alignment.CenterVertically)
+                                            .testTag("discover-pending-$id"),
+                                        color = MaterialTheme.colors.primary, style = MaterialTheme.typography.caption,
+                                    )
+                                }
+                                Text(if(p.enabled) t.detail(p.manifest) else stringResource(R.string.zeta_off),
+                                    color=supportingColor(),style=MaterialTheme.typography.body2)
+                            }
+                            GlyphIcon(Glyph.Forward,size=16.dp)
                         }
-                        if (p.enabled && p.pendingReview) Text(
-                            t("待确认权限", "Review access"), Modifier.align(Alignment.CenterVertically)
-                                .testTag("discover-pending-$id"),
-                            color = MaterialTheme.colors.primary, style = MaterialTheme.typography.caption,
-                        )
                     }
-                    Text(if(p.enabled) t.detail(p.manifest) else stringResource(R.string.zeta_off),
-                        color=supportingColor(),style=MaterialTheme.typography.body2)
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                 }
-                GlyphIcon(Glyph.Forward,size=16.dp)
             }
         }
     }

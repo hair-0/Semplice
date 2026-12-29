@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
 import app.semplice.player.MainViewModel
 import app.semplice.player.R
+import app.semplice.player.data.PlaylistHeader
 import app.semplice.player.data.StylePage
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -268,6 +269,16 @@ internal fun LibraryDisplayOptions(model: MainViewModel) {
             style.pinchLibrary, true, "pinch-library") { v -> model.editVisual { it.copy(pinchLibrary = v) } }
         SmallAction({ model.editVisual { it.copy(libraryDensities = emptyMap()) } }, Modifier.align(Alignment.End)) {
             ScriptText(stringResource(R.string.library_reset_zoom))
+        }
+        AppearanceHeading(stringResource(R.string.playlist_header_style))
+        val labels = listOf(R.string.playlist_header_side, R.string.playlist_header_center, R.string.playlist_header_banner)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            labels.indices.forEach { index ->
+                val header = PlaylistHeader.entries[index]
+                ChoicePill(stringResource(labels[index]), style.playlistHeader == header, {
+                    model.editVisual { it.copy(playlistHeader = header) }
+                }, Modifier.testTag("playlist-header-" + header.name))
+            }
         }
     }
 }

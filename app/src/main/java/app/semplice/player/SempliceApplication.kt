@@ -3,7 +3,6 @@ package app.semplice.player
 import app.semplice.player.info.MusicInfoRepository
 import android.app.Application
 import app.semplice.player.plugins.*
-import app.semplice.player.script.safeNetworkClient
 import app.semplice.player.script.ScriptHost
 import app.semplice.player.playback.DesktopLyricPreferences
 import android.content.Context
@@ -29,7 +28,8 @@ import app.semplice.player.data.ThemeImages
 import app.semplice.player.downloads.DownloadRepository
 import app.semplice.player.library.LibraryHealth
 import app.semplice.player.data.LibraryFeaturesMigration
-import app.semplice.player.data.RemovedCollections
+import app.semplice.player.data.PreservePlaylistsMigration
+import app.semplice.player.data.RestorePlaylistTablesMigration
 import app.semplice.player.data.EpsilonMigration
 import app.semplice.player.launcher.LauncherIcons
 import app.semplice.player.library.CoverCache
@@ -52,7 +52,6 @@ import app.semplice.player.plugins.DirectLyrics
 import app.semplice.player.plugins.BiliArtwork
 import app.semplice.player.plugins.SearchPageCache
 import app.semplice.player.plugins.SavedSearchPages
-import app.semplice.player.plugins.biliMediaClient
 import app.semplice.player.sources.CatalogRepository
 import app.semplice.player.updates.AppUpdateCoordinator
 import app.semplice.player.updates.GitHubReleases
@@ -96,11 +95,11 @@ class AppGraph(private val app: Application) {
         val processStartMs = System.currentTimeMillis()
         scope.launch { deleteInterruptedTranscriptions(app, processStartMs) }
     }
-    private val retired = RemovedCollections(app)
     val db = Room.databaseBuilder(app, SempliceDatabase::class.java, "semplice.db")
         .addMigrations(LibraryMigration, HistoryAndFavoritesMigration, ManualLibraryMigration, RecordingDetailsMigration, WorkflowMigration, ReliabilityMigration, InfoMigration, LanguageMigration, EpsilonMigration,
-            LibraryFeaturesMigration, retired.migration).addCallback(retired).build()
+            LibraryFeaturesMigration, PreservePlaylistsMigration, RestorePlaylistTablesMigration).build()
     internal val diagnostics = LocalLog(app)
+    @Volatile internal var lastStreamFailure: app.semplice.player.playback.StreamFailure? = null
     internal val scripts = ScriptHost(app)
     val settings = SettingsRepository(app)
     internal val themeImages = ThemeImages(app, settings)
@@ -157,9 +156,7 @@ class AppGraph(private val app: Application) {
     internal val commonsAudio = CommonsAudio()
     internal val publicAudio = PublicSabr(app)
     internal val youtube = ScriptSource(YOUTUBE_ID, scripts)
-    internal fun pluginHttp(audio: PluginAudio, grant: String) = biliMediaClient(safeNetworkClient()) { url ->
-        scripts.allowedMedia(audio, grant, url)
-    }
+    internal fun pluginHttp(audio: PluginAudio, grant: String) = scripts.mediaClient(audio, grant)
     val pluginSearch = PluginSearchRegistry(dynamicIds = {
         scripts.store.installed.value.mapNotNullTo(mutableSetOf()) { p ->
             p.manifest.id.takeIf { "stream" in p.manifest.capabilities && scripts.store.allowed(it, p.digest, "network") }

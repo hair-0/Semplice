@@ -100,7 +100,7 @@ function deezer(raw) {
   if (!Array.isArray(raw?.data)) throw Error("invalid");
   return records(raw.data,raw.data.slice(0,40).filter(r=>Number.isSafeInteger(r?.id) && r.id>0 && typeof r.title==="string").map(r=>normalize({source:"Deezer",title:r.title,
     artist:r.artist?.name,album:r.album?.title,edition:r.album?.id,recording:r.id,version:r.title_version,
-    durationMs:numeric(r.duration)*1000,artwork:validArt(r.album?.cover_big)?r.album.cover_big:undefined})));
+    durationMs:numeric(r.duration)*1000,artwork:[r.album?.cover_big,r.album?.cover_medium,r.album?.cover_xl,r.album?.cover_small].find(validArt)})));
 }
 function brainz(raw) {
   if (!Array.isArray(raw?.recordings)) throw Error("invalid");
@@ -116,7 +116,7 @@ function brainz(raw) {
       items.push(normalize({title:r.title,artist,album:edition.title,durationMs:r.length,source:"MusicBrainz",
         recording:r.id,edition:id,region:edition.country,year:label(edition.date).slice(0,4),trackNumber:number,
         version:[r.disambiguation,edition.disambiguation].map(label).filter(Boolean).join(" / "),
-        artwork:id?"https://coverartarchive.org/release/"+id+"/front-500":undefined}));
+        artwork:id && edition["cover-art-archive"]?.front!==false?"https://coverartarchive.org/release/"+id+"/front-500":undefined}));
     }
   }
   return records(raw.recordings,items);

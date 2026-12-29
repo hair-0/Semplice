@@ -54,15 +54,18 @@ internal class DampedNavPill(
     private var pressJob: Job? = null
     private var velocityJob: Job? = null
     private var velocity by mutableFloatStateOf(0f)
+    private var ripple by mutableStateOf(PillRipple())
+    val drift get() = ripple.offset * pressProgress
     private var lastMove = 0L
     private var disposed = false
     val value get() = previewPosition ?: pagePosition()
-    val pressProgress get() = pressure.value.coerceIn(0f, 1f)
+    val pressProgress get() = if (animate) pressure.value.coerceIn(0f, 1f) else 0f
+    val clear get() = if (animate) pressProgress else if (contact != null) 1f else 0f
     val compression get() = pressProgress * (.5f + .5f * force)
     val contactPoint get() = contact
     val panelOffset get() = band
     val impulse get() = velocity
-    val stretchX get() = 1f + pressProgress * (.075f + .065f * force + .125f * abs(velocity) - .035f * brake)
+    val stretchX get() = 1f + pressProgress * (.075f + .065f * force + .125f * abs(velocity) - .035f * brake - drift * .04f)
     fun stretchY(height: Float, width: Float, dp: Float) =
         pillScaleY(height, width, dp, pressProgress, force, impulse, brake)
 
@@ -82,6 +85,7 @@ internal class DampedNavPill(
         velocityJob?.cancel()
         previewPosition = null
         velocity = 0f
+        ripple = PillRipple()
         lastMove = 0L
         brake = 0f
         band = 0f
@@ -111,26 +115,30 @@ internal class DampedNavPill(
     }
 
     fun preview(value: Float, movement: Float, dragFraction: Float, point: Offset, time: Long) {
-        // Position tracks the pointer without a tween. Only material deformation lags.
+        // Hit testing follows the finger. Only the rendered lens carries inertia.
         contact = point
         previewPosition = value
         val previous = velocity
         velocity = pillVelocity(previous, movement, time - lastMove)
         lastMove = time
         if (!animate) return
+        ripple = ripple.kick(velocity - previous)
         brake = maxOf(brake, (if (previous * velocity < 0) abs(previous)
             else abs(previous) - abs(velocity)).coerceIn(0f, 1f))
         band = dragFraction.coerceIn(-1f, 1f)
         if (velocityJob?.isActive != true) velocityJob = scope.launch {
             var last = withFrameNanos { it }
-            while (abs(velocity) > .003f || brake > .003f) {
+            while (abs(velocity) > .003f || brake > .003f || ripple.moving) {
                 val now = withFrameNanos { it }
                 val ms = (now - last) * 1e-6f
                 brake = (brake + abs(velocity) * .018f).coerceAtMost(1f) * exp(-ms / 96f)
+                val before = velocity
                 velocity *= exp(-ms / 84f)
+                ripple = ripple.kick(velocity - before).advance(ms)
                 last = now
             }
             velocity = 0f
+            ripple = PillRipple()
             brake = 0f
         }
     }
@@ -160,6 +168,23 @@ internal class DampedNavPill(
             previewPosition = null
             band = 0f
         }
+    }
+}
+
+// Closed form of a damped spring. A velocity change pulls the surface behind the
+// touch, then it overshoots once or twice. Frame stalls cannot amplify the effect.
+internal data class PillRipple(val offset: Float = 0f, val speed: Float = 0f) {
+    val moving get() = abs(offset) > .002f || abs(speed) > .04f
+    fun kick(change: Float) = copy(speed = (speed - 36f * change).coerceIn(-55f, 55f))
+    fun advance(ms: Float): PillRipple {
+        if (!ms.isFinite() || ms > 600f) return PillRipple()
+        val t = ms.coerceAtLeast(0f) * .001f
+        val damp = exp(-12f * t)
+        val cos = kotlin.math.cos(32f * t)
+        val sin = kotlin.math.sin(32f * t)
+        val b = (speed + 12f * offset) / 32f
+        val x = damp * (offset * cos + b * sin)
+        return PillRipple(x.coerceIn(-1f, 1f), damp * 32f * (b * cos - offset * sin) - 12f * x)
     }
 }
 

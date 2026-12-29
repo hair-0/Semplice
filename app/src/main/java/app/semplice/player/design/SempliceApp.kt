@@ -56,7 +56,6 @@ import app.semplice.player.MainViewModel
 import app.semplice.player.R
 import androidx.compose.runtime.CompositionLocalProvider
 import app.semplice.player.data.StylePage
-import app.semplice.player.data.SurfaceMaterial
 import app.semplice.player.data.ThemePack
 import app.semplice.player.library.TrackFilter
 import kotlinx.coroutines.flow.StateFlow
@@ -213,16 +212,9 @@ internal fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
         }
         val wallpaperLayers = rememberWallpaperLayers(wallpaper ?: pageWallpapers.firstOrNull { it != null }, setOfNotNull(app.semplice.player.data.SurfaceMaterial.LIQUID, preferences.material, preferences.visual.cards.material,
             preferences.visual.history?.material, preferences.visual.downloads?.material))
-        // The page stops above the controls. Sample the wallpaper directly so scrolling
-        // lists do not invalidate a second full-screen backdrop or show behind the labels.
-        val pageLayers = when {
-            !showChrome -> GlassLayers(null, null)
-            wallpaperLayers.uniformWallpaper -> rememberGlassLayers(setOf(preferences.material))
-            preferences.material == SurfaceMaterial.LIQUID -> wallpaperLayers
-            preferences.material == SurfaceMaterial.FROSTED -> wallpaperLayers.copy(liquid = null)
-            else -> GlassLayers(null, null)
-        }
-        val wallpaperSource = if (wallpaperLayers.uniformWallpaper) pageLayers else wallpaperLayers
+        // Capture wallpaper + page together, before drawing either floating control.
+        // Cards inside the page only sample the separate wallpaper layer.
+        val pageLayers = rememberGlassLayers(if (showChrome) setOf(preferences.material) else emptySet())
         // Android can deliver an external share while a full-screen route is open.
         fun showPluginDestination() {
             expandedPlayer = false
@@ -310,10 +302,10 @@ internal fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
         CompositionLocalProvider(LocalUpdateInstall provides installUpdate, LocalLocateSong provides locate, LocalStylePage provides stylePage, LocalPageLayers provides pageLayers, LocalWallpaperLayers provides wallpaperLayers,
             LocalEditTrack provides { id -> metadataId = id; expandedQueue = false }) {
             Box(Modifier.fillMaxSize().imePadding().windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))) {
-                Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().glassSource(pageLayers)) {
                     ScreenWallpaper(model.themeImages, wallpaper, pageWallpapers, dark, pager,
                         !expandedPlayer && metadataId == null, motion,
-                        Modifier.matchParentSize().glassSource(wallpaperSource))
+                        Modifier.matchParentSize().glassSource(wallpaperLayers))
                     PageColumn(metadataId != null, Modifier.fillMaxSize()
                         .pageEntrance(expandedPlayer to metadataId, expandedPlayer || metadataId != null, vertical = true)
                         .then(if (immersivePlayer) Modifier else Modifier.statusBarsPadding())) {
@@ -322,10 +314,7 @@ internal fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                             if (focused == null) FullPlayer(model, now, { expandedQueue = true }, onBack) { metadataId = it.id }
                             else TrackMetadataScene(model, focused, now.song?.takeIf { it.id == focused }, onBack)
                         } else {
-                            // One viewport for every tab, including settings and plugin pages. The
-                            // extra margin leaves room for the raised edge of the pressed lens.
-                            val clearance = if (showChrome) bottomSpace + 8.dp else 0.dp
-                            HorizontalPager(pager, Modifier.fillMaxSize().padding(bottom = clearance)
+                            HorizontalPager(pager, Modifier.fillMaxSize()
                                 .clipToBounds().testTag("page-viewport").deferEmptyPagerMeasure(),
                                 key = { Tab.entries[it].name },
                                 userScrollEnabled = !nestedPage && !expandedQueue) { position ->
@@ -353,14 +342,18 @@ internal fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                                         CompositionLocalProvider(LocalStylePage provides pageStyle,
                                             LocalStageActive provides (shown == tab && !expandedQueue)) {
                                             SectionDensity(shown, model) {
+                                                // Reserve scrollable tail space, keeping the viewport edge-to-edge.
+                                                val tail = if (showChrome) with(LocalDensity.current) {
+                                                    with(density) { bottomSpace.toPx() }.toDp() + 8.dp
+                                                } else 0.dp
                                                 when (shown) {
                                                     Tab.Songs -> when (songsPage) {
-                                                        SongsPage.HISTORY -> HistoryScene(model, 0.dp, onBack)
+                                                        SongsPage.HISTORY -> HistoryScene(model, tail, onBack)
                                                         SongsPage.DOWNLOADS -> {
                                                             BackOnly(onBack)
-                                                            DownloadsScene(model, 0.dp)
+                                                            DownloadsScene(model, tail)
                                                         }
-                                                        null -> SongsScene(model, now.song?.id, 0.dp,
+                                                        null -> SongsScene(model, now.song?.id, tail,
                                                             onHistory = { songsPage = SongsPage.HISTORY },
                                                             onDownloads = { songsPage = SongsPage.DOWNLOADS },
                                                             onFolders = {
@@ -370,7 +363,7 @@ internal fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                                                             }, locateId = locateId, onLocated = { locateId = null })
                                                     }
                                                     Tab.Settings -> SettingsScene(
-                                                        settingsPage, model, preferences, 0.dp,
+                                                        settingsPage, model, preferences, tail,
                                                         onOpen = {
                                                             if (it == SettingsPage.UPDATE && settingsPage == SettingsPage.PLUGINS) updateDetails = true
                                                             else settingsPage = it
@@ -378,19 +371,19 @@ internal fun SempliceApp(model: MainViewModel, playerRequests: StateFlow<Int>) {
                                                         onImport = { chooseAudio.launch(arrayOf("audio/*", "application/ogg", "application/x-flac")) },
                                                     )
                                                     Tab.Library -> if (inGroup) {
-                                                        GroupDetailScene(model, group, detailKey, detailTitle, now.song?.id, 0.dp, onBack)
+                                                        GroupDetailScene(model, group, detailKey, detailTitle, now.song?.id, tail, onBack)
                                                     } else LibraryScene(
-                                                            model, now.song?.id, 0.dp, libraryCategory, { libraryCategory = it },
+                                                            model, now.song?.id, tail, libraryCategory, { libraryCategory = it },
                                                             onGroup = { filter, key, title ->
                                                                 group = filter; detailKey = key; detailTitle = title; inGroup = true
                                                             },
                                                         )
                                                     Tab.Search -> if (searchDownloads) {
                                                         BackOnly(onBack)
-                                                        DownloadsScene(model, 0.dp)
+                                                        DownloadsScene(model, tail)
                                                     } else when (val module = discoverPage) {
-                                                        null -> DiscoverScene(model, 0.dp, { discoverPage = it }, { searchDownloads = true }, managePlugins)
-                                                        else -> ExtensionPage(module, model, now, 0.dp, onBack, managePlugins,
+                                                        null -> DiscoverScene(model, tail, { discoverPage = it }, { searchDownloads = true }, managePlugins)
+                                                        else -> ExtensionPage(module, model, now, tail, onBack, managePlugins,
                                                             onFolders = {
                                                                 returnToExplore = true
                                                                 settingsPage = SettingsPage.FOLDERS

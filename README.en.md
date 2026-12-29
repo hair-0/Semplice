@@ -4,10 +4,11 @@
 <p align="center"><img src="docs/images/semplice.svg" alt="Semplice · Local music for Android" width="100%"></p>
 
 <p align="center"><strong>Pick a folder and put on a record. Listen offline, follow the lyrics and build your own collection.</strong></p>
-<p align="center">Android 10+　·　v1.0.2-alpha　·　GPL-3.0-only</p>
+<p align="center">Android 10+　·　v1.0.2-beta　·　GPL-3.0-only</p>
 <p align="center">
-  <a href="https://github.com/hair-0/Semplice/releases"><b>Download APK</b></a> ·
+  <a href="https://github.com/hair-0/Semplice/releases/tag/v1.0.2-beta"><b>Download APK</b></a> ·
   <a href="plugins/README.en.md">Built-in plugins</a> ·
+  <a href="docs/releases/v1.0.2-beta.md">Upgrade guide (中文)</a> ·
   <a href="sdk/README.en.md">Build a plugin</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="README.md">简体中文</a>
@@ -19,13 +20,13 @@
   <a href="docs/images/v1/lyrics.png"><img src="docs/images/v1/lyrics.png" alt="Synced lyrics" width="31%"></a>
 </p>
 
-> **Before upgrading**　v1.0.2-alpha (22) deletes playlists, smart playlists, daily recommendations and named queues, including their stored data. Track favorites, the current queue and audio files remain. Keep a backup exported from the previous version and its installer if you need those collections. See the [upgrade guide](docs/releases/v1.0.2-alpha.md).
+> **Export a library backup before updating.** Install beta (23) directly over v1.0.2 (21) to keep regular playlists, their order, stars and artwork. Skip alpha (22). If you have already opened alpha, install beta and go to **Settings → Configuration backup → Exchange playlists → Restore only playlists from ZIP**. Recovery of deleted lists requires an earlier library backup or playlist file. Smart playlists, daily recommendations and named queues remain retired. [Upgrade guide in Chinese](docs/releases/v1.0.2-beta.md)
 
 ## Play your first song
 
-**Local releases** are grouped by version under `releases/` at the project root. The universal APK is `releases/v1.0.2-alpha/Semplice-1.0.2-alpha.apk`. Git checkouts exclude these local archives. See the [release instructions](docs/build.md#发布) to build them.
+**Local releases** are grouped by version under `releases/` at the project root. The universal APK is `releases/v1.0.2-beta/Semplice-1.0.2-beta.apk`. Git checkouts exclude these local archives. See the [release instructions](docs/build.md#发布) to build them.
 
-1. Pick a published APK from [Releases](https://github.com/hair-0/Semplice/releases). Most phones use `arm64-v8a`. If unsure, choose the universal build, such as `Semplice-1.0.2.apk`.
+1. Pick a published APK from [Releases](https://github.com/hair-0/Semplice/releases/tag/v1.0.2-beta). Most phones use `arm64-v8a`. If unsure, choose the universal build, such as `Semplice-1.0.2-beta.apk`.
 2. In Songs, tap the local library count and select a file or a music folder. Manage your folders under Settings → Permissions.
 3. Play a track and tap the mini player. Tap the cover to switch between still artwork and vinyl. Open Playback for volume, speed and the sleep timer. Open Lyrics to import LRC files, adjust timing or display lyrics over other apps.
 
@@ -33,16 +34,22 @@
 
 ## Organize your library
 
-- Browse albums, artists, folders and favorites. Reorder or remove tracks in the active queue.
+- Open **Library → Playlists** to create or star a playlist, change its cover or order, and add or remove tracks in bulk. Manage the current playback queue separately.
+- Go to **Settings → Configuration backup → Transfer your library** and include **Playlists, favorites and order**. Select **Custom covers and portraits** to keep playlist images too. **Exchange playlists** imports and exports M3U and M3U8 files.
 - A three-second message shows the new playback mode. Set the thickness from 2 to 12 dp under **Settings → Appearance and themes → Player and navigation → Playback progress thickness**.
-
+- The mini player fills with the accent color as the track plays. Lists scroll behind both floating bars. Hold and drag the navigation bubble to switch pages.
+- New photo backgrounds keep their original colors. Existing photos retain manual adjustments. Choose **Restore original colors** for full visibility and zero blur.
 - Add the **Semplice player** widget to your home screen. Tap the gear to change its layout. Play and pause remain accessible at the smallest size.
 - Hourly listening totals are opt-in and stored locally. Turn them off or clear them in **Settings → General → Listening data**. Historical days have no inferred hourly data.
 - Edits stay in the player by default. To share edits with other players, choose to write tags and artwork to the original audio. Grant access to that file or its folder when prompted. No separate backup folder is required for audio tags or artwork.
 
 ## Open Explore
 
-Semplice v1.0.2-alpha includes five [signed plugins](plugins/README.en.md). **Library health** 1.0.0 flags missing tags, artwork, lyrics, inaccessible files and potential duplicates. Tap a duplicate to compare file names, folders, lengths and audio quality on the device. The scan never deletes tracks. Open **Music folders** from an empty library or an access warning to add a folder or renew access. AI library, Batch workspace and Listening statistics ship at 1.0.3. AI statistics stays at 1.0.2. Compare editions by source in **AI library**, resume or undo work in **Batch workspace**, and compare periods or share reports from **Listening statistics** and **AI statistics**.
+Use the view button at the top right to switch between list and card layouts. Semplice remembers your choice. The player includes five [signed plugins](plugins/README.en.md).
+
+- **AI library** 1.0.4 compares releases by source and lets you retry an artwork preview. Saving reuses the verified preview image.
+- **Batch workspace** 1.0.3 can resume or undo reviewed steps. **Listening statistics** 1.0.3 and **AI statistics** 1.0.2 support period comparisons, interactive charts and report sharing.
+- **Library health** 1.0.0 flags missing tags, artwork, lyrics, inaccessible files and possible duplicates. Compare filenames, folders, lengths and audio quality before making changes. The scan never deletes tracks. Open **Music folders** to add a folder or renew access.
 
 **Each plugin starts enabled with no access.** Open it to review its signature, domains and permissions. Clear any preselected permissions you do not want and save, or cancel to decide later. Grant AI library access to your library and models before using its batch steps. Each statistics plugin starts recording only after you grant access, subject to your recording preferences.
 
@@ -60,6 +67,8 @@ Library health is added once on upgrade. You can remove a plugin without having 
 
 The plugin update center can compare an external package with the installed version and save a release page for later. Player upgrades update recognized built-in packages while retaining settings, grants and disabled states. New permissions and domains require review. Uninstalled plugins stay removed until you choose **+ → Restore built-ins**.
 
+When importing lyrics with a compatible external plugin, confirm the target track. The default saves lyrics in Semplice for immediate use. To share them with other players, choose the separate LRC action and check where the file was saved. For media subject to sign-in, verification, authorization or regional restrictions, check the source site.
+
 Plugins use the **Semplice JavaScript API**. Scripts for other players need porting. Start with the [tutorial](sdk/README.en.md), [template](sdk/template), [type definitions](sdk/semplice.d.ts) and [manifest schema](sdk/manifest.schema.json).
 
 <details>
@@ -69,7 +78,7 @@ Plugins use the **Semplice JavaScript API**. Scripts for other players need port
 flowchart LR
     F["Selected files"] --> L["Library"]
     L --> P["Queue"] --> M["Playback"]
-    L --> C["Albums and favorites"]
+    L --> C["Albums, playlists and favorites"]
     M --> Y["Synced and floating lyrics"]
 ```
 
@@ -80,7 +89,7 @@ flowchart LR
     H --> D["Native Explore screens"]
 ```
 
-[Build and test](docs/build.md) · [Contribute](CONTRIBUTING.md) · [Alpha verification](docs/verification-v1.0.2-alpha.md) · [Security](SECURITY.md)
+[Build and test](docs/build.md) · [Contribute](CONTRIBUTING.md) · [Beta verification](docs/verification-v1.0.2-beta.md) · [Security](SECURITY.md)
 
 </details>
 

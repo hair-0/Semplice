@@ -3,7 +3,13 @@
     <string name="plugin_management">Plugin management</string>
     <string name="bili_name">bilibili</string>
     <string name="bili_more">Load more</string>
-    <string name="bili_limited">bilibili limited requests. Try again later.</string>
+    <string name="bili_limited">The source limited requests. Try again later.</string>
+    <string name="source_audio_login">Sign-in required. Check access on the original site.</string>
+    <string name="source_audio_region">The source restricts access in this region.</string>
+    <string name="source_audio_verify">Verification required. Check the original site.</string>
+    <string name="source_audio_timeout">The audio request timed out. Check your connection and retry.</string>
+    <string name="source_audio_transfer">Audio transfer interrupted. Check your connection and VPN routing, then retry.</string>
+    <string name="source_audio_server">The audio server is unavailable. Try again later.</string>
     <string name="bili_invalid">The video link or part is invalid.</string>
     <string name="bili_downloaded">Downloaded</string>
     <string name="bili_download_queued">Audio download queued.</string>
@@ -13,7 +19,7 @@
     <string name="discover_edit">Edit Explore</string>
     <string name="source_artist">Save source author</string>
     <string name="source_art">Save source artwork</string>
-    <string name="source_audio_missing">The provider did not offer a downloadable audio track.</string>
+    <string name="source_audio_missing">No public audio track is available from this source.</string>
     <string name="source_audio_restricted">The provider restricted access to this audio.</string>
     <string name="source_audio_protocol">The provider returned an unsupported audio response.</string>
     <string name="plugin_selection_limit">You can select up to 500 tracks. This selection was not added.</string>

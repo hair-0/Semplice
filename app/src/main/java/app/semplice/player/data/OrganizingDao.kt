@@ -61,6 +61,12 @@ interface OrganizingDao {
     @Query("SELECT * FROM list_modes WHERE scope = :scope") fun mode(scope: String): Flow<ListMode?>
     @Upsert suspend fun saveMode(mode: ListMode)
     @Upsert suspend fun saveRanks(ranks: List<ListRank>)
+    @Query("DELETE FROM list_ranks WHERE scope IN (:scopes)")
+    suspend fun clearRankScopes(scopes: List<String>)
+    @Query("DELETE FROM list_ranks WHERE scope IN (:scopes) AND itemId IN (:ids)")
+    suspend fun removeRanks(scopes: List<String>, ids: List<String>)
+    @Query("DELETE FROM list_modes WHERE scope IN (:scopes)")
+    suspend fun clearModes(scopes: List<String>)
 
     @Query("SELECT * FROM online_favorites WHERE provider IN ('bilibili','youtube')")
     fun onlineFavorites(): Flow<List<OnlineFavorite>>

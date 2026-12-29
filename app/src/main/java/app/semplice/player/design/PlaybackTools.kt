@@ -39,6 +39,15 @@ import kotlin.math.roundToInt
         PlaybackProblem.SOURCE -> t("来源暂不可用，请检查插件权限或登录状态。", "Check source availability and plugin access.")
         PlaybackProblem.OUTPUT -> t("音频输出失败，请重新连接设备。", "Audio output failed. Reconnect your device.")
         PlaybackProblem.CONNECTION -> stringResource(R.string.player_connecting)
+        PlaybackProblem.LOGIN -> stringResource(R.string.source_audio_login)
+        PlaybackProblem.VERIFY -> stringResource(R.string.source_audio_verify)
+        PlaybackProblem.REGION -> stringResource(R.string.source_audio_region)
+        PlaybackProblem.RESTRICTED -> stringResource(R.string.source_audio_restricted)
+        PlaybackProblem.RATE_LIMITED -> stringResource(R.string.bili_limited)
+        PlaybackProblem.PROTOCOL -> stringResource(R.string.source_audio_protocol)
+        PlaybackProblem.UNAVAILABLE -> stringResource(R.string.source_audio_missing)
+        PlaybackProblem.TIMEOUT -> stringResource(R.string.source_audio_timeout)
+        PlaybackProblem.FILE_LIMIT -> stringResource(R.string.download_size_limit)
         else -> stringResource(R.string.failed_playback)
     }
     val context = LocalContext.current

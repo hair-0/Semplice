@@ -35,26 +35,51 @@ internal fun catalogEndpoint(url: HttpUrl): Boolean =
         (endpoints[url.host] == url.encodedPath ||
             (url.host == "lrclib.net" && Regex("/api/get/[0-9]{1,20}").matches(url.encodedPath)))
 
-/** Only the publisher's signed search calls may use the VPN-bound DNS path.
- * Media URLs, artwork, package files and arbitrary plugin requests keep the normal resolver. */
+/** Only exact publisher operations may use VPN-synthetic addresses, after the manifest check. */
 internal fun sourceLookup(id: String, signed: Boolean, method: String, url: HttpUrl): Boolean {
-    if (!signed || !url.isHttps || url.port != 443 || url.username.isNotEmpty() || url.password.isNotEmpty() ||
+    if (!signed) return false
+    // Segment requests carry signed CDN parameters and a request number. Use the media URL limit.
+    if (id == "youtube" && method == "POST" && publisherMedia(id, url)) return true
+    if (!url.isHttps || url.port != 443 || url.username.isNotEmpty() || url.password.isNotEmpty() ||
         url.fragment != null || url.toString().length > 8192) return false
     val path = url.encodedPath
     return when (id) {
-        "bilibili" -> method == "GET" && url.host == "api.bilibili.com" &&
-            path in setOf("/x/web-interface/search/type", "/x/web-interface/view")
-        "youtube" -> url.host == "www.youtube.com" && when (method) {
-            "GET" -> path == "/results" || path == "/oembed"
-            "POST" -> path == "/youtubei/v1/search"
+        "bilibili" -> method == "GET" && when {
+            url.host == "api.bilibili.com" -> path in setOf("/x/web-interface/search/type", "/x/web-interface/view",
+                "/x/player/playurl", "/x/v2/reply")
+            url.host.endsWith(".hdslb.com") -> path.startsWith("/bfs/")
+            else -> false
+        }
+        "youtube" -> when (method) {
+            "GET" -> when (url.host) {
+                "www.youtube.com" -> path == "/results" || path == "/oembed" ||
+                    path == "/watch" && url.queryParameter("v")?.matches(Regex("[A-Za-z0-9_-]{11}")) == true
+                "i.ytimg.com" -> path.matches(Regex("/vi/[A-Za-z0-9_-]{11}/[A-Za-z0-9_-]+\\.jpg"))
+                else -> false
+            }
+            "POST" -> url.host == "www.youtube.com" && path in setOf("/youtubei/v1/search", "/youtubei/v1/player")
             else -> false
         }
         "online-lyrics" -> method == "GET" && when (url.host) {
-            "lrclib.net" -> path == "/api/search"
-            "lyrics.kugou.com", "itunes.apple.com" -> path == "/search"
+            "lrclib.net" -> catalogEndpoint(url)
+            "lyrics.kugou.com" -> path == "/search" || path == "/download"
+            "itunes.apple.com" -> path == "/search"
             "u.y.qq.com" -> path == "/cgi-bin/musicu.fcg"
+            "c.y.qq.com" -> path == "/lyric/fcgi-bin/fcg_query_lyric_new.fcg"
+            "raw.githubusercontent.com" -> path.matches(
+                Regex("/amll-dev/amll-ttml-db/refs/heads/main/am-lyrics/[0-9]{1,20}\\.ttml"))
             else -> false
         }
+        else -> false
+    }
+}
+
+internal fun publisherMedia(id: String, url: HttpUrl): Boolean {
+    if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty() || url.fragment != null ||
+        url.toString().length > 16384) return false
+    return when (id) {
+        "youtube" -> url.port == 443 && url.host.endsWith(".googlevideo.com") && url.encodedPath == "/videoplayback"
+        "bilibili" -> url.port in setOf(443, 4483) && app.semplice.player.plugins.allowedBiliMedia(url)
         else -> false
     }
 }
@@ -74,7 +99,7 @@ internal fun coverRedirect(original: HttpUrl, next: HttpUrl): HttpUrl {
 
 // Never return rejected records to OkHttp, even when a DNS response is mixed.
 // Synthetic addresses are usable ONLY with a socket and DNS lookup bound to the
-// same active VPN, for signed metadata requests to the fixed endpoints above.
+// same active VPN, for signed requests to the fixed endpoints above.
 internal fun catalogAddresses(records: List<InetAddress>, vpn: Boolean): List<InetAddress> {
     val external = records.filter(::publicAddress)
     if (external.isNotEmpty()) return external
@@ -138,7 +163,7 @@ private class CatalogConnections(context: Context) {
     }
 }
 
-/** Fixed metadata endpoints. General plugin downloads never use this resolver. */
+/** Fixed publisher endpoints. Package downloads and arbitrary plugins never use this resolver. */
 internal class CatalogTransport(http: OkHttpClient, private val captureRoute: () -> CatalogRoute) {
     constructor(context: Context) : this(safeNetworkClient(), CatalogConnections(context)::capture)
 
@@ -149,8 +174,8 @@ internal class CatalogTransport(http: OkHttpClient, private val captureRoute: ()
         .connectTimeout(5, TimeUnit.SECONDS).readTimeout(7, TimeUnit.SECONDS)
         .callTimeout(9, TimeUnit.SECONDS).retryOnConnectionFailure(false).build()
 
-    private fun client(route: CatalogRoute): OkHttpClient {
-        val builder = base.newBuilder()
+    private fun client(route: CatalogRoute, source: OkHttpClient = base): OkHttpClient {
+        val builder = source.newBuilder()
         route.vpn?.let { builder.socketFactory(it.socketFactory) }
         return builder.dns(object : Dns {
             override fun lookup(hostname: String): List<InetAddress> {
@@ -163,6 +188,23 @@ internal class CatalogTransport(http: OkHttpClient, private val captureRoute: ()
         }).build()
     }
 
+    /** The caller verifies the current digest, grants and manifest domains for each redirect. */
+    fun mediaClient(id: String): OkHttpClient {
+        val route = captureRoute()
+        return client(route, safeNetworkClient()).newBuilder().addInterceptor { chain ->
+            if (!publisherMedia(id, chain.request().url)) throw IOException("domain")
+            route.verify()
+            val response = chain.proceed(chain.request())
+            try {
+                route.verify()
+                response
+            } catch (error: IOException) {
+                response.close()
+                throw error
+            }
+        }.build()
+    }
+
     suspend fun lookup(
         id: String, signed: Boolean, request: Request, domains: List<String>, valid: () -> Boolean,
     ): Pair<JsonObject, ByteArray> {
@@ -173,7 +215,9 @@ internal class CatalogTransport(http: OkHttpClient, private val captureRoute: ()
         } to byteArrayOf()
         val origin = pluginNetworkUrl(request.url.toString(), domains)
         require(sourceLookup(id, signed, request.method, origin)) { "domain" }
-        require((request.body?.contentLength() ?: 0) in 0L..65536L) { "size" }
+        val segments = id == "youtube" && request.method == "POST" && publisherMedia(id, origin)
+        val limit = if (segments) 2097152L else 65536L
+        require((request.body?.contentLength() ?: 0) in 0L..limit) { "size" }
         return withTimeoutOrNull(18_000L) {
             slots.withPermit {
                 var url = origin
@@ -187,7 +231,8 @@ internal class CatalogTransport(http: OkHttpClient, private val captureRoute: ()
                         val reply = client(route).consume(request.newBuilder().url(url).build()) { response ->
                             val bytes = if (response.isSuccessful) response.body.byteStream().bounded(8 * 1024 * 1024)
                                 else byteArrayOf()
-                            Reply(response.code, response.header("Location"), response.header("Retry-After"), bytes)
+                            Reply(response.code, response.header("Location"), response.header("Retry-After"), bytes,
+                                response.header("Content-Type"))
                         }
                         route.verify()
                         reply
@@ -224,6 +269,7 @@ internal class CatalogTransport(http: OkHttpClient, private val captureRoute: ()
                         put("status", result.code)
                         putJsonObject("headers") {
                             result.retry?.take(128)?.let { put("retry-after", it) }
+                            result.mime?.take(256)?.let { put("content-type", it) }
                         }
                     } to result.bytes
                 }
@@ -241,7 +287,8 @@ internal class CatalogTransport(http: OkHttpClient, private val captureRoute: ()
         }
     }
 
-    private data class Reply(val code: Int, val next: String?, val retry: String?, val bytes: ByteArray)
+    private data class Reply(val code: Int, val next: String?, val retry: String?, val bytes: ByteArray,
+        val mime: String? = null)
 
     private suspend fun fetch(origin: HttpUrl, domains: List<String>, image: Boolean, valid: () -> Boolean): Reply {
         var url = origin
@@ -256,6 +303,11 @@ internal class CatalogTransport(http: OkHttpClient, private val captureRoute: ()
                 .header("User-Agent", "Semplice/" + BuildConfig.VERSION_NAME + " (Android; https://github.com/hair-0/Semplice)")
                 .build()
             val reply = http.consume(request) { response ->
+                if (image && response.code == 200) {
+                    val mime = response.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase()
+                    require(mime.isNullOrEmpty() || mime == "application/octet-stream" || mime.startsWith("image/")) { "invalid" }
+                    require(response.body.contentLength() <= MAX_PACKAGE_BYTES) { "size" }
+                }
                 val bytes = if (response.code == 200) response.body.byteStream()
                     .bounded(if (image) MAX_PACKAGE_BYTES else 768 * 1024) else byteArrayOf()
                 Reply(response.code, response.header("Location"), response.header("Retry-After"), bytes)
@@ -274,9 +326,20 @@ internal class CatalogTransport(http: OkHttpClient, private val captureRoute: ()
 
     suspend fun image(url: HttpUrl, domains: List<String>, valid: () -> Boolean): ByteArray = slots.withPermit {
         require(catalogImage(url)) { "domain" }
-        val reply = fetch(url, domains, true, valid)
-        if (reply.code != 200) throw IOException("image")
-        reply.bytes
+        repeat(2) { attempt ->
+            val reply = try { fetch(url, domains, true, valid) }
+            catch (e: IOException) {
+                currentCoroutineContext().ensureActive()
+                if (attempt != 0 || catalogError(e) !in setOf("connection", "timeout", "dns")) throw e
+                delay(400)
+                return@repeat
+            }
+            if (reply.code == 200 && reply.bytes.isNotEmpty()) return@withPermit reply.bytes
+            val wait = if (attempt == 0 && reply.code != 429) catalogRetryMillis(reply.code, reply.retry) else null
+            if (wait == null) throw IOException("image_http_${reply.code}")
+            delay(wait)
+        }
+        throw IOException("image")
     }
 
     private suspend fun query(url: HttpUrl, domains: List<String>, valid: () -> Boolean): JsonObject {

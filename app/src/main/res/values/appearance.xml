@@ -21,7 +21,8 @@
     <string name="wallpaper_blur">Blur</string>
     <string name="wallpaper_visibility">Background visibility</string>
     <string name="wallpaper_surface">Card opacity</string>
-    <string name="wallpaper_contrast">Visibility may be reduced over extreme colors to keep text readable.</string>
+    <string name="wallpaper_original">Restore original colors</string>
+    <string name="wallpaper_contrast">Photos keep their original colors. Adjust blur and visibility here, or increase control contrast for busy backgrounds.</string>
     <string name="wallpaper_failed">Could not save the theme background.</string>
     <string name="font_system">System</string>
     <string name="theme_presets">Theme presets</string>

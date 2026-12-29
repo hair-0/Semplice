@@ -29,6 +29,17 @@ internal fun strongAudioTag(raw: String?) = raw?.trim()?.takeIf {
         it.drop(1).dropLast(1).all { c -> c.code in 33..126 && c != '"' }
 }
 
+/** A generic CDN content type must not silently turn WebM into a mislabeled M4A file. */
+internal fun containerMime(file: File): String {
+    val header = ByteArray(8)
+    if (file.inputStream().use { it.read(header) } == header.size) {
+        if (header[0] == 0x1a.toByte() && header[1] == 0x45.toByte() &&
+            header[2] == 0xdf.toByte() && header[3] == 0xa3.toByte()) return "audio/webm"
+        if (header.decodeToString(4, 8) == "ftyp") return "audio/mp4"
+    }
+    throw DownloadFailure(DownloadError.INVALID_AUDIO)
+}
+
 /** The task token binds the file to one recording. Never persist a signed URL or request headers. */
 internal class ResumableAudio(directory: File, token: String,
     private val clock: () -> Long = { SystemClock.elapsedRealtime() }) {
@@ -48,7 +59,10 @@ internal class ResumableAudio(directory: File, token: String,
         try { action() } catch (_: IOException) { throw DownloadFailure(DownloadError.STORAGE) }
 
     suspend fun fetch(client: OkHttpClient, request: Request, report: suspend (Long, Long) -> Unit): Response {
-        val format = request.url.queryParameter("itag")?.toIntOrNull()?.toString()
+        val format = if (allowedBiliMedia(request.url)) {
+            // Retain a stable resource identity, never a signed query or an expiring CDN hostname.
+            java.util.UUID.nameUUIDFromBytes(request.url.encodedPath.encodeToByteArray()).toString()
+        } else request.url.queryParameter("itag")?.toIntOrNull()?.toString()
         val previous = if (info.length() in 1..512) runCatching { info.readLines() }.getOrNull() else null
         var tag = previous?.getOrNull(1)?.let(::strongAudioTag)
         var total = previous?.getOrNull(2)?.toLongOrNull() ?: -1
@@ -73,8 +87,8 @@ internal class ResumableAudio(directory: File, token: String,
                 val incoming = strongAudioTag(response.header("ETag"))
                 val type = response.header("Content-Type").orEmpty().substringBefore(';').trim().lowercase()
                 when (response.code) {
-                    401,403,410,404,429 -> throw AudioHttpError(response.code, retryAfterMillis(response.header("Retry-After")))
-                    412,416 -> {
+                    401,403,410,404,412,429,451 -> throw AudioHttpError(response.code, retryAfterMillis(response.header("Retry-After")))
+                    416 -> {
                         if (offset == 0L || restarted) throw DownloadFailure(DownloadError.SOURCE_PROTOCOL)
                         discard(); restarted = true
                         return@withResponse
@@ -92,7 +106,7 @@ internal class ResumableAudio(directory: File, token: String,
                     restarted = true
                     return@withResponse
                 }
-                if (type !in setOf("audio/webm", "audio/mp4", "audio/x-m4a", "video/mp4", "application/octet-stream"))
+                if (type !in setOf("", "audio/webm", "audio/mp4", "audio/m4a", "audio/x-m4a", "video/mp4", "application/octet-stream"))
                     throw DownloadFailure(DownloadError.INVALID_AUDIO)
                 if (start == 0L) {
                     discard()
@@ -126,6 +140,7 @@ internal class ResumableAudio(directory: File, token: String,
                 finished = total < 0 || received == total
             }
             if (finished) {
+                if (mime.isEmpty() || mime == "application/octet-stream") mime = containerMime(part)
                 report(part.length(), part.length())
                 return Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                     .header("Content-Type", mime).body(part.source().buffer().asResponseBody(mime.toMediaTypeOrNull(), part.length())).build()

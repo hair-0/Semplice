@@ -55,6 +55,8 @@ internal fun SongsScene(model: MainViewModel, playingId: String?, bottom: Dp, on
         restore = { it },
     )) { mutableStateOf(emptyList<String>()) }
     var selectMatching by rememberSaveable { mutableStateOf(false) }
+    var batchPlaylist by rememberSaveable { mutableStateOf(false) }
+    var newPlaylist by rememberSaveable { mutableStateOf(false) }
     var aiTools by rememberSaveable { mutableStateOf(false) }
     val aiEnabled by model.aiEnabled.collectAsStateWithLifecycle()
     var filtering by rememberSaveable { mutableStateOf(false) }
@@ -92,6 +94,8 @@ internal fun SongsScene(model: MainViewModel, playingId: String?, bottom: Dp, on
         }
     }
     val closeSelection = {
+        batchPlaylist = false
+        newPlaylist = false
         aiTools = false
         selecting = false
         selectMatching = false
@@ -107,6 +111,8 @@ internal fun SongsScene(model: MainViewModel, playingId: String?, bottom: Dp, on
     TopLine(if (selecting) stringResource(R.string.selected_count, selected.size) else stringResource(R.string.app_name),
         onBack = closeSelection.takeIf { selecting }, wordmark = !selecting) {
         if (selecting) {
+            GlyphButton(Glyph.PlaylistAdd, stringResource(R.string.add_to_playlist), { batchPlaylist = true },
+                Modifier.testTag("batch-add-to-playlist"), enabled = !selectMatching && selected.isNotEmpty())
             if (aiEnabled) GlyphButton(Glyph.AudioAI, stringResource(R.string.ai_tools), {
                 if (entryIds.size > PLUGIN_SELECTION_LIMIT) model.showMessage(R.string.plugin_selection_limit)
                 else aiTools = true
@@ -145,7 +151,7 @@ internal fun SongsScene(model: MainViewModel, playingId: String?, bottom: Dp, on
         SongList(model, selection, playingId, bottom, if (filtering) R.string.local_search_empty else R.string.empty_library,
             if (filtering) null else R.string.empty_songs_detail,
             alphabet = positions.takeIf { preferences.alphabet && order != TrackOrder.RECENT && !selecting && !filtering }.orEmpty(),
-            locateRank = pendingRank, locateSongId = pendingId,
+            allowPlaylistActions = true, locateRank = pendingRank, locateSongId = pendingId,
             finishLocate = { pendingRank = -1; pendingId = null }, headerCount = songHeaders(shortcuts, showBanner), selected = entryIds, onCount = { count = it },
             selectTrack = if (selecting) ({ id -> if (!selectMatching) selected = if (id in entryIds) selected - id else selected + id }) else null) { total ->
             if (shortcuts) item(key = "songs-shortcuts") {
@@ -186,6 +192,16 @@ internal fun SongsScene(model: MainViewModel, playingId: String?, bottom: Dp, on
             }
         }
     }
+    val playlists by model.playlists.collectAsStateWithLifecycle()
+    if (batchPlaylist) PlaylistPicker(playlists, { batchPlaylist = false }, { batchPlaylist = false; newPlaylist = true }) { id ->
+        batchPlaylist = false
+        model.addBatchToPlaylist(id, null, selection, entryIds, closeSelection)
+    }
+    if (newPlaylist) InputDialog(stringResource(R.string.new_playlist), stringResource(R.string.playlist_name),
+        stringResource(R.string.save), onClose = { newPlaylist = false }, onSubmit = {
+            newPlaylist = false
+            model.addBatchToPlaylist(null, it, selection, entryIds, closeSelection)
+        })
     if (aiTools && aiEnabled && selecting && entryIds.isNotEmpty()) {
         extensionPanels.AiBatchDialog(model, entryIds) { aiTools = false }
     } else if (aiTools && !selectMatching && entryIds.isEmpty()) {

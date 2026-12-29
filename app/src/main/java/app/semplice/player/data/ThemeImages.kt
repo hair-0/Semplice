@@ -51,7 +51,10 @@ internal class ThemeImages(private val context: Context, private val settings: S
                 val dest = File(folder, name)
                 if (!dest.exists()) check(staged.renameTo(dest)) else require(dest.backgroundId() == name.substringBefore('.'))
                 withContext(NonCancellable) {
-                    try { settings.setBackground(pack, old?.copy(file = name) ?: ThemeBackground(name), page) }
+                    val imported = if (ext == "png") ThemeBackground(name, blur = 0, visibility = 100,
+                        surfaceOpacity = old?.surfaceOpacity ?: 80)
+                    else old?.copy(file = name) ?: ThemeBackground(name)
+                    try { settings.setBackground(pack, imported, page) }
                     finally { cleanInactive(setOfNotNull(old?.asset, name)) }
                 }
             } finally { staged.delete() }

@@ -1,5 +1,6 @@
 package app.semplice.player.playback
 
+import app.semplice.player.plugins.mediaAgent
 import app.semplice.player.plugins.downloadKey
 import app.semplice.player.plugins.mimeType
 import app.semplice.player.plugins.onlineMediaId
@@ -78,7 +79,11 @@ class PlaybackService : MediaLibraryService() {
         val source = DefaultDataSource.Factory(this) {
             PluginAudioSource(
                 httpFor = { audio -> OkHttpDataSource.Factory(graph.pluginHttp(audio, "player"))
-                    .setUserAgent("Mozilla/5.0").createDataSource() },
+                    .setUserAgent(audio.mediaAgent())
+                    .setContentTypePredicate { mime ->
+                        val type = mime?.substringBefore(';')?.trim()?.lowercase()
+                        type.isNullOrEmpty() || type.startsWith("audio/") || type in setOf("video/mp4", "application/octet-stream")
+                    }.createDataSource() },
                 enabled = { id -> id.providerId in playableSources() },
                 allowed = { graph.scripts.allowedMedia(it, "player") },
                 resolve = { id -> (graph.pluginSearch.providerFor(id.providerId)
@@ -131,7 +136,9 @@ class PlaybackService : MediaLibraryService() {
                 volumeSave = scope.launch { delay(300); saveVolume() }
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                scope.launch { graph.diagnostics.event("playback", error.errorCodeName) }
+                val failure = streamFailure(player.currentMediaItem?.mediaId, error)
+                graph.lastStreamFailure = failure
+                scope.launch { graph.diagnostics.event("playback", failure?.problem?.name ?: error.errorCodeName) }
             }
 
             override fun onEvents(player: Player, events: Player.Events) {

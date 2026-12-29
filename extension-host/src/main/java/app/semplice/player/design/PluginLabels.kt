@@ -44,6 +44,9 @@ internal class Labels(val zh: Boolean) {
 
     private fun issue(code: String?): String = when (code) {
         "REMOVED_FEATURE" -> invoke("播放器已移除此功能，请更新插件。", "This feature has been removed. Update the plugin.")
+        "COVER_MISSING" -> invoke("此版本没有可用的封面，请选择另一版本。", "This edition has no usable cover. Choose another edition.")
+        "COVER_NETWORK" -> invoke("封面下载失败，请检查网络后重试。", "Cover download failed. Check your connection and retry.")
+        "COVER_LIMIT" -> invoke("封面来源暂时限流，请稍后重试。", "The artwork provider is rate limiting requests. Try again later.")
         "NO_MATCH" -> invoke("没有可靠的匹配版本，请调整歌名或艺人后重试。", "No reliable edition found. Check the title and artist.")
         "DURATION_MISMATCH" -> invoke("候选版本的时长差异较大，请手动核对。", "The duration differs significantly. Review the edition manually.")
         "TIMING_MISMATCH" -> invoke("时间轴不完整或顺序异常，未应用校时。", "Incomplete or unordered timestamps. Timings were left unchanged.")
@@ -57,6 +60,7 @@ internal class Labels(val zh: Boolean) {
         "version" -> invoke("请选择更新的版本","Choose a newer version")
         "LINE_MISMATCH" -> invoke("译文与原文行数或格式不符，请重试。","The translated lines do not match the original. Try again.")
         "NO_LYRICS" -> invoke("这首歌还没有歌词，请先导入或查找歌词。","Import or find lyrics for this track first.")
+        "INVALID_LYRICS" -> invoke("歌词或时间轴无效，请选择其他版本。","Invalid lyrics or timing. Choose another edition.")
         "SAVE_FAILED" -> invoke("未能保存，原预览已保留。","Could not save. Your preview is still available.")
         "signature" -> invoke("签名无效或标识被保留","Invalid signature or reserved ID")
         "api" -> invoke("插件接口版本不兼容","Incompatible API")

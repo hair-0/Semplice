@@ -215,6 +215,16 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
     var choosingLanguage by rememberSaveable(song.id) { mutableStateOf(false) }
     if (choosingLanguage) SongLanguageDialog(model, song.id, song.title) { choosingLanguage = false }
     var editor by remember(song.entryId) { mutableStateOf<LyricAction?>(null) }
+    var addPlaylist by rememberSaveable(song.entryId) { mutableStateOf(false) }
+    var createPlaylist by rememberSaveable(song.entryId) { mutableStateOf(false) }
+    if (addPlaylist) {
+        val lists by model.playlists.collectAsStateWithLifecycle()
+        PlaylistPicker(lists, { addPlaylist = false }, { addPlaylist = false; createPlaylist = true }) { id ->
+            model.savePlayingToPlaylist(song, id, null); addPlaylist = false
+        }
+    }
+    if (createPlaylist) InputDialog(stringResource(R.string.new_playlist), stringResource(R.string.playlist_name),
+        stringResource(R.string.save), onClose = { createPlaylist = false }, onSubmit = { model.savePlayingToPlaylist(song, null, it); createPlaylist = false })
     val locateSong = LocalLocateSong.current
     val ai by model.aiEnabled.collectAsStateWithLifecycle()
     val aiEnabled = settings.supports(DiscoverModule.AI, Capability.MODEL, ai)
@@ -242,7 +252,7 @@ internal fun FullPlayer(model: MainViewModel, now: NowPlaying, onQueue: () -> Un
         PlayerTools(model, now, song, palette, local = track != null, online = media?.download == true,
             starred = song.id in favoriteIds, imported = lyrics.imported,
             aiEnabled = aiEnabled, lyricReady = loadedLyrics != null, hasLyrics = lyrics.lines.isNotEmpty(),
-            locate = { locateSong(song.id) },
+            addPlaylist = { addPlaylist = true }, locate = { locateSong(song.id) },
             language = { choosingLanguage = true }, showInfo = { onMetadata(song) },
             pick = chooseLyrics,
             effects = { showEffects = true }, comments = if (media?.comments != null) ({ openComments = true }) else null,

@@ -92,8 +92,8 @@ internal fun LogScene(log: LocalLog, bottom: Dp, onFailure: () -> Unit) {
             }
         }, R.string.clear_log)
 
-    TrackedColumn(Modifier.fillMaxSize().padding(bottom = bottom).testTag("diagnostic-list"),
-        contentPadding = PaddingValues(16.dp, 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    TrackedColumn(Modifier.fillMaxSize().testTag("diagnostic-list"),
+        contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, bottom + 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SmallAction({

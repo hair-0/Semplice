@@ -71,7 +71,7 @@ internal fun PluginPage(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,bac
             var reviewing by remember { mutableStateOf(false) }
             if (reviewing) PluginAccessDialog(model,{reviewing=false},plugin)
             TopLine(t.title(plugin.manifest),back)
-            Column(Modifier.padding(bottom = bottom).verticalScroll(rememberScrollState())) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = bottom)) {
                 EmptyScene(Glyph.Permission,t("需要以下权限","Access required"),missing.joinToString("\n", transform=t::grant)) {
                     PillAction({reviewing=true},Modifier.testTag("plugin-review-access")) {
                         ScriptText(t("权限与签名","Access and signature"))
@@ -195,6 +195,12 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
                     if (plugin.signed && m.id == "ai-library" && method == "save" && answer.str("saved") == "true") {
                         // Keep the user's search and scroll position. Completed edit forms are obsolete.
                         while (stack.isNotEmpty() && "searchData" !in stack.last().page) stack.removeAt(stack.lastIndex)
+                    } else if (plugin.signed && m.id == "online-lyrics" && method == "save" && answer.str("saved") == "true") {
+                        // Plain and synced editions share a target. Their old review tokens
+                        // were invalidated together, so Back should return to the matches.
+                        while (stack.lastOrNull()?.page?.array("actions")?.any {
+                                (it as? JsonObject)?.str("method") == "save"
+                            } == true) stack.removeAt(stack.lastIndex)
                     } else if (!first && !replace && !sameCategory(answer) && answer != page && page.isNotEmpty()) {
                         if (stack.size == 8) stack.removeAt(0)
                         stack.add(PluginHistory(page, query, fields.toMap(), list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset))
@@ -324,12 +330,10 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
         })
     }
     if(working) LinearProgressIndicator(Modifier.fillMaxWidth())
-    // Keep the scroll viewport above the floating player. Padding only the last item
-    // leaves chart details and checkboxes underneath the tab strip during selection.
     val pageTag = if (!working && page.isNotEmpty()) "plugin-ready-" else "plugin-page-"
-    TrackedColumn(state = list, contentPadding = PaddingValues(14.dp, 10.dp, 14.dp, 18.dp),
+    TrackedColumn(state = list, contentPadding = PaddingValues(14.dp, 10.dp, 14.dp, bottom + 18.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.padding(bottom = bottom).pageEntrance(stack.size, stack.isNotEmpty()).testTag(pageTag + m.id)) {
+        modifier = Modifier.pageEntrance(stack.size, stack.isNotEmpty()).testTag(pageTag + m.id)) {
         partial?.let { early ->
             item {
                 Column(Modifier.fillMaxWidth().glassCard().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -472,15 +476,29 @@ private fun PluginContent(plugin:InstalledPlugin,model:MainViewModel,bottom:Dp,b
                     else if (check != null) TriStateCheckbox(check, null, enabled = !working)
                     val url=row.str("image")
                     if(url.isNotBlank()) {
-                        val image by produceState<Bitmap?>(null,url,plugin.digest) {
-                            value=withContext(Dispatchers.IO) { runCatching {
-                                if(url.startsWith("https://")) decodeIcon(host.image(plugin,url),512)
-                                else if(url.startsWith("track:") && "statistics" in plugin.permissions)
-                                    model.library.track(url.removePrefix("track:"))?.let { model.covers.load(it,128) }
-                                else null
-                            }.getOrNull() }
+                        key(url, plugin.digest) {
+                            var retry by remember { mutableIntStateOf(0) }
+                            var failed by remember { mutableStateOf(false) }
+                            val image by produceState<Bitmap?>(null, retry) {
+                                failed = false
+                                value = try {
+                                    withContext(Dispatchers.IO) {
+                                        when {
+                                            url.startsWith("https://") -> decodeIcon(host.image(plugin, url), 512)
+                                            url.startsWith("track:") && "statistics" in plugin.permissions ->
+                                                model.library.track(url.removePrefix("track:"))?.let { model.covers.load(it, 128) }
+                                            else -> null
+                                        }
+                                    }
+                                } catch (e: CancellationException) { throw e }
+                                catch (_: Exception) { null }
+                                failed = value == null && url.startsWith("https://")
+                            }
+                            if (failed) GlyphButton(Glyph.Reload, t("重新加载图片", "Retry image"), { retry++ },
+                                Modifier.size(52.dp).testTag("plugin-image-retry-$index"))
+                            else CoverImage(image, Modifier.size(52.dp).clip(RoundedCornerShape(10.dp))
+                                .clickable(enabled = image != null) { zoom = image })
                         }
-                        CoverImage(image,Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)).clickable(enabled = image != null) { zoom=image })
                     }
                     Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                         ScriptText(row.str("title"),style=MaterialTheme.typography.subtitle1)

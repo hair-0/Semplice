@@ -48,7 +48,7 @@ class EpsilonVisualTest {
         assertEquals(PlayerLayout.IMMERSIVE, visual.playerLayout)
         assertTrue(visual.vinylCover && visual.vinylSpectrum)
         assertEquals(SpectrumStyle.BARS, visual.spectrumStyle)
-        assertEquals("ALBUMS,FAVORITES,ARTISTS,FOLDERS,DOWNLOADS", result[order])
+        assertEquals("ALBUMS,FAVORITES,ARTISTS,FOLDERS,PLAYLISTS,DOWNLOADS", result[order])
         assertEquals("DOWNLOADS", result[stringPreferencesKey("library_hidden_categories")])
         assertEquals("BILIBILI,YOUTUBE,LYRICS,AI,BATCH,STATS,AI_STATS", result[stringPreferencesKey("discover_modules")])
         val reset = old.toMutablePreferences().also { ZetaDefaults.applyAppearance(it) }

@@ -11,6 +11,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
 import okhttp3.OkHttpClient
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -21,6 +22,28 @@ import org.junit.runner.RunWith
 /** No provider traffic. The interceptor runs inside the real cancellable HTTP call. */
 @RunWith(AndroidJUnit4::class)
 class CatalogDeviceTest {
+    @Test fun imageRetriesTransientErrorsAndRejectsEmptyMarkupAndExcessiveResponses(): Unit = runBlocking {
+        val url = "https://coverartarchive.org/release/demo/front-500".toHttpUrl()
+        var calls = 0
+        var type = "image/png"
+        var payload = byteArrayOf(1, 2, 3)
+        val transport = CatalogTransport(OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(if (++calls == 1) 503 else 200).message("fixture").header("Content-Type", type)
+                .body(payload.toResponseBody()).build()
+        }.build()) { CatalogRoute(null) { true } }
+        suspend fun image() = transport.image(url, listOf(url.host)) { true }
+        assertArrayEquals(payload, image())
+        assertEquals(2, calls)
+        type = "text/html"
+        assertEquals("invalid", runCatching { image() }.exceptionOrNull()?.message)
+        type = "image/jpeg"
+        payload = byteArrayOf()
+        assertTrue(runCatching { image() }.isFailure)
+        payload = ByteArray(MAX_PACKAGE_BYTES + 1)
+        assertEquals("size", runCatching { image() }.exceptionOrNull()?.message)
+    }
+
     @Test fun signedSearchLimitsRetriesRejectsRedirectsAndChecksRevocation(): Unit = runBlocking {
         val request = okhttp3.Request.Builder().url("https://www.youtube.com/results?search_query=test").build()
         val calls = AtomicInteger()

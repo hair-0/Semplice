@@ -17,7 +17,6 @@ import app.semplice.player.sempliceGraph
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -146,6 +145,10 @@ internal object WidgetPlayback {
                         val song = player.currentMediaItem?.asQueueSong()
                         if (song == null) return@collectLatest draw(app, null, layouts, shortcuts)
                         val graph = app.sempliceGraph
+                        // An edit may commit while cover art and lyrics are loading. Compare
+                        // the watcher's first emission to the state before those reads too.
+                        val versions = Triple(graph.covers.revision(song.id).first(),
+                            graph.lyrics.revision.value, graph.languages.revision.value)
                         val track = graph.library.track(song.id)
                         val cover = track?.let { graph.covers.load(it, 192) }?.let {
                             if (it.config == Bitmap.Config.HARDWARE) it.copy(Bitmap.Config.ARGB_8888, false) else it
@@ -160,7 +163,7 @@ internal object WidgetPlayback {
                             val watcher = launch {
                                 combine(graph.covers.revision(song.id), graph.lyrics.revision, graph.languages.revision) {
                                     coverRev, lyricRev, languageRev -> Triple(coverRev, lyricRev, languageRev)
-                                }.drop(1).collect { refresh() }
+                                }.collect { if (it != versions) refresh() }
                             }
                             try {
                                 while (isActive) {

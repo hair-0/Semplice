@@ -49,13 +49,15 @@ class ExternalSearchDeviceTest {
     }
 
     @Test fun signedSearchUpgradesRunInsideTheIsolatedEngine(): Unit = runBlocking {
-        assumeTrue(inputs.isDirectory)
+        val sources = listOf("bilibili", "youtube", "online-lyrics")
+        val versions = listOf("1.0.1", "1.0.2", "1.0.3")
+        assumeTrue(sources.all { id -> versions.all { inputs.resolve("$id-$it.zip").isFile } })
         val root = Files.createTempDirectory(context.cacheDir.toPath(), "external-test-").toFile()
         try {
             val engine = ScriptEngine(context)
             val store = PackageStore(root, PLUGIN_PUBLIC_KEY)
             store.awaitReady()
-            for (id in listOf("bilibili", "youtube", "online-lyrics")) {
+            for (id in sources) {
                 val query = """{"query":"Jetpack Compose","lang":"en"}"""
                 suspend fun search(status: Int, body: String, input: String = query): JsonObject {
                     val pkg = store.installed.value.single { it.manifest.id == id }
@@ -69,7 +71,7 @@ class ExternalSearchDeviceTest {
                     return legacySearchResponse(id, pkg.manifest.version, pkg.signed, "search",
                         Json.parseToJsonElement(input).jsonObject, Json.parseToJsonElement(json)).jsonObject
                 }
-                for (version in listOf("1.0.1", "1.0.2")) {
+                for (version in versions) {
                     val preview = store.preview(inputs.resolve("$id-$version.zip").readBytes())
                     assertTrue(preview.signed)
                     assertEquals(version, preview.manifest.version)
@@ -83,6 +85,7 @@ class ExternalSearchDeviceTest {
                     }
                 }
                 val installed = store.installed.value.single { it.manifest.id == id }
+                assertEquals(versions.last(), installed.manifest.version)
                 assertTrue(installed.readyToRun && installed.canRollback)
                 assertFalse("storage" in installed.permissions)
                 if (id == "online-lyrics") continue

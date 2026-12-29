@@ -50,12 +50,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -89,15 +86,14 @@ internal fun Wallpaper(store: ThemeImages, prefs: ThemeBackground?, dark: Boolea
                         value = store.load(prefs, thumbnail = posterOnly)
                     }.value else null
                 val wanted = prefs.visibility / 100f
-                val guard = wallpaperContrast(palette.background, dark, wanted, posterOnly)
+                val guard = if (prefs.kind == BackgroundKind.IMAGE) null else wallpaperContrast(palette.background, dark, wanted, posterOnly)
                 val contrastMode = LocalStyleSettings.current.visual.contrastMode
                 val veilAlpha = when {
+                    prefs.kind == BackgroundKind.IMAGE -> wanted
                     guard != null -> 1f
                     contrastMode == app.semplice.player.data.ContrastMode.HIGH -> minOf(if (dark) .22f else .36f, wanted)
                     contrastMode == app.semplice.player.data.ContrastMode.BACKED -> minOf(if (dark) .30f else .44f, wanted)
-                    prefs.kind != BackgroundKind.IMAGE -> minOf(if (dark) .38f else .51f, wanted)
-                    image != null -> readableWallpaperAlpha(requireNotNull(image), palette.background, palette.onBackground, dark, wanted)
-                    else -> wanted
+                    else -> minOf(if (dark) .38f else .51f, wanted)
                 }
                 val blur = if (Build.VERSION.SDK_INT >= 31 && prefs.blur > 0) Modifier.blur(prefs.blur.dp) else Modifier
                 Box(Modifier.matchParentSize().graphicsLayer {
@@ -141,24 +137,6 @@ internal fun Wallpaper(store: ThemeImages, prefs: ThemeBackground?, dark: Boolea
             }
         }
     }
-}
-
-/** Limit an extreme image, not the foreground ink, if the wallpaper would erase text contrast. */
-private fun readableWallpaperAlpha(art: WallpaperImage, base: Color, ink: Color, dark: Boolean, wanted: Float): Float {
-    val extreme = Color(if (dark) art.lightest else art.darkest)
-    fun readable(alpha: Float): Boolean {
-        val fill = extreme.copy(alpha = extreme.alpha * alpha).compositeOver(base).luminance()
-        val text = ink.luminance()
-        return (maxOf(text, fill) + .05f) / (minOf(text, fill) + .05f) >= 4.5f
-    }
-    if (readable(wanted)) return wanted
-    var low = 0f
-    var high = wanted
-    repeat(8) {
-        val mid = (low + high) / 2
-        if (readable(mid)) low = mid else high = mid
-    }
-    return low
 }
 
 @Composable
@@ -275,6 +253,13 @@ internal fun WallpaperEditor(model: MainViewModel, settings: AppSettings, page: 
         }
         Text(stringResource(R.string.motion_hint), style = MaterialTheme.typography.caption, color = supportingColor())
         if (saved != null && !inherited) {
+            if (saved.kind == BackgroundKind.IMAGE) {
+                SmallAction({
+                    blur = 0f
+                    visibility = 100f
+                    model.tuneWallpaper(pack, saved.file, page = page, blur = 0, visibility = 100)
+                }, Modifier.testTag("wallpaper-original")) { Text(stringResource(R.string.wallpaper_original)) }
+            }
             if (saved.kind != BackgroundKind.GRADIENT && current != null) {
                 SelectionFold(stringResource(R.string.epsilon_frame), WallpaperFit.entries, current.fit,
                     { stringResource(it.label) }) { selected -> persist(current.copy(fit = selected)) }

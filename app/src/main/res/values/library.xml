@@ -46,4 +46,24 @@
     <string name="library_pinch">Pinch to resize library items</string>
     <string name="library_pinch_detail">Remember density separately for each section and layout</string>
     <string name="library_reset_zoom">Reset library density</string>
+    <string name="category_playlists">Playlists</string>
+    <string name="playlist_name">Playlist name</string>
+    <string name="playlist_created">Playlist created</string>
+    <string name="playlist_added">Added to the playlist</string>
+    <string name="playlist_add_songs">Add songs</string>
+    <string name="playlist_filter_songs">Search local songs</string>
+    <string name="playlist_included">Already in playlist</string>
+    <string name="playlist_no_matching_songs">No songs match.</string>
+    <string name="playlist_manage">Manage playlists</string>
+    <string name="playlist_header_style">Playlist cover layout</string>
+    <string name="playlist_header_side">Side by side</string>
+    <string name="playlist_header_center">Centered</string>
+    <string name="playlist_header_banner">Banner</string>
+    <string name="playlist_details">Playlist</string>
+    <string name="playlist_play_all">Play all</string>
+    <string name="search_playlist">Search this playlist</string>
+    <plurals name="playlist_remove_batch">
+        <item quantity="one">Remove %1$d selected track from this playlist? Audio files and other playlists will stay intact.</item>
+        <item quantity="other">Remove %1$d selected tracks from this playlist? Audio files and other playlists will stay intact.</item>
+    </plurals>
 </resources>

@@ -2,6 +2,7 @@ package app.semplice.player.playback
 
 import android.content.ComponentName
 import android.content.Context
+import app.semplice.player.sempliceGraph
 import android.os.Bundle
 import java.util.UUID
 import androidx.annotation.OptIn
@@ -150,7 +151,13 @@ class PlaybackClient(private val app: Context) {
             buffering = player.playbackState == Player.STATE_BUFFERING,
             durationMs = player.duration.coerceAtLeast(0), hasPrevious = player.hasPreviousMediaItem(),
             hasNext = player.hasNextMediaItem(), shuffle = player.shuffleModeEnabled, repeat = player.repeatMode,
-            problem = player.playerError?.let { playbackProblem(it.errorCode, item?.id?.startsWith("plugin:") == true) },
+            problem = player.playerError?.let { error ->
+                val online = item?.id?.startsWith("plugin:") == true
+                val hint = if (online) app.sempliceGraph.lastStreamFailure?.takeIf {
+                    it.mediaId == item.id && it.timestampMs == error.timestampMs
+                } else null
+                hint?.problem ?: playbackProblem(error.errorCode, online)
+            },
             error = player.playerError != null, volume = player.volume, speed = player.playbackParameters.speed,
         )
     }

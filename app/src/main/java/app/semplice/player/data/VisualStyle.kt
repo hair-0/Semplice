@@ -15,6 +15,7 @@ internal enum class GlassQuality { ECO, BALANCED, HIGH }
 @Serializable enum class SpectrumStyle { DOTS, WAVE, BARS }
 @Serializable enum class ContrastMode { AUTO, BACKED, HIGH }
 @Serializable enum class SurfaceMaterial { LIQUID, FROSTED, SOLID }
+@Serializable enum class PlaylistHeader { SIDE, CENTER, BANNER }
 enum class StylePage { GLOBAL, SONGS, LIBRARY, EXPLORE, SETTINGS, PLAYER, LYRICS, QUEUE, TOOLS }
 enum class TextRole { ALL, TITLE, BODY, CONTROLS, LYRICS, TRANSLATION, PRONUNCIATION }
 @Serializable data class TextTuning(val english: String? = null, val chinese: String? = null,
@@ -42,6 +43,7 @@ data class VisualStyle(
     val gridLibrary: Set<String> = emptySet(),
     val pinchSongRows: Boolean = true,
     val songRowHeight: Int = 65,
+    val playlistHeader: PlaylistHeader = PlaylistHeader.SIDE,
     val pageMotion: Boolean = true,
     val showHeaderDivider: Boolean = true,
     val pinchSections: Boolean = true,

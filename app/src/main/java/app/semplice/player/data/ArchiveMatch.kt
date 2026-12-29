@@ -10,6 +10,36 @@ import java.io.DataInputStream
 import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 
+internal fun parseM3u(text: String): List<SongIdentity> {
+    val result = mutableListOf<SongIdentity>()
+    val remote = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://")
+    var label = ""
+    var ms = 0L
+    for (raw in text.removePrefix("\uFEFF").lineSequence()) {
+        val row = raw.trim()
+        if (row.startsWith("#EXTINF:", true)) {
+            ms = row.substringAfter(':').substringBefore(',').toDoubleOrNull()?.takeIf { it in 0.0..86400.0 }
+                ?.let { (it * 1000).toLong() } ?: 0L
+            label = row.substringAfter(',', "").take(500)
+        } else if (row.isNotBlank() && !row.startsWith('#')) {
+            // A playlist is a local matching hint, never a request to open a URL.
+            if (remote.containsMatchIn(row) && !row.startsWith("file://", ignoreCase = true)) {
+                label = ""
+                ms = 0L
+                continue
+            }
+            val file = row.substringAfterLast('/').substringAfterLast('\\').take(512)
+            val title = label.substringAfter(" - ").ifBlank { file.substringBeforeLast('.') }
+            val artist = label.substringBefore(" - ", "")
+            result += SongIdentity("m3u:${result.size}", TrackTags(title, artist, ""), ms, null, file)
+            label = ""; ms = 0L
+            require(result.size <= 100_000)
+        }
+    }
+    require(result.isNotEmpty())
+    return result
+}
+
 private fun norm(value: String) = value.lowercase().trim()
 private fun key(tags: TrackTags) = norm(tags.title) + "\u0000" + norm(tags.artist)
 internal class MatchIndex(local: List<Track>, val files: Map<String, String> = emptyMap()) {
@@ -46,7 +76,8 @@ internal class MatchIndex(local: List<Track>, val files: Map<String, String> = e
         val sameFile = only != null && row.name.isNotEmpty() && norm(files[only.id].orEmpty()) == norm(row.name)
         val sameTags = only != null && tags.artist.isNotBlank() && key(tags) == key(only.tags())
         // A different file with the same tags is a review candidate, never an automatic match.
-        val certain = sample == null && (sameFile || (sameTags && row.duration > 0))
+        val certain = sample == null &&
+            (sameFile && (tags.artist.isBlank() || sameTags) || sameTags && row.duration > 0)
         return SongMatch(row, candidates, certain)
     }
 }

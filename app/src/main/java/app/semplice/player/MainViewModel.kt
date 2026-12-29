@@ -33,6 +33,7 @@ import app.semplice.player.data.AccentMode
 import app.semplice.player.data.SystemThemeSlot
 import app.semplice.player.data.ThemePack
 import app.semplice.player.downloads.DownloadTask
+import app.semplice.player.downloads.MediaSubmission
 import app.semplice.player.downloads.DownloadCovers
 import app.semplice.player.library.LibraryCategory
 import app.semplice.player.library.Track
@@ -94,8 +95,9 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
     override val biliArtwork = graph.biliArtwork
     internal val themeImages = graph.themeImages
     override val lyrics = graph.lyrics
-    private val lyricChanges = MutableStateFlow(0)
-    internal val lyricRevision = lyricChanges.asStateFlow()
+    // The player, desktop overlay and widget must observe the same committed edit,
+    // including edits made by a plugin, an undo or a restored backup.
+    internal val lyricRevision = lyrics.revision.asStateFlow()
     val playback = PlaybackClient(app)
     internal val updates = graph.updates
     internal val diagnostics = graph.diagnostics
@@ -116,7 +118,7 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
     /** Capture before opening a picker or matching images. Never use the currently playing ID on return. */
     override suspend fun coverTarget(id: String): CoverTarget {
         val revision = covers.version(id)
-        if (id.startsWith("artist-cover:"))
+        if (id.startsWith("playlist-cover:") || id.startsWith("artist-cover:"))
             return CoverTarget(id, null, revision, null)
         val track = library.track(id)?.takeIf { it.available } ?: throw AiFailure(AiIssue.CHANGED)
         return CoverTarget(id, track.uri, revision, fileTags.pictureStamp(track))
@@ -136,6 +138,8 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
             return track
         }
         if (target.uri == null) {
+            if (target.id.startsWith("playlist-cover:") &&
+                !graph.db.library().playlistExists(target.id.substringAfter(':').toLong())) throw AiFailure(AiIssue.CHANGED)
             if (target.revision != covers.version(target.id)) throw AiFailure(AiIssue.CHANGED)
             covers.setOverride(target.id, image)
             return@editCover AiApplied.LOCAL
@@ -178,7 +182,6 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
             when (val change = candidate.change) {
             is AiChange.Lyrics -> {
                 if (!lyrics.saveText(current.id, change.text)) showMessage(R.string.lyrics_app_only)
-                lyricChanges.value++
                 AiApplied.LOCAL
             }
             is AiChange.Cover -> {
@@ -217,6 +220,7 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
     internal val fileTags = graph.fileTags
     override val settings = graph.settings.settings.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
     val favorites = library.favorites.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+    val playlists = library.playlists.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val history = graph.history.recent.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     override val pluginDownloads = graph.downloads.pluginTasks.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     override val youtube = graph.youtube
@@ -334,25 +338,48 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
         }
     }
 
+    internal fun playCollection(selection: TrackSelection, shuffled: Boolean) {
+        startPlayback?.cancel()
+        startPlayback = runAction(R.string.failed_playback) {
+            val rows = library.queueTracks(selection)
+            if (rows.isEmpty()) showMessage(R.string.empty_playlist)
+            else {
+                val items = withContext(Dispatchers.Default) { rows.map { playableItem(it) } }
+                if (!playback.play(items, if (shuffled) items.indices.random() else 0, shuffled))
+                    showMessage(R.string.player_connecting)
+            }
+        }
+    }
+
     fun addToQueue(track: Track, next: Boolean) = runAction(R.string.failed_playback) {
         if (!playback.add(playableItem(track), next)) messageBus.trySend(R.string.player_connecting)
         else messageBus.trySend(if (next) R.string.play_next_added else R.string.queue_added)
     }
 
     override fun biliAction(track: PluginTrack, action: BiliAction) {
-        if (action == BiliAction.PLAY) {
+        runAction(if (action == BiliAction.DOWNLOAD) R.string.bili_download_failed else R.string.failed_playback) {
+            if (!graph.settings.settings.first().sourceEnabled(track.id.providerId)) showMessage(R.string.bili_disabled)
+            else reportSubmission(submitMedia(track, action))
+        }
+    }
+
+    private fun reportSubmission(result: MediaSubmission) {
+        showMessage(when (result) {
+            MediaSubmission.SAVED -> R.string.bili_downloaded
+            MediaSubmission.ACTIVE -> R.string.download_active
+            MediaSubmission.QUEUED -> R.string.bili_download_queued
+            MediaSubmission.REQUESTED -> return
+        })
+    }
+
+    internal suspend fun submitMedia(track: PluginTrack, action: BiliAction): MediaSubmission {
+        check(graph.settings.settings.first().sourceEnabled(track.id.providerId))
+        if (action == BiliAction.DOWNLOAD) return graph.downloads.enqueue(track)
+        return kotlinx.coroutines.coroutineScope {
             startPlayback?.cancel()
-            startPlayback = runAction(R.string.failed_playback) {
-                if (!graph.settings.settings.first().sourceEnabled(track.id.providerId)) showMessage(R.string.bili_disabled)
-                else if (!playback.play(listOf(track.asMediaItem()), 0)) showMessage(R.string.player_connecting)
-            }
-        } else {
-            runAction(R.string.bili_download_failed) {
-                if (graph.settings.settings.first().sourceEnabled(track.id.providerId)) {
-                    graph.downloads.enqueue(track)
-                    showMessage(R.string.bili_download_queued)
-                } else showMessage(R.string.bili_disabled)
-            }
+            startPlayback = coroutineContext[kotlinx.coroutines.Job]
+            check(playback.play(listOf(track.asMediaItem()), 0))
+            MediaSubmission.REQUESTED
         }
     }
     fun cancelDownload(task: DownloadTask) = runAction(R.string.bili_download_failed) { graph.downloads.cancel(task) }
@@ -380,8 +407,7 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
             return@runAction
         }
         val task = requireNotNull(graph.pluginSearch.providerFor(id.providerId)).tracks(id.sourceId).firstOrNull { it.id == id } ?: error("Audio not found")
-        graph.downloads.enqueue(task)
-        showMessage(R.string.bili_download_queued)
+        reportSubmission(graph.downloads.enqueue(task))
     }
     fun playHistory(entry: HistoryEntry) {
         startPlayback?.cancel()
@@ -410,13 +436,12 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
     fun clearHistory() = graph.history.clear()
     internal fun importLyrics(id: String, uri: Uri) = runAction(R.string.player_lyrics_failed) {
         if (!lyrics.import(id, uri)) showMessage(R.string.lyrics_app_only)
-        lyricChanges.value++
     }
     internal fun clearLyrics(id: String) = runAction(R.string.player_lyrics_failed) {
         lyrics.clear(id)
-        lyricChanges.value++
     }
-    internal suspend fun saveLyricDraft(song: QueueSong, draft: List<LyricLine>, baseline: app.semplice.player.playback.LyricBaseline, writeBack: Boolean = false) {
+    internal suspend fun saveLyricDraft(song: QueueSong, draft: List<LyricLine>, baseline: app.semplice.player.playback.LyricBaseline,
+        writeBack: Boolean = false, notify: Boolean = true) {
         if (playback.now.value.song?.entryId != song.entryId) throw AiFailure(AiIssue.CHANGED)
         if (draft.map { it.timeMs } != baseline.lines.map { it.timeMs }) {
             languages.equivalents(song.id, song.title, baseline.lines, TextLanguage.CHINESE)
@@ -425,8 +450,7 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
         val saved = changeJournal.record(song.id, song.title, "LYRICS", "Editor") {
             lyrics.saveDraft(song.id, draft, baseline, localOnly = !writeBack || song.id.startsWith("plugin:"))
         }
-        if (!saved) showMessage(R.string.lyrics_app_only)
-        lyricChanges.value++
+        if (notify && !saved) showMessage(R.string.lyrics_app_only)
     }
 
     override suspend fun findTrackLyrics(track: Track): List<LyricLine>? = findTrackLyricMatch(track)?.lines
@@ -464,13 +488,15 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
     }
 
     override suspend fun saveTrackDraft(id: String, lines: List<LyricLine>, baseline: app.semplice.player.playback.LyricBaseline?,
-        localOnly: Boolean): Boolean {
+        localOnly: Boolean): Boolean = saveReviewedLyrics(id, lines, baseline, localOnly, notify = true)
+
+    internal suspend fun saveReviewedLyrics(id: String, lines: List<LyricLine>, baseline: app.semplice.player.playback.LyricBaseline?,
+        localOnly: Boolean, notify: Boolean): Boolean {
         check(library.track(id)?.available == true)
         val portable = changeJournal.record(id, library.track(id)?.title.orEmpty(), "LYRICS", "Lyrics") {
             lyrics.saveDraft(id, lines, baseline, localOnly)
         }
-        if (!portable) showMessage(R.string.lyrics_app_only)
-        lyricChanges.value++
+        if (notify && !portable) showMessage(R.string.lyrics_app_only)
         return portable
     }
 
@@ -562,6 +588,29 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
     }
 
     fun toggleFavorite(id: String) = runAction { library.toggleFavorite(id) }
+    internal fun savePlayingToPlaylist(song: QueueSong, id: Long?, name: String?) = runAction { library.savePlayingToPlaylist(song, id, name) }
+    fun createPlaylist(name: String, addId: String? = null, onCreated: ((Long) -> Unit)? = null) = runAction {
+        val created = graph.db.withTransaction {
+            library.createPlaylist(name).also { if (addId != null) library.addToPlaylist(it, addId) }
+        }
+        onCreated?.invoke(created)
+        messageBus.trySend(if (addId == null) R.string.playlist_created else R.string.playlist_added)
+    }
+    fun renamePlaylist(id: Long, name: String) = runAction { library.renamePlaylist(id, name) }
+    fun deletePlaylist(id: Long) = managePlaylists(setOf(id), removeStarsOnly = false)
+    fun setPlaylistStar(id: Long, starred: Boolean) = runAction { library.setPlaylistStar(id, starred) }
+    fun managePlaylists(ids: Set<Long>, removeStarsOnly: Boolean) = runAction {
+        library.managePlaylists(ids, removeStarsOnly)
+        if (!removeStarsOnly) ids.forEach { id ->
+            val key = "playlist-cover:$id"
+            covers.editCover(key) { if (covers.hasOverride(key)) covers.clearOverride(key) }
+        }
+    }
+    fun addToPlaylist(id: Long, track: Track) = runAction {
+        library.addToPlaylist(id, track.id)
+        messageBus.trySend(R.string.playlist_added)
+    }
+    fun removeFromPlaylist(id: Long, track: Track) = runAction { library.removeFromPlaylist(id, track.id) }
 
     internal fun setFontPercent(value: Int) = runAction { graph.settings.setFontPercent(value) }
     internal fun saveThemePreset(value: String) = runAction { themeImages.savePreset(value) }
@@ -656,7 +705,6 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
         check(graph.settings.settings.first().lyricsEnabled)
         check(library.track(id)?.available == true || playback.now.value.song?.id == id)
         if (!lyrics.saveText(id, text)) showMessage(R.string.lyrics_app_only)
-        lyricChanges.value++
     }
     override fun editVisual(change: (VisualStyle) -> VisualStyle) = runAction { themeImages.editVisual(change) }
     internal fun importSprite(uris: List<Uri>) = runAction(R.string.pixel_failed) { themeImages.importSprite(uris) }
@@ -734,6 +782,12 @@ internal class MainViewModel(app: Application) : AndroidViewModel(app), Extensio
     internal fun setListOrder(scope: String, order: TrackOrder) = runAction { library.setOrder(scope, order) }
     internal fun togglePin(scope: String, item: String) = runAction { library.togglePin(scope, item) }
     internal fun reorderList(scope: String, ids: List<String>) = runAction { library.reorder(scope, ids) }
+    internal fun addBatchToPlaylist(id: Long?, name: String?, selection: TrackSelection, ids: Set<String>,
+        done: () -> Unit) = runAction {
+        val (added, duplicates) = library.addBatchToPlaylist(id, name, selection, ids)
+        showText(getApplication<Application>().resources.getString(R.string.batch_playlist_result, added, duplicates))
+        done()
+    }
     internal fun changeCover(id: String, uri: Uri?) = runAction(R.string.cover_failed) {
         covers.editCover(id) { if (uri == null) covers.clearOverride(id) else covers.setOverride(id, uri) }
     }

@@ -3,6 +3,7 @@ package app.semplice.player.design
 import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -98,7 +99,7 @@ internal fun BubbleTabs(labels: List<String>, selected: Int, enabled: Boolean = 
         }
     }
     BoxWithConstraints(Modifier.fillMaxWidth().testTag("bubble-tabs").selectableGroup()) {
-        val available = (constraints.maxWidth - with(density) { 8.dp.roundToPx() }).coerceAtLeast(1)
+        val available = constraints.maxWidth.coerceAtLeast(1)
         val rows = remember(widths, available) { tabRows(widths, available) }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             for (indices in rows) key(indices) {
@@ -131,6 +132,7 @@ private fun TabStrip(labels: List<String>, widths: List<Int>, indices: IntRange,
             if (original.size != indices.count()) return@awaitEachGesture
             val first = segmentAt(original, down.position.x) ?: return@awaitEachGesture
             val initial = down.position
+            contact = TabContact(first.center, 0f, .45f)
             val initialSensor = down.pressure.takeIf { it.isFinite() && it > 0f }
             var lastX = initial.x
             var lastTime = down.uptimeMillis
@@ -183,7 +185,9 @@ private fun TabStrip(labels: List<String>, widths: List<Int>, indices: IntRange,
             }
         }
     }
-    Box(Modifier.fillMaxWidth().controlBubble(lightweight = true).padding(horizontal = 4.dp)) {
+    val accent = LocalDecorativeAccent.current
+    val current = indicator?.index ?: selected
+    Box(Modifier.fillMaxWidth()) {
         if (indicator != null) {
             val spec = if (animated && active == null)
                 spring<Int>(dampingRatio = .87f, stiffness = 620f) else snap()
@@ -198,8 +202,9 @@ private fun TabStrip(labels: List<String>, widths: List<Int>, indices: IntRange,
                         scaleX = 1.02f + .048f * abs(active.speed)
                         scaleY = 1.04f + .044f * active.force - .05f * abs(active.speed)
                     }
-                }.controlBubble(strong = true, lightweight = true)
-                .border(1.dp, LocalDecorativeAccent.current.copy(alpha = .58f), CircleShape))
+                }.then(if (active == null) Modifier.background(accent, CircleShape)
+                    else Modifier.liquidRim(CircleShape, strong = true)
+                        .border(1.dp, accent.copy(alpha = .58f), CircleShape)))
         }
         val spare = (available - indices.sumOf { widths[it] }).coerceAtLeast(0).toFloat() / indices.count()
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).then(drag)) {
@@ -212,8 +217,12 @@ private fun TabStrip(labels: List<String>, widths: List<Int>, indices: IntRange,
                     if (index != selected) onSelect(index)
                 }.padding(horizontal = 5.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
                     ScriptText(labels[index], style = MaterialTheme.typography.button,
-                        fontWeight = if (selected == index) androidx.compose.ui.text.font.FontWeight.SemiBold else null,
-                        color = controlInk(if (selected == index) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface),
+                        fontWeight = if (current == index) androidx.compose.ui.text.font.FontWeight.SemiBold else null,
+                        color = when {
+                            index != current -> MaterialTheme.colors.onSurface
+                            active != null -> accent
+                            else -> accent.onAccent()
+                        },
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
             }

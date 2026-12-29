@@ -21,7 +21,9 @@ internal const val BILI_DOWNLOAD_SOURCE = "plugin:bilibili"
 private val videoId = Regex("BV[0-9A-Za-z]{10}")
 private const val userAgent = "Mozilla/5.0"
 
-internal enum class PluginIssue { INVALID, RESTRICTED, VERIFY, LIMIT, UNAVAILABLE, NETWORK, PROTOCOL, DISABLED }
+internal enum class PluginIssue {
+    INVALID, RESTRICTED, VERIFY, LIMIT, UNAVAILABLE, NETWORK, PROTOCOL, DISABLED, TIMEOUT, LOGIN, REGION, FILE_LIMIT
+}
 internal class PluginFailure(val issue: PluginIssue, cause: Throwable? = null, val retryAfterMs: Long? = null) :
     IOException(issue.name, cause)
 
@@ -100,6 +102,20 @@ internal fun allowedBiliMedia(url: HttpUrl): Boolean =
     url.isHttps && url.username.isEmpty() && url.password.isEmpty() &&
         listOf("bilivideo.com", "bilivideo.cn").any { url.host == it || url.host.endsWith(".$it") }
 
+internal fun expiredMedia(url: HttpUrl, nowMs: Long = System.currentTimeMillis()): Boolean =
+    expiredYoutubeMedia(url, nowMs) || (allowedBiliMedia(url) &&
+        url.queryParameter("deadline")?.toLongOrNull()?.let { it > 0 && it <= nowMs / 1000 } == true)
+
+/** A fresh access denial is final. Only stale URLs should prompt another resolution. */
+internal fun mediaDenial(status: Int): PluginIssue? = when (status) {
+    401 -> PluginIssue.LOGIN
+    403 -> PluginIssue.RESTRICTED
+    412 -> PluginIssue.VERIFY
+    429 -> PluginIssue.LIMIT
+    451 -> PluginIssue.REGION
+    else -> null
+}
+
 /** Authorize the original plug-in and revision for each request, including redirects. */
 internal fun PackageStore.mediaAllowed(audio: PluginAudio, grant: String, url: HttpUrl? = null): Boolean {
     val p = installed.value.firstOrNull { it.manifest.id == audio.providerId } ?: return false
@@ -123,6 +139,10 @@ internal fun biliMediaClient(
         repeat(5) {
             if (!allowed(request.url)) throw PluginFailure(PluginIssue.UNAVAILABLE)
             val response = chain.proceed(request)
+            if (!allowed(request.url)) {
+                response.close()
+                throw PluginFailure(PluginIssue.DISABLED)
+            }
             if (response.code !in setOf(301, 302, 303, 307, 308)) return@addInterceptor response
             val next = response.use { it.header("Location")?.let(request.url::resolve) }
                 ?: throw PluginFailure(PluginIssue.UNAVAILABLE)
@@ -131,9 +151,11 @@ internal fun biliMediaClient(
         throw PluginFailure(PluginIssue.UNAVAILABLE)
     }.build()
 
+internal fun PluginAudio.mediaAgent() = if (providerId == YOUTUBE_ID) YOUTUBE_USER_AGENT else userAgent
+
 internal fun Request.Builder.biliAudioHeaders(audio: PluginAudio) =
     apply { if (audio.referer.isNotEmpty()) header("Referer", audio.referer) }
-        .header("User-Agent", userAgent).header("Accept-Encoding", "identity")
+        .header("User-Agent", audio.mediaAgent()).header("Accept-Encoding", "identity")
 
 /** Consume the entire body while the network call is still cancellable. */
 internal suspend fun <T> OkHttpClient.consume(request: Request, read: (Response) -> T): T =

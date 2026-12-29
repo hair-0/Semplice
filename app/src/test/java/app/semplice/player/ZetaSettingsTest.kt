@@ -11,7 +11,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ZetaSettingsTest {
-    @Test fun removedDefaultChoosesFirstVisibleAndClearsRetiredLayoutSettings() = runTest {
+    @Test fun hiddenDefaultChoosesFirstVisibleAndPreservesPlaylistStyle() = runTest {
         val order = stringPreferencesKey("library_category_order")
         val hidden = stringPreferencesKey("library_hidden_categories")
         val selected = stringPreferencesKey("library_default")
@@ -24,18 +24,32 @@ class ZetaSettingsTest {
         )
         assertTrue(LibraryCategoriesMigration.shouldMigrate(previous))
         val after = LibraryCategoriesMigration.migrate(previous)
-        assertEquals("FOLDERS,ARTISTS,ALBUMS,FAVORITES,DOWNLOADS", after[order])
-        assertEquals("FOLDERS,DOWNLOADS", after[hidden])
+        assertEquals("PLAYLISTS,FOLDERS,ARTISTS,ALBUMS,FAVORITES,DOWNLOADS", after[order])
+        assertEquals("PLAYLISTS,FOLDERS,DOWNLOADS", after[hidden])
         assertEquals("ARTISTS", after[selected])
         val style = Json.decodeFromString<VisualStyle>(requireNotNull(after[visual]))
-        assertEquals(setOf("ARTISTS"), style.gridLibrary)
-        assertEquals(mapOf("ARTISTS" to 4), style.libraryDensities)
+        assertEquals(setOf("PLAYLISTS", "ARTISTS"), style.gridLibrary)
+        assertEquals(mapOf("PLAYLISTS:songs" to 2, "ARTISTS" to 4), style.libraryDensities)
         assertFalse(LibraryCategoriesMigration.shouldMigrate(after))
         assertEquals(after, LibraryCategoriesMigration.migrate(after))
         previous[hidden] = "FOLDERS,ALBUMS,FAVORITES,ARTISTS,DOWNLOADS"
+        val onlyPlaylists = LibraryCategoriesMigration.migrate(previous)
+        assertEquals("PLAYLISTS", onlyPlaylists[selected])
+        assertEquals(previous[visual], onlyPlaylists[visual])
+        previous[hidden] = previous[hidden] + ",PLAYLISTS"
         val allHidden = LibraryCategoriesMigration.migrate(previous)
         assertEquals("ALBUMS", allHidden[selected])
         assertFalse("ALBUMS" in allHidden[hidden].orEmpty())
+    }
+
+    @Test fun alphaAddsJustThePlaylistCategoryWithoutMovingExistingTabs() = runTest {
+        val order = stringPreferencesKey("library_category_order")
+        val selected = stringPreferencesKey("library_default")
+        val previous = mutablePreferencesOf(order to "FOLDERS,ARTISTS,FAVORITES,DOWNLOADS,ALBUMS", selected to "FOLDERS")
+        val current = LibraryCategoriesMigration.migrate(previous)
+        assertEquals("FOLDERS,ARTISTS,FAVORITES,DOWNLOADS,ALBUMS,PLAYLISTS", current[order])
+        assertEquals("FOLDERS", current[selected])
+        assertFalse(LibraryCategoriesMigration.shouldMigrate(current))
     }
 
     @Test fun freshSettingsAddNewEntriesAfterTheOriginalExploreOrder() = runTest {
@@ -45,7 +59,7 @@ class ZetaSettingsTest {
         assertEquals(expectedOrder, settings.discoverOrder)
         assertEquals(expectedOrder, restoredOrder(fresh[stringPreferencesKey("discover_modules")], DiscoverModule.entries))
         assertEquals(listOf(LibraryCategory.ALBUMS, LibraryCategory.FAVORITES,
-            LibraryCategory.ARTISTS, LibraryCategory.FOLDERS), settings.visibleLibraryCategories)
+            LibraryCategory.ARTISTS, LibraryCategory.FOLDERS, LibraryCategory.PLAYLISTS), settings.visibleLibraryCategories)
         val visual = Json.decodeFromString<VisualStyle>(requireNotNull(fresh[stringPreferencesKey("visual_style")]))
         assertEquals(68, visual.miniHeight)
         assertEquals(40, visual.miniControls)

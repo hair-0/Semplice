@@ -128,6 +128,49 @@ class DeltaPipelineTest {
         }
     }
 
+    @Test fun biliResumeKeepsContentValidationAcrossARefreshedUrl() = runBlocking {
+        val dir = tmp.newFolder()
+        var attempt = 0
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            when (++attempt) {
+                1 -> req.audio("start", "0-4/8")
+                2 -> throw IOException("connection interrupted")
+                else -> {
+                    assertEquals("bytes=5-", req.header("Range"))
+                    assertEquals("\"v1\"", req.header("If-Range"))
+                    req.audio("end", "5-7/8")
+                }
+            }
+        }.build()
+        fun address(host: String) = Request.Builder().url("https://$host.bilivideo.cn/audio.m4s?token=secret").build()
+        val part = ResumableAudio(dir, "bili") { 1L }
+        assertTrue(runCatching { part.fetch(client, address("a")) { _, _ -> } }.isFailure)
+        assertFalse(dir.listFiles()!!.any { "secret" in it.readText() })
+        part.fetch(client, address("b")) { _, _ -> }.use { assertEquals("startend", it.body.string()) }
+    }
+
+    @Test fun verificationResponseNeverTriggersAnotherRangeRequest() = runBlocking {
+        var count = 0
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            count++
+            chain.request().audio("", null).newBuilder().code(412).build()
+        }.build()
+        val error = runCatching { ResumableAudio(tmp.newFolder(), "verify").fetch(client, request) { _, _ -> } }.exceptionOrNull()
+        assertEquals(412, (error as AudioHttpError).status)
+        assertEquals(1, count)
+    }
+
+    @Test fun genericCdnMimeRequiresARecognizedAudioContainer() {
+        val file = tmp.newFile()
+        file.writeBytes(byteArrayOf(0, 0, 0, 16) + "ftyp".encodeToByteArray())
+        assertEquals("audio/mp4", containerMime(file))
+        file.writeBytes(byteArrayOf(0x1a, 0x45, 0xdf.toByte(), 0xa3.toByte(), 0, 0, 0, 0))
+        assertEquals("audio/webm", containerMime(file))
+        file.writeText("<html>verification</html>")
+        assertEquals(DownloadError.INVALID_AUDIO, assertThrows(DownloadFailure::class.java) { containerMime(file) }.kind)
+    }
+
     @Test fun rateLimitExposesRetryAfterWithoutRetryLoop() = runBlocking {
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             chain.request().audio("", null).newBuilder().code(429).header("Retry-After", "60").build()

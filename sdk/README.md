@@ -108,6 +108,7 @@ python3 sdk/test_pack.py
 - `input.features?.editPreviews` 为真时，可在检索前调用 `semplice.library.get({id, preview: "tags"})`。编辑封面或同时更改封面和标签时选 `"artwork"`，修改歌词时选 `"lyrics"` 并申请歌词权限。把返回的 `previewId` 与歌曲 `id` 一起交给 `library.propose` 或 `lyrics.propose`。标识只在当前插件页面内有效，最多保留 64 次预览。保存后或收到过期提示时请重新读取歌曲并让用户确认。请勿将标识写入偏好、批量任务或上传服务。
 
 - `input.features?.lyricRows` 为真时，使用 `preview: "lyrics"` 取得预览标识，再调用 `semplice.lyrics.get({id, format: "sourceRows"})` 读取原文数组。用 `semplice.lyrics.propose({id, previewId, translations})` 提交等长的单行译文数组，保留原文和时间信息。预览过期、数量不符或某行为空时，播放器会拒绝保存。
+- 在播放器 v1.0.2-beta 及以后，若 `input.features?.lyricReceipts` 为真，给 `lyrics.propose` 传入 `receipt:true` 可在保存并回读成功后得到 `{id, rows, location}`。其中 `rows` 为保存的歌词行数，`location` 为 `"app"`（仅限应用）或 `"app+sidecar"`（同时保存同名 LRC）。即使请求了 `writeBack:true`，也请根据实际返回位置提示用户。未请求回执时仍返回布尔值。
 - `input.features?.filterMissing` 为真时，可调用 `semplice.library.filterMissing({missing: "metadata", query: "", offset: 0, limit: 100})`。筛选缺少歌词的歌曲用 `"lyrics"`，同时需要歌词权限。返回的 `items` 最多 100 条。下一次将返回的 `offset` 原样传回，直到达到 `total`。每次调用最多检查约 20 秒，空页也可能还有后续结果。切换条件时从头开始。
 - `input.features?.statsPeriods` 为真时，统计汇总支持 `days: 90` 和 `days: 365`，也可用 `period` 选择 `week`、`month`、`year` 或 `custom`。自定义范围需要 `from` 和 `to`，格式为 `YYYY-MM-DD`，含首尾两天，上限 366 天，截止日期不能超过今天。周从周一开始。自然周期比较上期同一进度，滚动和自定义范围比较紧邻的等长区间。读取 `previous` 和 `yearAgo` 前请判断是否存在。
 - 插件 API 仍为 1.0.0。分时数据、扫描任务、批量恢复、版本检索和报告分享由宿主限制给对应的内置签名插件。其他插件可使用上述公开方法。扩展能力标志不会跳过权限检查。
@@ -117,6 +118,10 @@ python3 sdk/test_pack.py
 清单中的 `domains` 使用小写主机名，例如 `["music.example.org","*.cdn.example.org"]`。通配符只匹配子域名。仅可使用公开 HTTPS 地址。不要附带密码、Cookie、模型密钥或访问令牌。域名变更时也应提示用户重新核对。
 
 音源插件声明 `stream` 能力及 `network`、`player` 权限。提供下载功能时再声明 `download` 能力和 `downloads` 权限。通过 `tracks({sourceId})` 返回媒体描述数组，`resolveAudio({sourceId,trackId})` 返回 `{urls,referer}`。两个 ID 均使用 1 到 192 个英文字母、数字或 `._~-`。请始终保存稳定 ID，临时播放地址在实际播放时获取。只处理允许使用的音频，原站拒绝请求时向用户说明限制。
+
+v1.0.2-beta 支持在 `downloads.add({...media, receipt:true})` 中请求回执。`state` 为 `QUEUED` 表示已经排队，`ACTIVE` 表示已有任务，`SAVED` 表示曲库中已有文件。请求播放远程音轨时，`player.play({...media, receipt:true})` 返回的 `REQUESTED` 仅表示播放器已接收请求。未请求回执及旧版宿主仍使用布尔结果。播放和下载的最终状态以宿主为准。
+
+音源返回的候选地址逐条核对，保留前三个合法、不重复的 HTTPS 地址。优先提供同一音轨同一编码的备用地址。来源明确要求验证、登录或限流时请停止自动重试。
 
 ## 更新与分发
 

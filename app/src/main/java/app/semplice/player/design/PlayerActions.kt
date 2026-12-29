@@ -53,7 +53,7 @@ private enum class SongPanel(val title: Int) {
 internal fun PlayerTools(model: MainViewModel, now: NowPlaying, song: QueueSong, colors: PlayerPalette,
     local: Boolean, online: Boolean, starred: Boolean, imported: Boolean, aiEnabled: Boolean,
     lyricReady: Boolean, hasLyrics: Boolean,
-    locate: () -> Unit, language: () -> Unit, showInfo: () -> Unit,
+    addPlaylist: () -> Unit, locate: () -> Unit, language: () -> Unit, showInfo: () -> Unit,
     pick: () -> Unit, effects: () -> Unit, comments: (() -> Unit)?,
     changeCover: () -> Unit, lyricAction: (LyricAction) -> Unit,
     onlineLyrics: (() -> Unit)?) {
@@ -110,6 +110,8 @@ internal fun PlayerTools(model: MainViewModel, now: NowPlaying, song: QueueSong,
             Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(bottom = 10.dp)) {
                 when (page) {
                     SongPanel.MORE -> {
+                        PanelRow(stringResource(R.string.add_to_playlist), glyph = Glyph.PlaylistAdd,
+                            modifier = Modifier.testTag("player-playlist")) { closeThen(addPlaylist) }
                         if (local) PanelRow(stringResource(R.string.locate_song), glyph = Glyph.Locate,
                             modifier = Modifier.testTag("player-locate")) { closeThen(locate) }
                         PanelRow(stringResource(R.string.metadata_title), glyph = Glyph.Info,

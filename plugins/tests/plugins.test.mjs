@@ -872,3 +872,17 @@ test("Batch defaults to available steps, preserves saved recipes and does not ad
   assert.equal(values.get("job").song,0);
   assert.equal(values.get("job").ok,0);
 });
+
+test("Cover lookup keeps the selected album and skips confirmed missing fronts", async () => {
+  const id="01234567-89ab-4cde-8123-123456789012";
+  const same="https://e-cdns-images.dzcdn.net/images/cover/album/250x250-demo.jpg";
+  const network={request:async({url})=>url.includes("deezer.com") ?
+    json({data:[{id:41,title:track.title,artist:{name:track.artist},
+      album:{id:50,title:"Dawn",cover_big:"https://invalid.example/image",cover_medium:same}}]}) :
+    url.includes("musicbrainz.org") ? json({recordings:[{id,title:track.title,
+      releases:[{id,title:"Hidden","cover-art-archive":{front:false}}]}]}) : json({results:[]})};
+  const {plugin}=load(ai,{library,network});
+  const page=await plugin.catalog({data:{track,task:"cover"}});
+  assert.deepEqual(Array.from(page.rows,r=>r.image),[same]);
+  assert.equal(page.actions[0].data.artwork,same);
+});

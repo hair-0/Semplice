@@ -27,6 +27,28 @@ class ArchiveIntegrityTest {
         assertFalse(row.sameContentAs(row.copy(available = false)))
     }
 
+    @Test fun playlistsOnlySupplyRelativeNamesForLocalMatching() {
+        val entries = parseM3u("\uFEFF#EXTM3U\r\n#EXTINF:123.5,Artist - A\r\nC:\\Music\\track.m4a\n../B.flac\n")
+        assertEquals(listOf("track.m4a", "B.flac"), entries.map { it.name })
+        assertEquals("A", entries.first().tags.title)
+        assertEquals("Artist", entries.first().tags.artist)
+        assertEquals(123500L, entries.first().duration)
+        val song = Track("a", "content://local", title = "A", artist = "Artist", durationMs = 123000)
+        assertTrue(MatchIndex(listOf(song)).match(entries.first()) { error("No fingerprint") }.certain)
+        assertFalse(MatchIndex(listOf(song.copy(durationMs = 120000))).match(entries.first()) { null }.certain)
+        assertThrows(IllegalArgumentException::class.java) { parseM3u("#EXTM3U\n") }
+    }
+
+    @Test fun playlistLinksAndConflictingArtistsNeverAutoSelectTheWrongRecording() {
+        val entries = parseM3u("#EXTINF:1,Remote - Stream\nhttps://example.invalid/remote.mp3\n#EXTINF:5,A - Track\n./one.flac")
+        assertEquals(1, entries.size)
+        assertEquals("one.flac", entries.single().name)
+        val other = Track("a", "content://test", title = "Track", artist = "B", durationMs = 5000)
+        val match = MatchIndex(listOf(other), mapOf("a" to "one.flac")).match(entries.single()) { null }
+        assertFalse(match.certain)
+        assertEquals(listOf(other), match.candidates)
+    }
+
     @Test fun boundedInputNeverWritesPastALimitOrSpinsOnZeroLengthReads() {
         val dest = ByteArrayOutputStream()
         assertEquals(3L, byteArrayOf(1,2,3).inputStream().copyChecked(dest,3))

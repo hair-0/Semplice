@@ -83,14 +83,21 @@ private fun Modifier.panelWallpaper(): Modifier {
 }
 
 @Composable
-internal fun WindowPanel(blur: Boolean, shape: RoundedCornerShape, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+internal fun WindowPanel(blur: Boolean, shape: RoundedCornerShape, modifier: Modifier, floating: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val colors = MaterialTheme.colors
     val glass = LocalGlassEnabled.current
     val surface = frostedSurface(blur)
     val edge = if (colors.isLight) Color.White.copy(alpha = .78f) else Color.White.copy(alpha = .28f)
     val tint = LocalDecorativeAccent.current
     val liquid = LocalStyleSettings.current.material == SurfaceMaterial.LIQUID
-    val material = if (liquid) Modifier.panelWallpaper().liquidRim(shape) else if (glass) Modifier
+    // Menus may sample the window behind them. Keep confirmation panels isolated.
+    val material = if (liquid && floating) {
+        val base = colors.surface.copy(alpha = if (blur) .42f else .83f)
+        Modifier.background(base)
+            .background(Brush.linearGradient(listOf(Color.White.copy(alpha = .14f),
+                tint.copy(alpha = .08f), Color.White.copy(alpha = .03f))))
+            .liquidRim(shape)
+    } else if (liquid) Modifier.panelWallpaper().liquidRim(shape) else if (glass) Modifier
         .background(Brush.linearGradient(listOf(surface, surface.copy(alpha = (surface.alpha + .10f).coerceAtMost(1f)), surface)))
         .background(Brush.linearGradient(listOf(Color.White.copy(alpha = .06f), Color.Transparent, tint.copy(alpha = .055f))))
         .border(1.dp, Brush.linearGradient(listOf(edge, edge.copy(alpha = .10f),
@@ -153,7 +160,7 @@ internal fun GlassMenu(expanded: Boolean, onDismissRequest: () -> Unit, modifier
     content: @Composable ColumnScope.() -> Unit) {
     if (!expanded) return
     val sourceRoot = LocalView.current.rootView
-    val blur = isGlassBlurAvailable()
+    val blur = isGlassBlurAvailable(includeLiquid = true)
     val margin = with(LocalDensity.current) { 8.dp.roundToPx() }
     val anchor = remember(margin) {
         object : PopupPositionProvider {
@@ -173,7 +180,7 @@ internal fun GlassMenu(expanded: Boolean, onDismissRequest: () -> Unit, modifier
     Popup(anchor, onDismissRequest, properties = PopupProperties(focusable = true)) {
         val blurred = popupBlur(sourceRoot, blur)
         WindowPanel(blurred, shape, modifier.widthIn(min = 176.dp, max = 300.dp).heightIn(max = maxHeight)
-            .shadow(9.dp, shape)) {
+            .shadow(9.dp, shape), floating = true) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 6.dp), content = content)
         }
     }
@@ -265,7 +272,7 @@ internal fun DetailPanel(
     footer: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val blur = isGlassBlurAvailable()
+    val blur = isGlassBlurAvailable(includeLiquid = true)
     var expanded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val corners = LocalCornerRadius.current.coerceIn(12.dp, 34.dp)
     // A wrap-content dialog's own bounds depend on its contents. Use the host height to
@@ -276,15 +283,20 @@ internal fun DetailPanel(
             val window = (LocalView.current.parent as? DialogWindowProvider)?.window
             DisposableEffect(window) {
                 val gravity = window?.attributes?.gravity
+                val dim = window?.attributes?.dimAmount
+                window?.setDimAmount(.13f)
                 window?.setGravity(android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL)
-                onDispose { if (gravity != null) window.setGravity(gravity) }
+                onDispose {
+                    if (gravity != null) window.setGravity(gravity)
+                    if (dim != null) window.setDimAmount(dim)
+                }
             }
             ApplyWindowFrost(blur, corners)
             val compact = height < 460.dp || WindowInsets.ime.getBottom(LocalDensity.current) > 0
             val shape = RoundedCornerShape(topStart = corners, topEnd = corners)
             val size = if (expanded || compact) Modifier.height(height)
                 else Modifier.heightIn(max = height * .84f)
-            WindowPanel(blur, shape, modifier.widthIn(max = 640.dp).fillMaxWidth().imePadding().then(size)) {
+            WindowPanel(blur, shape, modifier.widthIn(max = 640.dp).fillMaxWidth().imePadding().then(size), floating = true) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 4.dp),
                     verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     GlyphButton(Glyph.Back, stringResource(R.string.back), onDismiss)
