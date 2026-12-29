@@ -1084,13 +1084,22 @@ class PlayerSmokeTest : PlayerSmokeFixture() {
     }
 
     @Test fun appUpdatesAreAnExplicitActionUnderAbout() {
+        // The splash screen can be idle while the first settings snapshot is still loading.
+        waitForTag("tab-Settings")
         compose.onNodeWithTag("tab-Settings").performClick()
-        compose.onNodeWithTag("settings-root").performScrollToNode(hasTestTag("settings-open-ABOUT"))
+        waitForTag("settings-root")
+        val settings = compose.onNodeWithTag("settings-root")
+        settings.performScrollToNode(hasTestTag("settings-open-ABOUT"))
+        // The last row may already be visible through the floating controls. Scroll to the end
+        // before checking that the content padding lets the entire row clear the controls.
+        val height = settings.fetchSemanticsNode().boundsInRoot.height
+        settings.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, height) }
         assertPageBehindControls()
         val about = compose.onNodeWithTag("settings-open-ABOUT").assertIsDisplayed()
         assertTrue(about.fetchSemanticsNode().boundsInRoot.bottom <
             compose.onNodeWithTag("bottom-chrome").fetchSemanticsNode().boundsInRoot.top)
         about.performClick()
+        waitForTag("settings-open-UPDATE")
         compose.onNodeWithTag("settings-open-UPDATE").performClick()
         waitForTag("update-check")
         compose.onNodeWithTag("update-install").assertDoesNotExist()
